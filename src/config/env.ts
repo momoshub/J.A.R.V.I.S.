@@ -180,7 +180,7 @@ const schema = z
     STALE_PROMISE_MAX_NUDGES: z.coerce.number().int().min(1).default(DEFAULT_MAX_NUDGES),
     // The housekeeping coordinator that lives only in the owner's DM. COORDINATOR_NAME is what it
     // signs its messages with and answers to (a personal setting, so the repo carries a neutral
-    // default); then how
+    // default; a top-level owner DM that opens with it is addressed to it); then how
     // often (ms) its tick rebuilds the picture (journeys, worker tickets, watches,
     // Orca, own PRs, unanswered threads) and acts. 0 turns it off. Default 30 min.
     COORDINATOR_NAME: z.string().default(DEFAULT_COORDINATOR_NAME),

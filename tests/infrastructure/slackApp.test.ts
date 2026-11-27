@@ -20,6 +20,7 @@ import { createThreadBriefRepo } from "../../src/infrastructure/db/threadBriefRe
 import { createBugReportRepo } from "../../src/infrastructure/db/bugReportRepo.ts";
 import { createCoordinatorRepo } from "../../src/infrastructure/db/coordinatorRepo.ts";
 import type { SlackAdminPort } from "../../src/application/slackAdmin.ts";
+import type { Coordinator, OwnerMessage } from "../../src/application/coordinator.ts";
 import { createUserRepo } from "../../src/infrastructure/db/userRepo.ts";
 import { createMuteRepo, type MuteRepo } from "../../src/infrastructure/db/muteRepo.ts";
 import { createMessageRepo } from "../../src/infrastructure/db/messageRepo.ts";
@@ -114,6 +115,8 @@ const build = (opts: {
   stored?: Record<string, { text?: string; blocks?: Record<string, unknown>[] }>;
   /** `conversations.replies` fails, as it does on a rate limit. */
   repliesThrows?: boolean;
+  /** The coordinator's `chat`, to see which messages the intake hands it. */
+  coordinatorChat?: (m: OwnerMessage) => Promise<boolean>;
 }) => {
   const db = openDatabase(":memory:");
   const users = createUserRepo(db);
@@ -130,6 +133,7 @@ const build = (opts: {
     ...(opts.mutes ? { mutes: opts.mutes } : {}),
     ...(opts.threadQueue ? { threadQueue: opts.threadQueue } : {}),
     ...(opts.runs ? { runs: opts.runs } : {}),
+    ...(opts.coordinatorChat ? { coordinator: { chat: opts.coordinatorChat } as Coordinator } : {}),
     // a turn's run ticket is what its self-posts are keyed by
     ...(opts.selfPosts ? { commandTickets: createCommandTickets(() => t++) } : {}),
   };
@@ -2363,5 +2367,58 @@ describe("a muted thread", () => {
     expect(mutedAway(mutes, "//bot", "C1", "999.9", "hi")).toBe(false);
     expect(mutedAway(mutes, "//bot", "C2", "111.1", "hi")).toBe(false);
     expect(mutedAway(undefined, "//bot", "C1", "111.1", "hi")).toBe(false);
+  });
+});
+
+
+describe("createHandler: the owner talking to the coordinator", () => {
+  const llmCalls = () => {
+    let n = 0;
+    const llm: LlmPort = { complete: async () => (n++, "normal reply") };
+    return { llm, calls: () => n };
+  };
+  const typed = (m: Incoming, over: Partial<Incoming> = {}): Incoming => ({ ...m, typed: true, ...over });
+
+  test("a typed message the coordinator takes never reaches a normal turn, and says what it was handed", async () => {
+    const seen: OwnerMessage[] = [];
+    const { llm, calls } = llmCalls();
+    const { handle, msg, logs } = build({ llm, streamUpdates: false, coordinatorChat: async (m) => (seen.push(m), true) });
+    await handle(typed(msg("what are you tracking?", "100.1", "100.9")));
+    expect(seen).toEqual([{ channelId: "C1", userId: OWNER, threadTs: "100.1", messageTs: "100.9", text: "what are you tracking?" }]);
+    expect(calls()).toBe(0);
+    expect(logs.some((l) => l.startsWith("coordinator chat"))).toBe(true);
+  });
+
+  test("a message the coordinator does not take is the normal bot's", async () => {
+    const { llm, calls } = llmCalls();
+    const { handle, msg, said } = build({ llm, streamUpdates: false, coordinatorChat: async () => false });
+    await handle(typed(msg("hello")));
+    expect(calls()).toBe(1);
+    expect(said.map((s) => s.text)).toEqual(["normal reply"]);
+  });
+
+  test("what a person did not type (a button, a replay), a followed thread, a bot's message and a command line never reach it", async () => {
+    const seen: OwnerMessage[] = [];
+    const { llm } = llmCalls();
+    const { handle, msg } = build({ llm, streamUpdates: false, coordinatorChat: async (m) => (seen.push(m), true) });
+    await handle(msg("not typed by anyone"));
+    await handle(typed(msg("following"), { following: true }));
+    await handle(typed(msg("via a bot"), { viaBot: true }));
+    await handle(typed(msg("//bot status")));
+    expect(seen).toEqual([]);
+  });
+
+  test("a coordinator that throws leaves the message to the normal bot", async () => {
+    const { llm, calls } = llmCalls();
+    const { handle, msg, logs } = build({
+      llm,
+      streamUpdates: false,
+      coordinatorChat: async () => {
+        throw new Error("db locked");
+      },
+    });
+    await handle(typed(msg("hello")));
+    expect(calls()).toBe(1);
+    expect(logs.some((l) => l.includes("coordinator chat failed") && l.includes("db locked"))).toBe(true);
   });
 });

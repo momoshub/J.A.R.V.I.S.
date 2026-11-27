@@ -36,6 +36,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
   const journeys = createJourneyRepo(db);
   const clock = { t: start };
   const posts: { text: string; by?: string; usage?: FooterUsage | string }[] = [];
+  const replies: { channel: string; text: string; threadTs?: string; by?: string | null; usage?: FooterUsage }[] = [];
   const updates: { channel: string; ts: string; text: string; by?: string | null; usage?: FooterUsage | string }[] = [];
   const asked: { text: string; ids: string[]; by?: string }[] = [];
   const settled: { channel: string; ts: string; text: string }[] = [];
@@ -69,6 +70,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
       },
       settleInteractive: async (channel, ts, text) => void settled.push({ channel, ts, text }),
       openDm: async () => (flags.dmOpen ? "D1" : undefined),
+      post: async (channel, text, threadTs, by, usage) => void replies.push({ channel, text, threadTs, by, usage }),
     },
     tickets: {
       bound: () => tickets,
@@ -93,7 +95,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
     ...over,
   });
   return {
-    coordinator, repo, journeys, clock, flags, posts, updates, asked, settled, turns, renewed, rearmed,
+    coordinator, repo, journeys, clock, flags, posts, replies, updates, asked, settled, turns, renewed, rearmed,
     set: {
       tickets: (t: typeof tickets) => (tickets = t),
       waiting: (w: Watch[]) => (waiting = w),
@@ -755,5 +757,152 @@ describe("the digest's usage footer and language", () => {
     const en = setup();
     await en.coordinator.blocker({ key: "k", kind: "decision", text: "which one?", facts: facts() });
     expect(en.asked[0]!.text).toContain("blocker #");
+  });
+});
+
+
+describe("the owner talks to the coordinator", () => {
+  const OTHER = "U0OTHER0002";
+  /** A message the owner typed in their DM, in the thread of `threadTs` (its own ts when top-level). */
+  const says = (text: string, threadTs: string, over: Partial<{ channelId: string; userId: string; messageTs: string }> = {}) => ({
+    channelId: "D1",
+    userId: OWNER,
+    threadTs,
+    messageTs: over.messageTs ?? threadTs,
+    text,
+    ...over,
+  });
+  /** The digest posted (ts p1), then a blocker asked (ts b2). */
+  const withPosts = async () => {
+    const s = setup();
+    await s.coordinator.act("closed something");
+    await s.coordinator.blocker({ key: "k1", kind: "decision", text: "which one?", facts: facts() });
+    return s;
+  };
+
+  test("a reply under the digest goes to the coordinator's own day session, as the owner, unprompted, with no owner bit", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("what are you tracking?", "p1", { messageTs: "9.9" }))).toBe(true);
+    expect(s.turns).toHaveLength(1);
+    const t = s.turns[0]!;
+    // the same session the tick's turn uses: the made-up thread of the day, not the thread the owner wrote in
+    expect(t).toMatchObject({ channelId: "D1", threadTs: dayThreadTs("2026-11-27"), slackUserId: OWNER, unprompted: true, hold: true, reportRan: true, loop: false });
+    expect(t.threadTs).not.toBe("p1");
+    // never the owner bit: that is `typedByActor`, which `unprompted` turns never are
+    expect(t.unprompted).toBe(true);
+    expect(t.text).toContain("what are you tracking?");
+    expect(t.text).toContain(`You are ${NAME}`);
+    expect(t.text).toContain("your digest");
+  });
+
+  test("the answer is posted in the thread the owner wrote in, signed with the configured name, with the turn's usage", async () => {
+    const usage: FooterUsage = { model: "m", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, durationMs: 5 };
+    const s2 = setup(NOON, {
+      runTurn: async () => ({ text: "tracking 2 journeys", ran: true, usage }),
+    });
+    await s2.coordinator.act("x");
+    await s2.coordinator.chat(says("status?", "p1", { messageTs: "9.9" }));
+    expect(s2.replies).toEqual([{ channel: "D1", text: "tracking 2 journeys", threadTs: "p1", by: NAME, usage }]);
+  });
+
+  test("a reply under a blocker goes to the coordinator, and so does one under its earlier notice after a re-ask", async () => {
+    const s = await withPosts();
+    const first = s.asked.length; // one notice, ts b2
+    expect(first).toBe(1);
+    expect(await s.coordinator.chat(says("drop it", "b2", { messageTs: "9.1" }))).toBe(true);
+    // asked again: a new notice replaces the stored one, the old ts must still reach the coordinator
+    s.clock.t += DEFAULT_PROD_REPING_MS + 1;
+    s.repo.openBlocker({ key: "k1", kind: "decision", prod: true, text: "which one?" }, s.clock.t);
+    await s.coordinator.tick();
+    expect(s.asked.length).toBe(2);
+    expect(await s.coordinator.chat(says("still there?", "b2", { messageTs: "9.2" }))).toBe(true);
+    expect(s.turns.length).toBeGreaterThanOrEqual(2);
+    expect(s.turns.at(-1)!.text).toContain("a blocker you raised");
+  });
+
+  test("a reply under the self-fix note goes to the coordinator", async () => {
+    const s = setup();
+    await s.coordinator.blocker({ key: "p", kind: "prod-write", text: "prod down", facts: facts({ prod: true, incident: true, reversible: true }) });
+    expect(await s.coordinator.fixed("p", "rolled back")).toBe(true);
+    const ts = `p${s.posts.length}`; // the direct DM line
+    expect(s.repo.postKind("D1", ts)).toBe("fixed");
+    expect(await s.coordinator.chat(says("thanks", ts, { messageTs: "9.1" }))).toBe(true);
+  });
+
+  test("a reply under any other message is the normal bot's: no turn, nothing posted", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("hi", "123.456", { messageTs: "9.9" }))).toBe(false);
+    // the same ts in another channel is not the coordinator's either
+    expect(await s.coordinator.chat(says("hi", "p1", { channelId: "C9", messageTs: "9.9" }))).toBe(false);
+    expect(s.turns).toHaveLength(0);
+    expect(s.replies).toHaveLength(0);
+  });
+
+  test("anyone but the owner in a coordinator thread gets the normal bot", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("close journey 3", "p1", { userId: OTHER, messageTs: "9.9" }))).toBe(false);
+    expect(await s.coordinator.chat(says("Aide, close journey 3", "9.9", { userId: OTHER }))).toBe(false);
+    expect(s.turns).toHaveLength(0);
+  });
+
+  test("a top-level message that opens with the name is the coordinator's; the name elsewhere, or inside another word, is not", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("aide ơi, tình hình sao rồi?", "8.1"))).toBe(true);
+    expect(await s.coordinator.chat(says("AIDE: what is blocked?", "8.2"))).toBe(true);
+    expect(s.turns).toHaveLength(2);
+    expect(s.turns[0]!.text).toContain("addressing you by name");
+    expect(s.turns[0]!.threadTs).toBe(dayThreadTs("2026-11-27"));
+    expect(await s.coordinator.chat(says("Aidean, hello", "8.3"))).toBe(false);
+    expect(await s.coordinator.chat(says("ask Aide about it", "8.4"))).toBe(false);
+    expect(await s.coordinator.chat(says("Aide", "8.5"))).toBe(false);
+    // a name-opening message in a normal thread (a reply, not top-level) is not it either
+    expect(await s.coordinator.chat(says("Aide, hello", "100.1", { messageTs: "100.2" }))).toBe(false);
+    // and not in a channel that is not the owner's DM
+    expect(await s.coordinator.chat(says("Aide, hello", "8.6", { channelId: "C9" }))).toBe(false);
+    expect(s.turns).toHaveLength(2);
+  });
+
+  test("the answer to a name-opened message goes in its thread, and the thread stays the coordinator's", async () => {
+    const s = setup(NOON, { runTurn: async () => ({ text: "on it", ran: true }) });
+    await s.coordinator.chat(says("Aide, close journey 3", "8.1"));
+    expect(s.replies).toEqual([{ channel: "D1", text: "on it", threadTs: "8.1", by: NAME, usage: undefined }]);
+    expect(await s.coordinator.chat(says("and journey 4", "8.1", { messageTs: "8.2" }))).toBe(true);
+  });
+
+  test("quiet hours do not hold an owner-prompted message: they are awake if they are writing", async () => {
+    const s = setup(NIGHT, { runTurn: async () => ({ text: "here", ran: true }) });
+    await s.coordinator.act("late line"); // held: nothing posted at night, so seed a post by hand
+    s.repo.addPost("D1", "p1", "digest", NIGHT);
+    expect(await s.coordinator.chat(says("you up?", "p1", { messageTs: "9.9" }))).toBe(true);
+    expect(s.replies.map((r) => r.text)).toEqual(["here"]);
+  });
+
+  test("a silent turn posts nothing; an ignored or cut turn, and a failed one, say so in the owner's language, signed", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("ok", "p1", { messageTs: "9.1" }))).toBe(true); // stub answers NO_REPLY
+    expect(s.replies).toHaveLength(0);
+    s.flags.turnCut = true;
+    expect(await s.coordinator.chat(says("ok", "p1", { messageTs: "9.2" }))).toBe(true);
+    s.flags.turnCut = false;
+    s.flags.turnThrows = true;
+    expect(await s.coordinator.chat(says("ok", "p1", { messageTs: "9.3" }))).toBe(true);
+    expect(s.replies).toHaveLength(2);
+    for (const r of s.replies) {
+      expect(r).toMatchObject({ threadTs: "p1", by: NAME });
+      expect(r.text).toContain(NAME);
+    }
+  });
+
+  test("the chat turn is not the tick's: it does not mark the tick as running", async () => {
+    const s = await withPosts();
+    await s.coordinator.chat(says("hi", "p1", { messageTs: "9.1" }));
+    expect(s.coordinator.status()).toContain("a turn is not running");
+  });
+
+  test("the digest message, a blocker and a re-ask are all recorded as posts by code", async () => {
+    const s = await withPosts();
+    expect(s.repo.postKind("D1", "p1")).toBe("digest");
+    expect(s.repo.postKind("D1", "b2")).toBe("blocker");
+    expect(s.repo.postKind("D1", "zzz")).toBeUndefined();
   });
 });

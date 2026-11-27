@@ -13,6 +13,7 @@ const setup = () => {
     act: async (l) => void calls.push(`act:${l}`),
     fixed: async (k, l) => (calls.push(`fixed:${k}:${l}`), k !== "not-granted"),
     status: () => "status text",
+    chat: async () => false,
   };
   const deps: CommandDeps = {
     ...build(),
