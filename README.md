@@ -1910,12 +1910,11 @@ gh pr diff 123 | bun bin/risk-class.ts --diff -
 
 | class | what it is | owes |
 | --- | --- | --- |
-| `docs` | prose in doc files (markdown, rst, images, pdf, LICENSE); never a change to a code file, comments included | nothing: typecheck, tests and CI |
-| `prompt` | steering files an agent loads: `CLAUDE.md`/`AGENTS.md`, skills, prompt guides, probe cases (a prompt string in a code file is `runtime` and still owes the probe gate) | the probe gate and a standalone reviewer |
-| `runtime` | any other code, tests, config, and anything the script does not recognise | a reviewer and a verifier |
-| `capability` | what the bot or its workers may do: tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI | a reviewer (told the reasons) and a verifier |
+| `docs` | a plain doc file (markdown, rst, images, pdf, LICENSE) outside every steering path; never a code file, a comment included, and never svg, txt, a lockfile or a requirements file | nothing: typecheck, tests and CI |
+| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks), which also owes the probe gate | a reviewer and a verifier (and the probe gate for a steering file or prompt text) |
+| `capability` | what the bot or its workers may do: settings, mcp config and hook files, tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI | a reviewer (told the reasons) and a verifier |
 
-A file takes the class of its riskiest changed line, a PR the class of its riskiest file; removed lines count as much as added ones. The exit code is 0 whatever the class (it routes, it does not gate), 2 when it cannot read a diff, which the self-fix guide treats as `runtime`.
+The path decides the floor and no line of content ever lowers it (a steering file's fence, block scalar or env map included); a line can only raise a code file to `capability`. A PR takes the class of its riskiest file. The exit code is 0 whatever the class (it routes, it does not gate), 2 when it cannot read a diff, which the self-fix guide treats as `runtime`.
 
 ### Measuring the reviewer
 

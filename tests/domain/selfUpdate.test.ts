@@ -259,8 +259,9 @@ describe("selfUpdateRules, the restart and the checks", () => {
     // a clean verdict names a head and dies with a push: re-review (and re-verify) the new head before any merge
     expect(STANDALONE_REVIEW_RULE).toContain("any push after a clean review, a clean audit or a `verified` comment voids that verdict");
     expect(STANDALONE_REVIEW_RULE).toContain("re-review on the new head");
-    // the gate is not claimed to cover what it does not: skills, guides and web/ are outside `touchesRuntime`
-    expect(STANDALONE_REVIEW_RULE).toContain("only for a PR whose paths it counts as runtime");
+    // the gate's own rule is the classifier's: only a docs PR is outside `touchesRuntime`, steering files and web/ included
+    expect(STANDALONE_REVIEW_RULE).toContain("`touchesRuntime` in `mergeGate.ts` is `isDocPath`");
+    expect(STANDALONE_REVIEW_RULE).not.toContain("not docs, skills, guides or `web/`");
     expect(STANDALONE_REVIEW_RULE).not.toContain("the merge gate refuses a review or verify that names another commit");
     expect(STANDALONE_REVIEW_RULE.indexOf("voids that verdict")).toBeLessThan(STANDALONE_REVIEW_RULE.indexOf("Merge only with"));
     expect(STANDALONE_REVIEW_RULE).toContain("do not merge - leave the PR open");

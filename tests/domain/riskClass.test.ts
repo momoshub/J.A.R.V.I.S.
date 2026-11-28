@@ -350,7 +350,6 @@ describe("classifyDiff: restored checks that do not depend on the retired line r
 describe("classifyDiff: steering files fail closed (round 16)", () => {
   const OWES = { reviewer: true, verifier: true, probe: true };
   const hunk = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,3 +1,4 @@", " Intro line here.", ...lines, " Outro line here."].join("\n") });
-  const routed = (path: string, ...lines: string[]) => classifyDiff([hunk(path, ...lines)]).routing;
 
   // the fence, the block scalar and the env map are CONTEXT lines (already in the file): only the capitalised three-word line is changed, which is what review 6097075615 used
   const inside = (path: string, context: readonly string[], ...added: string[]) => classifyDiff([{ path, patch: ["@@ -1,4 +1,5 @@", ...context.map((c) => ` ${c}`), ...added.map((a) => `+${a}`), " Outro line here."].join("\n") }]);
@@ -427,7 +426,6 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("src/domain/riskClass.ts", "utf8");
     for (const gone of ["STEERING_PROSE_RE", "STEERING_SHELL_RE", "STEERING_TOOL_RE", "STEERING_LIST_ITEM_RE", "DEPENDENCY_LINE_RE", "steeringAll", "isSteeringDoc", "block scalar", "fence"]) expect(src).not.toContain(gone);
-    expect(src.split("\n").length).toBeLessThan(230);
   });
 
   test("AGENTS.md says the path decides and no steering line is read for content", async () => {

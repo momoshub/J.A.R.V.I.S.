@@ -301,7 +301,7 @@ export const computeMetrics = (prs: readonly PrRecord[], opts: { readonly repo: 
     const key = p.rounds >= 5 ? "5" : String(p.rounds);
     histogram[key] = (histogram[key] ?? 0) + 1;
   }
-  const byClass: Record<RiskClass, ClassMetrics> = { docs: emptyClassMetrics(), prompt: emptyClassMetrics(), runtime: emptyClassMetrics(), capability: emptyClassMetrics() };
+  const byClass: Record<RiskClass, ClassMetrics> = { docs: emptyClassMetrics(), runtime: emptyClassMetrics(), capability: emptyClassMetrics() };
   for (const p of perPr) {
     const c = byClass[p.riskClass];
     byClass[p.riskClass] = {
@@ -382,7 +382,7 @@ export const formatMetricsText = (report: MetricsReport): string => {
     `possibly escaped:    up to ${pct(a.possibleEscapeRate)} (${a.possiblyEscapedPrs} more PRs whose lines a later fix PR rewrote without naming them: busy files, weak evidence)`,
     "",
     "by risk class:",
-    ...(["capability", "runtime", "prompt", "docs"] as const).map((c) => {
+    ...(["capability", "runtime", "docs"] as const).map((c) => {
       const m = a.byClass[c];
       return `  ${c.padEnd(10)} ${String(m.prs).padStart(3)} PRs, ${m.reviewed} reviewed, ${m.cleanVerdicts} clean, ${m.escaped} escaped`;
     }),

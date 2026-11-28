@@ -19,19 +19,14 @@
  * runtime path counts as touching it.
  */
 
-/** A PR whose every file matches one of these needs no reviewer and no verifier (the self-fix guide's "review by risk"). */
-const NON_RUNTIME: readonly RegExp[] = [
-  /\.md$/i,
-  /^docs\/.*\.(?:md|rst|png|jpe?g|gif|webp|ico|pdf)$/i,
-  /^web\//,
-  /^\.claude\/skills\//,
-  /^data\/prompt-guides\//,
-  /^LICENSE$/,
-  /^\.env\.example$/,
-];
+import { isDocPath } from "./riskClass.ts";
 
-/** Runtime code is anything not provably docs, a skill, a guide or dashboard UI: `.github/`, `bin/`, `tests/` and prompt text in `.ts` files all count. */
-export const touchesRuntime = (files: readonly string[]): boolean => files.some((f) => !NON_RUNTIME.some((p) => p.test(f)));
+/**
+ * A PR whose every file is a plain doc file outside the steering paths needs no reviewer and no verifier (the self-fix guide's "review by risk",
+ * `isDocPath` is the one rule `bin/risk-class.ts` uses too). Everything else is runtime for the gate: code, `.github/`, `bin/`, `tests/`, dashboard UI,
+ * and every steering file (CLAUDE.md, AGENTS.md, skills, prompt guides, settings, mcp config, hooks), which fail closed whatever their lines say.
+ */
+export const touchesRuntime = (files: readonly string[]): boolean => !files.every(isDocPath);
 
 export type GatePr = {
   state: string;
