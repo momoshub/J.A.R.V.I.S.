@@ -460,3 +460,42 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
     expect(text).not.toContain("`prompt` (steering files");
   });
 });
+
+// round 17 (review 6099..., audit round 17): the script and the merge gate must give one answer per path, and a plain doc file is never read as source
+describe("classifyDiff and touchesRuntime agree on every path (round 17)", () => {
+  const LINES = ["A note.", "You should always run the tests before you push any change to this repository.", "Call fetch( on the endpoint to see the status page.", "You must give any other recipients of the Work a copy of this License and you must"];
+  const PATHS = [
+    "README.md", "docs/setup.md", "docs/guide.rst", "docs/a.png", "docs/a.pdf", "LICENSE", "NOTICE", ".github/PULL_REQUEST_TEMPLATE.md", ".github/ISSUE_TEMPLATE/bug.md",
+    ".github/workflows/README.md", ".github/workflows/ci.yml", ".github/actions/setup/README.md", ".githooks/README.md", ".githooks/pre-push", "package.json", "docs/package.json", "bun.lock", "requirements.txt",
+    "slack-app-manifest.yaml", "src/a.ts", "web/src/a.tsx", "bin/x.sh", "tests/a.test.ts", ".env.example", "docs/logo.svg", "docs/notes.txt", "docs/page.mdx",
+    "AGENTS.md", "SECURITY.md", ".claude/settings.json", ".mcp.json", "data/prompt-guides/x.md",
+  ];
+
+  test("touchesRuntime(p) is true exactly when the script says the path is not docs, whatever the lines", () => {
+    for (const path of PATHS) {
+      for (const line of LINES) {
+        const cls = classifyDiff([file(path, ...add(line))]).class;
+        expect([path, line, touchesRuntime([path])]).toEqual([path, line, cls !== "docs"]);
+      }
+    }
+  });
+
+  test("a plain doc file is docs whatever its prose says: .rst, LICENSE and NOTICE are not scanned as source", () => {
+    for (const path of ["docs/guide.rst", "LICENSE", "NOTICE", "docs/setup.md"]) {
+      for (const line of LINES) expect([path, classifyDiff([file(path, ...add(line))])]).toEqual([path, expect.objectContaining({ class: "docs", routing: { reviewer: false, verifier: false, probe: false } })]);
+    }
+  });
+
+  test("a README under .github/workflows, .github/actions or .githooks is not a doc path: CI and hooks are capabilities, for the gate too", () => {
+    for (const path of [".github/workflows/README.md", ".github/actions/setup/README.md", ".githooks/README.md"]) {
+      expect([path, isDocPath(path), cls(file(path, ...add("A note.")))]).toEqual([path, false, "capability"]);
+    }
+    expect(isDocPath(".github/PULL_REQUEST_TEMPLATE.md")).toBe(true);
+  });
+
+  test("rule folders of other agents are steering", () => {
+    for (const path of [".amazonq/rules/a.md", ".continue/rules/a.md", ".augment/rules/a.md", ".trae/rules/a.md", ".agent/rules/a.md", "CONVENTIONS.md", "output-styles/a.md"]) {
+      expect([path, isDocPath(path), classifyDiff([file(path, ...add("A note."))]).routing]).toEqual([path, false, { reviewer: true, verifier: true, probe: true }]);
+    }
+  });
+});
