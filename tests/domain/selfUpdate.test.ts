@@ -64,7 +64,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
   });
 
   test("a verifier runs runtime and capability PRs and the writer never calls its own PR verified", () => {
-    expect(rules).toContain("verifier (the `runtime` and `capability` classes of `bin/risk-class.ts` only");
+    expect(rules).toContain("verifier (every class of `bin/risk-class.ts` but `docs`");
     expect(rules).toContain(".claude/skills/verify/SKILL.md");
     expect(rules).toContain("`VERDICT: verified|failed`");
     expect(rules).toContain("You never call your own PR verified");
@@ -119,12 +119,15 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     for (const text of [rules, STANDALONE_REVIEW_RULE]) {
       expect(text).toContain("`bun bin/risk-class.ts --base origin/main`");
       expect(text).toContain("not the folder");
-      expect(text).toContain("`docs` (doc files only: markdown, rst, images, pdf, LICENSE; any change to a code file, a comment included, is at least `runtime`) gets no reviewer");
+      expect(text).toContain("`docs` (plain doc files only: markdown, rst, images, pdf, LICENSE, and only outside the steering paths; svg, txt and lockfiles are not docs) gets no reviewer");
       expect(text).not.toContain("prose and comments only");
     }
-    // prompt text gets a reviewer and the probe gate but no verifier; runtime and capability get both
-    expect(STANDALONE_REVIEW_RULE).toContain("`prompt` (steering files: instruction files, skills, prompt guides, probe cases) gets the probe gate and a standalone reviewer, no verifier");
+    // the path decides: a steering file fails closed to a reviewer, a verifier and the probe gate, whatever its lines say; a code file, a comment included, is at least runtime
+    expect(STANDALONE_REVIEW_RULE).toContain("a steering file (CLAUDE.md, AGENTS.md, prompt guides, adapter skills, settings and mcp config, hooks, anything the runtime loads as instructions or config) is at least `runtime` and owes the probe gate, whatever its lines say: the classifier never lowers a class by reading content");
+    expect(STANDALONE_REVIEW_RULE).toContain("any change to a code file, a comment included, is at least `runtime`");
     expect(STANDALONE_REVIEW_RULE).toContain("a prompt string inside a code file is a change to code, so it is `runtime` and also owes the probe gate");
+    expect(STANDALONE_REVIEW_RULE).not.toContain("`prompt`");
+    expect(STANDALONE_REVIEW_RULE).not.toContain("no verifier");
     expect(STANDALONE_REVIEW_RULE).toContain("get a standalone reviewer agent and a verifier before you merge");
     for (const kind of ["tools", "commands", "roles", "tickets", "permissions", "network", "credentials", "process execution", "dependencies", "CI"]) expect(STANDALONE_REVIEW_RULE).toContain(kind);
     expect(STANDALONE_REVIEW_RULE).toContain("the brief quotes the script's reasons");
@@ -234,7 +237,7 @@ describe("selfUpdateRules, the restart and the checks", () => {
     expect(STANDALONE_REVIEW_RULE).toContain("`ORCA_TERMINAL_HANDLE` is unset, `run-create` refuses it as `terminal_handle_stale`");
     // CI is part of the gate, through the helper that refuses on red
     expect(STANDALONE_REVIEW_RULE).toContain("Merge only with `bin/merge-when-green.sh <pr>`");
-    expect(STANDALONE_REVIEW_RULE).toContain("Never merge a `prompt`, `runtime` or `capability` change before a clean review, and never merge anything before green CI");
+    expect(STANDALONE_REVIEW_RULE).toContain("Never merge a `runtime` or `capability` change before a clean review, and never merge anything before green CI");
     // the helper outlives the default tool timeout, and a slow CI is a retry, not a bypass
     expect(STANDALONE_REVIEW_RULE).toContain("Bash timeout of 600000");
     expect(STANDALONE_REVIEW_RULE).toContain("exit 3 means CI has not finished so run it again");
