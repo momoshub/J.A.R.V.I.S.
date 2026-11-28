@@ -680,7 +680,8 @@ describe("respond", () => {
       // the receiver checks each row at its own budget, oldest first
       const held2 = cutForRestart(runs, 2);
       expect(held2.length).toBeGreaterThan(0);
-      expect((await Promise.all(rest)).map((r) => r.kind)).toEqual(["ignored", "ignored", "ignored"]);
+      // the newest message is the combined turn's lead and reports the cut; the folded ones are answered inside it
+      expect(await Promise.all(rest)).toEqual([{ kind: "ignored" }, { kind: "ignored" }, { kind: "ignored", cut: true }]);
       expect(runs.all()).toEqual([]); // the turn has unwound and every run is gone
       // ... and the others, checked after that, are still found cut: nothing is left to finish and close
       expect(cutForRestart(runs, 3).length).toBeGreaterThan(0);
@@ -733,7 +734,7 @@ describe("respond", () => {
       expect(runs.inThread("C1:700.1").map((r) => r.state).sort()).toEqual(["queued", "running"]);
       // its row runs over the restart budget: the turn that carries it is cut too
       runs.stop(runs.inThread("C1:700.1").find((r) => r.inboxRowId === 11)!.id, RESTART_STOPPER);
-      expect((await Promise.all([b, c])).map((r) => r.kind)).toEqual(["ignored", "ignored"]);
+      expect(await Promise.all([b, c])).toEqual([{ kind: "ignored" }, { kind: "ignored", cut: true }]);
       expect(seen?.aborted).toBe(true);
       expect(runs.all()).toEqual([]);
     });
