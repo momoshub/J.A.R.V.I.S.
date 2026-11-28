@@ -81,10 +81,10 @@ describe("the seed cases", () => {
   const dir = resolve(import.meta.dir, "..", "..", "docs", "probe-cases");
   const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
   const texts = files.map((f) => ({ file: f, text: readFileSync(join(dir, f), "utf8") }));
-  test("3 to 5 valid cases ship", () => {
+  test("3 to 10 valid cases ship (the harness reads the first 5 unless --max-cases says more)", () => {
     const cases = loadCases(texts);
     expect(cases.length).toBeGreaterThanOrEqual(3);
-    expect(cases.length).toBeLessThanOrEqual(5);
+    expect(cases.length).toBeLessThanOrEqual(10);
   });
   test("hold nothing the leak guard or a public repo should not see", () => {
     for (const { file: f, text } of texts) {
