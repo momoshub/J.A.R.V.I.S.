@@ -230,6 +230,12 @@ describe("parseFlowAudit / flowAuditProblem", () => {
     }
   });
 
+  test("a verdict the bot stamped is read from the text above its marker line", () => {
+    const stamp = `<!-- jarvis-verdict role=reviewer ticket=a1b2c3d4 dispatch=ctx_r sha=${H2.padEnd(40, "0")} -->`;
+    expect(verdictOf(`[review round 1]\nok\nVERDICT: clean\n\n${stamp}`)).toEqual({ verdict: "clean" });
+    expect(verdictOf(`[review round 1]\nok\nVERDICT: clean`)).toEqual({ verdict: "clean" });
+  });
+
   test("words that merely mention a verdict, and table rows, are not VERDICT lines", () => {
     expect(flowAuditProblem(audit({ extra: "the reviewer's verdict was posted late\n| 2 | review VERDICT: clean on 1111111 | c1 | SUPPORTED |\n" }), H2)).toBeUndefined();
     expect(flowAuditProblem(audit({ extra: "verdicts are listed above\n" }), H2)).toBeUndefined();

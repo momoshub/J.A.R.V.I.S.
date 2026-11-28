@@ -360,6 +360,24 @@ describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
       expect(evaluateGate(world(good()))).toEqual({ decision: "merge", runtime: true });
     });
 
+    test("a deleted stamped comment of an OLDER sha never blocks a later head; a deleted non-verdict stamped comment on the head does (it may have been edited into one)", () => {
+      const old = stamped(7, "reviewer", "[review round 1]\nVERDICT: changes", { sha: "b".repeat(40) });
+      const w = world([...good(), old]);
+      expect(evaluateGate({ ...w, comments: w.comments.filter((c) => c.id !== 7) })).toEqual({ decision: "merge", runtime: true });
+      const note = stamped(8, "reviewer", "a question about the diff");
+      const n = world([...good(), note]);
+      refusedWith({ ...n, comments: n.comments.filter((c) => c.id !== 8) }, "comment 8) was deleted");
+    });
+
+    test("an app comment whose user type is absent or not Bot is not trusted, whatever it carries", () => {
+      const i = stamped(1, "reviewer", review);
+      for (const userType of [undefined, "User", "Organization"]) {
+        const w = world([i, ...good().slice(1)]);
+        const comments = w.comments.map((c) => (c.id === 1 ? { ...c, userType } : c));
+        refusedWith({ ...w, comments }, "no `[review round N]` review stamped by the bot");
+      }
+    });
+
     test("one dispatch holds one role: two roles stamped from one dispatch are refused", () => {
       const one = world([good()[0]!, stamped(2, "verifier", verify, { dispatch: "ctx_rev" }), good()[2]!]);
       refusedWith(one, "ctx_rev holds more than one verdict role");

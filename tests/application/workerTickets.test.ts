@@ -362,9 +362,10 @@ describe("role tickets", () => {
     for (const action of ["pr-create", "merge-gate", "git-auth", "review", "pr-merge", "labels-add"]) {
       expect(tickets.redeem(token, { action, repo: "o/r" })).toMatchObject({ ok: false, reason: "action" });
     }
-    // not even its own renewal: the coordinator renews a role ticket
-    expect(tickets.redeem(token, { action: "ticket-renew", repo: "o/r" })).toMatchObject({ ok: false, reason: "action", message: expect.stringContaining("only post comments") });
-    expect(tickets.renewSelf(token, 60_000).ok).toBe(true);
+    // the liveness probe (`ticket-renew` is what the exec proxy asks for every read) still redeems, but the ticket cannot extend itself: the coordinator does
+    expect(tickets.redeem(token, { action: "ticket-renew", repo: "o/r" })).toMatchObject({ ok: true, role: "reviewer" });
+    expect(tickets.renewSelf(token, 60_000)).toMatchObject({ ok: false, error: expect.stringContaining("cannot renew itself") });
+    expect(tickets.renew(id, 60_000)[0]).toMatchObject({ ok: true });
   });
 
   test("a plain ticket has no role in its redeem", () => {

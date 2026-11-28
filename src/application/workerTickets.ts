@@ -314,8 +314,8 @@ export const createWorkerTickets = (
       // Renewing one's own ticket is not a grant: every live ticket may, on its own repo.
       // `git-auth` is also what the commit identity is fetched with: allowed when either grant is held (`push` says which).
       const granted = call.action === "git-auth" ? e.actions.includes("git-auth") || e.actions.includes(COMMIT_IDENTITY) : e.actions.includes(call.action);
-      // A role ticket may only comment: it cannot even renew itself (the coordinator does, `worker-ticket renew`).
-      if (roleOf(e.actions) && call.action !== "comment") {
+      // A role ticket may only comment. `ticket-renew` still redeems (it is also the read probe of the exec proxy: "is this ticket live"), but `renewSelf` refuses it.
+      if (roleOf(e.actions) && call.action !== "comment" && call.action !== RENEW_ACTION) {
         return { ok: false, reason: "action", message: `a role ticket may only post comments, not \`${call.action}\``, ...who };
       }
       if (call.action !== RENEW_ACTION && !granted) {
@@ -348,6 +348,7 @@ export const createWorkerTickets = (
         const hint = out.reason === "expired" ? "; an expired ticket cannot renew itself" : "";
         return { ok: false, error: `${out.message}${hint}`, id: e.id, actor: e.actor, channel: e.channel, dispatchId: e.dispatchId };
       }
+      if (roleOf(e.actions)) return { ok: false, error: "a role ticket cannot renew itself: ask the coordinator to run `worker-ticket renew`", id: e.id, actor: e.actor, channel: e.channel, dispatchId: e.dispatchId };
       return extend(e, ttlMs);
     },
 

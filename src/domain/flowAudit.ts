@@ -19,6 +19,7 @@
  * Text in, text out: the script owns every git and gh call. Policy text is
  * passed in already read from origin/main, never from the PR branch.
  */
+import { parseStamp } from "./verdictStamp.ts";
 import { type PolicyDoc, policyExcerpts } from "./verifyBrief.ts";
 
 /** The most review rounds a PR gets without the owner approving an extension (self-fix guide). */
@@ -197,7 +198,10 @@ export const markerOf = (body: string): { kind: MarkerKind; round?: number } => 
 };
 
 /** The verdict a body ends with, or the reason it has none: exactly one `VERDICT:` line, and it is the last. */
-export const verdictOf = (body: string): { verdict?: string; problem?: string } => {
+export const verdictOf = (raw: string): { verdict?: string; problem?: string } => {
+  // a verdict the bot stamped ends with its marker line: the worker's words are the text above it
+  const stamped = parseStamp(raw);
+  const body = stamped.ok ? stamped.text : raw;
   const count = body.split("\n").filter((l) => /^\s*verdict\b/i.test(l)).length;
   if (count !== 1) return { problem: `${count} VERDICT lines` };
   const m = lastLine(body).match(/^VERDICT:\s*(.+?)\s*$/i);

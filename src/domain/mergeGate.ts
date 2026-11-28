@@ -227,7 +227,8 @@ const stampedVerdicts = (input: GateInput): { verdicts: Stamped[]; problems: str
   // A stamped verdict whose comment is gone was deleted (anyone with write access can): the bot's row outlives it, and an earlier verdict on the head must not come back.
   const listed = new Set(input.comments.map((c) => c.id));
   for (const row of input.stamps ?? []) {
-    if (row.kind !== "other" && !listed.has(row.commentId)) problems.push(`a stamped ${row.role} verdict (comment ${row.commentId}) was deleted from the PR: a deleted verdict proves nothing, and an earlier one is not used instead`);
+    // Only the head's: a verdict deleted on an older sha never blocks a later head. Any kind: a role comment edited into a verdict and then deleted must not hide.
+    if (lc(row.sha) === lc(input.sha) && !listed.has(row.commentId)) problems.push(`a stamped ${row.role} comment (comment ${row.commentId}) was deleted from the PR on this head: a deleted verdict proves nothing, and an earlier one is not used instead`);
   }
   for (const [d, rs] of roles) if (rs.size > 1) problems.push(`${d} holds more than one verdict role (${[...rs].join(", ")}): a dispatch holds one`);
   return { verdicts, problems, unbacked };

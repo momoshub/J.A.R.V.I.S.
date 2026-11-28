@@ -234,5 +234,7 @@ describe("the worker-ticket command: verdict roles", () => {
     expect(rig.files.size).toBe(2);
     expect(await dispatchCommand(deps, admin(), "C1", `worker-ticket bind ${id} ctx_r3`, brain)).toContain("already holds a worker ticket");
     expect(await dispatchCommand(deps, admin(), "C1", `worker-ticket bind ${id} ctx_a3`, brain)).toContain("bound to ctx_a3");
+    const token = rig.tokenOf(id);
+    expect(rig.tickets.redeem(token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: true, role: "flow-auditor", dispatchId: "ctx_a3" });
   });
 });

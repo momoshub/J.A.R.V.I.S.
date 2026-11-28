@@ -60,7 +60,7 @@ const setup = (role: UserRole = "admin", roles?: import("../../src/domain/roles.
     slug: "jarvis",
     ...(opts.roleTickets === false ? {} : { roleTickets: true }),
     ...(opts.gate ? { mergeGate: { enabled: true, requiredChecks: [], attesters: [] } } : {}),
-    stamps: { add: (s) => void stamps.push(s), ofPr: () => stamps },
+    stamps: { add: (s) => void stamps.push(s), ofPr: (repo, number) => stamps.filter((s) => s.repo === repo && s.number === number) },
     ...(roles ? { roles } : {}),
   });
   const mint = (over: Partial<{ actions: readonly string[]; bind: boolean }> = {}) => {
@@ -440,10 +440,16 @@ describe("role tickets: the bot stamps the verdict", () => {
   test("a role ticket can do nothing but comment: no PR, no review, no merge-gate, no git token", async () => {
     const { actions, mintRole, hits } = setup("admin", undefined, { gate: true });
     const { token } = mintRole("flow-auditor");
-    for (const req of [create, { action: "review", repo: "o/r", number: 3, event: "APPROVE" }, { action: "merge-gate", repo: "o/r", number: 3, sha: SHA }, { action: "git-auth", repo: "o/r" }, { action: "pr-merge", repo: "o/r", number: 3 }, { action: "ticket-renew", repo: "o/r" }]) {
+    for (const req of [create, { action: "review", repo: "o/r", number: 3, event: "APPROVE" }, { action: "merge-gate", repo: "o/r", number: 3, sha: SHA }, { action: "git-auth", repo: "o/r" }, { action: "pr-merge", repo: "o/r", number: 3 }]) {
       await expect(actions.run({ ticket: token, ...req })).rejects.toThrow("a role ticket may only post comments");
     }
     expect(hits).toEqual([]);
+  });
+
+  test("a role ticket cannot renew itself through the helper either", async () => {
+    const { actions, mintRole } = setup();
+    const { token } = mintRole("verifier");
+    await expect(actions.run({ ticket: token, action: "ticket-renew", repo: "o/r" })).rejects.toThrow("cannot renew itself");
   });
 
   test("with MERGE_GATE_ROLE_TICKETS off a role ticket is refused", async () => {

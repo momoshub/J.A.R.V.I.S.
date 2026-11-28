@@ -53,8 +53,8 @@ const world = () => {
     allowedOwners: ["o"],
     slug: "jarvis",
     roleTickets: true,
-    stamps: { add: (s) => void stamps.push(s), ofPr: () => stamps },
-    mergeGate: { enabled: true, requiredChecks: ["checks", "gitleaks"], attesters: [], appVerdicts: true, flowAudit: true },
+    stamps: { add: (s) => void stamps.push(s), ofPr: (repo, number) => stamps.filter((s) => s.repo === repo && s.number === number) },
+    mergeGate: { enabled: true, requiredChecks: ["checks", "gitleaks"], attesters: ["kai-at-momos"], appVerdicts: true, flowAudit: true },
   });
   const ticket = (actionsOf: string[], dispatch: string): string => {
     const { token, id } = rig.mint({ actor: "U0ADMIN0001", channel: "C1", repo: "o/r", actions: actionsOf as never, ttlMs: TTL });
