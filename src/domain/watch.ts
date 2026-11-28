@@ -544,7 +544,7 @@ const RELAY_RULES = `The worker's result may already be in this thread (it posts
  * them as spam: a tick that changes nothing is one line (or nothing), and
  * only a new result, a failure or the thing being done earns more.
  */
-export const QUIET_RULES = `Keep it short: ONE line, unless the state actually changed (a new result, a failure, or the job is done) - then say just that, still brief, never a full report. If nothing changed since the last thing already said in this thread, post one short line or end the turn with the single word ${NO_REPLY}.`;
+export const QUIET_RULES = `Whatever you post, keep it short (this limits the message, never the job above): ONE line, unless the state actually changed (a new result, a failure, or the job is done) - then say just that, still brief, never a full report. If nothing changed since the last thing already said in this thread, post one short line or end the turn with the single word ${NO_REPLY}.`;
 
 /** A task row the batch check prints: `task_<id> <status>`. */
 const BLOCKED_TASK = /^(task_[A-Za-z0-9_-]+) blocked$/gm;

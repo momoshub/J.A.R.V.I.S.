@@ -20,6 +20,10 @@ describe("threadLanguage", () => {
     expect(threadLanguage([...old, ...recent])).toBe("vi");
   });
 
+  test("a short mixed Vietnamese message may go undetected and falls back to the generic rule", () => {
+    expect(threadLanguage(["Anh ơi, deploy production giúp em nhé"])).toBeUndefined();
+  });
+
   test("too little text says nothing", () => {
     expect(threadLanguage([])).toBeUndefined();
     expect(threadLanguage(["ok", "   "])).toBeUndefined();

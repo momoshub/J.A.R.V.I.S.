@@ -1322,9 +1322,9 @@ const main = async () => {
     check: createShellCheck(fullCwd, readOnlySlackEnv),
     runTurn: deps.runTurn!,
     gate: { step: ciGate.step, stop: ciGate.stop },
-    // Human messages only: the bot's own English notes must not outvote the thread's language.
+    // Human messages only: the bot's own English notes, and other apps' (CI, workers), must not outvote the thread's language.
     threadTexts: async (channel, thread) =>
-      (await slackAdmin.replies(channel, thread)).filter((m) => !m.own && m.userId !== "").map((m) => m.text),
+      (await slackAdmin.replies(channel, thread)).filter((m) => !m.own && !m.bot && m.userId !== "").map((m) => m.text),
     say: async (channel, text, thread) => void (await slackAdmin.post(channel, text, thread, SIGNATURES.watch)),
     // The enforced allowlist: a switched-off role's shell watches stop with it.
     mayRun: (id) => id === config.ownerSlackId || !!users.get(id),

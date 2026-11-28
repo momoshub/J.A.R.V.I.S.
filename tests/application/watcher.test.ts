@@ -489,7 +489,7 @@ describe("describeCheck: one debuggable line per check", () => {
   });
 
   describe("hand-back language", () => {
-    const fireOnce = async (threadTexts?: (c: string, t: string) => Promise<readonly string[]>) => {
+    const fireOnce = async (threadTexts?: (c: string, t: string) => Promise<readonly string[]>, threadTextsTimeoutMs?: number) => {
       turns = [];
       const w = createWatcher({
         watches,
@@ -497,6 +497,7 @@ describe("describeCheck: one debuggable line per check", () => {
         check: async () => ({ code: 0, output: "" }),
         runTurn: async (r) => void turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId }),
         ...(threadTexts ? { threadTexts } : {}),
+        ...(threadTextsTimeoutMs !== undefined ? { threadTextsTimeoutMs } : {}),
       });
       add();
       now += EVERY;
@@ -522,6 +523,19 @@ describe("describeCheck: one debuggable line per check", () => {
       });
       expect(turns).toHaveLength(1);
       expect(turns[0]?.text).toContain("language of the thread");
+    });
+
+    test("a thread read that never answers does not hold the hand-back", async () => {
+      await fireOnce(() => new Promise<readonly string[]>(() => {}), 20);
+      await new Promise((r) => setTimeout(r, 60));
+      expect(turns).toHaveLength(1);
+      expect(turns[0]?.text).toContain("language of the thread");
+    });
+
+    test("the read is asked for the watched thread", async () => {
+      const asked: string[] = [];
+      await fireOnce(async (c, t) => (asked.push(`${c}/${t}`), []));
+      expect(asked).toEqual(["C1/9.9"]);
     });
 
     test("every hand-back carries the one-line rule", async () => {

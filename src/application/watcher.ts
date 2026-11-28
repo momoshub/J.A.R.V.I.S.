@@ -84,6 +84,8 @@ export type WatcherDeps = {
    * match the thread.
    */
   threadTexts?: (channelId: string, threadTs: string) => Promise<readonly string[]>;
+  /** How long that read may take before the hand-back goes without it (default {@link THREAD_READ_TIMEOUT_MS}). */
+  threadTextsTimeoutMs?: number;
   /** Say something in the thread without spending a turn. */
   say?: (channelId: string, text: string, threadTs: string) => Promise<void>;
   /**
@@ -105,6 +107,9 @@ export type WatcherDeps = {
    */
   onError?: (e: unknown) => void;
 };
+
+/** How long the thread read behind a hand-back's language note may take: the read is a nicety, the hand-back is the point. */
+export const THREAD_READ_TIMEOUT_MS = 5_000;
 
 /** How long one predicate may run before it is treated as an error. */
 export const CHECK_TIMEOUT_MS = 30_000;
@@ -204,14 +209,25 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     };
     // The thread's language is read in code; a read that fails costs only the specific note.
     if (!deps.threadTexts) return start(languageNote(undefined));
-    void deps
-      .threadTexts(w.channelId, w.threadTs)
-      .then((texts) => threadLanguage(texts))
+    // The row is already settled, so a read that hangs (a rate-limit sleep, a stalled request) must
+    // not hold the turn back, or lose it if the process restarts meanwhile: past the limit it goes without.
+    const limit = deps.threadTextsTimeoutMs ?? THREAD_READ_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), limit);
+    });
+    void Promise.race([
+      deps.threadTexts(w.channelId, w.threadTs).then((texts) => threadLanguage(texts)),
+      slow,
+    ])
       .catch((e: unknown) => {
         log(`watch ${w.id} could not read its thread's language: ${e instanceof Error ? e.message : String(e)}`);
         return undefined;
       })
-      .then((lang) => start(languageNote(lang)));
+      .then((lang) => {
+        clearTimeout(timer);
+        start(languageNote(lang));
+      });
   };
 
   const finish = (w: Watch, state: WatchState, text: string, error?: string): void => {
