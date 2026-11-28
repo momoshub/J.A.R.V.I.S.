@@ -224,6 +224,11 @@ const stampedVerdicts = (input: GateInput): { verdicts: Stamped[]; problems: str
     }
     verdicts.push({ kind, text: parsed.text, marker: m, commentId: c.id as number });
   }
+  // A stamped verdict whose comment is gone was deleted (anyone with write access can): the bot's row outlives it, and an earlier verdict on the head must not come back.
+  const listed = new Set(input.comments.map((c) => c.id));
+  for (const row of input.stamps ?? []) {
+    if (row.kind !== "other" && !listed.has(row.commentId)) problems.push(`a stamped ${row.role} verdict (comment ${row.commentId}) was deleted from the PR: a deleted verdict proves nothing, and an earlier one is not used instead`);
+  }
   for (const [d, rs] of roles) if (rs.size > 1) problems.push(`${d} holds more than one verdict role (${[...rs].join(", ")}): a dispatch holds one`);
   return { verdicts, problems, unbacked };
 };

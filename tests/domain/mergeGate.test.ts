@@ -344,6 +344,22 @@ describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
       expect(evaluateGate(world(good(), { writerDispatch: "ctx_writer" }))).toEqual({ decision: "merge", runtime: true });
     });
 
+    test("deleting a later stamped verdict does not bring back an earlier one on the same head: the bot's row outlives the comment", () => {
+      const first = stamped(2, "verifier", verify);
+      const later = stamped(4, "verifier", `[verify] ${SHA}\nVERDICT: failed`);
+      const all = [good()[0]!, first, good()[2]!, later];
+      refusedWith(world(all), "does not end `VERDICT: verified`");
+      // someone with write access deletes the failing comment: its row remains, the gate sees a hole
+      const deleted = world(all);
+      refusedWith({ ...deleted, comments: deleted.comments.filter((c) => c.id !== 4) }, "comment 4) was deleted");
+      // the same for a flow audit
+      const bad = stamped(5, "flow-auditor", `[flow-audit]\nHEAD: ${SHA}\n| 1 | x | ${SHA.slice(0, 7)} | FALSE |\nVERDICT: bullshit found`);
+      const w = world([...good(), bad]);
+      refusedWith({ ...w, comments: w.comments.filter((c) => c.id !== 5) }, "was deleted");
+      // nothing deleted, nothing refused
+      expect(evaluateGate(world(good()))).toEqual({ decision: "merge", runtime: true });
+    });
+
     test("one dispatch holds one role: two roles stamped from one dispatch are refused", () => {
       const one = world([good()[0]!, stamped(2, "verifier", verify, { dispatch: "ctx_rev" }), good()[2]!]);
       refusedWith(one, "ctx_rev holds more than one verdict role");

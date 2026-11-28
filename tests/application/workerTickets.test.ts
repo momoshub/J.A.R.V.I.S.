@@ -362,7 +362,9 @@ describe("role tickets", () => {
     for (const action of ["pr-create", "merge-gate", "git-auth", "review", "pr-merge", "labels-add"]) {
       expect(tickets.redeem(token, { action, repo: "o/r" })).toMatchObject({ ok: false, reason: "action" });
     }
-    expect(tickets.redeem(token, { action: "ticket-renew", repo: "o/r" })).toMatchObject({ ok: true });
+    // not even its own renewal: the coordinator renews a role ticket
+    expect(tickets.redeem(token, { action: "ticket-renew", repo: "o/r" })).toMatchObject({ ok: false, reason: "action", message: expect.stringContaining("only post comments") });
+    expect(tickets.renewSelf(token, 60_000).ok).toBe(true);
   });
 
   test("a plain ticket has no role in its redeem", () => {

@@ -39,8 +39,8 @@ export type VerdictStamp = {
 /** The marker's fields: what the body carries; the row has the rest. */
 export type StampMarker = Pick<VerdictStamp, "role" | "ticketId" | "dispatchId" | "sha">;
 
-/** Any mention of the marker's name: a caller never writes one, so a body that has it is refused before the bot adds its own. */
-export const MARKER_WORD = /jarvis-verdict/i;
+/** Anything shaped like the marker's opening: a caller never writes one, so a body that has it is refused before the bot adds its own. */
+export const MARKER_WORD = /<!--\s*jarvis-verdict/i;
 
 const MARKER = new RegExp(`^<!-- jarvis-verdict role=(${VERDICT_ROLES.join("|")}) ticket=([0-9a-f]{8}) dispatch=(ctx_[A-Za-z0-9_-]+) sha=([0-9a-f]{40}) -->$`);
 

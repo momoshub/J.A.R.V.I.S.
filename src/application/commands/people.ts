@@ -129,7 +129,7 @@ export const PEOPLE_COMMANDS: readonly CommandDef[] = [
       const parsed = parseWorkerTicketArgs(args);
       if (!parsed.ok) return `${parsed.error}. \`${prefix} worker-ticket <owner/repo> <ctx_...|pending> [actions...] [--ttl 3h]\``;
       const { req, clamped } = parsed;
-      if (req.role && !deps.roleTickets) return "Role tickets are off: set MERGE_GATE_ROLE_TICKETS=on (see the README, \"Who merges\") before minting a verdict role.";
+      if (req.role && !deps.roleTickets) return "Role tickets are off: set MERGE_GATE_ROLE_TICKETS=on (see the README, \"Verdict identity\") before minting a verdict role.";
       const { id, file } = tickets.issue({
         actor: actor.slackId,
         channel: channelId,

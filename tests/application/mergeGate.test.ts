@@ -78,7 +78,7 @@ describe("runMergeGate", () => {
     const rows = (): Map<number, VerdictStamp> => new Map(ROLES.map((r, i) => [i + 1, { repo: "o/r", number: 9, commentId: i + 1, ...marker(r), kind: kindOf(ROLE_TEXT[r]), createdAt: 1 } satisfies VerdictStamp]));
     const gate = { ...config, appVerdicts: true, attesters: [] as string[] };
     const run = (g: ReturnType<typeof github>, stamps: Map<number, VerdictStamp>, writerDispatch?: string) =>
-      runMergeGate(gate, g.request, "o/r", 9, SHA, { stamps: (_repo, id) => stamps.get(id), ...(writerDispatch ? { writerDispatch } : {}) });
+      runMergeGate(gate, g.request, "o/r", 9, SHA, { stamps: () => [...stamps.values()], ...(writerDispatch ? { writerDispatch } : {}) });
     const three = () => ROLES.map((r, i) => stampedComment(i + 1, r));
     const noReviews = { reviews: [] as NonNullable<World["reviews"]> };
 

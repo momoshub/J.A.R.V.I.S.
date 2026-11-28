@@ -82,7 +82,7 @@ export type GithubActionDeps = {
    */
   roleTickets?: boolean;
   /** The bot's audit rows of stamped verdicts (`verdict_stamps`); the merge gate reads them back. */
-  stamps?: { add: (stamp: VerdictStamp) => void; byComment: (repo: string, commentId: number) => VerdictStamp | undefined };
+  stamps?: { add: (stamp: VerdictStamp) => void; ofPr: (repo: string, number: number) => VerdictStamp[] };
 };
 
 export type GithubActionResult = { url?: string; number?: number; github: unknown };
@@ -303,7 +303,7 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
             plan.repo,
             Number(req.number),
             String(req.sha).trim(),
-            { stamps: deps.stamps?.byComment, ...(worker?.ok && worker.dispatchId ? { writerDispatch: worker.dispatchId } : {}) },
+            { stamps: deps.stamps?.ofPr, ...(worker?.ok && worker.dispatchId ? { writerDispatch: worker.dispatchId } : {}) },
           );
           log(outcome.decision === "merged", `merge-gate ${outcome.decision}${"reasons" in outcome ? `: ${outcome.reasons.join("; ")}` : ""}`);
           return { number: Number(req.number), github: outcome };

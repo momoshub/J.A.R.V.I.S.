@@ -314,6 +314,10 @@ export const createWorkerTickets = (
       // Renewing one's own ticket is not a grant: every live ticket may, on its own repo.
       // `git-auth` is also what the commit identity is fetched with: allowed when either grant is held (`push` says which).
       const granted = call.action === "git-auth" ? e.actions.includes("git-auth") || e.actions.includes(COMMIT_IDENTITY) : e.actions.includes(call.action);
+      // A role ticket may only comment: it cannot even renew itself (the coordinator does, `worker-ticket renew`).
+      if (roleOf(e.actions) && call.action !== "comment") {
+        return { ok: false, reason: "action", message: `a role ticket may only post comments, not \`${call.action}\``, ...who };
+      }
       if (call.action !== RENEW_ACTION && !granted) {
         return {
           ok: false,

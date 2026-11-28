@@ -28,7 +28,10 @@ describe("verdict stamp", () => {
 
   test("the marker's name is detectable anywhere, in any case, so a body naming it can be refused", () => {
     expect(MARKER_WORD.test("<!-- Jarvis-Verdict role=reviewer -->")).toBe(true);
+    expect(MARKER_WORD.test("<!--jarvis-verdict")).toBe(true);
     expect(MARKER_WORD.test("a normal review")).toBe(false);
+    // plain prose that mentions the name is fine: the audit row is the guard, the refusal is only for the marker's shape
+    expect(MARKER_WORD.test("the jarvis-verdict marker is written by the bot")).toBe(false);
   });
 
   test("kinds follow the opening words; each belongs to one role", () => {

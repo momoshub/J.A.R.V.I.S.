@@ -224,6 +224,12 @@ describe("parseFlowAudit / flowAuditProblem", () => {
       expect(flowAuditProblem(audit({ extra: `${dressed}\n` }), H2)).toContain("2 VERDICT lines");
   });
 
+  test("a piped VERDICT line still counts: clean cannot sit under `VERDICT: bullshit found | x | SUPPORTED`", () => {
+    for (const piped of ["VERDICT: bullshit found | see gap | SUPPORTED", "| VERDICT: bullshit found | see gap | SUPPORTED |", "**VERDICT: bullshit found** | a | SUPPORTED"]) {
+      expect(flowAuditProblem(audit({ extra: `${piped}\n` }), H2)).toContain("2 VERDICT lines");
+    }
+  });
+
   test("words that merely mention a verdict, and table rows, are not VERDICT lines", () => {
     expect(flowAuditProblem(audit({ extra: "the reviewer's verdict was posted late\n| 2 | review VERDICT: clean on 1111111 | c1 | SUPPORTED |\n" }), H2)).toBeUndefined();
     expect(flowAuditProblem(audit({ extra: "verdicts are listed above\n" }), H2)).toBeUndefined();

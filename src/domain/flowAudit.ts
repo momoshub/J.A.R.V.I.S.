@@ -102,9 +102,12 @@ export type ParsedAudit = { ok: true; verdict: typeof FLOW_AUDIT_CLEAN | typeof 
 export const parseFlowAudit = (body: string): ParsedAudit => {
   const lines = body.split("\n").map((l) => l.trim());
   if (!(lines.find(Boolean) ?? "").toLowerCase().startsWith(FLOW_AUDIT_MARKER)) return { ok: false, reason: `the comment does not open with ${FLOW_AUDIT_MARKER}` };
-  // a line counts as a VERDICT line however it is dressed: `**VERDICT: clean**`, `> VERDICT: ...`, `- VERDICT: ...`, `1. VERDICT: ...`, `Final VERDICT: ...`
-  // (table rows are claims, not verdicts)
-  const verdictLines = lines.filter((l) => (l.match(/\|/g) ?? []).length < 2 && /^[a-z ]{0,20}\bverdict\s*:/i.test(l.replace(/^[\s>*_`#+•-]*(?:\d+[.)]\s*)?[\s>*_`#+•-]*/, "").replace(/[*_`]/g, "")));
+  // a line counts as a VERDICT line however it is dressed: `**VERDICT: clean**`, `> VERDICT: ...`, `- VERDICT: ...`, `1. VERDICT: ...`, `Final VERDICT: ...`.
+  // A table row is judged by its first cell, so a claim row quoting a verdict is no verdict line but `VERDICT: x | y | SUPPORTED` still is one.
+  const verdictLines = lines.filter((l) => {
+    const first = (l.match(/\|/g) ?? []).length >= 2 ? (l.replace(/^\|+\s*/, "").split("|")[0] ?? "") : l;
+    return /^[a-z ]{0,20}\bverdict\s*:/i.test(first.replace(/^[\s>*_`#+•-]*(?:\d+[.)]\s*)?[\s>*_`#+•-]*/, "").replace(/[*_`]/g, ""));
+  });
   if (verdictLines.length !== 1) return { ok: false, reason: `${verdictLines.length} VERDICT lines, exactly one is allowed` };
   const m = lastLine(body).match(/^VERDICT:\s*(clean|bullshit found)\s*$/i);
   if (!m) return { ok: false, reason: "the last line is not `VERDICT: clean` or `VERDICT: bullshit found`" };

@@ -53,7 +53,7 @@ const world = () => {
     allowedOwners: ["o"],
     slug: "jarvis",
     roleTickets: true,
-    stamps: { add: (s) => void stamps.push(s), byComment: (_r, id) => stamps.find((s) => s.commentId === id) },
+    stamps: { add: (s) => void stamps.push(s), ofPr: () => stamps },
     mergeGate: { enabled: true, requiredChecks: ["checks", "gitleaks"], attesters: [], appVerdicts: true, flowAudit: true },
   });
   const ticket = (actionsOf: string[], dispatch: string): string => {

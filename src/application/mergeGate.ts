@@ -45,7 +45,8 @@ const pages = async (request: Request, path: string, pick: (page: unknown) => un
 
 /** What the bot knows that GitHub does not: its audit rows of stamped verdicts and the dispatch of the writer that asked. */
 export type MergeGateContext = {
-  stamps?: (repo: string, commentId: number) => VerdictStamp | undefined;
+  /** Every stamp row of the PR: a row whose comment is gone from GitHub means a verdict was deleted. */
+  stamps?: (repo: string, number: number) => readonly VerdictStamp[];
   writerDispatch?: string;
 };
 
@@ -100,11 +101,7 @@ export const runMergeGate = async (
     ...(config.appVerdicts
       ? {
           appVerdicts: true,
-          stamps: comments.flatMap((c) => {
-            const id = obj(c).id;
-            const row = typeof id === "number" ? context.stamps?.(repo, id) : undefined;
-            return row ? [row] : [];
-          }),
+          stamps: context.stamps?.(repo, number) ?? [],
           ...(context.writerDispatch ? { writerDispatch: context.writerDispatch } : {}),
         }
       : {}),
