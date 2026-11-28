@@ -147,7 +147,7 @@ export const respond = async (
         // Never reaches the `finally` below, so its run is closed here: a
         // stopped message left tracked would count as waiting for ever.
         tracked.done();
-        return { kind: "ignored" };
+        return isRestartCut(tracked.signal) ? { kind: "ignored", cut: true } : { kind: "ignored" };
       }
       tracked?.running();
       onTurnStart?.();
@@ -245,6 +245,8 @@ export const respond = async (
         // this it would be reported as a turn that ran out of time. The thread
         // has already been told it was stopped, by whoever stopped it.
         if (tracked?.signal.aborted) {
+          // A restart's cut kills the CLI, so a held turn throws here instead of returning a fragment.
+          if (isRestartCut(tracked.signal)) return restartCut();
           record("stopped", "stopped before it finished");
           return { kind: "ignored" };
         }

@@ -417,6 +417,33 @@ describe("respond", () => {
     expect(seen).toEqual(["the long one"]); // the dropped one never spawned
   });
 
+  test("a restart's cut that kills the CLI (the turn throws, no fragment) and one that lands while queued are both told apart as cuts", async () => {
+    const runs = createRunRegistry();
+    let calls = 0;
+    const deps = build({
+      complete: async () => {
+        calls++;
+        if (calls === 1) {
+          runs.stop(runs.current("C1:600.1")!.id, RESTART_STOPPER);
+          throw new Error("claude CLI exited with code 143");
+        }
+        await new Promise((r) => setTimeout(r, 30));
+        return "ok";
+      },
+    });
+    deps.threadQueue = createThreadQueue();
+    deps.runs = runs;
+    const inbound = { channelId: "C1", slackUserId: OWNER, threadTs: "600.1", viaSlash: false };
+    expect(await respond(deps, { ...inbound, text: "first", messageTs: "600.1" })).toEqual({ kind: "ignored", cut: true });
+
+    const long = respond(deps, { ...inbound, text: "the long one", messageTs: "600.2" });
+    await new Promise((r) => setTimeout(r, 10));
+    const queuedTurn = respond(deps, { ...inbound, text: "waits", messageTs: "600.3" });
+    runs.stop(runs.inThread("C1:600.1").find((r) => r.state === "queued")!.id, RESTART_STOPPER);
+    expect(await queuedTurn).toEqual({ kind: "ignored", cut: true });
+    await long;
+  });
+
   describe("messages queued behind a running turn", () => {
     /** An llm whose first call is held until released; every call's last message is recorded. */
     const held = () => {
@@ -653,7 +680,7 @@ describe("respond", () => {
       // the receiver checks each row at its own budget, oldest first
       const held2 = cutForRestart(runs, 2);
       expect(held2.length).toBeGreaterThan(0);
-      expect(await Promise.all(rest)).toEqual([{ kind: "ignored" }, { kind: "ignored" }, { kind: "ignored" }]);
+      expect((await Promise.all(rest)).map((r) => r.kind)).toEqual(["ignored", "ignored", "ignored"]);
       expect(runs.all()).toEqual([]); // the turn has unwound and every run is gone
       // ... and the others, checked after that, are still found cut: nothing is left to finish and close
       expect(cutForRestart(runs, 3).length).toBeGreaterThan(0);
@@ -706,7 +733,7 @@ describe("respond", () => {
       expect(runs.inThread("C1:700.1").map((r) => r.state).sort()).toEqual(["queued", "running"]);
       // its row runs over the restart budget: the turn that carries it is cut too
       runs.stop(runs.inThread("C1:700.1").find((r) => r.inboxRowId === 11)!.id, RESTART_STOPPER);
-      expect(await Promise.all([b, c])).toEqual([{ kind: "ignored" }, { kind: "ignored" }]);
+      expect((await Promise.all([b, c])).map((r) => r.kind)).toEqual(["ignored", "ignored"]);
       expect(seen?.aborted).toBe(true);
       expect(runs.all()).toEqual([]);
     });

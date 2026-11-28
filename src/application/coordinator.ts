@@ -619,7 +619,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
         // Ignored (not a restart cut, which is answered again): say so rather than drop it silently.
         log("a message to me was not answered (the turn was ignored or cut for a restart)");
         await answerIn(words.chatFailed);
-      } else if (text && !/no[_ ]reply/i.test(text)) await answerIn(text, reply.usage);
+      } else if (text) await answerIn(text, reply.usage);
     } catch (e) {
       log(`chat turn failed: ${e instanceof Error ? e.message : String(e)}`);
       await answerIn(words.chatFailed);

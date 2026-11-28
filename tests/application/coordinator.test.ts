@@ -87,7 +87,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
       turns.push(req);
       if (flags.turnThrows) throw new Error("cut for a restart");
       // An ignored or restart-cut turn resolves as nothing, like a silent one.
-      return flags.turnCut ? undefined : { text: "NO_REPLY", ran: true, ...(flags.usage ? { usage: flags.usage } : {}) };
+      return flags.turnCut ? undefined : { text: "", ran: true, ...(flags.usage ? { usage: flags.usage } : {}) };
     },
     offsetMinutes: () => 420,
     quiet: { startHour: 22, endHour: 5 },
@@ -891,6 +891,13 @@ describe("the owner talks to the coordinator", () => {
       expect(r).toMatchObject({ threadTs: "p1", by: NAME });
       expect(r.text).toContain(NAME);
     }
+  });
+
+  test("an answer that happens to say there was no reply is posted, only real silence is not", async () => {
+    const s = setup(NOON, { runTurn: async () => ({ text: "PR 140 has no reply from the reviewer yet", ran: true }) });
+    s.repo.addPost("D1", "p1", "digest", NOON);
+    await s.coordinator.chat(says("what about 140?", "p1", { messageTs: "9.1" }));
+    expect(s.replies.map((r) => r.text)).toEqual(["PR 140 has no reply from the reviewer yet"]);
   });
 
   test("a restart cut: the turn carries the inbox row and nothing is posted, the row is answered again after the restart", async () => {
