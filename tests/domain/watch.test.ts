@@ -10,6 +10,7 @@ import {
   MIN_EVERY_MS,
   parseDuration,
   parseWatchArgs,
+  QUIET_RULES,
   readyMessage,
   builtinCheck,
   shellQuote,
@@ -675,5 +676,18 @@ describe("parseWatchArgs --to", () => {
     expect(parseWatchArgs("post it --to")).toMatchObject({ ok: false });
     expect(parseWatchArgs("post it --to --every 1m")).toMatchObject({ ok: false });
     expect(parseWatchArgs("--to #eng")).toMatchObject({ ok: false, error: "say what to do once it is ready" });
+  });
+});
+
+describe("readyMessage quiet rules", () => {
+  test("a hand-back says one short line unless the state changed", () => {
+    const msg = readyMessage("promote be", 60_000);
+    expect(msg).toContain(QUIET_RULES);
+    expect(msg).toContain("NO_REPLY");
+  });
+
+  test("a worker waiting on a person's answer is not told to stay quiet", () => {
+    const m = readyMessage("merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "Allow edit?" }));
+    expect(m).not.toContain(QUIET_RULES);
   });
 });

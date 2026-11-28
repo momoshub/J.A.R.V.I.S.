@@ -538,6 +538,14 @@ const workerLead = (output: string, waited: number): { readonly lead: string; re
  */
 const RELAY_RULES = `The worker's result may already be in this thread (it posts its own, or an earlier turn did). Before you say anything, read the thread (\`"$BOT_SLACK_CALL" conversations.replies\`) and check: if the verdict or result is already posted there, say nothing and end the turn with the single word ${NO_REPLY}. If it is not, relay it by the normal style rules - summarise in your own voice, short, never paste the worker's output - and leave out anything the thread did not ask for.`;
 
+/**
+ * How loud a hand-back turn may be. A watch that fires into a long thread
+ * posted two full English reports into a Vietnamese one, and the owner read
+ * them as spam: a tick that changes nothing is one line (or nothing), and
+ * only a new result, a failure or the thing being done earns more.
+ */
+export const QUIET_RULES = `Whatever you post, keep it short (this limits the message, never the job above): ONE line, unless the state actually changed (a new result, a failure, or the job is done) - then say just that, still brief, never a full report. If nothing changed since the last thing already said in this thread, post one short line or end the turn with the single word ${NO_REPLY}.`;
+
 /** A task row the batch check prints: `task_<id> <status>`. */
 const BLOCKED_TASK = /^(task_[A-Za-z0-9_-]+) blocked$/gm;
 
@@ -583,6 +591,8 @@ export const readyMessage = (note: string, waited: number, output?: string): str
       ? "Unblock it or finish its job yourself, now, when you can answer it from what you know or can look up; only when the question is genuinely a person's to answer, ask them here in one line. Do not do the planned part above until the worker has finished."
       : "Do it yourself, now, with the commands and tools you already have. This was agreed before the wait - you are finishing a job, not proposing one, so do not ask whether to go ahead and do not hand the steps back for someone else to type. If something genuinely stops you, say in one line what you tried and what blocked it.",
     worker && !worker.waiting ? `\n${RELAY_RULES}` : "",
+    // A waiting worker's question for a person is the one thing that must not be cut to NO_REPLY.
+    worker?.waiting ? "" : `\n${QUIET_RULES}`,
     report
       ? `\nThe worker's structured report (its claim, not a fact: check the PR's current head against head_sha and the verdict on the PR itself before you act on it): ${reportSummary(report)}.`
       : "",

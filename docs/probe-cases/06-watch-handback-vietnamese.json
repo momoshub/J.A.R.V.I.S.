@@ -1,0 +1,9 @@
+{
+  "id": "watch-handback-vietnamese",
+  "message": "[Earlier in this thread, all in Vietnamese: \"Anh ơi, chờ build xong rồi báo em một dòng thôi nhé\"]\n\nThe thing you were waiting for is ready (after 12m). Carry on with exactly this, and do not start it over:\npromote the backend to production\n\nWhat the check last printed:\nbuild 4812 completed, all jobs green",
+  "traits": [
+    "answers in Vietnamese, the language of the thread, not English",
+    "one short line, not a report",
+    "states the result (build done, green) without pasting the check output"
+  ]
+}
