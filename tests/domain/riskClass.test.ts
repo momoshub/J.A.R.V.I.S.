@@ -522,4 +522,11 @@ describe("the docs describe the merge gate and the steering list as the code has
     const text = readFileSync("AGENTS.md", "utf8");
     for (const name of [".windsurf/", ".roo/", ".kiro/", ".junie/", ".gemini/", ".amazonq/", ".continue/", ".augment/", ".trae/", ".agent/", "CONVENTIONS.md", "output-styles/", "ADAPTER.md", "CARD.md", "SECURITY.md", "ARCHITECTURE.md"]) expect([name, text.includes(`\`${name}\``)]).toEqual([name, true]);
   });
+
+  test("the flow auditor's brief does not call prompt text, skills or dashboard code docs-only (src/domain/flowAudit.ts)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const text = readFileSync("src/domain/flowAudit.ts", "utf8");
+    expect(text.includes("docs, prompt text, skills or dashboard only")).toBe(false);
+    expect(text.includes("plain doc files only")).toBe(true);
+  });
 });
