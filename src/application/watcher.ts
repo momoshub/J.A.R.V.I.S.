@@ -32,6 +32,7 @@ import {
 import { decodeGate, type GateSpec } from "../domain/ciGate.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
+import { languageNote, threadLanguage } from "../domain/threadLanguage.ts";
 import { grantNote, type WatchGrant } from "../domain/writeTargets.ts";
 import type { Clock } from "./ports.ts";
 import { logAndIgnore } from "./ignoredError.ts";
@@ -77,6 +78,12 @@ export type WatcherDeps = {
   }) => Promise<unknown>;
   /** Runs the rows that guard a PR's CI; without it such a row is settled failed. */
   gate?: WatchGate;
+  /**
+   * The thread's recent human messages, oldest first, so the hand-back can say
+   * what language to answer in. Absent or failing: the turn is only told to
+   * match the thread.
+   */
+  threadTexts?: (channelId: string, threadTs: string) => Promise<readonly string[]>;
   /** Say something in the thread without spending a turn. */
   say?: (channelId: string, text: string, threadTs: string) => Promise<void>;
   /**
@@ -174,25 +181,37 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     // Only a watch the owner created in their own turn, and only when it named somewhere to write.
     const grant: WatchGrant | undefined =
       w.createdBy && w.writeTargets.length > 0 ? { watchId: w.id, createdBy: w.createdBy, targets: w.writeTargets } : undefined;
-    try {
-      void deps
-        .runTurn({
-          channelId: w.channelId,
-          threadTs: w.threadTs,
-          slackUserId: w.slackUserId,
-          text: grant ? `${text}\n\n${grantNote(w.id, grant.targets)}` : text,
-          ...(grant ? { watchGrant: grant } : {}),
-          // The session that set the watch holds the job; a restart in between
-          // (shipping a feature, say) must not hand it to a cold turn.
-          keepSession: true,
-          // The bot's own note to itself, not a message anyone sent.
-          unprompted: true,
-          trigger: "watch",
-        })
-        .catch(lost);
-    } catch (e) {
-      void lost(e);
-    }
+    const start = (note: string): void => {
+      try {
+        void deps
+          .runTurn({
+            channelId: w.channelId,
+            threadTs: w.threadTs,
+            slackUserId: w.slackUserId,
+            text: `${grant ? `${text}\n\n${grantNote(w.id, grant.targets)}` : text}\n\n${note}`,
+            ...(grant ? { watchGrant: grant } : {}),
+            // The session that set the watch holds the job; a restart in between
+            // (shipping a feature, say) must not hand it to a cold turn.
+            keepSession: true,
+            // The bot's own note to itself, not a message anyone sent.
+            unprompted: true,
+            trigger: "watch",
+          })
+          .catch(lost);
+      } catch (e) {
+        void lost(e);
+      }
+    };
+    // The thread's language is read in code; a read that fails costs only the specific note.
+    if (!deps.threadTexts) return start(languageNote(undefined));
+    void deps
+      .threadTexts(w.channelId, w.threadTs)
+      .then((texts) => threadLanguage(texts))
+      .catch((e: unknown) => {
+        log(`watch ${w.id} could not read its thread's language: ${e instanceof Error ? e.message : String(e)}`);
+        return undefined;
+      })
+      .then((lang) => start(languageNote(lang)));
   };
 
   const finish = (w: Watch, state: WatchState, text: string, error?: string): void => {
