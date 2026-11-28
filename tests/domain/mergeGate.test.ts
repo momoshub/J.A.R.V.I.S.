@@ -348,6 +348,15 @@ describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
       refusedWith(world([...good(), later("reviewer", "review notes\nVERDICT: changes", "review")]), "was edited after it was posted");
     });
 
+    test("an edit that strips or mangles the marker of a later verdict does not bring an earlier one back: the bot's row still says what the comment was", () => {
+      const later = stamped(9, "verifier", "[verify] later\nVERDICT: failed", { edited: true });
+      const withBody = (f: (b: string) => string) => ({ ...later, comment: { ...later.comment, body: f(later.comment.body) } });
+      refusedWith(world([...good(), withBody((b) => b.split("\n").slice(0, -1).join("\n"))]), "was edited after it was posted"); // marker line removed
+      refusedWith(world([...good(), withBody((b) => b.replace("sha=", "sha=0"))]), "was edited after it was posted"); // marker malformed
+      refusedWith(world([...good(), withBody((b) => b.replace(/sha=[0-9a-f]{40}/, `sha=${"b".repeat(40)}`))]), "was edited after it was posted"); // another sha in the marker
+      expect(evaluateGate(world([...good(), { ...withBody((b) => b.split("\n").slice(0, -1).join("\n")), comment: { ...later.comment, edited: false, body: "[verify] later\nVERDICT: failed" } }]))).toEqual({ decision: "merge", runtime: true }); // unedited, unstamped app comment: ignored as before
+    });
+
     test("an edited stamped comment that never was a verdict is still ignored", () => {
       expect(evaluateGate(world([...good(), stamped(9, "reviewer", "just a note", { edited: true })]))).toEqual({ decision: "merge", runtime: true });
     });

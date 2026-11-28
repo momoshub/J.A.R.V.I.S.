@@ -203,9 +203,14 @@ const stampedVerdicts = (input: GateInput): { verdicts: Stamped[]; problems: str
   let unbacked = 0;
   for (const c of input.comments) {
     if (lc(c.login) !== lc(input.botLogin) || lc(c.userType ?? "") !== "bot") continue;
+    const row = c.id === undefined ? undefined : input.stamps?.find((s) => s.commentId === c.id);
+    // The bot's row says what the comment was when it posted it, whatever the body says now: an edit that was a verdict refuses even when it stripped or mangled the marker (it would otherwise be skipped and an earlier verdict would stand).
+    if (c.edited && row && row.kind !== "other") {
+      problems.push(`a ${row.role} comment (${row.ticketId}) was edited after it was posted: an edited verdict proves nothing`);
+      continue;
+    }
     const parsed = parseStamp(c.body);
     if (!parsed.ok) continue;
-    const row = c.id === undefined ? undefined : input.stamps?.find((s) => s.commentId === c.id);
     if (!stampMatches(parsed.marker, row)) {
       unbacked++;
       continue;
