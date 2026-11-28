@@ -10,9 +10,9 @@ const fileOf = (out: string): string => out.match(/JARVIS_RUN_TICKET_FILE=(\S+)/
 const idOfFile = (file: string): string => file.slice(TICKET_DIR.length + 1);
 /** The brain's run bridge is the only caller that sets this. */
 const brain = { fromBrainRun: true };
-const setup = () => {
+const setup = (roleTickets = false) => {
   const rig = ticketRig();
-  return { rig, deps: { ...build(), workerTickets: rig.tickets } };
+  return { rig, deps: { ...build(), workerTickets: rig.tickets, ...(roleTickets ? { roleTickets: true } : {}) } };
 };
 
 describe("the worker-ticket command", () => {
@@ -193,5 +193,46 @@ describe("who may set the run-bridge marker", () => {
     const index = await Bun.file(join(import.meta.dir, "../../src/index.ts")).text();
     const at = index.indexOf("fromBrainRun: true");
     expect(index.lastIndexOf("commandTickets.redeem(ticket)", at)).toBeGreaterThan(index.lastIndexOf("runCommand: async", at));
+  });
+});
+
+describe("the worker-ticket command: verdict roles", () => {
+  test("off by default: no role can be minted, and nothing is left behind", async () => {
+    const { rig, deps } = setup();
+    const out = await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_r1 role:reviewer", brain);
+    expect(out).toContain("MERGE_GATE_ROLE_TICKETS");
+    expect(fileOf(out)).toBe("");
+    expect(rig.files.size).toBe(0);
+  });
+
+  test("with the flag on it mints a comment-only role ticket, bound to its dispatch, and says what the bot stamps", async () => {
+    const { rig, deps } = setup(true);
+    const out = await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_r1 role:reviewer", brain);
+    const token = rig.tokenOf(idOfFile(fileOf(out)));
+    expect(out).toContain("comment only, as the reviewer");
+    expect(out).toContain("--sha");
+    expect(out).not.toContain("jvwk_");
+    expect(rig.tickets.redeem(token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: true, role: "reviewer", dispatchId: "ctx_r1" });
+    expect(rig.tickets.redeem(token, { action: "pr-create", repo: "o/r" })).toMatchObject({ ok: false, reason: "action" });
+  });
+
+  test("a role beside a writer's action is refused, and so is a second ticket on a role's dispatch (the minted one is revoked)", async () => {
+    const { rig, deps } = setup(true);
+    expect(await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_r1 role:verifier merge-gate", brain)).toContain("comment-only");
+    expect(rig.files.size).toBe(0);
+    await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_r2 role:verifier", brain);
+    const filesBefore = rig.files.size;
+    expect(await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_r2 pr-create merge-gate", brain)).toContain("holds a verdict role ticket");
+    expect(rig.files.size).toBe(filesBefore);
+  });
+
+  test("pending, then bind: the bind enforces one role per dispatch too", async () => {
+    const { rig, deps } = setup(true);
+    await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_r3 role:reviewer", brain);
+    const out = await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r pending role:flow-auditor", brain);
+    const id = out.match(/Worker ticket (\w{8})/)?.[1] ?? "";
+    expect(rig.files.size).toBe(2);
+    expect(await dispatchCommand(deps, admin(), "C1", `worker-ticket bind ${id} ctx_r3`, brain)).toContain("already holds a worker ticket");
+    expect(await dispatchCommand(deps, admin(), "C1", `worker-ticket bind ${id} ctx_a3`, brain)).toContain("bound to ctx_a3");
   });
 });

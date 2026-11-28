@@ -242,6 +242,8 @@ export type HandleMessageDeps = {
   orcaWorkerWait?: readonly string[];
   /** Scoped GitHub App tickets for Orca workers, for `worker-ticket`. */
   workerTickets?: WorkerTickets;
+  /** `MERGE_GATE_ROLE_TICKETS`: `worker-ticket` may mint a verdict role. Absent = off. */
+  roleTickets?: boolean;
   /** Measures what an Orca worker used, for `worker-cost`. */
   workerUsage?: WorkerUsagePort;
   /** Absolute path of the desktop driver (`bin/mac-ui.js`). */

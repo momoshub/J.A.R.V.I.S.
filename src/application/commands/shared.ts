@@ -96,6 +96,8 @@ export type CommandDeps = {
   orcaWorkerWait?: readonly string[];
   /** Scoped GitHub App tickets for Orca workers, for `worker-ticket`. */
   workerTickets?: WorkerTickets;
+  /** `MERGE_GATE_ROLE_TICKETS`: `worker-ticket` may mint a verdict role (`role:reviewer|verifier|flow-auditor`). Absent = off. */
+  roleTickets?: boolean;
   /** Measures what an Orca worker used, for `worker-cost`. */
   workerUsage?: WorkerUsagePort;
   llm?: LlmPort;

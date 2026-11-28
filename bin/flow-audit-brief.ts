@@ -67,7 +67,13 @@ try {
 if (args.cmd === "help") {
   console.log(FLOW_AUDIT_USAGE);
 } else if (args.cmd === "check") {
-  const body = readFileSync(args.comment, "utf8");
+  let body = "";
+  try {
+    body = readFileSync(args.comment, "utf8");
+  } catch {
+    // a plain line and exit 1, never a stack trace
+    fail(`cannot read ${args.comment}`);
+  }
   const parsed = parseFlowAudit(body);
   const problem = flowAuditProblem(body, args.sha);
   console.log(`verdict: ${parsed.ok ? parsed.verdict : "malformed"}; sha: ${parsed.ok ? parsed.sha : "-"}${problem ? `; ${problem}` : ""}`);

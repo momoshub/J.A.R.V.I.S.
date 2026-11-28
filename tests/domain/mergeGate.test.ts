@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { evaluateGate, namesSha, parseGateList, touchesRuntime, type GateInput } from "../../src/domain/mergeGate.ts";
+import { kindOf, stampBody } from "../../src/domain/verdictStamp.ts";
+import type { VerdictRole } from "../../src/domain/workerTicket.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const BOT = "jarvis[bot]";
@@ -240,67 +242,141 @@ describe("flow audit (MERGE_GATE_FLOW_AUDIT)", () => {
   });
 });
 
-describe("app-only verdicts (MERGE_GATE_APP_VERDICTS)", () => {
+describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
   const BOT_TYPE = "Bot";
   const audit = `[flow-audit]\nHEAD: ${SHA}\n| 1 | fixed | ${SHA.slice(0, 7)} | SUPPORTED |\nVERDICT: clean`;
-  /** Reviewer, verifier and auditor each a bot account of its own, none the PR author or the app. */
-  const bots = (over: Partial<GateInput> = {}): GateInput =>
+  const review = "[review round 1]\nVERDICT: clean";
+  const verify = `[verify] ${SHA}\nVERDICT: verified`;
+  const TICKET: Record<VerdictRole, string> = { reviewer: "a1a1a1a1", verifier: "b2b2b2b2", "flow-auditor": "c3c3c3c3" };
+  const DISPATCH: Record<VerdictRole, string> = { reviewer: "ctx_rev", verifier: "ctx_ver", "flow-auditor": "ctx_aud" };
+  type Over = { dispatch?: string; sha?: string; edited?: boolean; ticket?: string; noRow?: boolean; rowSha?: string };
+  /** A comment the bot posted for a role ticket, and the audit row it wrote for it. */
+  const stamped = (id: number, role: VerdictRole, text: string, o: Over = {}) => {
+    const marker = { role, ticketId: o.ticket ?? TICKET[role], dispatchId: o.dispatch ?? DISPATCH[role], sha: o.sha ?? SHA };
+    return {
+      comment: { id, login: BOT, userType: BOT_TYPE, body: stampBody(text, marker), edited: o.edited ?? false },
+      rows: o.noRow ? [] : [{ repo: "o/r", number: 9, commentId: id, ...marker, sha: o.rowSha ?? marker.sha, kind: kindOf(text), createdAt: 1 }],
+    };
+  };
+  const world = (items: ReturnType<typeof stamped>[], over: Partial<GateInput> = {}): GateInput =>
     base({
       appVerdicts: true,
       flowAudit: true,
-      attesters: ["rev-app[bot]", "ver-app[bot]", "aud-app[bot]"],
-      reviews: [{ login: "rev-app[bot]", userType: BOT_TYPE, body: "[review round 1]\nVERDICT: clean", commitId: SHA }],
-      comments: [
-        { login: "ver-app[bot]", userType: BOT_TYPE, body: `[verify] ${SHA}\nVERDICT: verified` },
-        { login: "aud-app[bot]", userType: BOT_TYPE, body: audit },
-      ],
+      attesters: [],
+      reviews: [],
+      comments: items.map((i) => i.comment),
+      stamps: items.flatMap((i) => i.rows),
       ...over,
     });
+  const good = () => [stamped(1, "reviewer", review), stamped(2, "verifier", verify), stamped(3, "flow-auditor", audit)];
 
-  test("three separate bot accounts satisfy the gate", () => {
-    expect(evaluateGate(bots())).toEqual({ decision: "merge", runtime: true });
+  test("a reviewer, a verifier and a flow auditor, each stamped by the bot for its role ticket, satisfy the gate", () => {
+    expect(evaluateGate(world(good()))).toEqual({ decision: "merge", runtime: true });
+  });
+
+  test("the attester list is not used for them: empty, it still merges", () => {
+    expect(evaluateGate(world(good(), { attesters: [] }))).toEqual({ decision: "merge", runtime: true });
   });
 
   test("off (absent): a human attester still counts as before", () => {
-    expect(evaluateGate(base({ reviews: [{ login: "rev", userType: "User", body: "[review round 1]\nVERDICT: clean", commitId: SHA }] }))).toEqual({ decision: "merge", runtime: true });
+    expect(evaluateGate(base({ reviews: [{ login: "rev", userType: "User", body: review, commitId: SHA }] }))).toEqual({ decision: "merge", runtime: true });
   });
 
-  test("on: a verdict from a human login is rejected outright, even a named attester", () => {
-    const d = bots({ attesters: ["rev-app[bot]", "ver-app[bot]", "aud-app[bot]", "kai-at-momos"], reviews: [{ login: "kai-at-momos", userType: "User", body: "[review round 1]\nVERDICT: clean", commitId: SHA }] });
-    refusedWith(d, "posted by kai-at-momos, a human account");
-    refusedWith(d, "no `[review round N]` review from a named attester");
+  test("a docs-only PR needs the stamped flow audit and nothing else", () => {
+    expect(evaluateGate(world([stamped(3, "flow-auditor", audit)], { files: ["README.md"] }))).toEqual({ decision: "merge", runtime: false });
+    refusedWith(world([], { files: ["README.md"] }), "no [flow-audit] comment stamped by the bot");
   });
 
-  test("on: an account whose type is unknown is not a bot", () => {
-    refusedWith(bots({ comments: [{ login: "ver-app[bot]", body: `[verify] ${SHA}\nVERDICT: verified` }, { login: "aud-app[bot]", userType: BOT_TYPE, body: audit }] }), "no `[verify]` comment");
-  });
+  describe("forgery", () => {
+    test("a human login: a named attester's verdict words are refused outright, whatever they say", () => {
+      const d = world(good().slice(1), { attesters: ["kai-at-momos"], reviews: [{ login: "kai-at-momos", userType: "User", body: review, commitId: SHA }] });
+      refusedWith(d, "posted by kai-at-momos, a human account");
+      refusedWith(d, "no `[review round N]` review stamped by the bot");
+      refusedWith(world(good(), { attesters: ["kai-at-momos"], comments: [...world(good()).comments, { login: "kai-at-momos", userType: "User", body: "[verify]\nVERDICT: failed" }] }), "posted by kai-at-momos");
+    });
 
-  test("on: the PR author and the app itself still do not count, bot or not", () => {
-    refusedWith(bots({ attesters: ["jarvis[bot]", "ver-app[bot]", "aud-app[bot]"], reviews: [{ login: "jarvis[bot]", userType: BOT_TYPE, body: "[review round 1]\nVERDICT: clean", commitId: SHA }] }), "no `[review round N]` review");
-    refusedWith(bots({ pr: { ...base().pr, author: "rev-app[bot]" } }), "no `[review round N]` review");
-  });
+    test("a stranger's comment is ignored, so no GitHub user can block a PR", () => {
+      expect(evaluateGate(world(good(), { comments: [...world(good()).comments, { login: "stranger", userType: "User", body: "[verify]\nVERDICT: failed" }] }))).toEqual({ decision: "merge", runtime: true });
+    });
 
-  test("on: the verifier and the flow auditor must be two accounts", () => {
-    const one = bots({ comments: [{ login: "ver-app[bot]", userType: BOT_TYPE, body: `[verify] ${SHA}\nVERDICT: verified` }, { login: "ver-app[bot]", userType: BOT_TYPE, body: audit }] });
-    refusedWith(one, "two separate workers");
-  });
+    test("an unstamped app comment: what a writer's own `comment` ticket posts as the app never counts", () => {
+      const writer = { id: 9, login: BOT, userType: BOT_TYPE, body: review };
+      const w = world(good().slice(1), { comments: [writer, ...good().slice(1).map((i) => i.comment)] });
+      refusedWith(w, "no `[review round N]` review stamped by the bot");
+      refusedWith(world([], { comments: [{ id: 5, login: BOT, userType: BOT_TYPE, body: verify }] }), "no `[verify]` comment stamped by the bot");
+    });
 
-  test("a named human attester is refused with a reason; a stranger's comment is ignored, so no GitHub user can block a PR", () => {
-    const withHuman = (login: string, attesters: string[]) => bots({ attesters: [...bots().attesters, ...attesters], comments: [...bots().comments, { login, userType: "User", body: "[verify]\nVERDICT: failed" }] });
-    refusedWith(withHuman("lyluongthien", ["lyluongthien"]), "posted by lyluongthien, a human account");
-    expect(evaluateGate(withHuman("stranger", []))).toEqual({ decision: "merge", runtime: true });
+    test("a stamp the writer typed into an app comment: no audit row of the bot's backs it", () => {
+      const forged = stamped(1, "reviewer", review, { noRow: true });
+      const d = world([forged, ...good().slice(1)]);
+      refusedWith(d, "no `[review round N]` review stamped by the bot");
+      refusedWith(d, "1 app comment carries a stamp the bot has no matching record of");
+    });
+
+    test("a stamp whose row says something else (another role, ticket, dispatch or sha) is not the bot's", () => {
+      const mismatches: Over[] = [{ rowSha: "f".repeat(40) }];
+      for (const o of mismatches) refusedWith(world([stamped(1, "reviewer", review, o), ...good().slice(1)]), "no `[review round N]` review stamped by the bot");
+      const row = stamped(1, "reviewer", review).rows[0]!;
+      for (const wrong of [{ role: "verifier" as const }, { ticketId: "deadbeef" }, { dispatchId: "ctx_other" }]) {
+        const i = stamped(1, "reviewer", review);
+        refusedWith(world([{ comment: i.comment, rows: [{ ...row, ...wrong }] }, ...good().slice(1)]), "no `[review round N]` review stamped by the bot");
+      }
+    });
+
+    test("a stamped verdict on an old sha: the declared sha must be the head", () => {
+      const old = "b".repeat(40);
+      refusedWith(world([stamped(1, "reviewer", review, { sha: old }), ...good().slice(1)]), `was stamped on ${old.slice(0, 7)}, not the head`);
+      refusedWith(world([...good().slice(0, 2), stamped(3, "flow-auditor", audit, { sha: old })]), "was stamped on");
+      refusedWith(world([good()[0]!, stamped(2, "verifier", verify, { sha: old }), good()[2]!]), "was stamped on");
+    });
+
+    test("a verdict of the wrong role does not count: a reviewer cannot post the verify or the audit", () => {
+      refusedWith(world([good()[0]!, stamped(2, "reviewer", verify, { dispatch: "ctx_rev" }), good()[2]!]), "no `[verify]` comment stamped by the bot");
+      refusedWith(world([good()[0]!, good()[1]!, stamped(3, "verifier", audit)]), "no [flow-audit] comment stamped by the bot");
+    });
+
+    test("an edited stamped comment refuses the merge: anyone with write access can edit another's comment", () => {
+      refusedWith(world([stamped(1, "reviewer", review, { edited: true }), ...good().slice(1)]), "was edited after it was posted");
+    });
+
+    test("the writer's own dispatch never judges its PR", () => {
+      refusedWith(world(good(), { writerDispatch: "ctx_ver" }), "ctx_ver, the writer's own dispatch");
+      expect(evaluateGate(world(good(), { writerDispatch: "ctx_writer" }))).toEqual({ decision: "merge", runtime: true });
+    });
+
+    test("one dispatch holds one role: two roles stamped from one dispatch are refused", () => {
+      const one = world([good()[0]!, stamped(2, "verifier", verify, { dispatch: "ctx_rev" }), good()[2]!]);
+      refusedWith(one, "ctx_rev holds more than one verdict role");
+    });
+
+    test("the app's own PR reviews and a verdict in the PR's reviews never count: only stamped comments do", () => {
+      const d = world(good().slice(1), { reviews: [{ login: BOT, userType: BOT_TYPE, body: review, commitId: SHA }] });
+      refusedWith(d, "no `[review round N]` review stamped by the bot");
+    });
+
+    test("a later stamped verdict of the same kind on the head wins, both ways", () => {
+      const changes = stamped(4, "reviewer", "[review round 2]\nVERDICT: changes");
+      refusedWith(world([...good(), changes]), "does not end `VERDICT: clean`");
+      const again = stamped(5, "reviewer", "[review round 3]\nVERDICT: clean");
+      expect(evaluateGate(world([...good(), changes, again]))).toEqual({ decision: "merge", runtime: true });
+    });
+
+    test("a stamped marker above the last line (text around it) is not a stamp", () => {
+      const i = stamped(1, "reviewer", review);
+      const tampered = { ...i.comment, body: `${i.comment.body}\nand a later line` };
+      refusedWith(world([{ comment: tampered, rows: i.rows }, ...good().slice(1)]), "no `[review round N]` review stamped by the bot");
+    });
   });
 
   test("a clean audit dressed to hide a FALSE or UNSUPPORTED row does not pass the gate, in every shape", () => {
-    const rows = ["| 2 | stale verify | **FALSE** |", "| 2 | stale verify | FALSE (verify on old sha) |", "| 2 | x | ❌ FALSE |", "| 2 | SUPPORTED | FALSE |", "| 2 | x | `UNSUPPORTED` |", "2 | stale verify | FALSE |"];
+    const rows = ["| 2 | stale verify | **FALSE** |", "| 2 | stale verify | FALSE (verify on old sha) |", "| 2 | x | ❌ FALSE |", "| 2 | SUPPORTED | FALSE |", "| 2 | x | `UNSUPPORTED` |", "2 | stale verify | FALSE |", "| 2 | **FALSE** | SUPPORTED |", "| 2 | x | UNSUPPORTED | SUPPORTED |"];
     for (const row of rows) {
       const dressed = `[flow-audit]\nHEAD: ${SHA}\n| 1 | a | ${SHA.slice(0, 7)} | SUPPORTED |\n${row}\nVERDICT: clean`;
-      refusedWith(bots({ comments: [bots().comments[0]!, { login: "aud-app[bot]", userType: BOT_TYPE, body: dressed }] }), "UNSUPPORTED or FALSE row");
+      refusedWith(world([good()[0]!, good()[1]!, stamped(3, "flow-auditor", dressed)]), "UNSUPPORTED or FALSE row");
       // the same through the plain flag, with no app-verdicts rule in play
       refusedWith(base({ flowAudit: true, comments: [...base().comments, { login: "rev", body: dressed }] }), "UNSUPPORTED or FALSE row");
     }
   });
-
 });
 
 describe("a verdict expires", () => {

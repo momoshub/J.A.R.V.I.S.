@@ -90,8 +90,8 @@ export const PEOPLE_COMMANDS: readonly CommandDef[] = [
     aliases: ["wticket"],
     // The `command:worker-ticket` grant (admin and up as seeded). The minter's own `github:*` grants are re-checked on every redeem, so a ticket can never carry more than its minter holds.
     minRole: "admin",
-    usage: "<owner/repo> <ctx_...|pending> [pr-create|comment|pr-edit|push|labels-add|reviewers-request ...] [--ttl 3h] | bind <id> <ctx_...> | revoke <id|ctx_...> | renew <id|ctx_...> [--ttl 3h]",
-    summary: "mint a scoped GitHub App ticket for an Orca worker (one repo, a few actions, hours, revoked when it ends; `renew` extends one, 24h at most)",
+    usage: "<owner/repo> <ctx_...|pending> [pr-create|comment|pr-edit|push|labels-add|reviewers-request ... | role:reviewer|role:verifier|role:flow-auditor] [--ttl 3h] | bind <id> <ctx_...> | revoke <id|ctx_...> | renew <id|ctx_...> [--ttl 3h]",
+    summary: "mint a scoped GitHub App ticket for an Orca worker (one repo, a few actions, hours, revoked when it ends; `renew` extends one, 24h at most; `role:<r>` is a comment-only verdict ticket whose comments the bot stamps)",
     // The token goes back to the brain and nowhere else.
     quiet: true,
     run: ({ deps, actor, args, prefix, fromBrainRun, channelId, threadTs }) => {
@@ -129,6 +129,7 @@ export const PEOPLE_COMMANDS: readonly CommandDef[] = [
       const parsed = parseWorkerTicketArgs(args);
       if (!parsed.ok) return `${parsed.error}. \`${prefix} worker-ticket <owner/repo> <ctx_...|pending> [actions...] [--ttl 3h]\``;
       const { req, clamped } = parsed;
+      if (req.role && !deps.roleTickets) return "Role tickets are off: set MERGE_GATE_ROLE_TICKETS=on (see the README, \"Who merges\") before minting a verdict role.";
       const { id, file } = tickets.issue({
         actor: actor.slackId,
         channel: channelId,
@@ -138,10 +139,13 @@ export const PEOPLE_COMMANDS: readonly CommandDef[] = [
         ttlMs: req.ttlMs,
       });
       const bound = req.dispatchId === "pending" ? undefined : tickets.bind(id, actor.slackId, req.dispatchId);
-      if (bound && !bound.ok) return bound.error;
+      if (bound && !bound.ok) {
+        tickets.revokeId(id, actor.slackId);
+        return bound.error;
+      }
       return [
         `JARVIS_RUN_TICKET_FILE=${file}`,
-        `Worker ticket ${id} for ${req.repo}: ${req.actions.map((a) => (a === COMMIT_IDENTITY ? "git-commit (commit as the app, no push token)" : a === "git-auth" ? "git-auth (push-capable token)" : a)).join(", ")}; good for ${humanDuration(req.ttlMs)}${clamped ? " (capped)" : ""} from ${bound ? "now" : "the bind"}, revoked when the worker ends.`,
+        `Worker ticket ${id} for ${req.repo}: ${req.role ? `comment only, as the ${req.role} (the bot stamps each comment with the role, this ticket, the dispatch and the head sha the worker declares with --sha)` : req.actions.map((a) => (a === COMMIT_IDENTITY ? "git-commit (commit as the app, no push token)" : a === "git-auth" ? "git-auth (push-capable token)" : a)).join(", ")}; good for ${humanDuration(req.ttlMs)}${clamped ? " (capped)" : ""} from ${bound ? "now" : "the bind"}, revoked when the worker ends.`,
         `Renewal: a live worker extends its own ticket with \`bin/github-app.sh ticket-renew <owner/repo> [--ttl 3h]\` (at most ${humanDuration(WORKER_TTL_MAX_MS)} per renewal); after it lapsed an admin runs \`${prefix} worker-ticket renew ${id}\`. A ticket lives ${humanDuration(WORKER_LIFETIME_MAX_MS)} at most from its bind.`,
         bound
           ? `Bound to ${req.dispatchId}.`

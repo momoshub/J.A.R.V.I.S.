@@ -350,3 +350,47 @@ describe("renewal", () => {
     expect(second.tickets.renew(id, HOUR)[0]).toMatchObject({ ok: false });
   });
 });
+
+describe("role tickets", () => {
+  const role = (r: "reviewer" | "verifier" | "flow-auditor") => ({ ...grant, actions: ["comment", `role:${r}`] as never, });
+
+  test("a role ticket redeems for comment only, names its role, and nothing else on the repo", () => {
+    const { rig, tickets } = setup();
+    const { token, id } = rig.mint(role("reviewer"));
+    expect(tickets.bind(id, "U0ADMIN0001", "ctx_r1")).toEqual({ ok: true });
+    expect(tickets.redeem(token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: true, role: "reviewer", dispatchId: "ctx_r1", push: false });
+    for (const action of ["pr-create", "merge-gate", "git-auth", "review", "pr-merge", "labels-add"]) {
+      expect(tickets.redeem(token, { action, repo: "o/r" })).toMatchObject({ ok: false, reason: "action" });
+    }
+    expect(tickets.redeem(token, { action: "ticket-renew", repo: "o/r" })).toMatchObject({ ok: true });
+  });
+
+  test("a plain ticket has no role in its redeem", () => {
+    const { tickets, token, id } = setup();
+    tickets.bind(id, "U0ADMIN0001", "ctx_w1");
+    expect("role" in (tickets.redeem(token, call) as object)).toBe(false);
+  });
+
+  test("a dispatch holds at most one role: a second role ticket, a second ticket beside a role, and a writer's ticket on a role dispatch are all refused at bind", () => {
+    const { rig, tickets } = setup();
+    const a = rig.mint(role("reviewer"));
+    expect(tickets.bind(a.id, "U0ADMIN0001", "ctx_r1")).toEqual({ ok: true });
+    const b = rig.mint(role("verifier"));
+    expect(tickets.bind(b.id, "U0ADMIN0001", "ctx_r1")).toMatchObject({ ok: false, error: expect.stringContaining("already holds a worker ticket") });
+    const writer = rig.mint({ ...grant, actions: ["pr-create", "comment"] });
+    expect(tickets.bind(writer.id, "U0ADMIN0001", "ctx_r1")).toMatchObject({ ok: false, error: expect.stringContaining("holds a verdict role ticket") });
+    // and the other way round: a role never joins a writer's dispatch
+    expect(tickets.bind(writer.id, "U0ADMIN0001", "ctx_w9")).toEqual({ ok: true });
+    const c = rig.mint(role("flow-auditor"));
+    expect(tickets.bind(c.id, "U0ADMIN0001", "ctx_w9")).toMatchObject({ ok: false });
+    // a role ticket on a dispatch of its own is fine, and the refused ones stay unusable
+    expect(tickets.redeem(b.token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: false, reason: "pending" });
+    expect(tickets.bind(c.id, "U0ADMIN0001", "ctx_a1")).toEqual({ ok: true });
+  });
+
+  test("a ticket that mixes a role with another action is refused at issue, whatever the caller built", () => {
+    const { tickets } = setup();
+    expect(() => tickets.issue({ ...grant, actions: ["comment", "role:reviewer", "merge-gate"] as never })).toThrow("comment-only");
+    expect(() => tickets.issue({ ...grant, actions: ["comment", "role:reviewer", "role:verifier"] as never })).toThrow("one role at most");
+  });
+});

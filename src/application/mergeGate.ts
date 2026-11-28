@@ -6,6 +6,7 @@
  * (a writer's `bin/merge-when-green.sh`, holding only a ticket) gets the decision.
  */
 import { type GateDecision, type GateInput, evaluateGate } from "../domain/mergeGate.ts";
+import type { VerdictStamp } from "../domain/verdictStamp.ts";
 
 export type MergeGateConfig = {
   /** `MERGE_GATE`: off keeps the old human-token path (the script falls back), on makes the bot the only merger. */
@@ -14,7 +15,7 @@ export type MergeGateConfig = {
   attesters: readonly string[];
   /** `MERGE_GATE_FLOW_AUDIT`: also require a clean `[flow-audit]` comment naming the head. Absent = off. */
   flowAudit?: boolean;
-  /** `MERGE_GATE_APP_VERDICTS`: verdicts count from bot accounts only, and the verifier and flow auditor must be two accounts. Absent = off. */
+  /** `MERGE_GATE_APP_VERDICTS`: verdicts count only as the app's role-stamped comments that the bot's own audit rows back. Absent = off. */
   appVerdicts?: boolean;
   /** The app's login, `<slug>[bot]`. */
   botLogin: string;
@@ -42,12 +43,19 @@ const pages = async (request: Request, path: string, pick: (page: unknown) => un
   throw new Error(`${path} has more than 3000 entries: the merge gate cannot read them all, so it will not merge`);
 };
 
+/** What the bot knows that GitHub does not: its audit rows of stamped verdicts and the dispatch of the writer that asked. */
+export type MergeGateContext = {
+  stamps?: (repo: string, commentId: number) => VerdictStamp | undefined;
+  writerDispatch?: string;
+};
+
 export const runMergeGate = async (
   config: MergeGateConfig,
   request: Request,
   repo: string,
   number: number,
   sha: string,
+  context: MergeGateContext = {},
 ): Promise<MergeGateOutcome> => {
   if (!config.enabled) return { decision: "disabled", reasons: ["the bot's merge gate is off (MERGE_GATE)"], sha };
   const pull = obj(await request("GET", `repos/${repo}/pulls/${number}`));
@@ -84,12 +92,22 @@ export const runMergeGate = async (
       conclusion: typeof obj(c).conclusion === "string" ? (obj(c).conclusion as string) : null,
     })),
     reviews: reviews.map((r) => ({ login: login(obj(r).user), body: text(obj(r).body), commitId: text(obj(r).commit_id), userType: text(obj(obj(r).user).type) })),
-    comments: comments.map((c) => ({ login: login(obj(c).user), body: text(obj(c).body), edited: text(obj(c).updated_at) !== text(obj(c).created_at), userType: text(obj(obj(c).user).type) })),
+    comments: comments.map((c) => ({ id: typeof obj(c).id === "number" ? (obj(c).id as number) : undefined, login: login(obj(c).user), body: text(obj(c).body), edited: text(obj(c).updated_at) !== text(obj(c).created_at), userType: text(obj(obj(c).user).type) })),
     requiredChecks: config.requiredChecks,
     attesters: config.attesters,
     botLogin: config.botLogin,
     ...(config.flowAudit ? { flowAudit: true } : {}),
-    ...(config.appVerdicts ? { appVerdicts: true } : {}),
+    ...(config.appVerdicts
+      ? {
+          appVerdicts: true,
+          stamps: comments.flatMap((c) => {
+            const id = obj(c).id;
+            const row = typeof id === "number" ? context.stamps?.(repo, id) : undefined;
+            return row ? [row] : [];
+          }),
+          ...(context.writerDispatch ? { writerDispatch: context.writerDispatch } : {}),
+        }
+      : {}),
   };
   const decision = evaluateGate(input);
   if (decision.decision !== "merge") return { ...decision, sha };

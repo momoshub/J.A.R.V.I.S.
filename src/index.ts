@@ -163,6 +163,7 @@ import { createWorkerTickets, revokeOnWorkerEnd } from "./application/workerTick
 import { createWriterClaims, releaseClaimsOnWorkerEnd } from "./application/writerClaims.ts";
 import { createWriterClaimRepo } from "./infrastructure/db/writerClaimRepo.ts";
 import { createWorkerTicketRepo } from "./infrastructure/db/workerTicketRepo.ts";
+import { createVerdictStampRepo } from "./infrastructure/db/verdictStampRepo.ts";
 import { createWorkerTicketFiles } from "./infrastructure/system/workerTicketFiles.ts";
 import { createActivityLog } from "./infrastructure/logger.ts";
 import type { CommandLogRepo } from "./infrastructure/db/commandLogRepo.ts";
@@ -388,6 +389,7 @@ const main = async () => {
   // Scoped GitHub App tickets for Orca workers; revoked when `watch worker` sees the worker end.
   // Persisted by hash; the token itself is only ever in a 0600 file the brief names by path.
   const workerTicketRepo = createWorkerTicketRepo(db);
+  const verdictStamps = createVerdictStampRepo(db);
   const workerTickets = createWorkerTickets(() => Date.now(), {
     repo: workerTicketRepo,
     files: createWorkerTicketFiles(WORKER_TICKET_DIR, `http://127.0.0.1:${config.dashboardPort}`),
@@ -828,6 +830,7 @@ const main = async () => {
     slackWaitScript,
     orcaWorkerWait,
     workerTickets,
+    roleTickets: config.githubApp?.mergeGate.roleTickets === true,
     workerUsage: {
       measure: (id) => measureWorker(id, { orca: createOrcaCli("orca", WORKER_USAGE_ORCA_TIMEOUT_MS) }),
       dispatchesOf: async (runId) =>
@@ -1526,6 +1529,8 @@ const main = async () => {
       allowedOwners: config.githubApp.allowedOwners,
       slug: config.githubApp.slug,
       mergeGate: config.githubApp.mergeGate,
+      roleTickets: config.githubApp.mergeGate.roleTickets,
+      stamps: verdictStamps,
     });
     // A ticket that ends (revoked, worker done, expired) takes its GitHub token with it.
     workerTickets.onEnd((id) => {
