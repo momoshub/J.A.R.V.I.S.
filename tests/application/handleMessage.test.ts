@@ -607,7 +607,7 @@ describe("handleMessage", () => {
     deps.slack = { ...noopSlack, replies: async () => [slackMsg({ ts: "100.1", userId: OWNER, text: "first" })] };
     const inbound = { channelId: "C1", slackUserId: OWNER, text: "first", threadTs: "100.1", messageTs: "100.1" };
 
-    expect(await handleMessage(deps, inbound, undefined, cut.signal)).toEqual({ kind: "ignored" });
+    expect(await handleMessage(deps, inbound, undefined, cut.signal)).toEqual({ kind: "ignored", cut: true });
     expect(deps.messages.recentForThread("C1", "100.1", 10).some((m) => m.role === "assistant")).toBe(false);
 
     // the next process redelivers it: same session, and the question is still the new turn
