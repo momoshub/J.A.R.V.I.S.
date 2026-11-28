@@ -124,6 +124,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     }
     // the path decides: a steering file fails closed to a reviewer, a verifier and the probe gate, whatever its lines say; a code file, a comment included, is at least runtime
     expect(STANDALONE_REVIEW_RULE).toContain("a steering file (CLAUDE.md, AGENTS.md, prompt guides, adapter skills, settings and mcp config, hooks, anything the runtime loads as instructions or config) is at least `runtime` and owes the probe gate, whatever its lines say: the classifier never lowers a class by reading content");
+    expect(STANDALONE_REVIEW_RULE).toContain("SECURITY.md and ARCHITECTURE.md (policy the verifier brief loads)");
     expect(STANDALONE_REVIEW_RULE).toContain("any change to a code file, a comment included, is at least `runtime`");
     expect(STANDALONE_REVIEW_RULE).toContain("a prompt string inside a code file is a change to code, so it is `runtime` and also owes the probe gate");
     expect(STANDALONE_REVIEW_RULE).not.toContain("`prompt`");

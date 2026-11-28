@@ -1910,8 +1910,8 @@ gh pr diff 123 | bun bin/risk-class.ts --diff -
 
 | class | what it is | owes |
 | --- | --- | --- |
-| `docs` | a plain doc file (markdown, rst, images, pdf, LICENSE) outside every steering path; never a code file, a comment included, and never svg, txt, a lockfile or a requirements file | nothing: typecheck, tests and CI |
-| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks), which also owes the probe gate | a reviewer and a verifier (and the probe gate for a steering file or prompt text) |
+| `docs` | a plain doc file (markdown, rst, images, pdf, LICENSE) outside every steering path (so not `SECURITY.md` or `ARCHITECTURE.md`); never a code file, a comment included, and never svg, txt, a lockfile or a requirements file | nothing: typecheck, tests and CI |
+| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, `SECURITY.md`/`ARCHITECTURE.md` (policy the verifier brief loads), skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks), which also owes the probe gate | a reviewer and a verifier (and the probe gate for a steering file or prompt text) |
 | `capability` | what the bot or its workers may do: settings, mcp config and hook files, tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI | a reviewer (told the reasons) and a verifier |
 
 The path decides the floor and no line of content ever lowers it (a steering file's fence, block scalar or env map included); a line can only raise a code file to `capability`. A PR takes the class of its riskiest file. The exit code is 0 whatever the class (it routes, it does not gate), 2 when it cannot read a diff, which the self-fix guide treats as `runtime`.

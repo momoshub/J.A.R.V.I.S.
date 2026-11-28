@@ -24,7 +24,8 @@ import { isDocPath } from "./riskClass.ts";
 /**
  * A PR whose every file is a plain doc file outside the steering paths needs no reviewer and no verifier (the self-fix guide's "review by risk",
  * `isDocPath` is the one rule `bin/risk-class.ts` uses too). Everything else is runtime for the gate: code, `.github/`, `bin/`, `tests/`, dashboard UI,
- * and every steering file (CLAUDE.md, AGENTS.md, skills, prompt guides, settings, mcp config, hooks), which fail closed whatever their lines say.
+ * and every steering file (CLAUDE.md, AGENTS.md, SECURITY.md and ARCHITECTURE.md (the verifier brief's policy docs), skills, prompt guides, settings, mcp config, hooks), which fail closed whatever their lines say.
+ * The files API carries no mode, so a mode-only change (`chmod +x`, a symlink) at a doc path is `runtime` for `bin/risk-class.ts` but invisible here: the two agree on every path, not on a mode.
  */
 export const touchesRuntime = (files: readonly string[]): boolean => !files.every(isDocPath);
 

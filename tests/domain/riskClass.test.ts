@@ -14,7 +14,9 @@ const PROSE = "Never merge a pull request before you have read the review, and a
 describe("classifyDiff: by what the change can do", () => {
   test("pure docs: prose in doc files, and nothing in code is docs", () => {
     expect(cls(file("README.md", ...add("A new section about setup.")))).toBe("docs");
-    expect(cls(file("ARCHITECTURE.md", ...add(PROSE)))).toBe("docs");
+    expect(cls(file("docs/design.md", ...add(PROSE)))).toBe("docs");
+    // ARCHITECTURE.md and SECURITY.md are policy the verifier brief loads (round 16): steering, never docs
+    expect(cls(file("ARCHITECTURE.md", ...add(PROSE)))).toBe("runtime");
     expect(cls(file("src/domain/x.ts", ...add("// explains why the retry exists", "/** doc block */")))).toBe("runtime");
     expect(cls(file("bin/x.sh", ...add("# a note")))).toBe("runtime");
     expect(classifyDiff([file("README.md", ...add("hi"))]).routing).toEqual({ reviewer: false, verifier: false, probe: false });

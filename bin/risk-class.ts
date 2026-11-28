@@ -9,7 +9,7 @@
 // worktree before the commit or after the push. `--diff <file>` (or `-` for
 // stdin) reads a unified diff instead, e.g. `gh pr diff <n>`.
 //
-// Prints the class (docs | prompt | runtime | capability) and what it owes:
+// Prints the class (docs | runtime | capability) and what it owes:
 // reviewer, verifier, probe gate. `--json` prints the whole report. Exit 0
 // whatever the class (it routes, it does not gate), 2 on a usage problem or a
 // diff it cannot read - the self-fix guide treats that as `runtime`.

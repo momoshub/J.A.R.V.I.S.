@@ -1,3 +1,5 @@
+import { POLICY_DOC_NAMES } from "./verifyBrief.ts";
+
 /**
  * Risk by behaviour, not by folder: classify a diff by what it can CHANGE, and
  * fail closed. The PATH decides the floor; no line of content ever lowers it
@@ -97,13 +99,15 @@ const TEST_PATH_RE = /(?:^|\/)(?:tests?|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[c
 const GITHOOK_RE = /(?:^|\/)\.githooks\//;
 
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */
-const STEERING_PATH_RE = /(?:^|\/)(?:CLAUDE|AGENTS|GEMINI)(?:\.local|\.override)?\.md$|(?:^|\/)SKILL\.md$|(?:^|\/)\.claude\/|(?:^|\/)skills\/|(?:^|\/)adapter-mirror\/|(?:^|\/)prompt-guides\/|(?:^|\/)docs\/probe-cases\/|(?:^|\/)\.github\/(?:copilot-instructions\.md|(?:instructions|prompts|agents|chatmodes)\/)|(?:^|\/)\.(?:cursor|clinerules)\//i;
+// POLICY_DOC_NAMES is the verifier brief's own list (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
+const POLICY_DOC_RE = new RegExp(`(?:^|/)(?:${POLICY_DOC_NAMES.map((n) => n.replace(".", "\\.")).join("|")})$`, "i");
+const STEERING_PATH_RE = /(?:^|\/)(?:CLAUDE|AGENTS?|GEMINI|ADAPTER|CARD)(?:\.local|\.override)?\.md$|(?:^|\/)\.(?:windsurf|roo|kiro|junie|gemini)\/|(?:^|\/)(?:commands|agents)\/|(?:^|\/)SKILL\.md$|(?:^|\/)\.claude\/|(?:^|\/)skills\/|(?:^|\/)adapter-mirror\/|(?:^|\/)prompt-guides\/|(?:^|\/)docs\/probe-cases\/|(?:^|\/)\.github\/(?:copilot-instructions\.md|(?:instructions|prompts|agents|chatmodes)\/)|(?:^|\/)\.(?:cursor|clinerules)\//i;
 /** What the runtime loads as config that grants tools or runs commands: settings, mcp config, hooks. */
 const STEERING_CONFIG_RE = /(?:^|\/)settings[^/]*\.json$|(?:^|\/)\.?mcp[^/]*\.json$|(?:^|\/)\.?hooks?\/|(?:^|\/)\.husky\//i;
 // Only what cannot run or name a dependency: no svg (a `<script>`), no txt (`requirements.txt`), no mdx (compiled JSX with expressions)
 const DOC_EXT_RE = /\.(?:md|rst|png|jpe?g|gif|webp|ico|pdf)$|(?:^|\/)(?:LICENSE|NOTICE)$/i;
 
-export const isSteeringPath = (p: string): boolean => STEERING_PATH_RE.test(p) || STEERING_CONFIG_RE.test(p);
+export const isSteeringPath = (p: string): boolean => POLICY_DOC_RE.test(p) || STEERING_PATH_RE.test(p) || STEERING_CONFIG_RE.test(p);
 /** A plain doc file outside every steering path: the only kind of path that is `docs`. */
 export const isDocPath = (p: string): boolean => DOC_EXT_RE.test(p) && !isSteeringPath(p);
 
@@ -155,7 +159,7 @@ const classifyFile = (file: ChangedFile): { risk: FileRisk; promptText: boolean 
   const verdicts: Verdict[] = [];
   const push = (cls: RiskClass, reason: string, promptText = false): void => void verdicts.push({ class: cls, reason, promptText });
 
-  if (paths.some((p) => STEERING_PATH_RE.test(p))) push("runtime", "steering file (the path decides, no line is read)", true);
+  if (paths.some((p) => POLICY_DOC_RE.test(p) || STEERING_PATH_RE.test(p))) push("runtime", "steering file (the path decides, no line is read)", true);
   if (paths.some((p) => STEERING_CONFIG_RE.test(p))) push("capability", "tools, mcp servers or hooks: settings, mcp config or hooks file", true);
   if (any(LOCKFILE_RE)) push("capability", "dependencies: lockfile changed");
   if (any(DEPENDENCY_FILE_RE) || any(PACKAGE_JSON_RE)) push("capability", "dependencies: manifest or requirements file changed");
