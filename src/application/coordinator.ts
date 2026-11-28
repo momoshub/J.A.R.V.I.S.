@@ -126,6 +126,8 @@ export type CoordinatorTurnRequest = {
   /** Answer whether the turn really ran: an ignored or restart-cut turn is not one that handled its picture. */
   reportRan: true;
   trigger?: "loop";
+  /** The inbox row of the owner's message this turn answers, so a restart cuts it and the next process answers again. */
+  inboxRowId?: number;
 };
 
 /** A message the owner typed in their DM, as the Slack intake saw it. */
@@ -136,6 +138,8 @@ export type OwnerMessage = {
   readonly threadTs: string;
   readonly messageTs: string;
   readonly text: string;
+  /** The gateway inbox row it came in on; set, a restart cuts the turn and the next process answers the message again. */
+  readonly inboxRowId?: number;
 };
 
 export type CoordinatorDeps = {
@@ -170,7 +174,7 @@ export type CoordinatorDeps = {
   readonly ownPrs: () => Promise<{ readonly prs: readonly OwnPr[]; readonly problem?: string }>;
   readonly unanswered: (slackUserId: string, since: number, before: number) => readonly EndedThread[];
   /** `usage` is what the turn cost, when the model reported it: it goes into the digest's footer, and only for a turn that `ran`. */
-  readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; usage?: FooterUsage } | undefined | void>;
+  readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; cut?: boolean; usage?: FooterUsage } | undefined | void>;
   /** The language of the digest, of blockers and of what the turn writes. Vietnamese when left out. */
   readonly lang?: CoordinatorLang;
   /** Minutes east of UTC the owner's day is read in. */
@@ -605,10 +609,14 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
         loop: false,
         hold: true,
         reportRan: true,
+        ...(m.inboxRowId !== undefined ? { inboxRowId: m.inboxRowId } : {}),
       });
       const text = reply?.text.trim();
-      if (!reply?.ran) {
-        // Ignored, or cut for a restart: this turn carries no inbox row, so nothing redelivers it. Say so rather than drop it silently.
+      if (reply?.cut) {
+        // Cut at a restart's budget: the inbox row stays open and the next process runs this message again from the top.
+        log("a message to me was cut for a restart, it is answered again after it");
+      } else if (!reply?.ran) {
+        // Ignored (not a restart cut, which is answered again): say so rather than drop it silently.
         log("a message to me was not answered (the turn was ignored or cut for a restart)");
         await answerIn(words.chatFailed);
       } else if (text && !/no[_ ]reply/i.test(text)) await answerIn(text, reply.usage);

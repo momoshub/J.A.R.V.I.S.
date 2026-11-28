@@ -810,7 +810,7 @@ describe("recording how a turn ended", () => {
     });
     deps.threadQueue = createThreadQueue();
     deps.runs = runs;
-    expect(await respond(deps, inbound)).toEqual({ kind: "ignored" });
+    expect(await respond(deps, inbound)).toEqual({ kind: "ignored", cut: true });
     const [t] = turns.since(0);
     expect(t?.outcome).toBe("stopped");
   });

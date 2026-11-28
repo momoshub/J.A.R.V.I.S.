@@ -2389,6 +2389,14 @@ describe("createHandler: the owner talking to the coordinator", () => {
     expect(logs.some((l) => l.startsWith("coordinator chat"))).toBe(true);
   });
 
+  test("a message that came in on the gateway inbox hands its row over, so a restart can cut the turn and run it again", async () => {
+    const seen: OwnerMessage[] = [];
+    const { llm } = llmCalls();
+    const { handle, msg } = build({ llm, streamUpdates: false, coordinatorChat: async (m) => (seen.push(m), true) });
+    await handle(typed(msg("what are you tracking?", "100.1", "100.9"), { inbox: { rowId: 55, attempt: 2 } }));
+    expect(seen[0]?.inboxRowId).toBe(55);
+  });
+
   test("a message the coordinator does not take is the normal bot's", async () => {
     const { llm, calls } = llmCalls();
     const { handle, msg, said } = build({ llm, streamUpdates: false, coordinatorChat: async () => false });

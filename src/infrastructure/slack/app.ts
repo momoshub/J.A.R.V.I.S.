@@ -502,7 +502,7 @@ export const createHandler =
     // Only what a person typed counts: no followed thread's chatter, no bot's message, no command line (a command typed there is a command).
     if (msg.typed && !msg.following && !msg.viaBot && !msg.batch?.length && deps.coordinator && commandLineOf(msg.text, config.commandPrefix) === undefined) {
       const took = await deps.coordinator
-        .chat({ channelId: msg.channelId, userId: msg.userId, threadTs: msg.threadTs, messageTs: msg.messageTs, text: msg.text })
+        .chat({ channelId: msg.channelId, userId: msg.userId, threadTs: msg.threadTs, messageTs: msg.messageTs, text: msg.text, ...(msg.inbox ? { inboxRowId: msg.inbox.rowId } : {}) })
         .catch((e: unknown) => {
           log(`coordinator chat failed, the message goes to the normal bot: ${e instanceof Error ? e.message : String(e)}`);
           return false;

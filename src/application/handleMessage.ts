@@ -427,7 +427,8 @@ export type HandleResult =
    */
   | { kind: "reply"; text: string; by?: string; usage?: LlmUsage; trigger?: InternalKind; turn?: string }
   | { kind: "denied"; text: string }
-  | { kind: "ignored" };
+  /** `cut`: a restart cut it at its budget, so the next process runs the message again (not a message nobody answers). */
+  | { kind: "ignored"; cut?: true };
 
 /**
  * Human messages that reached the bot in a thread another thread wrote into (a cross-thread post or upload, `post`) are told
@@ -788,7 +789,7 @@ export const handleMessage = async (
   // picks the message up again on this session. Recording the fragment as the
   // answer, or moving the session past the message, would hand the retry its
   // own half-reply as the new turn instead of the question.
-  if (isRestartCut(signal)) return { kind: "ignored" };
+  if (isRestartCut(signal)) return { kind: "ignored", cut: true };
 
   // Already bound above; this only records that the turn landed and how far the
   // session has now been shown.

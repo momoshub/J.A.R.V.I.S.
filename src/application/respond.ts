@@ -176,7 +176,7 @@ export const respond = async (
       // is not the answer, and the next process picks the message up again.
       const restartCut = (): HandleResult => {
         record("stopped", "cut for a restart, picked up again after it");
-        return { kind: "ignored" };
+        return { kind: "ignored", cut: true };
       };
       try {
         // A thread driving a workflow keeps talking to that session, not to the

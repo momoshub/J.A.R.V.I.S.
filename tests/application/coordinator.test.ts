@@ -893,6 +893,23 @@ describe("the owner talks to the coordinator", () => {
     }
   });
 
+  test("a restart cut: the turn carries the inbox row and nothing is posted, the row is answered again after the restart", async () => {
+    const seen: unknown[] = [];
+    const cut = setup(NOON, {
+      runTurn: async (req) => {
+        seen.push(req);
+        return { text: "", ran: false, cut: true };
+      },
+    });
+    cut.repo.addPost("D1", "p1", "digest", NOON);
+    expect(await cut.coordinator.chat({ ...says("hi", "p1", { messageTs: "9.1" }), inboxRowId: 41 })).toBe(true);
+    expect(seen).toMatchObject([{ inboxRowId: 41, hold: true, reportRan: true }]);
+    expect(cut.replies).toHaveLength(0);
+    // A row-less message never sets one.
+    await cut.coordinator.chat(says("hi", "p1", { messageTs: "9.2" }));
+    expect(seen[1]).not.toHaveProperty("inboxRowId");
+  });
+
   test("the chat turn is not the tick's: it does not mark the tick as running", async () => {
     const s = await withPosts();
     await s.coordinator.chat(says("hi", "p1", { messageTs: "9.1" }));

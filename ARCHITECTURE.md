@@ -248,6 +248,8 @@ no classes.
   turn on the same session, and quiet hours do not hold it. Only the owner reaches it;
   anyone else in such a thread, and everything outside the owner's DM, gets the
   normal bot.
+  A restart does not lose the message: the turn carries the message's inbox row, so a
+  restart cuts it at its budget and the next process answers the message again.
   The coordinator also takes the small approvals
   off the owner's hands, in code: a non-prod `other` blocker that is provably
   low-risk is approved by the coordinator, and a new bug report is approved by it
