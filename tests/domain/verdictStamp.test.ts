@@ -3,7 +3,7 @@ import { kindOf, MARKER_WORD, parseStamp, ROLE_OF_KIND, stampBody, stampLine, st
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const marker = { role: "reviewer" as const, ticketId: "a1b2c3d4", dispatchId: "ctx_rev1", sha: SHA };
-const row: VerdictStamp = { repo: "o/r", number: 4, commentId: 9, ...marker, kind: "review", createdAt: 1 };
+const row: VerdictStamp = { repo: "o/r", number: 4, commentId: 9, ...marker, kind: "review", createdAt: 1, bodyHash: "f".repeat(64) };
 
 describe("verdict stamp", () => {
   test("the bot's body is the worker's text, a blank line, then the marker as the last line; it parses back", () => {

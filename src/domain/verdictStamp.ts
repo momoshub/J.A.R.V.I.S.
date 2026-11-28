@@ -8,6 +8,7 @@
  * that comment id says the same thing: a writer can comment as the app too, so a marker in a body proves nothing on its own. Pure rules;
  * the store is `infrastructure/db/verdictStampRepo.ts`.
  */
+import { createHash } from "node:crypto";
 import { VERDICT_ROLES, type VerdictRole } from "./workerTicket.ts";
 
 /** What a comment's opening words say it is. `other` is a comment with no verdict words. */
@@ -34,6 +35,8 @@ export type VerdictStamp = {
   readonly sha: string;
   readonly kind: VerdictKind;
   readonly createdAt: number;
+  /** sha256 (hex) of the exact body the bot posted: a comment whose body no longer hashes to it was altered, whatever GitHub says about edits. */
+  readonly bodyHash: string;
 };
 
 /** The marker's fields: what the body carries; the row has the rest. */
@@ -43,6 +46,9 @@ export type StampMarker = Pick<VerdictStamp, "role" | "ticketId" | "dispatchId" 
 export const MARKER_WORD = /<!--\s*jarvis-verdict/i;
 
 const MARKER = new RegExp(`^<!-- jarvis-verdict role=(${VERDICT_ROLES.join("|")}) ticket=([0-9a-f]{8}) dispatch=(ctx_[A-Za-z0-9_-]+) sha=([0-9a-f]{40}) -->$`);
+
+/** The hash a row keeps of a posted body. */
+export const bodyHashOf = (body: string): string => createHash("sha256").update(body).digest("hex");
 
 export const stampLine = (m: StampMarker): string => `<!-- jarvis-verdict role=${m.role} ticket=${m.ticketId} dispatch=${m.dispatchId} sha=${m.sha.toLowerCase()} -->`;
 

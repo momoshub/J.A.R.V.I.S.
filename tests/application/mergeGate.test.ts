@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createGithubActions, type GithubActionDeps } from "../../src/application/githubAppActions.ts";
 import { runMergeGate, type MergeGateConfig } from "../../src/application/mergeGate.ts";
 import type { AllowedUser } from "../../src/domain/types.ts";
-import { kindOf, stampBody, type VerdictStamp } from "../../src/domain/verdictStamp.ts";
+import { bodyHashOf, kindOf, stampBody, type VerdictStamp } from "../../src/domain/verdictStamp.ts";
 import type { VerdictRole } from "../../src/domain/workerTicket.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -75,7 +75,8 @@ describe("runMergeGate", () => {
     const ROLES: VerdictRole[] = ["reviewer", "verifier", "flow-auditor"];
     const marker = (role: VerdictRole, o: { sha?: string; dispatch?: string } = {}) => ({ role, ticketId: `${ROLES.indexOf(role)}`.repeat(8), dispatchId: o.dispatch ?? `ctx_${role}`, sha: o.sha ?? SHA });
     const stampedComment = (id: number, role: VerdictRole, o: { sha?: string; dispatch?: string } = {}) => ({ id, user: { login: "jarvis[bot]", type: "Bot" }, body: stampBody(ROLE_TEXT[role], marker(role, o)) });
-    const rows = (): Map<number, VerdictStamp> => new Map(ROLES.map((r, i) => [i + 1, { repo: "o/r", number: 9, commentId: i + 1, ...marker(r), kind: kindOf(ROLE_TEXT[r]), createdAt: 1 } satisfies VerdictStamp]));
+    const hashOf = (role: VerdictRole) => bodyHashOf(stampBody(ROLE_TEXT[role], marker(role)));
+    const rows = (): Map<number, VerdictStamp> => new Map(ROLES.map((r, i) => [i + 1, { repo: "o/r", number: 9, commentId: i + 1, ...marker(r), kind: kindOf(ROLE_TEXT[r]), createdAt: 1, bodyHash: hashOf(r) } satisfies VerdictStamp]));
     const gate = { ...config, appVerdicts: true, attesters: [] as string[] };
     const run = (g: ReturnType<typeof github>, stamps: Map<number, VerdictStamp>, writerDispatch?: string) =>
       runMergeGate(gate, g.request, "o/r", 9, SHA, { stamps: () => [...stamps.values()], ...(writerDispatch ? { writerDispatch } : {}) });

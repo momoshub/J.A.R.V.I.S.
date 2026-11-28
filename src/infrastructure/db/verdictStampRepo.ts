@@ -24,6 +24,7 @@ type Row = {
   sha: string;
   kind: string;
   created_at: number;
+  body_hash: string;
 };
 
 const fromRow = (r: Row): VerdictStamp => ({
@@ -36,18 +37,19 @@ const fromRow = (r: Row): VerdictStamp => ({
   sha: r.sha,
   kind: r.kind as VerdictKind,
   createdAt: r.created_at,
+  bodyHash: r.body_hash,
 });
 
 export const createVerdictStampRepo = (db: DbClient): VerdictStampRepo => {
   const insert = db.query(
-    `INSERT OR IGNORE INTO verdict_stamps (repo, comment_id, pr_number, ticket_id, role, dispatch_id, sha, kind, created_at)
-     VALUES ($repo, $comment, $pr, $ticket, $role, $dispatch, $sha, $kind, $at)`,
+    `INSERT OR IGNORE INTO verdict_stamps (repo, comment_id, pr_number, ticket_id, role, dispatch_id, sha, kind, created_at, body_hash)
+     VALUES ($repo, $comment, $pr, $ticket, $role, $dispatch, $sha, $kind, $at, $hash)`,
   );
   const one = db.query<Row, [string, number]>("SELECT * FROM verdict_stamps WHERE repo = ? AND comment_id = ?");
   const ofPr = db.query<Row, [string, number]>("SELECT * FROM verdict_stamps WHERE repo = ? AND pr_number = ? ORDER BY created_at, comment_id");
   return {
     add: (s) =>
-      void insert.run({ $repo: s.repo.toLowerCase(), $comment: s.commentId, $pr: s.number, $ticket: s.ticketId, $role: s.role, $dispatch: s.dispatchId, $sha: s.sha.toLowerCase(), $kind: s.kind, $at: s.createdAt }),
+      void insert.run({ $repo: s.repo.toLowerCase(), $comment: s.commentId, $pr: s.number, $ticket: s.ticketId, $role: s.role, $dispatch: s.dispatchId, $sha: s.sha.toLowerCase(), $kind: s.kind, $at: s.createdAt, $hash: s.bodyHash }),
     byComment: (repo, commentId) => {
       const r = one.get(repo.toLowerCase(), commentId);
       return r ? fromRow(r) : undefined;

@@ -27,7 +27,7 @@ import type { AllowedUser } from "../domain/types.ts";
 import type { CommandLogRepo } from "../infrastructure/db/commandLogRepo.ts";
 import type { VerdictRole } from "../domain/workerTicket.ts";
 import { isWorkerToken, parseTtl, RENEW_ACTION, WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
-import { kindOf, MARKER_WORD, stampBody, type VerdictStamp } from "../domain/verdictStamp.ts";
+import { bodyHashOf, kindOf, MARKER_WORD, stampBody, type VerdictStamp } from "../domain/verdictStamp.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import { type MergeGateConfig, runMergeGate } from "./mergeGate.ts";
 import type { Clock } from "./ports.ts";
@@ -317,9 +317,12 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
           const commentId = Number((outs[0] as { id?: unknown } | undefined)?.id);
           if (Number.isInteger(commentId)) {
             try {
-              deps.stamps?.add({ repo: plan.repo, number: Number(req.number), commentId, ...stamp.row, kind: kindOf(String(req.body)), createdAt: deps.clock() });
+              // Hash what GitHub says it stored (the POST's answer), else what was sent.
+              const posted = (outs[0] as { body?: unknown }).body;
+              const sent = (stamp.calls[0]?.body as { body?: string } | undefined)?.body ?? "";
+              deps.stamps?.add({ repo: plan.repo, number: Number(req.number), commentId, ...stamp.row, kind: kindOf(String(req.body)), createdAt: deps.clock(), bodyHash: bodyHashOf(typeof posted === "string" ? posted : sent) });
             } catch (e) {
-              // The comment is posted without its audit row: the gate will not count it, which fails closed.
+              // The comment is posted without its audit row: the gate refuses a verdict-shaped comment with a stamp it has no row for.
               logAndIgnore("record verdict stamp")(e);
             }
           }

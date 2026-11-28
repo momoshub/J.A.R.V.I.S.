@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { evaluateGate, namesSha, parseGateList, touchesRuntime, type GateInput } from "../../src/domain/mergeGate.ts";
-import { kindOf, stampBody } from "../../src/domain/verdictStamp.ts";
+import { bodyHashOf, kindOf, stampBody } from "../../src/domain/verdictStamp.ts";
 import type { VerdictRole } from "../../src/domain/workerTicket.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -249,13 +249,13 @@ describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
   const verify = `[verify] ${SHA}\nVERDICT: verified`;
   const TICKET: Record<VerdictRole, string> = { reviewer: "a1a1a1a1", verifier: "b2b2b2b2", "flow-auditor": "c3c3c3c3" };
   const DISPATCH: Record<VerdictRole, string> = { reviewer: "ctx_rev", verifier: "ctx_ver", "flow-auditor": "ctx_aud" };
-  type Over = { dispatch?: string; sha?: string; edited?: boolean; ticket?: string; noRow?: boolean; rowSha?: string; rowKind?: ReturnType<typeof kindOf> };
+  type Over = { dispatch?: string; sha?: string; edited?: boolean; ticket?: string; noRow?: boolean; rowSha?: string; rowKind?: ReturnType<typeof kindOf>; rowText?: string };
   /** A comment the bot posted for a role ticket, and the audit row it wrote for it. */
   const stamped = (id: number, role: VerdictRole, text: string, o: Over = {}) => {
     const marker = { role, ticketId: o.ticket ?? TICKET[role], dispatchId: o.dispatch ?? DISPATCH[role], sha: o.sha ?? SHA };
     return {
       comment: { id, login: BOT, userType: BOT_TYPE, body: stampBody(text, marker), edited: o.edited ?? false },
-      rows: o.noRow ? [] : [{ repo: "o/r", number: 9, commentId: id, ...marker, sha: o.rowSha ?? marker.sha, kind: o.rowKind ?? kindOf(text), createdAt: 1 }],
+      rows: o.noRow ? [] : [{ repo: "o/r", number: 9, commentId: id, ...marker, sha: o.rowSha ?? marker.sha, kind: o.rowKind ?? kindOf(o.rowText ?? text), createdAt: 1, bodyHash: bodyHashOf(stampBody(o.rowText ?? text, marker)) }],
     };
   };
   const world = (items: ReturnType<typeof stamped>[], over: Partial<GateInput> = {}): GateInput =>
@@ -336,25 +336,44 @@ describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
     });
 
     test("an edited stamped comment refuses the merge: anyone with write access can edit another's comment", () => {
-      refusedWith(world([stamped(1, "reviewer", review, { edited: true }), ...good().slice(1)]), "was edited after it was posted");
+      refusedWith(world([stamped(1, "reviewer", review, { edited: true }), ...good().slice(1)]), "was altered after the bot posted it");
     });
 
     test("an edit that takes a later verdict's opening words away does not bring an earlier one back: the bot recorded what the comment was", () => {
       const later = (role: VerdictRole, text: string, rowKind: "review" | "verify" | "flow-audit") => stamped(9, role, text, { edited: true, rowKind });
       // a verifier's `[verify] ... failed` edited into plain words, or into another role's words, or an audit edited to carry no marker words
-      refusedWith(world([...good(), later("verifier", "verify notes\nVERDICT: failed", "verify")]), "was edited after it was posted");
-      refusedWith(world([...good(), later("verifier", "[review round 9]\nVERDICT: changes", "verify")]), "was edited after it was posted");
-      refusedWith(world([...good(), later("flow-auditor", "audit notes\nVERDICT: bullshit found", "flow-audit")]), "was edited after it was posted");
-      refusedWith(world([...good(), later("reviewer", "review notes\nVERDICT: changes", "review")]), "was edited after it was posted");
+      refusedWith(world([...good(), later("verifier", "verify notes\nVERDICT: failed", "verify")]), "was altered after the bot posted it");
+      refusedWith(world([...good(), later("verifier", "[review round 9]\nVERDICT: changes", "verify")]), "was altered after the bot posted it");
+      refusedWith(world([...good(), later("flow-auditor", "audit notes\nVERDICT: bullshit found", "flow-audit")]), "was altered after the bot posted it");
+      refusedWith(world([...good(), later("reviewer", "review notes\nVERDICT: changes", "review")]), "was altered after the bot posted it");
     });
 
     test("an edit that strips or mangles the marker of a later verdict does not bring an earlier one back: the bot's row still says what the comment was", () => {
       const later = stamped(9, "verifier", "[verify] later\nVERDICT: failed", { edited: true });
       const withBody = (f: (b: string) => string) => ({ ...later, comment: { ...later.comment, body: f(later.comment.body) } });
-      refusedWith(world([...good(), withBody((b) => b.split("\n").slice(0, -1).join("\n"))]), "was edited after it was posted"); // marker line removed
-      refusedWith(world([...good(), withBody((b) => b.replace("sha=", "sha=0"))]), "was edited after it was posted"); // marker malformed
-      refusedWith(world([...good(), withBody((b) => b.replace(/sha=[0-9a-f]{40}/, `sha=${"b".repeat(40)}`))]), "was edited after it was posted"); // another sha in the marker
-      expect(evaluateGate(world([...good(), { ...withBody((b) => b.split("\n").slice(0, -1).join("\n")), comment: { ...later.comment, edited: false, body: "[verify] later\nVERDICT: failed" } }]))).toEqual({ decision: "merge", runtime: true }); // unedited, unstamped app comment: ignored as before
+      refusedWith(world([...good(), withBody((b) => b.split("\n").slice(0, -1).join("\n"))]), "was altered after the bot posted it"); // marker line removed
+      refusedWith(world([...good(), withBody((b) => b.replace("sha=", "sha=0"))]), "was altered after the bot posted it"); // marker malformed
+      refusedWith(world([...good(), withBody((b) => b.replace(/sha=[0-9a-f]{40}/, `sha=${"b".repeat(40)}`))]), "was altered after the bot posted it"); // another sha in the marker
+    });
+
+    test("GitHub's edited flag is not trusted alone (updated_at has one-second resolution): a body that no longer hashes to what the bot posted refuses", () => {
+      const orig = "[verify] later\nVERDICT: not verified";
+      const doctored = (edit: (b: string) => string) => {
+        const w = stamped(9, "verifier", orig); // edited stays false
+        return { ...w, comment: { ...w.comment, body: edit(w.comment.body) } };
+      };
+      refusedWith(world([...good(), doctored((b) => b.split("\n").slice(0, -1).join("\n"))]), "was altered after the bot posted it"); // marker stripped
+      refusedWith(world([...good(), doctored((b) => b.replace("sha=", "sha=0"))]), "was altered after the bot posted it"); // marker mangled
+      refusedWith(world([...good(), doctored((b) => b.replace("not verified", "verified"))]), "was altered after the bot posted it"); // marker kept, verdict rewritten
+      // an unaltered later negative verdict refuses on its own words, an unaltered note is ignored
+      refusedWith(world([...good(), stamped(9, "verifier", orig)]), "VERDICT: verified");
+      expect(evaluateGate(world([...good(), stamped(9, "reviewer", "just a note")]))).toEqual({ decision: "merge", runtime: true });
+    });
+
+    test("a verdict-shaped comment with a stamp the bot holds no row for refuses: it may be a real negative verdict whose row write failed or has not landed yet", () => {
+      refusedWith(world([...good(), stamped(9, "verifier", "[verify] later\nVERDICT: not verified", { noRow: true })]), "holds no record of");
+      // no verdict words: nothing is lost by ignoring it
+      expect(evaluateGate(world([...good(), stamped(9, "verifier", "a note", { noRow: true })]))).toEqual({ decision: "merge", runtime: true });
     });
 
     test("an edited stamped comment that never was a verdict is still ignored", () => {

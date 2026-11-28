@@ -1794,6 +1794,7 @@ const migrateVerdictStamps = (db: Database): void => {
       sha         TEXT NOT NULL,
       kind        TEXT NOT NULL,
       created_at  INTEGER NOT NULL,
+      body_hash   TEXT NOT NULL,
       PRIMARY KEY (repo, comment_id)
     );
     CREATE INDEX IF NOT EXISTS idx_verdict_stamps_pr ON verdict_stamps (repo, pr_number);

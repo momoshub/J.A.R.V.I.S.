@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createGithubActions } from "../../src/application/githubAppActions.ts";
 import { ticketRig } from "./workerTicketFixture.ts";
 import type { AllowedUser, UserRole } from "../../src/domain/types.ts";
-import { parseStamp, type VerdictStamp } from "../../src/domain/verdictStamp.ts";
+import { bodyHashOf, parseStamp, type VerdictStamp } from "../../src/domain/verdictStamp.ts";
 
 const user = (slackId: string, role: UserRole): AllowedUser => ({ slackId, role, name: slackId }) as unknown as AllowedUser;
 const TTL = 3 * 60 * 60_000;
@@ -375,7 +375,7 @@ describe("role tickets: the bot stamps the verdict", () => {
     const posted = bodies.find((b) => b.path === "repos/o/r/issues/3/comments")?.body as { body: string };
     const parsed = parseStamp(posted.body);
     expect(parsed).toMatchObject({ ok: true, marker: { role: "reviewer", ticketId: id, dispatchId: dispatch, sha: SHA }, text: verdict.body });
-    expect(stamps).toEqual([{ repo: "o/r", number: 3, commentId: 777, ticketId: id, role: "reviewer", dispatchId: dispatch, sha: SHA, kind: "review", createdAt: 1000 }]);
+    expect(stamps).toEqual([{ repo: "o/r", number: 3, commentId: 777, ticketId: id, role: "reviewer", dispatchId: dispatch, sha: SHA, kind: "review", createdAt: 1000, bodyHash: bodyHashOf(posted.body) }]);
     expect(audit.at(-1)?.args).toContain("role=reviewer");
     expect(audit.at(-1)?.args).toContain("sha=0123456");
   });

@@ -1,5 +1,5 @@
 import { FLOW_AUDIT_MARKER, flowAuditProblem } from "./flowAudit.ts";
-import { kindOf, parseStamp, ROLE_OF_KIND, stampMatches, type StampMarker, type VerdictKind, type VerdictStamp } from "./verdictStamp.ts";
+import { bodyHashOf, kindOf, parseStamp, ROLE_OF_KIND, stampMatches, type StampMarker, type VerdictKind, type VerdictStamp } from "./verdictStamp.ts";
 
 /**
  * The merge gate, as pure rules. The decision to merge a PR used to be a shell
@@ -204,26 +204,22 @@ const stampedVerdicts = (input: GateInput): { verdicts: Stamped[]; problems: str
   for (const c of input.comments) {
     if (lc(c.login) !== lc(input.botLogin) || lc(c.userType ?? "") !== "bot") continue;
     const row = c.id === undefined ? undefined : input.stamps?.find((s) => s.commentId === c.id);
-    // The bot's row says what the comment was when it posted it, whatever the body says now: an edit that was a verdict refuses even when it stripped or mangled the marker (it would otherwise be skipped and an earlier verdict would stand).
-    if (c.edited && row && row.kind !== "other") {
-      problems.push(`a ${row.role} comment (${row.ticketId}) was edited after it was posted: an edited verdict proves nothing`);
+    // The bot's row says what the comment was when it posted it, whatever the body says now. `edited` is GitHub's updated_at != created_at at one-second resolution, so it is not trusted alone: the body must still hash to what the bot posted. A comment that was or is a verdict and no longer does refuses (it would otherwise be skipped, or worse counted, with an earlier verdict standing).
+    if (row && (row.kind !== "other" || kindOf(c.body) !== "other") && (c.edited || row.bodyHash !== bodyHashOf(c.body))) {
+      problems.push(`a ${row.role} comment (${row.ticketId}) was altered after the bot posted it: an altered verdict proves nothing`);
       continue;
     }
     const parsed = parseStamp(c.body);
     if (!parsed.ok) continue;
     if (!stampMatches(parsed.marker, row)) {
+      // A verdict-shaped comment that carries a stamp the bot has no matching row for (a failed row write, or the row not yet written, or a typed marker) refuses: skipping it could leave an earlier positive verdict standing over a later negative one.
+      if (!row && kindOf(parsed.text) !== "other") problems.push(`a ${kindOf(parsed.text)} comment (comment ${c.id ?? "?"}) carries a stamp the bot holds no record of: it cannot be told from a forged one, and an earlier verdict is not used instead`);
       unbacked++;
       continue;
     }
     const m = parsed.marker;
     roles.set(m.dispatchId, (roles.get(m.dispatchId) ?? new Set()).add(m.role));
     const kind = kindOf(parsed.text);
-    // An edit may have taken the verdict words away (or put another role's in): the bot's row says what the comment was when it posted it, so an edited comment that was or is a verdict refuses, never skipped.
-    const wasVerdict = (row as VerdictStamp).kind !== "other";
-    if (c.edited && (wasVerdict || kind !== "other")) {
-      problems.push(`a ${m.role} comment (${m.ticketId}) was edited after it was posted: an edited verdict proves nothing`);
-      continue;
-    }
     if (kind === "other" || ROLE_OF_KIND[kind] !== m.role) continue;
     if (input.writerDispatch && m.dispatchId === input.writerDispatch) {
       problems.push(`a ${m.role} verdict came from ${m.dispatchId}, the writer's own dispatch: the writer never judges its own PR`);

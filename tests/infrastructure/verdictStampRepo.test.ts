@@ -3,7 +3,7 @@ import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createVerdictStampRepo } from "../../src/infrastructure/db/verdictStampRepo.ts";
 import type { VerdictStamp } from "../../src/domain/verdictStamp.ts";
 
-const stamp: VerdictStamp = { repo: "Acme/Repo", number: 7, commentId: 42, ticketId: "a1b2c3d4", role: "verifier", dispatchId: "ctx_v1", sha: "A".repeat(40), kind: "verify", createdAt: 5 };
+const stamp: VerdictStamp = { repo: "Acme/Repo", number: 7, commentId: 42, ticketId: "a1b2c3d4", role: "verifier", dispatchId: "ctx_v1", sha: "A".repeat(40), kind: "verify", createdAt: 5, bodyHash: "f".repeat(64) };
 
 describe("verdict stamp repo", () => {
   test("one audit row per stamped comment, found by repo (case-insensitive) and comment id", () => {
