@@ -107,7 +107,7 @@ export const parseFlowAudit = (body: string): ParsedAudit => {
   // A table row is judged by its first cell, so a claim row quoting a verdict is no verdict line but `VERDICT: x | y | SUPPORTED` still is one.
   const verdictLines = lines.filter((l) => {
     const first = (l.match(/\|/g) ?? []).length >= 2 ? (l.replace(/^\|+\s*/, "").split("|")[0] ?? "") : l;
-    return /^[a-z ]{0,20}\bverdict\s*:/i.test(first.replace(/^[\s>*_`#+•-]*(?:\d+[.)]\s*)?[\s>*_`#+•-]*/, "").replace(/[*_`]/g, ""));
+    return /^[^|:]{0,20}\bverdict\b[^|:]{0,20}:/i.test(first.replace(/^[\s>*_`#+•-]*(?:\d+[.)]\s*)?[\s>*_`#+•-]*/, "").replace(/[*_`]/g, ""));
   });
   if (verdictLines.length !== 1) return { ok: false, reason: `${verdictLines.length} VERDICT lines, exactly one is allowed` };
   const m = lastLine(body).match(/^VERDICT:\s*(clean|bullshit found)\s*$/i);

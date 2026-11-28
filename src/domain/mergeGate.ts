@@ -213,11 +213,13 @@ const stampedVerdicts = (input: GateInput): { verdicts: Stamped[]; problems: str
     const m = parsed.marker;
     roles.set(m.dispatchId, (roles.get(m.dispatchId) ?? new Set()).add(m.role));
     const kind = kindOf(parsed.text);
-    if (kind === "other" || ROLE_OF_KIND[kind] !== m.role) continue;
-    if (c.edited) {
+    // An edit may have taken the verdict words away (or put another role's in): the bot's row says what the comment was when it posted it, so an edited comment that was or is a verdict refuses, never skipped.
+    const wasVerdict = (row as VerdictStamp).kind !== "other";
+    if (c.edited && (wasVerdict || kind !== "other")) {
       problems.push(`a ${m.role} comment (${m.ticketId}) was edited after it was posted: an edited verdict proves nothing`);
       continue;
     }
+    if (kind === "other" || ROLE_OF_KIND[kind] !== m.role) continue;
     if (input.writerDispatch && m.dispatchId === input.writerDispatch) {
       problems.push(`a ${m.role} verdict came from ${m.dispatchId}, the writer's own dispatch: the writer never judges its own PR`);
       continue;

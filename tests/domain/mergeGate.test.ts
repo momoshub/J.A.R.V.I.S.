@@ -249,13 +249,13 @@ describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
   const verify = `[verify] ${SHA}\nVERDICT: verified`;
   const TICKET: Record<VerdictRole, string> = { reviewer: "a1a1a1a1", verifier: "b2b2b2b2", "flow-auditor": "c3c3c3c3" };
   const DISPATCH: Record<VerdictRole, string> = { reviewer: "ctx_rev", verifier: "ctx_ver", "flow-auditor": "ctx_aud" };
-  type Over = { dispatch?: string; sha?: string; edited?: boolean; ticket?: string; noRow?: boolean; rowSha?: string };
+  type Over = { dispatch?: string; sha?: string; edited?: boolean; ticket?: string; noRow?: boolean; rowSha?: string; rowKind?: ReturnType<typeof kindOf> };
   /** A comment the bot posted for a role ticket, and the audit row it wrote for it. */
   const stamped = (id: number, role: VerdictRole, text: string, o: Over = {}) => {
     const marker = { role, ticketId: o.ticket ?? TICKET[role], dispatchId: o.dispatch ?? DISPATCH[role], sha: o.sha ?? SHA };
     return {
       comment: { id, login: BOT, userType: BOT_TYPE, body: stampBody(text, marker), edited: o.edited ?? false },
-      rows: o.noRow ? [] : [{ repo: "o/r", number: 9, commentId: id, ...marker, sha: o.rowSha ?? marker.sha, kind: kindOf(text), createdAt: 1 }],
+      rows: o.noRow ? [] : [{ repo: "o/r", number: 9, commentId: id, ...marker, sha: o.rowSha ?? marker.sha, kind: o.rowKind ?? kindOf(text), createdAt: 1 }],
     };
   };
   const world = (items: ReturnType<typeof stamped>[], over: Partial<GateInput> = {}): GateInput =>
@@ -337,6 +337,19 @@ describe("role-stamped verdicts (MERGE_GATE_APP_VERDICTS)", () => {
 
     test("an edited stamped comment refuses the merge: anyone with write access can edit another's comment", () => {
       refusedWith(world([stamped(1, "reviewer", review, { edited: true }), ...good().slice(1)]), "was edited after it was posted");
+    });
+
+    test("an edit that takes a later verdict's opening words away does not bring an earlier one back: the bot recorded what the comment was", () => {
+      const later = (role: VerdictRole, text: string, rowKind: "review" | "verify" | "flow-audit") => stamped(9, role, text, { edited: true, rowKind });
+      // a verifier's `[verify] ... failed` edited into plain words, or into another role's words, or an audit edited to carry no marker words
+      refusedWith(world([...good(), later("verifier", "verify notes\nVERDICT: failed", "verify")]), "was edited after it was posted");
+      refusedWith(world([...good(), later("verifier", "[review round 9]\nVERDICT: changes", "verify")]), "was edited after it was posted");
+      refusedWith(world([...good(), later("flow-auditor", "audit notes\nVERDICT: bullshit found", "flow-audit")]), "was edited after it was posted");
+      refusedWith(world([...good(), later("reviewer", "review notes\nVERDICT: changes", "review")]), "was edited after it was posted");
+    });
+
+    test("an edited stamped comment that never was a verdict is still ignored", () => {
+      expect(evaluateGate(world([...good(), stamped(9, "reviewer", "just a note", { edited: true })]))).toEqual({ decision: "merge", runtime: true });
     });
 
     test("the writer's own dispatch never judges its PR", () => {

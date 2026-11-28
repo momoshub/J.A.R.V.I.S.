@@ -224,6 +224,12 @@ describe("parseFlowAudit / flowAuditProblem", () => {
       expect(flowAuditProblem(audit({ extra: `${dressed}\n` }), H2)).toContain("2 VERDICT lines");
   });
 
+  test("a VERDICT line with an emoji before it or a qualifier before its colon still counts", () => {
+    for (const odd of ["✅ VERDICT: bullshit found", "Verdict (final): bullshit found", "🚫 **Verdict** (final): bullshit found"]) {
+      expect(flowAuditProblem(audit({ extra: `${odd}\n` }), H2)).toContain("2 VERDICT lines");
+    }
+  });
+
   test("a piped VERDICT line still counts: clean cannot sit under `VERDICT: bullshit found | x | SUPPORTED`", () => {
     for (const piped of ["VERDICT: bullshit found | see gap | SUPPORTED", "| VERDICT: bullshit found | see gap | SUPPORTED |", "**VERDICT: bullshit found** | a | SUPPORTED"]) {
       expect(flowAuditProblem(audit({ extra: `${piped}\n` }), H2)).toContain("2 VERDICT lines");
