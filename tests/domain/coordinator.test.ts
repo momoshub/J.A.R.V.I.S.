@@ -14,6 +14,8 @@ import {
   isUrgent,
   journeyAction,
   coordinatorTurnText,
+  coordinatorChatText,
+  addressedTo,
   lapsedWorkerDispatch,
   localClock,
   localDay,
@@ -497,3 +499,50 @@ describe("routeBlocker: the coordinator approves the small non-prod ones itself"
   });
 });
 
+
+
+describe("addressedTo: a message that opens with the coordinator's name", () => {
+  test("the name, then a space or punctuation, is addressing; the rest is the ask", () => {
+    expect(addressedTo("Aide", "Aide, close journey 3")).toBe("close journey 3");
+    expect(addressedTo("Aide", "aide ơi tình hình sao")).toBe("ơi tình hình sao");
+    expect(addressedTo("Aide", "  AIDE: status?")).toBe("status?");
+    expect(addressedTo("Aide", "Aide... hello")).toBe("hello");
+  });
+  test("a different word that merely starts with the name, a name inside a sentence, and the bare name are not", () => {
+    expect(addressedTo("Aide", "Aidean, hello")).toBeUndefined();
+    expect(addressedTo("Aide", "ask Aide about it")).toBeUndefined();
+    expect(addressedTo("Aide", "Aide")).toBeUndefined();
+    expect(addressedTo("Aide", "Aide, ")).toBeUndefined();
+    expect(addressedTo("Aide", "")).toBeUndefined();
+  });
+  test("accents are compared as typed (composed or decomposed) and a name with regex characters is just text", () => {
+    expect(addressedTo("Trợ Lý", "trợ lý, hi")).toBe("hi");
+    expect(addressedTo("U\u0308", "\u00dc, hi")).toBe("hi");
+    expect(addressedTo("A.B", "A.B, hi")).toBe("hi");
+    expect(addressedTo("A.B", "AxB, hi")).toBeUndefined();
+  });
+});
+
+describe("coordinatorChatText", () => {
+  const text = (under: Parameters<typeof coordinatorChatText>[2], lang: "vi" | "en" = "en") =>
+    coordinatorChatText("Aide", "2026-11-27", under, "what are you tracking?", "//bot", lang);
+  test("it is the configured name that speaks, never a constant, and the owner's words are carried as they were", () => {
+    const t = text("digest");
+    expect(t).toContain("You are Aide");
+    expect(t).toContain("signed Aide");
+    expect(t).toContain("what are you tracking?");
+  });
+  test("it says what the owner answered, tells the turn it may act with the coordinator command and that quiet hours do not apply", () => {
+    expect(text("blocker")).toContain("a blocker you raised");
+    expect(text("name")).toContain("addressing you by name");
+    const t = text("digest");
+    expect(t).toContain("//bot coordinator blocker");
+    expect(t).toContain("//bot coordinator act");
+    expect(t).toContain("Quiet hours do not apply");
+    expect(t).toContain("inside the owner's role");
+  });
+  test("the language follows COORDINATOR_LANG", () => {
+    expect(text("digest", "vi")).toContain("Vietnamese");
+    expect(text("digest", "en")).toContain("answer in English");
+  });
+});

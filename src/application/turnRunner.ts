@@ -27,9 +27,11 @@ export type TurnRequest = {
   hold?: boolean;
   /**
    * With `hold`: answer `{ text, ran, usage }` always, where `ran` says the turn really ran (a reply, a silent NO_REPLY
-   * included) and not that it was ignored or cut for a restart, which `hold` alone reports as nothing, like a silence, and `usage` is what the turn cost when the model reported it.
+   * included) and not that it was ignored or cut for a restart, which `hold` alone reports as nothing, like a silence, `cut` that a restart cut it (its inbox row is run again by the next process), and `usage` is what the turn cost when the model reported it.
    */
   reportRan?: boolean;
+  /** The gateway inbox row the turn answers, so a restart can cut it and the next process runs the message again. */
+  inboxRowId?: number;
   /** What the bot's own sender is, for the reply's footer. */
   trigger?: InternalKind;
   /** A fired watch the owner created in their own turn: where its turn may write (`domain/writeTargets.ts`). */
@@ -44,7 +46,7 @@ export const createTurnRunner =
     /** The model a loop's fire runs on. */
     loopModel: () => string | undefined;
   }) =>
-  async ({ channelId, threadTs, slackUserId, text, keepSession, autoContinue, unprompted, workerLane, loop, hold, reportRan, trigger, watchGrant }: TurnRequest) => {
+  async ({ channelId, threadTs, slackUserId, text, keepSession, autoContinue, unprompted, workerLane, loop, hold, reportRan, inboxRowId, trigger, watchGrant }: TurnRequest) => {
     const result = await d.respond({
       channelId,
       slackUserId,
@@ -57,6 +59,7 @@ export const createTurnRunner =
       autoContinue,
       unprompted,
       workerLane,
+      ...(inboxRowId !== undefined ? { inboxRowId } : {}),
       trigger,
       ...(watchGrant ? { watchGrant } : {}),
       // A loop's fire runs on Sonnet; replies a person types in its DM thread are ordinary turns.
@@ -71,6 +74,7 @@ export const createTurnRunner =
       return {
         text: result.kind === "ignored" ? "" : (loopReplyOf(result.text)?.text ?? ""),
         ran: result.kind !== "ignored",
+        ...(result.kind === "ignored" && result.cut ? { cut: true } : {}),
         ...(usage ? { usage } : {}),
       };
     }

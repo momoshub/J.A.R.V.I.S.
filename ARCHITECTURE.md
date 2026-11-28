@@ -238,6 +238,18 @@ no classes.
   `COORDINATOR_LANG` (Vietnamese by default), and the digest message carries the grey
   usage footer: the last tick's line plus the day's total, kept in `coordinator_usage`
   and counted only for a turn that really ran.
+  The owner can talk to it: a reply they type under any message it posted in their
+  DM (the digest, a blocker and each re-ask, a self-fix note; recorded in
+  `coordinator_posts`, so it is a lookup, never text matching), or a top-level DM
+  that opens with its name, is answered by the coordinator itself on the day's
+  session, in the thread the owner wrote in, signed with its name, in
+  `COORDINATOR_LANG`. That turn has the tick turn's powers (the owner's role, the
+  internal `coordinator` command, never the owner bit), queues behind a running tick
+  turn on the same session, and quiet hours do not hold it. Only the owner reaches it;
+  anyone else in such a thread, and everything outside the owner's DM, gets the
+  normal bot.
+  A restart does not lose the message: the turn carries the message's inbox row, so a
+  restart cuts it at its budget and the next process answers the message again.
   The coordinator also takes the small approvals
   off the owner's hands, in code: a non-prod `other` blocker that is provably
   low-risk is approved by the coordinator, and a new bug report is approved by it
