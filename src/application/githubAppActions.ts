@@ -308,7 +308,7 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
           log(outcome.decision === "merged", `merge-gate ${outcome.decision}${"reasons" in outcome ? `: ${outcome.reasons.join("; ")}` : ""}`);
           return { number: Number(req.number), github: outcome };
         }
-        // A verdict is stamped by the bot, never by its writer: a body naming the marker is refused for every caller, and only a role ticket's comment gets one.
+        // A verdict is stamped by the bot, never by its writer: a body carrying the marker's opening is refused for every caller (prose that only mentions the name is fine), and only a role ticket's comment gets one.
         const stamp = plan.action === "comment" ? stampPlan(plan, req, worker?.ok ? worker : undefined) : undefined;
         if (typeof stamp === "string") return refuse(stamp);
         const outs: unknown[] = [];
