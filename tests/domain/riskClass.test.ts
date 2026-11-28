@@ -499,3 +499,27 @@ describe("classifyDiff and touchesRuntime agree on every path (round 17)", () =>
     }
   });
 });
+
+// round 18 audit: prose that describes the changed function must follow it (grep for the OLD behaviour, not for the reviewer's words)
+describe("the docs describe the merge gate and the steering list as the code has them (round 19)", () => {
+  test("no doc keeps the old touchesRuntime list (anything but *.md, docs/, web/, skills, guides, .env.example)", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const f of ["AGENTS.md", "README.md", "ARCHITECTURE.md"]) {
+      const text = readFileSync(f, "utf8");
+      expect([f, text.includes("anything but `*.md`")]).toEqual([f, false]);
+      expect([f, text.includes("anything that is not `*.md`")]).toEqual([f, false]);
+      expect([f, text.includes("`.claude/skills/`, `data/prompt-guides/`, `.env.example`")]).toEqual([f, false]);
+    }
+  });
+
+  test("AGENTS.md and README.md say the gate counts everything isDocPath does not call a plain doc file", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const f of ["AGENTS.md", "README.md"]) expect([f, readFileSync(f, "utf8").includes("`isDocPath` does not call a plain doc file")]).toEqual([f, true]);
+  });
+
+  test("AGENTS.md's steering list names every folder and file the classifier has", async () => {
+    const { readFileSync } = await import("node:fs");
+    const text = readFileSync("AGENTS.md", "utf8");
+    for (const name of [".windsurf/", ".roo/", ".kiro/", ".junie/", ".gemini/", ".amazonq/", ".continue/", ".augment/", ".trae/", ".agent/", "CONVENTIONS.md", "output-styles/", "ADAPTER.md", "CARD.md", "SECURITY.md", "ARCHITECTURE.md"]) expect([name, text.includes(`\`${name}\``)]).toEqual([name, true]);
+  });
+});
