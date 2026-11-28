@@ -101,15 +101,17 @@ const GITHOOK_RE = /(?:^|\/)\.githooks\//;
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */
 // POLICY_DOC_NAMES is the verifier brief's own list (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
 const POLICY_DOC_RE = new RegExp(`(?:^|/)(?:${POLICY_DOC_NAMES.map((n) => n.replace(".", "\\.")).join("|")})$`, "i");
-const STEERING_PATH_RE = /(?:^|\/)(?:CLAUDE|AGENTS?|GEMINI|ADAPTER|CARD)(?:\.local|\.override)?\.md$|(?:^|\/)\.(?:windsurf|roo|kiro|junie|gemini)\/|(?:^|\/)(?:commands|agents)\/|(?:^|\/)SKILL\.md$|(?:^|\/)\.claude\/|(?:^|\/)skills\/|(?:^|\/)adapter-mirror\/|(?:^|\/)prompt-guides\/|(?:^|\/)docs\/probe-cases\/|(?:^|\/)\.github\/(?:copilot-instructions\.md|(?:instructions|prompts|agents|chatmodes)\/)|(?:^|\/)\.(?:cursor|clinerules)\//i;
+const STEERING_PATH_RE = /(?:^|\/)(?:CLAUDE|AGENTS?|GEMINI|ADAPTER|CARD)(?:\.local|\.override)?\.md$|(?:^|\/)\.(?:windsurf|roo|kiro|junie|gemini|amazonq|continue|augment|trae|agent)\/|(?:^|\/)(?:CONVENTIONS\.md|output-styles\/)|(?:^|\/)(?:commands|agents)\/|(?:^|\/)SKILL\.md$|(?:^|\/)\.claude\/|(?:^|\/)skills\/|(?:^|\/)adapter-mirror\/|(?:^|\/)prompt-guides\/|(?:^|\/)docs\/probe-cases\/|(?:^|\/)\.github\/(?:copilot-instructions\.md|(?:instructions|prompts|agents|chatmodes)\/)|(?:^|\/)\.(?:cursor|clinerules)\//i;
 /** What the runtime loads as config that grants tools or runs commands: settings, mcp config, hooks. */
 const STEERING_CONFIG_RE = /(?:^|\/)settings[^/]*\.json$|(?:^|\/)\.?mcp[^/]*\.json$|(?:^|\/)\.?hooks?\/|(?:^|\/)\.husky\//i;
 // Only what cannot run or name a dependency: no svg (a `<script>`), no txt (`requirements.txt`), no mdx (compiled JSX with expressions)
 const DOC_EXT_RE = /\.(?:md|rst|png|jpe?g|gif|webp|ico|pdf)$|(?:^|\/)(?:LICENSE|NOTICE)$/i;
 
 export const isSteeringPath = (p: string): boolean => POLICY_DOC_RE.test(p) || STEERING_PATH_RE.test(p) || STEERING_CONFIG_RE.test(p);
-/** A plain doc file outside every steering path: the only kind of path that is `docs`. */
-export const isDocPath = (p: string): boolean => DOC_EXT_RE.test(p) && !isSteeringPath(p);
+/** A plain doc file outside every steering and capability path: the only kind of path that is `docs`, for the script and for the merge gate alike. */
+// the paths that are a capability by where they sit, not by what they hold: a README in a workflow, action or hook folder is not a doc either
+const CAPABILITY_PATH_RES: readonly RegExp[] = [LOCKFILE_RE, DEPENDENCY_FILE_RE, PACKAGE_JSON_RE, MANIFEST_RE, WORKFLOW_RE, GITHOOK_RE];
+export const isDocPath = (p: string): boolean => DOC_EXT_RE.test(p) && !isSteeringPath(p) && !CAPABILITY_PATH_RES.some((re) => re.test(p));
 
 const STEERING_WORD_RE = /\b(?:never|always|must|do not|don't|you|your|should|before you|only if|instead of|make sure|ask the|tell the)\b/i;
 const CODE_SHAPE_RE = /=>|\bfunction\b|^\s*(?:const|let|var|import|export|return|if|for|while|type|interface)\b|[;{}]\s*$|\)\s*[,;]?\s*$/;
@@ -169,7 +171,7 @@ const classifyFile = (file: ChangedFile): { risk: FileRisk; promptText: boolean 
 
   // a code line can only RAISE the class: it names a capability, or it is prompt text that owes the probe gate. Tests mention tokens and spawn processes all day
   // (runtime, never scanned) and markdown prose mentions every capability word (the path already decided its class)
-  const scan = !file.binary && !TEST_PATH_RE.test(file.path) && !paths.every((p) => /\.md$/i.test(p));
+  const scan = !file.binary && !TEST_PATH_RE.test(file.path) && !paths.every((p) => /\.md$/i.test(p) || isDocPath(p));
   if (scan) {
     for (const { text } of changedLines(file.patch)) {
       const cap = capabilityOf(text);
