@@ -107,8 +107,31 @@ describe("the status message while the turn runs", () => {
     for (let i = 1; i < heads.length; i++) expect(heads[i]).not.toBe(heads[i - 1]);
     await m.end();
     await m.idle();
-    // the final collapse is one more send: one more pick, again not the last one shown
-    expect(f.calls.at(-1)?.text.split("\n")[0]).not.toBe(heads.at(-1));
+  });
+
+  test("the thinking placeholder is the header alone, one label, even with a picker", async () => {
+    const f = fake();
+    const pick = createLabelPicker(() => ["a", "b", "c"]);
+    const m = createStatusMessage({ api: f.api, ...FAST, label: pick });
+    m.thinking("something else");
+    await Bun.sleep(40);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]?.text.split("\n")).toHaveLength(1);
+    await m.end();
+    await m.idle();
+  });
+
+  test("the final collapse picks again, not the label last shown", async () => {
+    const f = fake();
+    const pick = createLabelPicker(() => ["a", "b", "c"]);
+    const m = createStatusMessage({ api: f.api, ...FAST, label: pick });
+    m.step({ id: "x", title: "X", state: "error" });
+    await Bun.sleep(40);
+    await m.end();
+    await m.idle();
+    const heads = f.calls.map((c) => c.text.split("\n")[0]);
+    expect(heads).toHaveLength(2);
+    expect(heads[1]).not.toBe(heads[0]);
   });
 
   test("a finishing update keeps the log line the step started with, and the step its place", async () => {
@@ -161,12 +184,12 @@ describe("the status message while the turn runs", () => {
     await m.idle();
   });
 
-  test("the thinking line is posted, then replaced by the first step", async () => {
+  test("the thinking line is posted as the header alone, then replaced by the first step", async () => {
     const f = fake();
     const m = createStatusMessage({ api: f.api, ...FAST });
     m.thinking("working on it...");
     await Bun.sleep(15);
-    expect(f.calls[0]).toMatchObject({ op: "post", text: "Burning token…\nin_progress: working on it..." });
+    expect(f.calls[0]).toMatchObject({ op: "post", text: "Burning token…" });
     m.step({ id: "a", title: "A", state: "in_progress" });
     await Bun.sleep(80);
     expect(f.calls.at(-1)).toMatchObject({ op: "update", text: "Burning token…\nin_progress: A\n1 step" });

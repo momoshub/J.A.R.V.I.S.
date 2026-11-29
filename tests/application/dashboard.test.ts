@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_THINKING_LABELS } from "../../src/domain/thinkingLabels.ts";
 import { createDashboardService, usageWindowMs, type DashboardPorts, type MemoryAdapterPort } from "../../src/application/dashboard.ts";
 import type { AllowedUser } from "../../src/domain/types.ts";
 import { SETTING_KEYS } from "../../src/infrastructure/db/settingsRepo.ts";
@@ -188,6 +189,10 @@ describe("dashboard use cases", () => {
     expect(settings.has(SETTING_KEYS.thinkingLabel)).toBe(false);
     expect(settings.get(SETTING_KEYS.systemPrompt)).toBe("kept");
     expect(app.identity()).toMatchObject({ persona: "kept", usingDefault: false });
+    app.saveIdentity({ name: "Jay", thinkingLabels: DEFAULT_THINKING_LABELS.join("\n"), prompt: "" });
+    expect(settings.has(SETTING_KEYS.thinkingLabel)).toBe(false);
+    app.saveIdentity({ name: "Jay", thinkingLabels: "a\n\nb\na", prompt: "" });
+    expect(settings.get(SETTING_KEYS.thinkingLabel)).toBe("a\nb");
     app.resetPrompt();
     expect(app.identity().usingDefault).toBe(true);
   });

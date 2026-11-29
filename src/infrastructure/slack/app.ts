@@ -536,6 +536,8 @@ export const createHandler =
     let openedUntracked = false;
     // One picker per turn: each status update shows a random label, never the one just shown.
     const pickLabel = createLabelPicker(config.thinkingLabels);
+    // The thinking line's own title (shown only when no status message carries the placeholder): its pick is independent.
+    const pickThinking = createLabelPicker(config.thinkingLabels);
     // The turn's tool steps: one message of their own in the thread, apart from
     // the answer's stream. Posted when the first step is worth showing, deleted
     // (or collapsed to its failures) when the turn ends.
@@ -621,7 +623,7 @@ export const createHandler =
     // running turn would otherwise open its reply above that turn's answer.
     const armThinking =
       stream && deps.llm.stream && !msg.following && commandLineOf(text, config.commandPrefix) === undefined
-        ? () => stream.showThinkingAfter(pickLabel(), config.thinkingAfterMs)
+        ? () => stream.showThinkingAfter(pickThinking(), config.thinkingAfterMs)
         : undefined;
 
     let turnTicket: string | undefined;

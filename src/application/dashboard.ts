@@ -7,7 +7,7 @@
  * arrive as `unknown` because they come straight off a JSON body, and checking
  * them is part of the rule, not of the transport.
  */
-import { parseThinkingLabels } from "../domain/thinkingLabels.ts";
+import { DEFAULT_THINKING_LABELS, parseThinkingLabels } from "../domain/thinkingLabels.ts";
 import type { AllowedUser, UserRole } from "../domain/types.ts";
 import { DEFAULT_PERSONALITY } from "../domain/personality.ts";
 import { PAL_TOOLS } from "../domain/toolPolicy.ts";
@@ -652,7 +652,9 @@ export const createDashboardService = (p: DashboardPorts) => {
       if (v) p.settings.set(key, v);
       else p.settings.remove(key);
     };
-    const labels = parseThinkingLabels(text(body.thinkingLabels)).join("\n");
+    // The built-in list is stored as nothing, so a later change to it still reaches this install.
+    const parsed = parseThinkingLabels(text(body.thinkingLabels));
+    const labels = parsed.join("\n") === DEFAULT_THINKING_LABELS.join("\n") ? "" : parsed.join("\n");
     setOrClear(SETTING_KEYS.thinkingLabel, labels);
     const prompt = text(body.prompt);
     if (prompt) p.settings.set(SETTING_KEYS.systemPrompt, prompt);
