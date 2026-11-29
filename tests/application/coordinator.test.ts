@@ -663,6 +663,25 @@ describe("a person other than the owner is stuck", () => {
     expect(s.asked).toHaveLength(1);
   });
 
+  test("the same ask made at once by several calls puts ONE message to the owner", async () => {
+    const s = setup();
+    const outs = await Promise.all([1, 2, 3, 4, 5].map(() => unblock(s, "u-race", "needs the staging grant")));
+    expect(s.asked).toHaveLength(1);
+    expect(s.repo.blockerByKey("u-race")?.raisedCount).toBe(1);
+    expect(outs.filter((o) => o.startsWith("raised to the owner"))).toHaveLength(1);
+    for (const o of outs) expect(o).toMatch(/owner was asked|raised to the owner/);
+  });
+
+  test("a plain blocker asked at once is raised once too, and other keys do not wait for it", async () => {
+    const s = setup();
+    await Promise.all([
+      ...[1, 2, 3].map(() => s.coordinator.blocker({ key: "k-race", kind: "other", text: "needs a call", facts: facts({ ownerDecision: true }) })),
+      unblock(s, "u-other", "needs another grant"),
+    ]);
+    expect(s.asked.filter((a) => a.text.includes("needs a call"))).toHaveLength(1);
+    expect(s.asked.filter((a) => a.text.includes("needs another grant"))).toHaveLength(1);
+  });
+
   test("the coordinator never approves an unblock itself, however low-risk the facts look", async () => {
     const s = setup();
     const out = await s.coordinator.blocker({

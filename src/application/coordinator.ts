@@ -337,7 +337,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     return `held: ${why[route.why]}`;
   };
 
-  const blocker = async (input: BlockerInput): Promise<string> => {
+  const blockerOnce = async (input: BlockerInput): Promise<string> => {
     const key = cleanKey(input.key);
     const text = digestLine(input.text);
     if (!key || !text) return "A blocker needs a key and a sentence of what is in the way. Nothing was raised.";
@@ -380,6 +380,24 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       "quiet-hours": "held for quiet hours; it is put to the owner when they end. Leave it.",
     };
     return `held: ${why[route.why]}`;
+  };
+
+  /**
+   * One `blocker` at a time per key: the row read, the route and the DM post are separated by awaits, so concurrent calls
+   * with the same key (two turns, or one turn run twice) would each see "never raised" and each post the owner a DM.
+   * A call waits for the earlier one with its key, and then reads the row it left (already raised).
+   */
+  const blockerChains = new Map<string, Promise<unknown>>();
+  const blocker = (input: BlockerInput): Promise<string> => {
+    const key = cleanKey(input.key);
+    const prev = blockerChains.get(key) ?? Promise.resolve();
+    const run = prev.then(() => blockerOnce(input));
+    const tail = run.catch(() => undefined);
+    blockerChains.set(key, tail);
+    void tail.then(() => {
+      if (blockerChains.get(key) === tail) blockerChains.delete(key);
+    });
+    return run;
   };
 
   const fixed = async (key: string, line: string): Promise<boolean> => {
