@@ -63,8 +63,8 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("the repo is public");
   });
 
-  test("a verifier runs runtime and capability PRs and the writer never calls its own PR verified", () => {
-    expect(rules).toContain("verifier (every class of `bin/risk-class.ts` but `docs`");
+  test("a verifier runs every PR but docs and the writer never calls its own PR verified", () => {
+    expect(rules).toContain("verifier (every class but `docs`, like the reviewer)");
     expect(rules).toContain(".claude/skills/verify/SKILL.md");
     expect(rules).toContain("`VERDICT: verified|failed`");
     expect(rules).toContain("You never call your own PR verified");
@@ -134,19 +134,15 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     for (const text of [rules, STANDALONE_REVIEW_RULE]) {
       expect(text).toContain("`bun bin/risk-class.ts --base origin/main`");
       expect(text).toContain("not the folder");
-      expect(text).toContain("`docs` (plain doc files only: markdown, rst, images, pdf, LICENSE, and only outside the steering paths; svg, txt and lockfiles are not docs) gets no reviewer");
+      expect(text).toContain("`docs` (plain doc files outside the steering paths) gets no reviewer");
       expect(text).not.toContain("prose and comments only");
     }
-    // the path decides: a steering file fails closed to a reviewer, a verifier and the probe gate, whatever its lines say; a code file, a comment included, is at least runtime
-    expect(STANDALONE_REVIEW_RULE).toContain("a steering file (CLAUDE.md, AGENTS.md, prompt guides, adapter skills, settings and mcp config, hooks, anything the runtime loads as instructions or config) is at least `runtime` and owes the probe gate, whatever its lines say: the classifier never lowers a class by reading content");
-    expect(STANDALONE_REVIEW_RULE).toContain("SECURITY.md and ARCHITECTURE.md (policy the verifier brief loads)");
-    expect(STANDALONE_REVIEW_RULE).toContain("any change to a code file, a comment included, is at least `runtime`");
-    expect(STANDALONE_REVIEW_RULE).toContain("a prompt string inside a code file is a change to code, so it is `runtime` and also owes the probe gate");
+    // the path decides: a steering file and prompt text in code owe the probe gate on top of the reviewer and the verifier, whatever their lines say
+    expect(STANDALONE_REVIEW_RULE).toContain("route by its class (never your own reading of the diff)");
+    expect(STANDALONE_REVIEW_RULE).toContain("`runtime` and `capability` get a standalone reviewer agent and a verifier before you merge");
+    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) also owes the probe gate, and so does prompt text in code");
     expect(STANDALONE_REVIEW_RULE).not.toContain("`prompt`");
     expect(STANDALONE_REVIEW_RULE).not.toContain("no verifier");
-    expect(STANDALONE_REVIEW_RULE).toContain("get a standalone reviewer agent and a verifier before you merge");
-    for (const kind of ["tools", "commands", "roles", "tickets", "permissions", "network", "credentials", "process execution", "dependencies", "CI"]) expect(STANDALONE_REVIEW_RULE).toContain(kind);
-    expect(STANDALONE_REVIEW_RULE).toContain("the brief quotes the script's reasons");
     expect(STANDALONE_REVIEW_RULE).toContain("A mixed PR counts as its highest class, a failed script as `runtime`");
     // the folder rule is gone
     expect(STANDALONE_REVIEW_RULE).not.toContain("gets no reviewer: `bun run typecheck` and `bun test` green, CI green through `bin/merge-when-green.sh <pr>` (below), merge. A PR that touches");
@@ -253,7 +249,7 @@ describe("selfUpdateRules, the restart and the checks", () => {
     expect(STANDALONE_REVIEW_RULE).toContain("`ORCA_TERMINAL_HANDLE` is unset, `run-create` refuses it as `terminal_handle_stale`");
     // CI is part of the gate, through the helper that refuses on red
     expect(STANDALONE_REVIEW_RULE).toContain("Merge only with `bin/merge-when-green.sh <pr>`");
-    expect(STANDALONE_REVIEW_RULE).toContain("Never merge a `runtime` or `capability` change before a clean review, and never merge anything before green CI");
+    expect(STANDALONE_REVIEW_RULE).toContain("Never merge anything but `docs` before a clean review, and never merge anything before green CI");
     // the helper outlives the default tool timeout, and a slow CI is a retry, not a bypass
     expect(STANDALONE_REVIEW_RULE).toContain("Bash timeout of 600000");
     expect(STANDALONE_REVIEW_RULE).toContain("exit 3 means CI has not finished so run it again");

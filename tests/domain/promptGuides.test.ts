@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSystemPrompt, buildSystemPromptParts } from "../../src/domain/personality.ts";
-import { GUIDE_SUMMARIES, guideFile } from "../../src/domain/promptGuides.ts";
+import { AGENT_GUIDE_SUMMARIES, GUIDE_SUMMARIES, guideFile } from "../../src/domain/promptGuides.ts";
 import { promptFingerprint } from "../../src/domain/promptFingerprint.ts";
 import { writeGuides } from "../../src/infrastructure/system/guideWriter.ts";
 
@@ -74,6 +74,14 @@ describe("how-to guides", () => {
     expect(datadog?.summary).not.toContain("grafana");
     expect(datadog?.summary).toContain("NEVER cloudwatch by hand");
     expect(datadog?.summary).toContain("`cloudwatch` command is the only allowed path");
+  });
+
+  test("both self-fix index lines route by the risk classifier: docs get no reviewer, a steering file or prompt text also the probe gate", () => {
+    for (const line of [GUIDE_SUMMARIES["self-fix"], AGENT_GUIDE_SUMMARIES["self-fix"]]) {
+      expect(line).toContain("`bun bin/risk-class.ts` routes it: plain docs get no reviewer, anything else a");
+      expect(line).toContain("a steering file or prompt text also the probe gate");
+      expect(line).not.toContain("runtime code a standalone reviewer");
+    }
   });
 
   test("the block-kit line also points an incoming event at the guide", () => {
