@@ -14,6 +14,12 @@ describe("credentialGapRules", () => {
     expect(r).toContain("the credential for this turn is the wrong one");
   });
 
+  test("a non-owner stuck on an owner-only grant goes through unblock, not an ask", () => {
+    expect(r).toContain("X/jv unblock --thread <this thread link> --for <their id>");
+    expect(r).toContain('never tell them to "ask the owner"');
+    expect(r).toContain("the owner's press decides");
+  });
+
   test("a local database still connecting is waited for, not reported missing", () => {
     // a turn said "acme-pg-prod has no tools, sg-prod still connecting"
     // and asked a person to check the MCP setup - the servers were fine, the
