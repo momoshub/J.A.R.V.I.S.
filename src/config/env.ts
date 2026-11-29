@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { expandHome } from "../domain/dbPath.ts";
 import { parseAllowedOwners } from "../domain/githubApp.ts";
+import { parseThinkingLabels } from "../domain/thinkingLabels.ts";
 import { DEFAULT_REQUIRED_CHECKS, parseGateList } from "../domain/mergeGate.ts";
 import {
   DEFAULT_MAX_NUDGES,
@@ -70,7 +71,8 @@ const schema = z
     // Bot identity defaults. These only bootstrap a fresh database; once set, the
     // dashboard-managed DB settings take precedence, so the code stays generic.
     BOT_NAME: z.string().default("Assistant"),
-    BOT_THINKING_LABEL: z.string().default("working on it..."),
+    // Labels for the status message header, separated by "|" (the dashboard list wins once saved). Unset: the built-in list.
+    BOT_THINKING_LABEL: z.string().optional(),
 
     // Command interfaces. COMMAND_PREFIX is the message trigger (e.g. "//bot" or
     // "X/jarvis"); SLASH_COMMAND is the Slack slash command registered in the app.
@@ -357,7 +359,7 @@ export type AppConfig = {
   slackTransport: "socket" | "inbox";
   inboxDatabasePath: string;
   botName: string;
-  botThinkingLabel: string;
+  botThinkingLabels: readonly string[];
   commandPrefix: string;
   slashCommand: string;
   llmProvider: LlmProvider;
@@ -469,7 +471,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     slackTransport: env.SLACK_TRANSPORT,
     inboxDatabasePath: env.INBOX_DATABASE_PATH,
     botName: env.BOT_NAME,
-    botThinkingLabel: env.BOT_THINKING_LABEL,
+    botThinkingLabels: parseThinkingLabels(env.BOT_THINKING_LABEL, /\|/),
     commandPrefix: env.COMMAND_PREFIX,
     slashCommand: env.SLASH_COMMAND,
     llmProvider: env.LLM_PROVIDER,

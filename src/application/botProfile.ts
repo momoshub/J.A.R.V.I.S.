@@ -5,6 +5,7 @@
  * customises it from the dashboard.
  */
 import { DEFAULT_BOT_NAME } from "../domain/personality.ts";
+import { DEFAULT_THINKING_LABELS, parseThinkingLabels } from "../domain/thinkingLabels.ts";
 import { SETTING_KEYS, type SettingsRepo } from "../infrastructure/db/settingsRepo.ts";
 
 export type BotProfile = {
@@ -12,14 +13,18 @@ export type BotProfile = {
   readonly name: string;
   /** Custom base persona, or undefined to use the built-in default. */
   readonly persona?: string;
-  /** Label for the "thinking" step shown on long messages. */
-  readonly thinkingLabel: string;
+  /** Labels the status message header picks from, one random one per update. Never empty. */
+  readonly thinkingLabels: readonly string[];
 };
 
 export type BotProfileDefaults = {
   readonly name?: string;
-  readonly thinkingLabel: string;
+  /** Used while the dashboard holds no list; empty or absent means the built-in list. */
+  readonly thinkingLabels?: readonly string[];
 };
+
+const firstList = (stored: readonly string[], fallback: readonly string[] | undefined): readonly string[] =>
+  stored.length > 0 ? stored : fallback?.length ? fallback : DEFAULT_THINKING_LABELS;
 
 /** Read the current profile from settings, applying defaults. */
 export const loadBotProfile = (
@@ -28,5 +33,5 @@ export const loadBotProfile = (
 ): BotProfile => ({
   name: settings.get(SETTING_KEYS.botName)?.trim() || defaults.name?.trim() || DEFAULT_BOT_NAME,
   persona: settings.get(SETTING_KEYS.systemPrompt) || undefined,
-  thinkingLabel: settings.get(SETTING_KEYS.thinkingLabel)?.trim() || defaults.thinkingLabel,
+  thinkingLabels: firstList(parseThinkingLabels(settings.get(SETTING_KEYS.thinkingLabel)), defaults.thinkingLabels),
 });

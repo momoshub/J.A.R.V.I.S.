@@ -427,7 +427,7 @@ const main = async () => {
   const profile = () =>
     loadBotProfile(settings, {
       name: config.botName,
-      thinkingLabel: config.botThinkingLabel,
+      thinkingLabels: config.botThinkingLabels,
     });
 
   // Full-access cwd (owner/admin) is neutral (outside Jarvis's source); sandboxed
@@ -1236,7 +1236,7 @@ const main = async () => {
       }),
       streamUpdates: config.slackStreamUpdates,
       botName: profile().name,
-      thinkingLabel: () => profile().thinkingLabel,
+      thinkingLabels: () => profile().thinkingLabels,
       commandPrefix: config.commandPrefix,
       slashCommand: config.slashCommand,
       acceptedBotIds: config.acceptedBotIds,

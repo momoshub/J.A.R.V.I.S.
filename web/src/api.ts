@@ -116,7 +116,8 @@ export type AdapterView = {
 export type AdapterFile = { path: string; content: string };
 export type Identity = {
   name: string;
-  thinkingLabel: string;
+  /** One label per line. */
+  thinkingLabels: string;
   persona: string;
   usingDefault: boolean;
   defaultPersona: string;

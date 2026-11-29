@@ -9,6 +9,7 @@
  */
 // TODO(split): big file, deliberately not refactored in one go. Rule: split the part you
 //   touch into its own module; the markers below name where each section should go.
+import { createLabelPicker } from "../../domain/thinkingLabels.ts";
 import { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import { respond, type RespondDeps } from "../../application/respond.ts";
@@ -162,8 +163,8 @@ export type SlackAppConfig = {
   streamUpdates: boolean;
   /** Bot display name, for log lines. */
   botName: string;
-  /** Live label for the "thinking" step (read per message so edits apply). */
-  thinkingLabel: () => string;
+  /** Live list of labels for the status header and the thinking line (read on every pick so edits apply). */
+  thinkingLabels: () => readonly string[];
   /** Silence before a thinking line appears; defaults to THINKING_AFTER_MS. */
   thinkingAfterMs?: number;
   /** How long a clean turn's status message stays after the turn ends; defaults to STATUS_DELETE_DELAY_MS. Tests shorten it. */
@@ -533,6 +534,8 @@ export const createHandler =
     // True when the stream opened after this turn's run was already untracked,
     // so the registry never saw it and the finally below has to say so.
     let openedUntracked = false;
+    // One picker per turn: each status update shows a random label, never the one just shown.
+    const pickLabel = createLabelPicker(config.thinkingLabels);
     // The turn's tool steps: one message of their own in the thread, apart from
     // the answer's stream. Posted when the first step is worth showing, deleted
     // (or collapsed to its failures) when the turn ends.
@@ -543,7 +546,7 @@ export const createHandler =
     const status: StatusMessage | undefined =
       config.streamUpdates && msg.client.chat.postMessage
         ? createStatusMessage({
-            label: config.thinkingLabel,
+            label: pickLabel,
             api: {
               post: async (view) => {
                 const res = (await msg.client.chat.postMessage?.({
@@ -618,7 +621,7 @@ export const createHandler =
     // running turn would otherwise open its reply above that turn's answer.
     const armThinking =
       stream && deps.llm.stream && !msg.following && commandLineOf(text, config.commandPrefix) === undefined
-        ? () => stream.showThinkingAfter(config.thinkingLabel(), config.thinkingAfterMs)
+        ? () => stream.showThinkingAfter(pickLabel(), config.thinkingAfterMs)
         : undefined;
 
     let turnTicket: string | undefined;

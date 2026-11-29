@@ -142,7 +142,7 @@ const build = (opts: {
     appToken: "x",
     streamUpdates: opts.streamUpdates,
     botName: "Jarvis",
-    thinkingLabel: () => "thinking..",
+    thinkingLabels: () => ["thinking.."],
     commandPrefix: "//bot",
     slashCommand: "/bot",
     thinkingAfterMs: opts.thinkingAfterMs ?? 5,
