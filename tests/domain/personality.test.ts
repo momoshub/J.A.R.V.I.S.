@@ -675,6 +675,8 @@ describe("a message with several questions", () => {
     const waiting = admin.guides.find((g) => g.slug === "waiting");
     expect(waiting?.body).toContain("`//bot watch pr <pr-url>");
     expect(waiting?.body).not.toContain("watch worker");
+    expect(waiting?.body).not.toContain("--journey");
+    expect((owner.guides.find((g) => g.slug === "waiting") as PromptGuide).body).toContain("--journey <id>");
     // the two variants never share a guide file
     expect(guideFile(parallel as PromptGuide)).not.toBe(guideFile(owner.guides.find((g) => g.slug === "parallel") as PromptGuide));
   });
