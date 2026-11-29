@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { POLICY_DOC_NAMES } from "../../src/domain/verifyBrief.ts";
 import { touchesRuntime } from "../../src/domain/mergeGate.ts";
 import { STEERING_PATHS as STEERING } from "../support/steeringPaths.ts";
-import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, parseNameStatusZ, parseUnifiedDiff, routingFor, withGitPaths, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
+import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
 
 const file = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,1 +1,1 @@", ...lines].join("\n") });
 const add = (...t: string[]) => t.map((x) => `+${x}`);
@@ -559,31 +559,41 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
     expect(parseNameStatusZ("")).toEqual([]);
   });
 
-  test("withGitPaths puts git's verbatim names on the parsed files, and a count that does not match is unreadable", () => {
-    // git quotes a non-ASCII name in the patch (core.quotePath): the patch alone would give the escaped bytes, -z gives the name
-    const diff = [`diff --git "a/caf\\303\\251/CLAUDE.md" "b/caf\\303\\251/CLAUDE.md"`, "index 1..2 100644", `--- "a/caf\\303\\251/CLAUDE.md"`, `+++ "b/caf\\303\\251/CLAUDE.md"`, "@@ -1 +1 @@", "-a", "+b", ""].join("\n");
-    const parsed = parseUnifiedDiff(diff);
-    const named = withGitPaths(parsed, [{ path: "caf\u00e9/CLAUDE.md" }]);
-    expect(named?.map((f) => f.path)).toEqual(["caf\u00e9/CLAUDE.md"]);
-    expect(named?.[0]?.patch).toBe(parsed[0]?.patch);
-    expect(withGitPaths(parseUnifiedDiff(gitEdit("my app/CLAUDE.md", "x")), [{ path: "new dir/README.md", oldPath: "my app/CLAUDE.md" }])?.[0]).toMatchObject({ path: "new dir/README.md", oldPath: "my app/CLAUDE.md" });
-    expect(withGitPaths(parsed, [])).toBeUndefined();
-    expect(withGitPaths(parsed, [{ path: "a" }, { path: "b" }])).toBeUndefined();
+  test("namedBlocks puts one -z record's verbatim name on every block of its own diff: no name is read from the patch (round 23, review 6100997275)", () => {
+    // git quotes a non-ASCII name (core.quotePath): the patch alone would give the escaped bytes
+    const quoted = [`diff --git "a/caf\\303\\251/CLAUDE.md" "b/caf\\303\\251/CLAUDE.md"`, "index 1..2 100644", `--- "a/caf\\303\\251/CLAUDE.md"`, `+++ "b/caf\\303\\251/CLAUDE.md"`, "@@ -1 +1 @@", "-a", "+b", ""].join("\n");
+    const parsed = parseUnifiedDiff(quoted);
+    const named = namedBlocks(parsed, { path: "caf\u00e9/CLAUDE.md" });
+    expect(named.map((f) => f.path)).toEqual(["caf\u00e9/CLAUDE.md"]);
+    expect(named[0]?.patch).toBe(parsed[0]?.patch);
+    expect(namedBlocks(parseUnifiedDiff(gitEdit("my app/CLAUDE.md", "x")), { path: "new dir/README.md", oldPath: "my app/CLAUDE.md" })[0]).toMatchObject({ path: "new dir/README.md", oldPath: "my app/CLAUDE.md" });
+    // a type change on a quoted name holding " b/": git writes a delete block and an add block, and the lazy header split garbles the delete block's name; both take the record's name
+    const typeChange = [
+      `diff --git "a/notes b/\\303\\251/t.md" "b/notes b/\\303\\251/t.md"`, "deleted file mode 100644", "index 1111111..0000000", `--- "a/notes b/\\303\\251/t.md"`, "+++ /dev/null", "@@ -1 +0,0 @@", "-a doc",
+      `diff --git "a/notes b/\\303\\251/t.md" "b/notes b/\\303\\251/t.md"`, "new file mode 120000", "index 0000000..2222222", "--- /dev/null", `+++ "b/notes b/\\303\\251/t.md"`, "@@ -0,0 +1 @@", "+../README.md", "",
+    ].join("\n");
+    const t = namedBlocks(parseUnifiedDiff(typeChange), { path: "notes b/\u00e9/t.md" });
+    expect(t.map((f) => [f.path, f.oldPath])).toEqual([["notes b/\u00e9/t.md", undefined], ["notes b/\u00e9/t.md", undefined]]);
+    expect(classifyDiff(t).class).toBe("runtime");
   });
 
-  test("a type change is one T record over two patch blocks (a delete and an add of the same name): both get the name (round 22, review 6100936365)", () => {
-    const diff = [
-      "diff --git a/CLAUDE.md b/CLAUDE.md", "deleted file mode 100644", "index 1111111..0000000", "--- a/CLAUDE.md", "+++ /dev/null", "@@ -1 +0,0 @@", "-Intro.",
-      "diff --git a/CLAUDE.md b/CLAUDE.md", "new file mode 120000", "index 0000000..2222222", "--- /dev/null", "+++ b/CLAUDE.md", "@@ -0,0 +1 @@", "+AGENTS.md", "\\ No newline at end of file",
-      "diff --git a/AGENTS.md b/AGENTS.md", "index 3333333..4444444 100644", "--- a/AGENTS.md", "+++ b/AGENTS.md", "@@ -1 +1,2 @@", " Intro.", "+More.", "",
-    ].join("\n");
-    const names = parseNameStatusZ(["T", "CLAUDE.md", "M", "AGENTS.md", ""].join("\0"));
-    const named = withGitPaths(parseUnifiedDiff(diff), names ?? []);
-    expect(named?.map((f) => f.path)).toEqual(["CLAUDE.md", "CLAUDE.md", "AGENTS.md"]);
-    expect(classifyDiff(named ?? []).routing).toEqual({ reviewer: true, verifier: true, probe: true });
-    // a T record with only one block (git did not split it) is still read
-    expect(withGitPaths(parseUnifiedDiff(diff.split("diff --git").slice(2).map((b) => `diff --git${b}`).join("")), parseNameStatusZ(["T", "CLAUDE.md", "M", "AGENTS.md", ""].join("\0")) ?? [])?.map((f) => f.path)).toEqual(["CLAUDE.md", "AGENTS.md"]);
-    // an M record never swallows a second block: the counts still have to match
-    expect(withGitPaths(parseUnifiedDiff(diff), parseNameStatusZ(["M", "CLAUDE.md", "M", "AGENTS.md", ""].join("\0")) ?? [])).toBeUndefined();
+  test("a record whose diff gives no block is still a change: never docs, and a steering path keeps reviewer + verifier + probe", () => {
+    expect(namedBlocks([], { path: "README.md" }).map((f) => f.path)).toEqual(["README.md"]);
+    expect(classifyDiff(namedBlocks([], { path: "README.md" })).class).not.toBe("docs");
+    expect(classifyDiff(namedBlocks([], { path: "my app/CLAUDE.md" })).routing).toEqual(OWES);
+    expect(classifyDiff(namedBlocks([], { path: "docs/a.md", oldPath: ".claude/skills/x/SKILL.md" })).routing).toEqual(OWES);
+  });
+
+  test("untrackedFile builds an addition from the file itself, so no name is ever refused or misread", () => {
+    expect(untrackedFile("docs/a.md", { kind: "text", executable: false, text: "hello\nmore\n" })).toEqual({ path: "docs/a.md", patch: "@@ -0,0 +1,2 @@\n+hello\n+more", binary: false, modeChanged: false, deleted: false });
+    for (const name of ['a"b.md', "deploy\n.md", "x\\y.md", "tab\there.md"]) {
+      expect(untrackedFile(name, { kind: "text", executable: false, text: "a note\n" }).path).toBe(name);
+    }
+    expect(classifyDiff([untrackedFile("docs/setup.md", { kind: "text", executable: true, text: "#!/bin/sh\n" })]).class).toBe("runtime");
+    expect(classifyDiff([untrackedFile("docs/a.png", { kind: "binary", executable: false })]).class).toBe("docs");
+    expect(classifyDiff([untrackedFile("docs/a.png", { kind: "binary", executable: true })]).class).toBe("runtime");
+    expect(classifyDiff([untrackedFile("docs/linkdir", { kind: "link" })]).class).toBe("runtime");
+    expect(classifyDiff([untrackedFile("docs/x.md", { kind: "link" })]).class).toBe("runtime");
+    expect(classifyDiff([untrackedFile("x y/SKILL.md", { kind: "text", executable: false, text: "Be kind.\n" })]).routing).toEqual(OWES);
   });
 });

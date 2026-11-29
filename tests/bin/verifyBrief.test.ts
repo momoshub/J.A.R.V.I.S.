@@ -134,4 +134,20 @@ describe("bin/verify-brief.ts", () => {
     expect(r.out).toContain("- `caf\u00e9/CLAUDE.md`");
     expect(r.out).toContain("**steering.1**");
   });
+
+  test("--base/--head keeps both names of a rename: a rename out of a steering path is never docs-only (round 23, review 6100997275)", () => {
+    git("init", "-q", "-b", "main");
+    commit("start", { ".claude/skills/x/SKILL.md": "Be careful with tickets and never skip the review step.\n" });
+    git("checkout", "-q", "-b", "change");
+    mkdirSync(join(dir, "docs"));
+    git("mv", ".claude/skills/x/SKILL.md", "docs/x.md");
+    git("commit", "-q", "-m", "move");
+    const r = run("brief", "--base", "main", "--head", "change", "--no-gh");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("- `.claude/skills/x/SKILL.md`");
+    expect(r.out).toContain("- `docs/x.md`");
+    expect(r.out).toContain("**steering.1**");
+    expect(r.out).not.toContain("Docs-only");
+  });
 });
+
