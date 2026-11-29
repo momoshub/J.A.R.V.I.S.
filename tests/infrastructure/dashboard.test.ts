@@ -30,7 +30,7 @@ const build = (extra: Partial<DashboardDeps> = {}) => {
   const settings = createSettingsRepo(db);
   users.upsert({ slackId: OWNER, role: "owner", displayName: "Kai", addedBy: "system", createdAt: 1 });
   const profile = () =>
-    loadBotProfile(settings, { name: "TestBot", thinkingLabel: "thinking..." });
+    loadBotProfile(settings, { name: "TestBot", thinkingLabels: ["thinking..."] });
   const dash = createDashboard(
     { port: 0, ownerSlackId: OWNER, model: "claude-opus-4-8", distDir: "/nonexistent", commandPrefix: "//bot", slashCommand: "/bot" },
     {
@@ -321,7 +321,9 @@ describe("dashboard read API", () => {
     const id = (await (await dash.handle(api(`/api/identity`))).json()) as {
       usingDefault: boolean;
       persona: string;
+      thinkingLabels: string;
     };
+    expect(id.thinkingLabels).toBe("thinking...");
     expect(id.usingDefault).toBe(true);
     expect(id.persona).toContain("friendly, calm and helpful");
   });
@@ -404,12 +406,12 @@ describe("dashboard mutations", () => {
     await dash.handle(
       postJson(`/api/identity`, {
         name: "Jarvis",
-        thinkingLabel: "☄️",
+        thinkingLabels: "☄️\n\nbrewing\n☄️",
         prompt: "You are terse.",
       }),
     );
     expect(settings.get(SETTING_KEYS.botName)).toBe("Jarvis");
-    expect(settings.get(SETTING_KEYS.thinkingLabel)).toBe("☄️");
+    expect(settings.get(SETTING_KEYS.thinkingLabel)).toBe("☄️\nbrewing");
     expect(settings.get(SETTING_KEYS.systemPrompt)).toBe("You are terse.");
   });
 
@@ -511,7 +513,7 @@ describe("running a command through the API", () => {
     users.upsert({ slackId: OWNER, role: "owner", displayName: "Kai", addedBy: "system", createdAt: 1 });
     const seen: unknown[] = [];
     const profile = () =>
-      loadBotProfile(settings, { name: "TestBot", thinkingLabel: "thinking..." });
+      loadBotProfile(settings, { name: "TestBot", thinkingLabels: ["thinking..."] });
     const dash = createDashboard(
       { port: 0, ownerSlackId: OWNER, model: "m", distDir: "/nonexistent", commandPrefix: "//bot", slashCommand: "/bot" },
       {

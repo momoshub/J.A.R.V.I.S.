@@ -174,6 +174,7 @@ import { recordedOwners, recordPrThread } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
 import { createStuckSweeper } from "./application/stuckSweeper.ts";
 import { createCoordinator, rearmWatch } from "./application/coordinator.ts";
+import { inQuietHours } from "./domain/coordinator.ts";
 import { createCoordinatorRepo } from "./infrastructure/db/coordinatorRepo.ts";
 import { createCoordinatorPrProbe } from "./infrastructure/system/coordinatorPrProbe.ts";
 import { createIdleReaper } from "./application/idleReaper.ts";
@@ -429,7 +430,7 @@ const main = async () => {
   const profile = () =>
     loadBotProfile(settings, {
       name: config.botName,
-      thinkingLabel: config.botThinkingLabel,
+      thinkingLabels: config.botThinkingLabels,
     });
 
   // Full-access cwd (owner/admin) is neutral (outside Jarvis's source); sandboxed
@@ -783,6 +784,7 @@ const main = async () => {
     staleJourneyMs: config.coordinator.staleJourneyMs,
     repingMs: config.coordinator.prodRepingMs,
     prefix: config.commandPrefix,
+    scheduled: config.coordinator.intervalMs > 0,
     log: (msg) => console.error(`[coordinator] ${msg}`),
   });
   const deps: RespondDeps = {
@@ -1239,7 +1241,7 @@ const main = async () => {
       }),
       streamUpdates: config.slackStreamUpdates,
       botName: profile().name,
-      thinkingLabel: () => profile().thinkingLabel,
+      thinkingLabels: () => profile().thinkingLabels,
       commandPrefix: config.commandPrefix,
       slashCommand: config.slashCommand,
       acceptedBotIds: config.acceptedBotIds,
@@ -1325,10 +1327,18 @@ const main = async () => {
     check: createShellCheck(fullCwd, readOnlySlackEnv),
     runTurn: deps.runTurn!,
     gate: { step: ciGate.step, stop: ciGate.stop },
+    // Human messages only: the bot's own English notes, and other apps' (CI, workers), must not outvote the thread's language.
+    threadTexts: async (channel, thread) =>
+      (await slackAdmin.replies(channel, thread)).filter((m) => !m.own && !m.bot && m.userId !== "").map((m) => m.text),
     say: async (channel, text, thread) => void (await slackAdmin.post(channel, text, thread, SIGNATURES.watch)),
     // The enforced allowlist: a switched-off role's shell watches stop with it.
     mayRun: (id) => id === config.ownerSlackId || !!users.get(id),
     log: (msg) => console.error(`[watch] ${msg}`),
+    // A critical watch whose turn failed or left no successor is armed again, and the owner told once (held through quiet hours).
+    rearm: (w, extra) => rearmWatch(watches, w, clock(), extra),
+    tellOwner: async (text) =>
+      !!(await slackAdmin.postDm(config.ownerSlackId, `<@${config.ownerSlackId}> ${text}`, SIGNATURES.watch)),
+    quiet: () => inQuietHours(clock(), config.coordinator.tzOffsetMin, config.coordinator.quietStartHour, config.coordinator.quietEndHour),
     // A `watch worker` that fired printed the worker's usage; keep it.
     onFired: (w, output) => {
       keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);

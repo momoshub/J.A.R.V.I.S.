@@ -207,6 +207,10 @@ export type WatchArgs =
       readonly pastWait?: boolean;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
       readonly to?: readonly string[];
+      /** `--critical`: the watch may not stop without a successor, and the owner is told once when it does. */
+      readonly critical?: boolean;
+      /** `--of <id>` with `--critical`: the fired critical watch this one is the successor of. */
+      readonly of?: number;
     }
   | { readonly ok: false; readonly error: string };
 
@@ -224,7 +228,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let head = rest.trim();
   // A leading `--` means the predicate was given and the follow-up was not,
   // which is a watch with nothing to do when it comes good.
-  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to)\b/i.test(head)) {
+  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|critical|of)\b/i.test(head)) {
     return { ok: false, error: "say what to do once it is ready" };
   }
   const sep = head.indexOf(" -- ");
@@ -242,6 +246,8 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let from: string | undefined;
   let pastWait = false;
   const to: string[] = [];
+  let critical = false;
+  let of: number | undefined;
   for (let i = 0; i < words.length; i++) {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
@@ -265,6 +271,16 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     if (kind === "reply" && from === undefined && kept.length === 0 && w === "from" && mention) {
       from = mention[1];
       i++;
+      continue;
+    }
+    if (w === "--critical") {
+      critical = true;
+      continue;
+    }
+    if (w === "--of") {
+      const id = /^#?(\d{1,9})$/.exec(words[++i] ?? "")?.[1];
+      if (!id) return { ok: false, error: "`--of` needs the number of the critical watch that fired" };
+      of = Number(id);
       continue;
     }
     if (w === "--to") {
@@ -314,6 +330,8 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(from ? { from } : {}),
     ...(pastWait ? { pastWait } : {}),
     ...(to.length ? { to } : {}),
+    ...(critical ? { critical } : {}),
+    ...(critical && of ? { of } : {}),
   };
 };
 
@@ -538,6 +556,14 @@ const workerLead = (output: string, waited: number): { readonly lead: string; re
  */
 const RELAY_RULES = `The worker's result may already be in this thread (it posts its own, or an earlier turn did). Before you say anything, read the thread (\`"$BOT_SLACK_CALL" conversations.replies\`) and check: if the verdict or result is already posted there, say nothing and end the turn with the single word ${NO_REPLY}. If it is not, relay it by the normal style rules - summarise in your own voice, short, never paste the worker's output - and leave out anything the thread did not ask for.`;
 
+/**
+ * How loud a hand-back turn may be. A watch that fires into a long thread
+ * posted two full English reports into a Vietnamese one, and the owner read
+ * them as spam: a tick that changes nothing is one line (or nothing), and
+ * only a new result, a failure or the thing being done earns more.
+ */
+export const QUIET_RULES = `Whatever you post, keep it short (this limits the message, never the job above): ONE line, unless the state actually changed (a new result, a failure, or the job is done) - then say just that, still brief, never a full report. If nothing changed since the last thing already said in this thread, post one short line or end the turn with the single word ${NO_REPLY}.`;
+
 /** A task row the batch check prints: `task_<id> <status>`. */
 const BLOCKED_TASK = /^(task_[A-Za-z0-9_-]+) blocked$/gm;
 
@@ -583,6 +609,8 @@ export const readyMessage = (note: string, waited: number, output?: string): str
       ? "Unblock it or finish its job yourself, now, when you can answer it from what you know or can look up; only when the question is genuinely a person's to answer, ask them here in one line. Do not do the planned part above until the worker has finished."
       : "Do it yourself, now, with the commands and tools you already have. This was agreed before the wait - you are finishing a job, not proposing one, so do not ask whether to go ahead and do not hand the steps back for someone else to type. If something genuinely stops you, say in one line what you tried and what blocked it.",
     worker && !worker.waiting ? `\n${RELAY_RULES}` : "",
+    // A waiting worker's question for a person is the one thing that must not be cut to NO_REPLY.
+    worker?.waiting ? "" : `\n${QUIET_RULES}`,
     report
       ? `\nThe worker's structured report (its claim, not a fact: check the PR's current head against head_sha and the verdict on the PR itself before you act on it): ${reportSummary(report)}.`
       : "",
@@ -613,3 +641,41 @@ export const capReachedMessage = (id: number, note: string, waited: number): str
 /** The line the thread gets when it never came good. */
 export const gaveUpMessage = (note: string, waited: number, why: string): string =>
   `I stopped waiting after ${humanDuration(waited)} - ${why}. What I was waiting to do: ${note}. Say what you want instead; I have not done it.`;
+
+// ---------------------------------------------------------------- critical watches
+
+/** A critical watch whose fired turn failed or ended without a successor is armed again no sooner than this. */
+export const CRITICAL_REARM_MIN_EVERY_MS = 5 * 60_000;
+/** ... and each further re-arm of the same chain doubles the wait, up to this: a check that fires at once (a dead network) must not spin turns. */
+export const CRITICAL_REARM_MAX_EVERY_MS = 60 * 60_000;
+
+/** Why the owner is told: the fired turn errored, it ended and left no critical watch behind (both re-armed), or the watch itself gave up (expired, hit the cap, check kept failing: not re-armed). */
+export type CriticalLapse = "turn-failed" | "no-successor" | "gave-up";
+
+/** How often the re-armed copy of a critical watch polls: slower than the one that just fired, never faster than the floor, never slower than the cap. */
+export const criticalRearmEveryMs = (everyMs: number): number =>
+  Math.min(CRITICAL_REARM_MAX_EVERY_MS, Math.max(CRITICAL_REARM_MIN_EVERY_MS, everyMs * 2));
+
+/** What the turn a critical watch fires is told on top of the hand-back: the rule it will be held to. */
+export const criticalNote = (id: number): string =>
+  `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`;
+
+/** The owner's one DM when a critical watch stopped without a successor (the tag is added by whoever sends it). */
+export const criticalAlertText = (w: { readonly id: number; readonly note: string }, lapse: CriticalLapse, rearmed: boolean): string => {
+  const what = w.note.replace(/\s+/g, " ").trim().slice(0, 140);
+  const why =
+    lapse === "turn-failed"
+      ? "the turn it fired could not finish (the host may be offline)"
+      : lapse === "gave-up"
+        ? "it gave up waiting (it ran out of time, or its check kept failing to run)"
+        : "the turn it fired ended without setting the next watch";
+  const after = rearmed ? "I armed it again and it checks more slowly." : lapse === "gave-up" ? "It is not armed again." : "I could not arm it again.";
+  return `Critical watch #${w.id} stopped: ${why}. ${after} Task: ${what}`;
+};
+
+/** What `watches.alert` holds while that DM waits for quiet hours to end, and what it is read back as. */
+export const heldAlert = (lapse: CriticalLapse, rearmed: boolean): string => `held:${lapse}${rearmed ? "" : ":bare"}`;
+export const readHeldAlert = (alert: string): { readonly lapse: CriticalLapse; readonly rearmed: boolean } | undefined => {
+  const m = /^held:(turn-failed|no-successor|gave-up)(:bare)?$/.exec(alert);
+  return m ? { lapse: m[1] as CriticalLapse, rearmed: !m[2] } : undefined;
+};

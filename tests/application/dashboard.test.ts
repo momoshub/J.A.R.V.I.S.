@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_THINKING_LABELS } from "../../src/domain/thinkingLabels.ts";
 import { createDashboardService, usageWindowMs, type DashboardPorts, type MemoryAdapterPort } from "../../src/application/dashboard.ts";
 import type { AllowedUser } from "../../src/domain/types.ts";
 import { SETTING_KEYS } from "../../src/infrastructure/db/settingsRepo.ts";
@@ -23,7 +24,7 @@ const ports = (over: Partial<DashboardPorts> = {}) => {
   const p: DashboardPorts = {
     ownerSlackId: OWNER,
     clock: () => 1_000_000,
-    profile: () => ({ name: "Bot", thinkingLabel: "thinking" }) as ReturnType<DashboardPorts["profile"]>,
+    profile: () => ({ name: "Bot", thinkingLabels: ["thinking"] }) as ReturnType<DashboardPorts["profile"]>,
     users: {
       get: (id) => users.get(id),
       list: () => [...users.values()],
@@ -180,14 +181,18 @@ describe("dashboard use cases", () => {
 
   test("saveIdentity requires a name, clears blank labels, keeps the prompt when blank", () => {
     const { app, settings } = ports();
-    expect(app.saveIdentity({ name: " ", thinkingLabel: "", prompt: "" }).ok).toBe(false);
+    expect(app.saveIdentity({ name: " ", thinkingLabels: "", prompt: "" }).ok).toBe(false);
     settings.set(SETTING_KEYS.thinkingLabel, "old");
     settings.set(SETTING_KEYS.systemPrompt, "kept");
-    app.saveIdentity({ name: "Jay", thinkingLabel: " ", prompt: "" });
+    app.saveIdentity({ name: "Jay", thinkingLabels: " \n ", prompt: "" });
     expect(settings.get(SETTING_KEYS.botName)).toBe("Jay");
     expect(settings.has(SETTING_KEYS.thinkingLabel)).toBe(false);
     expect(settings.get(SETTING_KEYS.systemPrompt)).toBe("kept");
     expect(app.identity()).toMatchObject({ persona: "kept", usingDefault: false });
+    app.saveIdentity({ name: "Jay", thinkingLabels: DEFAULT_THINKING_LABELS.join("\n"), prompt: "" });
+    expect(settings.has(SETTING_KEYS.thinkingLabel)).toBe(false);
+    app.saveIdentity({ name: "Jay", thinkingLabels: "a\n\nb\na", prompt: "" });
+    expect(settings.get(SETTING_KEYS.thinkingLabel)).toBe("a\nb");
     app.resetPrompt();
     expect(app.identity().usingDefault).toBe(true);
   });

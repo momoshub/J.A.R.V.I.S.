@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { expandHome } from "../domain/dbPath.ts";
 import { parseAllowedOwners } from "../domain/githubApp.ts";
+import { parseThinkingLabels } from "../domain/thinkingLabels.ts";
 import { DEFAULT_REQUIRED_CHECKS, parseGateList } from "../domain/mergeGate.ts";
 import {
   DEFAULT_MAX_NUDGES,
@@ -70,7 +71,8 @@ const schema = z
     // Bot identity defaults. These only bootstrap a fresh database; once set, the
     // dashboard-managed DB settings take precedence, so the code stays generic.
     BOT_NAME: z.string().default("Assistant"),
-    BOT_THINKING_LABEL: z.string().default("working on it..."),
+    // Labels for the status message header, separated by "|" (the dashboard list wins once saved). Unset: the built-in list.
+    BOT_THINKING_LABEL: z.string().optional(),
 
     // Command interfaces. COMMAND_PREFIX is the message trigger (e.g. "//bot" or
     // "X/jarvis"); SLASH_COMMAND is the Slack slash command registered in the app.
@@ -180,7 +182,7 @@ const schema = z
     STALE_PROMISE_MAX_NUDGES: z.coerce.number().int().min(1).default(DEFAULT_MAX_NUDGES),
     // The housekeeping coordinator that lives only in the owner's DM. COORDINATOR_NAME is what it
     // signs its messages with and answers to (a personal setting, so the repo carries a neutral
-    // default); then how
+    // default; a top-level owner DM that opens with it is addressed to it); then how
     // often (ms) its tick rebuilds the picture (journeys, worker tickets, watches,
     // Orca, own PRs, unanswered threads) and acts. 0 turns it off. Default 30 min.
     COORDINATOR_NAME: z.string().default(DEFAULT_COORDINATOR_NAME),
@@ -189,7 +191,7 @@ const schema = z
     COORDINATOR_STALE_JOURNEY_MS: z.coerce.number().int().min(60_000).default(DEFAULT_STALE_JOURNEY_MS),
     // A prod blocker nobody decided is put to the owner again after this long (ms). Default 30 min.
     COORDINATOR_PROD_REPING_MS: z.coerce.number().int().min(60_000).default(DEFAULT_PROD_REPING_MS),
-    // Quiet hours (no pings, prod blockers excepted) as local hours, in the zone COORDINATOR_TZ_OFFSET_MIN
+    // Quiet hours (no pings, prod blockers excepted; a critical watch's "it stopped" DM waits them out) as local hours, in the zone COORDINATOR_TZ_OFFSET_MIN
     // names (minutes east of UTC; Asia/Ho_Chi_Minh is 420). Equal hours: never quiet. Default 22 -> 5.
     COORDINATOR_QUIET_START_HOUR: z.coerce.number().int().min(0).max(23).default(DEFAULT_QUIET_START_HOUR),
     COORDINATOR_QUIET_END_HOUR: z.coerce.number().int().min(0).max(23).default(DEFAULT_QUIET_END_HOUR),
@@ -360,7 +362,7 @@ export type AppConfig = {
   slackTransport: "socket" | "inbox";
   inboxDatabasePath: string;
   botName: string;
-  botThinkingLabel: string;
+  botThinkingLabels: readonly string[];
   commandPrefix: string;
   slashCommand: string;
   llmProvider: LlmProvider;
@@ -472,7 +474,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     slackTransport: env.SLACK_TRANSPORT,
     inboxDatabasePath: env.INBOX_DATABASE_PATH,
     botName: env.BOT_NAME,
-    botThinkingLabel: env.BOT_THINKING_LABEL,
+    botThinkingLabels: parseThinkingLabels(env.BOT_THINKING_LABEL, /\|/),
     commandPrefix: env.COMMAND_PREFIX,
     slashCommand: env.SLASH_COMMAND,
     llmProvider: env.LLM_PROVIDER,

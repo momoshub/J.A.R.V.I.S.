@@ -25,6 +25,11 @@ import {
   ageLine,
   blockerDue,
   blockerText,
+  MAX_UNBLOCKS_PER_DAY,
+  hasSubject,
+  journeySubject,
+  otherJourneyNote,
+  type BlockerSubject,
   cleanKey,
   digestFooter,
   digestLine,
@@ -33,6 +38,8 @@ import {
   inQuietHours,
   journeyAction,
   coordinatorTurnText,
+  coordinatorChatText,
+  addressedTo,
   localDay,
   lapsedWorkerDispatch,
   wordsOf,
@@ -49,6 +56,7 @@ import {
   type BlockerKind,
   type BlockerRoute,
   type CoordinatorLang,
+  type CoordinatorPostKind,
   type OwnPr,
   type Picture,
   type PictureItem,
@@ -77,6 +85,8 @@ export const rearmWatch = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
+  /** A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already accounted for. */
+  extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
 ): number => {
   let root = w;
   for (let hops = 0; root.parentWatchId && hops < 100; hops++) root = watches.get(root.parentWatchId) ?? root;
@@ -89,9 +99,11 @@ export const rearmWatch = (
       slackUserId: w.slackUserId,
       note: w.note,
       check: w.check,
-      everyMs: w.everyMs,
+      everyMs: extra?.everyMs ?? w.everyMs,
       deadlineAt: plan.deadlineAt,
       createdAt: now,
+      ...(extra?.critical ? { critical: true } : {}),
+      ...(extra?.alerted ? { alerted: true } : {}),
       ...(plan.grant ? { createdBy: w.createdBy, writeTargets: w.writeTargets, parentWatchId: w.id } : {}),
     },
     now,
@@ -122,7 +134,21 @@ export type CoordinatorTurnRequest = {
   hold: boolean;
   /** Answer whether the turn really ran: an ignored or restart-cut turn is not one that handled its picture. */
   reportRan: true;
-  trigger: "loop";
+  trigger?: "loop";
+  /** The inbox row of the owner's message this turn answers, so a restart cuts it and the next process answers again. */
+  inboxRowId?: number;
+};
+
+/** A message the owner typed in their DM, as the Slack intake saw it. */
+export type OwnerMessage = {
+  readonly channelId: string;
+  readonly userId: string;
+  /** The thread it was written in; its own ts for a top-level message. */
+  readonly threadTs: string;
+  readonly messageTs: string;
+  readonly text: string;
+  /** The gateway inbox row it came in on; set, a restart cuts the turn and the next process answers the message again. */
+  readonly inboxRowId?: number;
 };
 
 export type CoordinatorDeps = {
@@ -132,7 +158,7 @@ export type CoordinatorDeps = {
   readonly name: string;
   readonly repo: CoordinatorRepo;
   readonly journeys: JourneyRepo;
-  readonly slack: Pick<SlackAdminPort, "postDm" | "update" | "postDmInteractive" | "settleInteractive"> & {
+  readonly slack: Pick<SlackAdminPort, "postDm" | "update" | "postDmInteractive" | "settleInteractive" | "post"> & {
     openDm?: SlackAdminPort["openDm"];
   };
   /** Bound worker tickets never revoked, live or lapsed, and the renewal that revives them (inside the owner's role: it is the minter's own ticket). */
@@ -157,7 +183,7 @@ export type CoordinatorDeps = {
   readonly ownPrs: () => Promise<{ readonly prs: readonly OwnPr[]; readonly problem?: string }>;
   readonly unanswered: (slackUserId: string, since: number, before: number) => readonly EndedThread[];
   /** `usage` is what the turn cost, when the model reported it: it goes into the digest's footer, and only for a turn that `ran`. */
-  readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; usage?: FooterUsage } | undefined | void>;
+  readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; cut?: boolean; usage?: FooterUsage } | undefined | void>;
   /** The language of the digest, of blockers and of what the turn writes. Vietnamese when left out. */
   readonly lang?: CoordinatorLang;
   /** Minutes east of UTC the owner's day is read in. */
@@ -168,6 +194,8 @@ export type CoordinatorDeps = {
   readonly staleJourneyMs?: number;
   readonly repingMs?: number;
   readonly prefix: string;
+  /** False when no tick is scheduled (`COORDINATOR_INTERVAL_MS=0`): nothing would raise a held blocker later, so an unblock is put at once. */
+  readonly scheduled?: boolean;
   readonly log?: (msg: string) => void;
 };
 
@@ -176,6 +204,8 @@ export type BlockerInput = {
   readonly kind: BlockerKind;
   readonly text: string;
   readonly facts: BlockerFacts;
+  /** Who is stuck, when it is a person other than the owner (the kind is then `unblock`). */
+  readonly subject?: BlockerSubject;
 };
 
 export type Coordinator = {
@@ -189,6 +219,11 @@ export type Coordinator = {
   fixed: (key: string, line: string) => Promise<boolean>;
   /** What the coordinator holds right now, for `coordinator status`. */
   status: () => string;
+  /**
+   * The owner wrote to it: a reply under one of its messages, or a top-level message that opens with its name, in the owner's
+   * DM. True when it took the message (a turn ran, or failed and said so); false when the message is for the normal bot.
+   */
+  chat: (m: OwnerMessage) => Promise<boolean>;
 };
 
 const ref = (kind: string, id: string | number): string => `${kind}:${id}`;
@@ -235,6 +270,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       const posted = await deps.slack.postDm(deps.ownerSlackId, text, deps.name, undefined, footer);
       if (posted) {
         deps.repo.setDigest(day, posted.channel, posted.ts);
+        deps.repo.addPost(posted.channel, posted.ts, "digest", deps.clock());
         rendered.set(day, written);
       }
     }
@@ -248,7 +284,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   };
 
   /** Put a blocker to the owner now: a new message, and the previous one (a prod re-ask) is settled. */
-  const raise = async (b: CoordinatorBlocker): Promise<void> => {
+  const raise = async (b: CoordinatorBlocker): Promise<boolean> => {
     const posted = await deps.slack.postDmInteractive(
       deps.ownerSlackId,
       blockerText(deps.name, b, b.raisedCount, deps.lang),
@@ -260,17 +296,19 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     );
     if (!posted) {
       log(`could not raise blocker ${b.id}; trying again next tick`);
-      return;
+      return false;
     }
     const before = { channel: b.noticeChannel, ts: b.noticeTs };
     deps.repo.setNotice(b.id, posted.channel, posted.ts);
+    deps.repo.addPost(posted.channel, posted.ts, "blocker", deps.clock());
     deps.repo.raised(b.id, deps.clock());
     if (before.channel && before.ts) {
       await deps.slack
         .settleInteractive(before.channel, before.ts, words.askedAgain(b.id), deps.name)
         .catch(logAndIgnore("coordinator superseded blocker"));
     }
-    await act(words.blockerPut(b.prod, b.id, b.kind, b.text));
+    await act(words.blockerPut(b.prod, b.id, b.kind, `${b.forUser ? `<@${b.forUser}>: ` : ""}${b.text}`));
+    return true;
   };
 
   /** A pending blocker the coordinator fixed itself: closed, and the message that asked is settled so nobody presses it. */
@@ -284,20 +322,46 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     await act(words.blockerClosed(b.id, why));
   };
 
-  const blocker = async (input: BlockerInput): Promise<string> => {
+  /** What a turn that asked the owner to unblock a person is told (it then tells that person in one line). */
+  const unblockReply = async (b: CoordinatorBlocker, route: BlockerRoute): Promise<string> => {
+    // The coordinator never approves an unblock itself (that would be acting as the owner with nobody pressing): an `approve` route, which cannot arise for kind `unblock`, is put to the owner like a raise.
+    if (route.route === "raise" || route.route === "approve") {
+      if (await raise(b)) return "raised to the owner. Do not ask again. Tell the person in one line that the owner was asked.";
+      return deps.scheduled === false
+        ? "the owner could not be reached just now and nothing retries it. Tell the person to ask the owner directly."
+        : "the owner could not be reached just now; it is tried again soon. Tell the person in one line that the owner will be asked.";
+    }
+    if (route.route === "self-fix") return "held: nothing to do here.";
+    const why: Record<typeof route.why, string> = {
+      "already-raised": "the owner was already asked about this and is not asked twice. Tell the person in one line that the owner was asked.",
+      decided: `the owner already decided it (${b.state}). ${b.state === "rejected" ? "Tell the person the owner said no." : "Carry on in their thread; do not ask again."}`,
+      "not-due": "the owner was just asked. Tell the person in one line that the owner was asked.",
+      "quiet-hours": "the owner is asked when quiet hours end. Tell the person in one line that the owner will be asked in the morning.",
+    };
+    return `held: ${why[route.why]}`;
+  };
+
+  const blockerOnce = async (input: BlockerInput): Promise<string> => {
     const key = cleanKey(input.key);
     const text = digestLine(input.text);
     if (!key || !text) return "A blocker needs a key and a sentence of what is in the way. Nothing was raised.";
     const now = deps.clock();
     const prior = deps.repo.blockerByKey(key);
-    const route: BlockerRoute = routeBlocker(input.facts, prior, now, { quiet: quietNow(), repingMs, kind: input.kind, text });
+    // With no tick scheduled nothing would raise a held unblock later, so quiet hours do not hold it.
+    const quiet = quietNow() && !(input.subject && deps.scheduled === false);
+    // A person's unblock is always kind `unblock` for the rules (never an `other` wall the coordinator may approve itself).
+    const route: BlockerRoute = routeBlocker(input.facts, prior, now, { quiet, repingMs, kind: input.subject ? "unblock" : input.kind, text });
     if (route.route === "self-fix") {
       // The grant `fixed` checks, and the end of any earlier ask: an owner asked about something the coordinator is now fixing would be asked all night.
       deps.repo.mark("selffix", key, now);
       if (prior?.state === "pending") await closeAsked(prior, words.nowFixed);
       return `self-fix: prod, urgent and low-risk (reversible, no data write, no schema change, no secret or IAM change), inside the owner's role. Do it, then run \`${deps.prefix} coordinator fixed ${key} "<what you did>"\`.`;
     }
-    const b = deps.repo.openBlocker({ key, kind: input.kind, prod: input.facts.prod, text }, now);
+    if (input.subject && !prior && deps.repo.unblocksSince(now - DAY_MS) >= MAX_UNBLOCKS_PER_DAY) {
+      return "The owner has been asked to unblock people the most times in a day, so this one was not sent. Tell the person to ask the owner directly.";
+    }
+    const b = deps.repo.openBlocker({ key, kind: input.subject ? "unblock" : input.kind, prod: input.facts.prod, text, ...(input.subject ? { subject: input.subject } : {}) }, now);
+    if (input.subject) return unblockReply(b, route);
     if (route.route === "approve") {
       // Decided here, in code, from the facts and the sentence: never from anything a person wrote. It is handled on the spot
       // (the turn that asked is told below), so the next tick does not hand it over as one the owner approved.
@@ -322,6 +386,24 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     return `held: ${why[route.why]}`;
   };
 
+  /**
+   * One `blocker` at a time per key: the row read, the route and the DM post are separated by awaits, so concurrent calls
+   * with the same key (two turns, or one turn run twice) would each see "never raised" and each post the owner a DM.
+   * A call waits for the earlier one with its key, and then reads the row it left (already raised).
+   */
+  const blockerChains = new Map<string, Promise<unknown>>();
+  const blocker = (input: BlockerInput): Promise<string> => {
+    const key = cleanKey(input.key);
+    const prev = blockerChains.get(key) ?? Promise.resolve();
+    const run = prev.then(() => blockerOnce(input));
+    const tail = run.catch(() => undefined);
+    blockerChains.set(key, tail);
+    void tail.then(() => {
+      if (blockerChains.get(key) === tail) blockerChains.delete(key);
+    });
+    return run;
+  };
+
   const fixed = async (key: string, line: string): Promise<boolean> => {
     const k = cleanKey(key);
     // Only a self-fix `blocker` granted (in the last hours) can be reported: this line is not a way to post as the coordinator about anything.
@@ -331,9 +413,10 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     if (stored?.state === "pending") await closeAsked(stored, words.fixedByMe);
     await act(words.prodFix(line));
     // A direct line, quiet hours or not: a prod item was touched and the owner hears it.
-    await deps.slack
+    const sent = await deps.slack
       .postDm(deps.ownerSlackId, selfFixDmText(deps.name, k, line, deps.lang), deps.name)
       .catch(logAndIgnore("coordinator self-fix DM"));
+    if (sent) deps.repo.addPost(sent.channel, sent.ts, "fixed", deps.clock());
     return true;
   };
 
@@ -366,9 +449,10 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
         deps.journeys.update(j.id, { status: "done", note: `closed by ${deps.name}: it sat at 100% and was never closed` }, now, COORDINATOR_ACTOR);
         await act(words.closedJourney(j.id, j.title));
       } else if (picture.staleJourneys.length < PICTURE_CAP && fresh("nudge", ref("journey", j.id), now, NUDGE_REPEAT_MS)) {
+        const other = journeySubject(j, deps.ownerSlackId);
         picture.staleJourneys.push({
           ref: `journey #${j.id}`,
-          line: `${j.status} ${j.progress}%, quiet for ${ageLine(action.idleMs)} - "${j.title}"${j.now ? ` (now: ${j.now})` : ""}${j.prs.length > 0 ? ` ${j.prs.join(" ")}` : ""}`,
+          line: `${j.status} ${j.progress}%, quiet for ${ageLine(action.idleMs)} - "${j.title}"${j.now ? ` (now: ${j.now})` : ""}${j.prs.length > 0 ? ` ${j.prs.join(" ")}` : ""}${other ? otherJourneyNote(other, deps.prefix) : ""}`,
         });
       }
     }
@@ -484,6 +568,8 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     await raiseDue(now);
     const approved = deps.repo.approvedUnhandled();
     for (const b of approved) {
+      // An approved unblock was acted on at the press, in the stuck person's thread (and marked handled): never go ahead "as the owner" on it here.
+      if (hasSubject(b)) continue;
       picture.approvedBlockers.push({ ref: `blocker #${b.id} (${b.kind})`, line: `${b.text} - the owner approved: go ahead as them` });
     }
 
@@ -546,6 +632,62 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     })();
   };
 
+  // ------------------------------------------------------------ the owner talks to it
+
+  let dmChannel: string | undefined;
+  const ownerDm = async (): Promise<string | undefined> => (dmChannel ??= await deps.slack.openDm?.(deps.ownerSlackId).catch(logAndIgnore("coordinator DM lookup")));
+
+  /**
+   * A message the owner typed in their DM. It is for the coordinator when it sits in the thread of a message the coordinator
+   * posted (a lookup in `coordinator_posts`, never the text), or when it is top-level and opens with the coordinator's name.
+   * Anyone else, any other thread and any other channel is the normal bot's. The turn is the tick's own session (`dayThreadTs`,
+   * queued behind a running tick turn like any held turn), as the owner's role with no owner bit (`unprompted`), and quiet hours
+   * do not hold it: the owner is awake if they are writing. Its closing reply is posted here, in the thread the owner wrote in,
+   * signed with the name; the turn itself posts nothing.
+   */
+  const chat = async (m: OwnerMessage): Promise<boolean> => {
+    if (m.userId !== deps.ownerSlackId || !m.text.trim()) return false;
+    let under: CoordinatorPostKind | "name" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
+    let opened = false;
+    if (!under && m.threadTs === m.messageTs && addressedTo(deps.name, m.text) !== undefined && m.channelId === (await ownerDm())) {
+      under = "name";
+      opened = true;
+    }
+    if (!under) return false;
+    // The thread the owner opened is the coordinator's from now on: replies in it route here too.
+    if (opened) deps.repo.addPost(m.channelId, m.threadTs, "chat", deps.clock());
+    const day = today();
+    const answerIn = (text: string, usage?: FooterUsage): Promise<unknown> =>
+      deps.slack.post(m.channelId, text, m.threadTs, deps.name, usage).catch(logAndIgnore("coordinator chat reply"));
+    try {
+      const reply = await deps.runTurn({
+        channelId: m.channelId,
+        // The tick's own session: the coordinator's day, its state read back, whoever starts the turn.
+        threadTs: dayThreadTs(day),
+        slackUserId: deps.ownerSlackId,
+        text: coordinatorChatText(deps.name, day, under, m.text, deps.prefix, deps.lang),
+        unprompted: true,
+        loop: false,
+        hold: true,
+        reportRan: true,
+        ...(m.inboxRowId !== undefined ? { inboxRowId: m.inboxRowId } : {}),
+      });
+      const text = reply?.text.trim();
+      if (reply?.cut) {
+        // Cut at a restart's budget: the inbox row stays open and the next process runs this message again from the top.
+        log("a message to me was cut for a restart, it is answered again after it");
+      } else if (!reply?.ran) {
+        // Ignored (not a restart cut, which is answered again): say so rather than drop it silently.
+        log("a message to me was not answered (the turn was ignored or cut for a restart)");
+        await answerIn(words.chatFailed);
+      } else if (text) await answerIn(text, reply.usage);
+    } catch (e) {
+      log(`chat turn failed: ${e instanceof Error ? e.message : String(e)}`);
+      await answerIn(words.chatFailed);
+    }
+    return true;
+  };
+
   const claimLines = (): string => {
     const live = deps.claims?.live() ?? [];
     const now = deps.clock();
@@ -580,6 +722,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     act,
     fixed,
     status,
+    chat,
   };
 };
 

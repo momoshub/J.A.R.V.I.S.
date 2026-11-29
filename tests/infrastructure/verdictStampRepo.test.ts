@@ -13,7 +13,7 @@ describe("verdict stamp repo", () => {
     expect(repo.byComment("acme/repo", 42)).toEqual({ ...stamp, repo: "acme/repo", sha: "a".repeat(40) });
     expect(repo.byComment("acme/repo", 43)).toBeUndefined();
     expect(repo.byComment("other/repo", 42)).toBeUndefined();
-    expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBeGreaterThanOrEqual(56);
+    expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBeGreaterThanOrEqual(59);
   });
 
   test("the first row of a comment stays: a repeated add never rewrites an audit row", () => {

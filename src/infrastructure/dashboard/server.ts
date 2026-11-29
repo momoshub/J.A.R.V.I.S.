@@ -442,7 +442,7 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
         case "/api/identity":
           return reply(app.saveIdentity({
             name: body.name,
-            thinkingLabel: body.thinkingLabel,
+            thinkingLabels: body.thinkingLabels,
             prompt: body.prompt,
           }));
         case "/api/prompt/reset":

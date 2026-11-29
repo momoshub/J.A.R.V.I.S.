@@ -127,6 +127,8 @@ export const migrate = (db: Database): void => {
   migrateReviewRounds(db);
   migrateCoordinator(db);
   migrateWriterClaims(db);
+  migrateCoordinatorPosts(db);
+  migrateWatchCritical(db);
   migrateVerdictStamps(db);
 };
 
@@ -1731,10 +1733,15 @@ const migrateCoordinator = (db: Database): void => {
         decided_at     INTEGER NOT NULL DEFAULT 0
       );
     `);
+    // v57: a blocker may be about a person other than the owner (who is stuck, and where their thread is).
+    const cols = db.query<{ name: string }, []>("PRAGMA table_info(coordinator_blockers)").all().map((c) => c.name);
+    for (const col of ["for_user", "channel_id", "thread_ts", "permalink", "plan"]) {
+      if (!cols.includes(col)) db.exec(`ALTER TABLE coordinator_blockers ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
     const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
       user_version: 0,
     };
-    if (user_version < 55) db.exec("PRAGMA user_version = 55;");
+    if (user_version < 57) db.exec("PRAGMA user_version = 57;");
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");
@@ -1776,7 +1783,46 @@ const migrateWriterClaims = (db: Database): void => {
 };
 
 /**
- * Migration v56: the audit row of every role-stamped verdict.
+ * Migration v56: the messages the coordinator posted in the owner's DM (`coordinator_posts`: the digest, a blocker
+ * and each re-ask of it, a self-fix note, and the root of a thread the owner opened by addressing it by name). A reply under
+ * one is routed to the coordinator's own session, so which ts are its is a lookup, never a guess from the text. A blocker
+ * keeps only its latest notice ts, which is why this is its own table.
+ */
+const migrateCoordinatorPosts = (db: Database): void => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS coordinator_posts (
+      channel TEXT NOT NULL,
+      ts      TEXT NOT NULL,
+      kind    TEXT NOT NULL,
+      at      INTEGER NOT NULL,
+      PRIMARY KEY (channel, ts)
+    );
+  `);
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
+    user_version: 0,
+  };
+  if (user_version < 56) db.exec("PRAGMA user_version = 56;");
+};
+
+/**
+ * Migration v58: a watch can be critical (`watch --critical`). `critical` marks one that must never stop without a
+ * successor; `alert` is where the owner's single "it stopped" DM stands for that watch and the ones re-armed from it:
+ * empty = none owed, `held:turn-failed` / `held:no-successor` = owed (waiting for quiet hours to end, or for the next tick), `sent` = told once; `successor_of` names the fired critical watch a critical watch was set to follow (`watch --critical --of <id>`).
+ * Additive columns with defaults, so every existing row is a plain watch and a rerun is a no-op.
+ */
+const migrateWatchCritical = (db: Database): void => {
+  const cols = db.query<{ name: string }, []>("PRAGMA table_info(watches)").all().map((c) => c.name);
+  if (!cols.includes("critical")) db.exec("ALTER TABLE watches ADD COLUMN critical INTEGER NOT NULL DEFAULT 0");
+  if (!cols.includes("alert")) db.exec("ALTER TABLE watches ADD COLUMN alert TEXT NOT NULL DEFAULT ''");
+  if (!cols.includes("successor_of")) db.exec("ALTER TABLE watches ADD COLUMN successor_of INTEGER NOT NULL DEFAULT 0");
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
+    user_version: 0,
+  };
+  if (user_version < 58) db.exec("PRAGMA user_version = 58;");
+};
+
+/**
+ * Migration v59: the audit row of every role-stamped verdict.
  *
  * A role ticket (reviewer, verifier, flow-auditor) comments through the bot, which appends a hidden marker to the body and writes
  * one row here for the comment GitHub gave back. The merge gate counts a stamped verdict only when its marker matches the row of
@@ -1802,5 +1848,5 @@ const migrateVerdictStamps = (db: Database): void => {
   const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
     user_version: 0,
   };
-  if (user_version < 56) db.exec("PRAGMA user_version = 56;");
+  if (user_version < 59) db.exec("PRAGMA user_version = 59;");
 };

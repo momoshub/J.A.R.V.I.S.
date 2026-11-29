@@ -7,6 +7,7 @@
  * arrive as `unknown` because they come straight off a JSON body, and checking
  * them is part of the rule, not of the transport.
  */
+import { DEFAULT_THINKING_LABELS, parseThinkingLabels } from "../domain/thinkingLabels.ts";
 import type { AllowedUser, UserRole } from "../domain/types.ts";
 import { DEFAULT_PERSONALITY } from "../domain/personality.ts";
 import { PAL_TOOLS } from "../domain/toolPolicy.ts";
@@ -630,17 +631,17 @@ export const createDashboardService = (p: DashboardPorts) => {
     const profile = p.profile();
     return {
       name: profile.name,
-      thinkingLabel: profile.thinkingLabel,
+      thinkingLabels: profile.thinkingLabels.join("\n"),
       persona: override ?? DEFAULT_PERSONALITY,
       usingDefault: override === undefined,
       defaultPersona: DEFAULT_PERSONALITY,
     };
   },
 
-  /** Name is required; a blank label falls back to the default; a blank prompt keeps the current one. */
+  /** Name is required; a blank label list falls back to the default (one label per line, blanks and repeats dropped); a blank prompt keeps the current one. */
   saveIdentity: (body: {
     readonly name: unknown;
-    readonly thinkingLabel: unknown;
+    readonly thinkingLabels: unknown;
     readonly prompt: unknown;
   }): Outcome<null> => {
     const name = text(body.name);
@@ -651,7 +652,10 @@ export const createDashboardService = (p: DashboardPorts) => {
       if (v) p.settings.set(key, v);
       else p.settings.remove(key);
     };
-    setOrClear(SETTING_KEYS.thinkingLabel, body.thinkingLabel);
+    // The built-in list is stored as nothing, so a later change to it still reaches this install.
+    const parsed = parseThinkingLabels(text(body.thinkingLabels));
+    const labels = parsed.join("\n") === DEFAULT_THINKING_LABELS.join("\n") ? "" : parsed.join("\n");
+    setOrClear(SETTING_KEYS.thinkingLabel, labels);
     const prompt = text(body.prompt);
     if (prompt) p.settings.set(SETTING_KEYS.systemPrompt, prompt);
     return done(null);

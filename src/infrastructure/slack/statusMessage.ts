@@ -117,7 +117,12 @@ export const createStatusMessage = (opts: StatusMessageOptions): StatusMessage =
   let endPromise: Promise<void> | undefined;
   let pendingDelete: Promise<void> = Promise.resolve();
 
-  const view = (): StatusView => renderStatus([...steps.values()], thinkingLabel, opts.label?.());
+  // One pick per send. The placeholder is only a marker that the turn is silent: it shows as the header alone,
+  // never as a second card under a differently picked header.
+  const view = (): StatusView => {
+    const head = opts.label?.();
+    return renderStatus([...steps.values()], thinkingLabel ? head : undefined, head);
+  };
   /** Nothing worth a message yet: no step and no placeholder. */
   const empty = (): boolean => steps.size === 0 && !thinkingLabel;
 

@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createCoordinator, dayThreadTs, rearmWatch, type CoordinatorDeps, type CoordinatorTurnRequest } from "../../src/application/coordinator.ts";
 import type { FooterUsage } from "../../src/domain/usageFooter.ts";
-import { DEFAULT_PROD_REPING_MS, HOUR_MS, DAY_MS, MINUTE_MS, type BlockerFacts, type OwnPr } from "../../src/domain/coordinator.ts";
+import { DEFAULT_PROD_REPING_MS, HOUR_MS, DAY_MS, MINUTE_MS, MAX_UNBLOCKS_PER_DAY, type BlockerFacts, type BlockerSubject, type OwnPr } from "../../src/domain/coordinator.ts";
 import { NO_STUCK_WORK } from "../../src/domain/stuckWork.ts";
 import { createJourneyRepo } from "../../src/infrastructure/db/journeyRepo.ts";
 import { createCoordinatorRepo } from "../../src/infrastructure/db/coordinatorRepo.ts";
@@ -26,7 +26,7 @@ const facts = (over: Partial<BlockerFacts> = {}): BlockerFacts => ({
 
 const watch = (over: Partial<Watch> = {}): Watch => ({
   id: 1, channelId: "C1", threadTs: "1.1", slackUserId: OWNER, note: "n", check: "bun x/orca-worker-wait.ts 'ctx_w1'", everyMs: 30_000,
-  deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, ...over,
+  deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, critical: false, alert: "", successorOf: 0, ...over,
 });
 
 const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
@@ -36,6 +36,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
   const journeys = createJourneyRepo(db);
   const clock = { t: start };
   const posts: { text: string; by?: string; usage?: FooterUsage | string }[] = [];
+  const replies: { channel: string; text: string; threadTs?: string; by?: string | null; usage?: FooterUsage }[] = [];
   const updates: { channel: string; ts: string; text: string; by?: string | null; usage?: FooterUsage | string }[] = [];
   const asked: { text: string; ids: string[]; by?: string }[] = [];
   const settled: { channel: string; ts: string; text: string }[] = [];
@@ -69,6 +70,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
       },
       settleInteractive: async (channel, ts, text) => void settled.push({ channel, ts, text }),
       openDm: async () => (flags.dmOpen ? "D1" : undefined),
+      post: async (channel, text, threadTs, by, usage) => void replies.push({ channel, text, threadTs, by, usage }),
     },
     tickets: {
       bound: () => tickets,
@@ -85,7 +87,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
       turns.push(req);
       if (flags.turnThrows) throw new Error("cut for a restart");
       // An ignored or restart-cut turn resolves as nothing, like a silent one.
-      return flags.turnCut ? undefined : { text: "NO_REPLY", ran: true, ...(flags.usage ? { usage: flags.usage } : {}) };
+      return flags.turnCut ? undefined : { text: "", ran: true, ...(flags.usage ? { usage: flags.usage } : {}) };
     },
     offsetMinutes: () => 420,
     quiet: { startHour: 22, endHour: 5 },
@@ -93,7 +95,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
     ...over,
   });
   return {
-    coordinator, repo, journeys, clock, flags, posts, updates, asked, settled, turns, renewed, rearmed,
+    coordinator, repo, journeys, clock, flags, posts, replies, updates, asked, settled, turns, renewed, rearmed,
     set: {
       tickets: (t: typeof tickets) => (tickets = t),
       waiting: (w: Watch[]) => (waiting = w),
@@ -605,6 +607,156 @@ describe("rearmWatch: a lapsed worker watch armed again, the grant bounded by th
   });
 });
 
+describe("a person other than the owner is stuck", () => {
+  const PAL = "U0PAL000001";
+  const subject = (n = 1): BlockerSubject => ({
+    forUser: PAL,
+    channelId: "C0TEST00001",
+    threadTs: `1795000000.00000${n}`,
+    permalink: `https://team.slack.com/archives/C0TEST00001/p179500000000000${n}`,
+    plan: "open the PR for them",
+  });
+  const unblock = (s: ReturnType<typeof setup>, key: string, text: string, sub = subject()) =>
+    s.coordinator.blocker({ key, kind: "unblock", text, facts: facts({ ownerDecision: true }), subject: sub });
+
+  test("it is put to the owner as 'unblock them', with Approve / Reject, once, and the session is told to say so", async () => {
+    const s = setup();
+    const out = await unblock(s, "u1", "needs the staging grant");
+    expect(out).toContain("raised to the owner");
+    expect(out).toContain("owner was asked");
+    expect(s.asked).toHaveLength(1);
+    expect(s.asked[0]!.text).toContain(`<@${PAL}> is stuck: needs the staging grant. Plan: open the PR for them.`);
+    expect(s.asked[0]!.text).toContain("Approve = unblock them, I continue in their thread; Reject = I tell them no");
+    expect(s.asked[0]!.ids).toEqual(["jv:coordinator:approve", "jv:coordinator:reject"]);
+    expect(s.asked[0]!.by).toBe(NAME);
+    expect(s.repo.blockerByKey("u1")).toMatchObject({ kind: "unblock", forUser: PAL, channelId: "C0TEST00001" });
+  });
+
+  test("the same ask again is not put twice, and the session is still told the owner was asked", async () => {
+    const s = setup();
+    await unblock(s, "u1", "needs the staging grant");
+    const again = await unblock(s, "u1", "needs the staging grant");
+    expect(again).toContain("not asked twice");
+    expect(again).toContain("owner was asked");
+    expect(s.asked).toHaveLength(1);
+  });
+
+  test("quiet hours hold it; the tick after them puts it, once", async () => {
+    const s = setup(NIGHT);
+    const out = await unblock(s, "u1", "needs the staging grant");
+    expect(out).toContain("quiet hours");
+    expect(s.asked).toHaveLength(0);
+    s.clock.t = NIGHT + 8 * HOUR_MS;
+    await s.coordinator.tick();
+    await s.coordinator.tick();
+    expect(s.asked).toHaveLength(1);
+    expect(s.asked[0]!.text).toContain(`<@${PAL}> is stuck`);
+  });
+
+  test("a rejected ask is not asked again; the session is told the owner said no", async () => {
+    const s = setup();
+    await unblock(s, "u1", "needs the staging grant");
+    s.repo.decide(s.repo.blockerByKey("u1")!.id, "rejected", s.clock.t);
+    const out = await unblock(s, "u1", "needs the staging grant");
+    expect(out).toContain("rejected");
+    expect(out).toContain("said no");
+    expect(s.asked).toHaveLength(1);
+  });
+
+  test("the same ask made at once by several calls puts ONE message to the owner", async () => {
+    const s = setup();
+    const outs = await Promise.all([1, 2, 3, 4, 5].map(() => unblock(s, "u-race", "needs the staging grant")));
+    expect(s.asked).toHaveLength(1);
+    expect(s.repo.blockerByKey("u-race")?.raisedCount).toBe(1);
+    expect(outs.filter((o) => o.startsWith("raised to the owner"))).toHaveLength(1);
+    for (const o of outs) expect(o).toMatch(/owner was asked|raised to the owner/);
+  });
+
+  test("a plain blocker asked at once is raised once too, and other keys do not wait for it", async () => {
+    const s = setup();
+    await Promise.all([
+      ...[1, 2, 3].map(() => s.coordinator.blocker({ key: "k-race", kind: "other", text: "needs a call", facts: facts({ ownerDecision: true }) })),
+      unblock(s, "u-other", "needs another grant"),
+    ]);
+    expect(s.asked.filter((a) => a.text.includes("needs a call"))).toHaveLength(1);
+    expect(s.asked.filter((a) => a.text.includes("needs another grant"))).toHaveLength(1);
+  });
+
+  test("the coordinator never approves an unblock itself, however low-risk the facts look", async () => {
+    const s = setup();
+    const out = await s.coordinator.blocker({
+      key: "u-low",
+      kind: "other",
+      text: "needs a go-ahead",
+      facts: facts({ reversible: true }),
+      subject: subject(),
+    });
+    expect(out).not.toContain("approved by me");
+    expect(out).toContain("raised to the owner");
+    expect(s.asked).toHaveLength(1);
+    expect(s.repo.blockerByKey("u-low")).toMatchObject({ kind: "unblock", state: "pending" });
+  });
+
+  test("an approved unblock is never handed to the coordinator's turn as 'go ahead as the owner'", async () => {
+    const s = setup();
+    await unblock(s, "u1", "needs the staging grant");
+    const b = s.repo.blockerByKey("u1")!;
+    s.repo.decide(b.id, "approved", s.clock.t);
+    await s.coordinator.tick();
+    await settle();
+    expect(s.turns.join(" ")).not.toContain("blocker #");
+  });
+
+  test("an owner's own approved blocker still is", async () => {
+    const s = setup();
+    await s.coordinator.blocker({ key: "own", kind: "decision", text: "which one?", facts: facts() });
+    s.repo.decide(s.repo.blockerByKey("own")!.id, "approved", s.clock.t);
+    await s.coordinator.tick();
+    await settle();
+    expect(s.turns[0]!.text).toContain("go ahead as them");
+  });
+
+  test("only so many unblock asks reach the owner in a day; a repeat of one already asked is not an extra", async () => {
+    const s = setup();
+    for (let i = 0; i < MAX_UNBLOCKS_PER_DAY; i++) await unblock(s, `u${i}`, `need ${i}`, subject(i % 9 + 1));
+    expect(s.asked).toHaveLength(MAX_UNBLOCKS_PER_DAY);
+    expect(await unblock(s, "extra", "one more")).toContain("most times in a day");
+    expect(s.asked).toHaveLength(MAX_UNBLOCKS_PER_DAY);
+    expect(s.repo.blockerByKey("extra")).toBeUndefined();
+    expect(await unblock(s, "u0", "need 0", subject(1))).toContain("not asked twice");
+  });
+
+  test("a stale journey another person asked for is marked as theirs in the picture; the owner's own is not", async () => {
+    const s = setup();
+    const link = "https://team.slack.com/archives/C0TEST00001/p1795000000000001";
+    const theirs = s.journeys.add({ title: "their build", status: "planned", area: "", channelId: "C0TEST00001", threadTs: "1795000000.000001", permalink: link, prs: [], progress: 0, now: "", next: "", createdBy: PAL }, NOON - 5 * DAY_MS);
+    const mine = journey(s, "my build", 30, NOON - 5 * DAY_MS);
+    await s.coordinator.tick();
+    await settle();
+    const text = s.turns[0]!.text;
+    const lineOf = (id: number) => text.split("\n").find((l) => l.startsWith(`- journey #${id}:`)) ?? "";
+    expect(lineOf(theirs.id)).toContain("NOT the owner's own");
+    expect(lineOf(theirs.id)).toContain(`--for ${PAL} --thread ${link}`);
+    expect(lineOf(mine.id)).not.toContain("NOT the owner's own");
+  });
+
+  test("with no tick scheduled, quiet hours do not hold an unblock: nothing would raise it later", async () => {
+    const s = setup(NIGHT, { scheduled: false });
+    expect(await unblock(s, "u1", "needs the staging grant")).toContain("owner was asked");
+    expect(s.asked).toHaveLength(1);
+  });
+
+  test("when the owner cannot be reached the session is not told they were asked", async () => {
+    const s = setup(NOON, { slack: { postDm: async () => undefined, update: async () => {}, postDmInteractive: async () => undefined, settleInteractive: async () => {} } as never });
+    const out = await unblock(s, "u1", "needs the staging grant");
+    expect(out).toContain("could not be reached");
+    expect(out).not.toContain("raised to the owner");
+    const off = setup(NOON, { scheduled: false, slack: { postDm: async () => undefined, update: async () => {}, postDmInteractive: async () => undefined, settleInteractive: async () => {} } as never });
+    expect(await unblock(off, "u1", "needs the staging grant")).toContain("ask the owner directly");
+  });
+});
+
+
 describe("blockers: a low-risk non-prod one is approved by the coordinator, not put to the owner", () => {
   test("approved on the spot, handled, one digest line, nothing asked, and the next tick does not hand it over", async () => {
     const s = setup();
@@ -755,5 +907,176 @@ describe("the digest's usage footer and language", () => {
     const en = setup();
     await en.coordinator.blocker({ key: "k", kind: "decision", text: "which one?", facts: facts() });
     expect(en.asked[0]!.text).toContain("blocker #");
+  });
+});
+
+
+describe("the owner talks to the coordinator", () => {
+  const OTHER = "U0OTHER0002";
+  /** A message the owner typed in their DM, in the thread of `threadTs` (its own ts when top-level). */
+  const says = (text: string, threadTs: string, over: Partial<{ channelId: string; userId: string; messageTs: string }> = {}) => ({
+    channelId: "D1",
+    userId: OWNER,
+    threadTs,
+    messageTs: over.messageTs ?? threadTs,
+    text,
+    ...over,
+  });
+  /** The digest posted (ts p1), then a blocker asked (ts b2). */
+  const withPosts = async () => {
+    const s = setup();
+    await s.coordinator.act("closed something");
+    await s.coordinator.blocker({ key: "k1", kind: "decision", text: "which one?", facts: facts() });
+    return s;
+  };
+
+  test("a reply under the digest goes to the coordinator's own day session, as the owner, unprompted, with no owner bit", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("what are you tracking?", "p1", { messageTs: "9.9" }))).toBe(true);
+    expect(s.turns).toHaveLength(1);
+    const t = s.turns[0]!;
+    // the same session the tick's turn uses: the made-up thread of the day, not the thread the owner wrote in
+    expect(t).toMatchObject({ channelId: "D1", threadTs: dayThreadTs("2026-11-27"), slackUserId: OWNER, unprompted: true, hold: true, reportRan: true, loop: false });
+    expect(t.threadTs).not.toBe("p1");
+    // never the owner bit: that is `typedByActor`, which `unprompted` turns never are
+    expect(t.unprompted).toBe(true);
+    expect(t.text).toContain("what are you tracking?");
+    expect(t.text).toContain(`You are ${NAME}`);
+    expect(t.text).toContain("your digest");
+  });
+
+  test("the answer is posted in the thread the owner wrote in, signed with the configured name, with the turn's usage", async () => {
+    const usage: FooterUsage = { model: "m", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01, durationMs: 5 };
+    const s2 = setup(NOON, {
+      runTurn: async () => ({ text: "tracking 2 journeys", ran: true, usage }),
+    });
+    await s2.coordinator.act("x");
+    await s2.coordinator.chat(says("status?", "p1", { messageTs: "9.9" }));
+    expect(s2.replies).toEqual([{ channel: "D1", text: "tracking 2 journeys", threadTs: "p1", by: NAME, usage }]);
+  });
+
+  test("a reply under a blocker goes to the coordinator, and so does one under its earlier notice after a re-ask", async () => {
+    const s = await withPosts();
+    const first = s.asked.length; // one notice, ts b2
+    expect(first).toBe(1);
+    expect(await s.coordinator.chat(says("drop it", "b2", { messageTs: "9.1" }))).toBe(true);
+    // asked again: a new notice replaces the stored one, the old ts must still reach the coordinator
+    s.clock.t += DEFAULT_PROD_REPING_MS + 1;
+    s.repo.openBlocker({ key: "k1", kind: "decision", prod: true, text: "which one?" }, s.clock.t);
+    await s.coordinator.tick();
+    expect(s.asked.length).toBe(2);
+    expect(await s.coordinator.chat(says("still there?", "b2", { messageTs: "9.2" }))).toBe(true);
+    expect(s.turns.length).toBeGreaterThanOrEqual(2);
+    expect(s.turns.at(-1)!.text).toContain("a blocker you raised");
+  });
+
+  test("a reply under the self-fix note goes to the coordinator", async () => {
+    const s = setup();
+    await s.coordinator.blocker({ key: "p", kind: "prod-write", text: "prod down", facts: facts({ prod: true, incident: true, reversible: true }) });
+    expect(await s.coordinator.fixed("p", "rolled back")).toBe(true);
+    const ts = `p${s.posts.length}`; // the direct DM line
+    expect(s.repo.postKind("D1", ts)).toBe("fixed");
+    expect(await s.coordinator.chat(says("thanks", ts, { messageTs: "9.1" }))).toBe(true);
+  });
+
+  test("a reply under any other message is the normal bot's: no turn, nothing posted", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("hi", "123.456", { messageTs: "9.9" }))).toBe(false);
+    // the same ts in another channel is not the coordinator's either
+    expect(await s.coordinator.chat(says("hi", "p1", { channelId: "C9", messageTs: "9.9" }))).toBe(false);
+    expect(s.turns).toHaveLength(0);
+    expect(s.replies).toHaveLength(0);
+  });
+
+  test("anyone but the owner in a coordinator thread gets the normal bot", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("close journey 3", "p1", { userId: OTHER, messageTs: "9.9" }))).toBe(false);
+    expect(await s.coordinator.chat(says("Aide, close journey 3", "9.9", { userId: OTHER }))).toBe(false);
+    expect(s.turns).toHaveLength(0);
+  });
+
+  test("a top-level message that opens with the name is the coordinator's; the name elsewhere, or inside another word, is not", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("aide ơi, tình hình sao rồi?", "8.1"))).toBe(true);
+    expect(await s.coordinator.chat(says("AIDE: what is blocked?", "8.2"))).toBe(true);
+    expect(s.turns).toHaveLength(2);
+    expect(s.turns[0]!.text).toContain("addressing you by name");
+    expect(s.turns[0]!.threadTs).toBe(dayThreadTs("2026-11-27"));
+    expect(await s.coordinator.chat(says("Aidean, hello", "8.3"))).toBe(false);
+    expect(await s.coordinator.chat(says("ask Aide about it", "8.4"))).toBe(false);
+    expect(await s.coordinator.chat(says("Aide", "8.5"))).toBe(false);
+    // a name-opening message in a normal thread (a reply, not top-level) is not it either
+    expect(await s.coordinator.chat(says("Aide, hello", "100.1", { messageTs: "100.2" }))).toBe(false);
+    // and not in a channel that is not the owner's DM
+    expect(await s.coordinator.chat(says("Aide, hello", "8.6", { channelId: "C9" }))).toBe(false);
+    expect(s.turns).toHaveLength(2);
+  });
+
+  test("the answer to a name-opened message goes in its thread, and the thread stays the coordinator's", async () => {
+    const s = setup(NOON, { runTurn: async () => ({ text: "on it", ran: true }) });
+    await s.coordinator.chat(says("Aide, close journey 3", "8.1"));
+    expect(s.replies).toEqual([{ channel: "D1", text: "on it", threadTs: "8.1", by: NAME, usage: undefined }]);
+    expect(await s.coordinator.chat(says("and journey 4", "8.1", { messageTs: "8.2" }))).toBe(true);
+  });
+
+  test("quiet hours do not hold an owner-prompted message: they are awake if they are writing", async () => {
+    const s = setup(NIGHT, { runTurn: async () => ({ text: "here", ran: true }) });
+    await s.coordinator.act("late line"); // held: nothing posted at night, so seed a post by hand
+    s.repo.addPost("D1", "p1", "digest", NIGHT);
+    expect(await s.coordinator.chat(says("you up?", "p1", { messageTs: "9.9" }))).toBe(true);
+    expect(s.replies.map((r) => r.text)).toEqual(["here"]);
+  });
+
+  test("a silent turn posts nothing; an ignored or cut turn, and a failed one, say so in the owner's language, signed", async () => {
+    const s = await withPosts();
+    expect(await s.coordinator.chat(says("ok", "p1", { messageTs: "9.1" }))).toBe(true); // stub answers NO_REPLY
+    expect(s.replies).toHaveLength(0);
+    s.flags.turnCut = true;
+    expect(await s.coordinator.chat(says("ok", "p1", { messageTs: "9.2" }))).toBe(true);
+    s.flags.turnCut = false;
+    s.flags.turnThrows = true;
+    expect(await s.coordinator.chat(says("ok", "p1", { messageTs: "9.3" }))).toBe(true);
+    expect(s.replies).toHaveLength(2);
+    for (const r of s.replies) {
+      expect(r).toMatchObject({ threadTs: "p1", by: NAME });
+      expect(r.text).toContain(NAME);
+    }
+  });
+
+  test("an answer that happens to say there was no reply is posted, only real silence is not", async () => {
+    const s = setup(NOON, { runTurn: async () => ({ text: "PR 140 has no reply from the reviewer yet", ran: true }) });
+    s.repo.addPost("D1", "p1", "digest", NOON);
+    await s.coordinator.chat(says("what about 140?", "p1", { messageTs: "9.1" }));
+    expect(s.replies.map((r) => r.text)).toEqual(["PR 140 has no reply from the reviewer yet"]);
+  });
+
+  test("a restart cut: the turn carries the inbox row and nothing is posted, the row is answered again after the restart", async () => {
+    const seen: unknown[] = [];
+    const cut = setup(NOON, {
+      runTurn: async (req) => {
+        seen.push(req);
+        return { text: "", ran: false, cut: true };
+      },
+    });
+    cut.repo.addPost("D1", "p1", "digest", NOON);
+    expect(await cut.coordinator.chat({ ...says("hi", "p1", { messageTs: "9.1" }), inboxRowId: 41 })).toBe(true);
+    expect(seen).toMatchObject([{ inboxRowId: 41, hold: true, reportRan: true }]);
+    expect(cut.replies).toHaveLength(0);
+    // A row-less message never sets one.
+    await cut.coordinator.chat(says("hi", "p1", { messageTs: "9.2" }));
+    expect(seen[1]).not.toHaveProperty("inboxRowId");
+  });
+
+  test("the chat turn is not the tick's: it does not mark the tick as running", async () => {
+    const s = await withPosts();
+    await s.coordinator.chat(says("hi", "p1", { messageTs: "9.1" }));
+    expect(s.coordinator.status()).toContain("a turn is not running");
+  });
+
+  test("the digest message, a blocker and a re-ask are all recorded as posts by code", async () => {
+    const s = await withPosts();
+    expect(s.repo.postKind("D1", "p1")).toBe("digest");
+    expect(s.repo.postKind("D1", "b2")).toBe("blocker");
+    expect(s.repo.postKind("D1", "zzz")).toBeUndefined();
   });
 });

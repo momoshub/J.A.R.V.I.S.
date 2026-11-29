@@ -75,7 +75,7 @@ describe.skipIf(!enabled)("Block Kit reply against real Slack", () => {
       appToken: "unused",
       streamUpdates: true,
       botName: "e2e",
-      thinkingLabel: () => "thinking",
+      thinkingLabels: () => ["thinking"],
       commandPrefix: "//e2e",
       slashCommand: "/e2e",
       thinkingAfterMs: 60_000,

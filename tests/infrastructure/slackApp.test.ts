@@ -20,6 +20,7 @@ import { createThreadBriefRepo } from "../../src/infrastructure/db/threadBriefRe
 import { createBugReportRepo } from "../../src/infrastructure/db/bugReportRepo.ts";
 import { createCoordinatorRepo } from "../../src/infrastructure/db/coordinatorRepo.ts";
 import type { SlackAdminPort } from "../../src/application/slackAdmin.ts";
+import type { Coordinator, OwnerMessage } from "../../src/application/coordinator.ts";
 import { createUserRepo } from "../../src/infrastructure/db/userRepo.ts";
 import { createMuteRepo, type MuteRepo } from "../../src/infrastructure/db/muteRepo.ts";
 import { createMessageRepo } from "../../src/infrastructure/db/messageRepo.ts";
@@ -93,6 +94,7 @@ const build = (opts: {
   streamUpdates: boolean;
   rec?: Recorded;
   thinkingAfterMs?: number;
+  thinkingLabels?: readonly string[];
   /** `say` throws on any post carrying blocks, as Slack does on `invalid_blocks`. */
   refuseBlocks?: boolean;
   /** `chat.update` throws on any message carrying blocks other than markdown/context, as Slack does on `invalid_blocks`. */
@@ -114,6 +116,8 @@ const build = (opts: {
   stored?: Record<string, { text?: string; blocks?: Record<string, unknown>[] }>;
   /** `conversations.replies` fails, as it does on a rate limit. */
   repliesThrows?: boolean;
+  /** The coordinator's `chat`, to see which messages the intake hands it. */
+  coordinatorChat?: (m: OwnerMessage) => Promise<boolean>;
 }) => {
   const db = openDatabase(":memory:");
   const users = createUserRepo(db);
@@ -130,6 +134,7 @@ const build = (opts: {
     ...(opts.mutes ? { mutes: opts.mutes } : {}),
     ...(opts.threadQueue ? { threadQueue: opts.threadQueue } : {}),
     ...(opts.runs ? { runs: opts.runs } : {}),
+    ...(opts.coordinatorChat ? { coordinator: { chat: opts.coordinatorChat } as Coordinator } : {}),
     // a turn's run ticket is what its self-posts are keyed by
     ...(opts.selfPosts ? { commandTickets: createCommandTickets(() => t++) } : {}),
   };
@@ -138,7 +143,7 @@ const build = (opts: {
     appToken: "x",
     streamUpdates: opts.streamUpdates,
     botName: "Jarvis",
-    thinkingLabel: () => "thinking..",
+    thinkingLabels: () => opts.thinkingLabels ?? ["thinking.."],
     commandPrefix: "//bot",
     slashCommand: "/bot",
     thinkingAfterMs: opts.thinkingAfterMs ?? 5,
@@ -866,6 +871,20 @@ describe("createHandler streaming truth table", () => {
     expect(thinkingCard(b.rec.appends)).toBe(false);
     await new Promise((r) => setTimeout(r, 40));
     expect(b.status.deletes).toEqual(["444.1"]);
+  });
+  test("with several labels the thinking placeholder is still the header card alone", async () => {
+    const slow: LlmPort = {
+      complete: async () => "ok",
+      stream: async (_p, sink) => {
+        await new Promise((r) => setTimeout(r, 25));
+        sink({ type: "text", delta: "ok" });
+        return "ok";
+      },
+    };
+    const b = build({ llm: slow, streamUpdates: true, thinkingAfterMs: 1, thinkingLabels: ["a", "b", "c"] });
+    await b.handle(b.msg("hi"));
+    const first = b.status.posts[0] as { blocks?: { type: string }[] } | undefined;
+    expect(first?.blocks?.filter((x) => x.type === "task_card")).toHaveLength(1);
   });
   test("a message queued behind a running turn opens no reply until its own turn starts", async () => {
     // Opened on arrival, the queued turn's reply sat above the running turn's
@@ -2248,6 +2267,39 @@ describe("coordinator blocker press listener", () => {
     expect(r.turns).toHaveLength(0);
   });
 
+  test("a blocker about another person: approve starts a turn in THEIR thread, reject posts one line there and nowhere else", async () => {
+    const r = rig();
+    const posts: Record<string, unknown>[] = [];
+    const client = { chat: { postMessage: async (a: Record<string, unknown>) => void posts.push(a), postEphemeral: async () => ({}) } };
+    const subject = { forUser: "U0PAL000001", channelId: "C0TEST00001", threadTs: "1795000000.123456", permalink: "https://team.slack.com/archives/C0TEST00001/p1795000000123456", plan: "open the PR" };
+    const open = (key: string, ts: string) => {
+      const b = r.repo.openBlocker({ key, kind: "unblock", prod: false, text: "needs access", subject }, 1);
+      r.repo.setNotice(b.id, NOTICE.channel, ts);
+      return b.id;
+    };
+    const press = (id: number, ts: string, actionId: string) =>
+      r.listeners.onCoordinatorPress({
+        ack: async () => {},
+        client,
+        body: { user: { id: OWNER }, channel: { id: NOTICE.channel }, message: { ts } },
+        action: { action_id: actionId, type: "button", value: String(id) },
+      });
+    await press(open("u-approve", "501.5"), "501.5", "jv:coordinator:approve");
+    expect(r.turns).toHaveLength(1);
+    expect(r.turns[0]).toMatchObject({ channelId: "C0TEST00001", threadTs: "1795000000.123456", userId: OWNER });
+    expect(r.turns[0]!.text).toContain("approved by the owner");
+    expect(r.turns[0]!.text).toContain("<@U0PAL000001>");
+    // A text the bot built from a non-owner's words: no owner bit.
+    expect((r.turns[0] as { composed?: boolean }).composed).toBe(true);
+    expect(posts).toHaveLength(0);
+    expect(r.hook()).toBe(0);
+    await press(open("u-reject", "502.5"), "502.5", "jv:coordinator:reject");
+    expect(r.turns).toHaveLength(1);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ channel: "C0TEST00001", thread_ts: "1795000000.123456" });
+    expect(String(posts[0]!.text)).toContain("said no");
+  });
+
   test("the generic kit listener never turns a legacy-id press into a model turn either", async () => {
     const r = rig();
     await r.listeners.onKitAction({
@@ -2363,5 +2415,66 @@ describe("a muted thread", () => {
     expect(mutedAway(mutes, "//bot", "C1", "999.9", "hi")).toBe(false);
     expect(mutedAway(mutes, "//bot", "C2", "111.1", "hi")).toBe(false);
     expect(mutedAway(undefined, "//bot", "C1", "111.1", "hi")).toBe(false);
+  });
+});
+
+
+describe("createHandler: the owner talking to the coordinator", () => {
+  const llmCalls = () => {
+    let n = 0;
+    const llm: LlmPort = { complete: async () => (n++, "normal reply") };
+    return { llm, calls: () => n };
+  };
+  const typed = (m: Incoming, over: Partial<Incoming> = {}): Incoming => ({ ...m, typed: true, ...over });
+
+  test("a typed message the coordinator takes never reaches a normal turn, and says what it was handed", async () => {
+    const seen: OwnerMessage[] = [];
+    const { llm, calls } = llmCalls();
+    const { handle, msg, logs } = build({ llm, streamUpdates: false, coordinatorChat: async (m) => (seen.push(m), true) });
+    await handle(typed(msg("what are you tracking?", "100.1", "100.9")));
+    expect(seen).toEqual([{ channelId: "C1", userId: OWNER, threadTs: "100.1", messageTs: "100.9", text: "what are you tracking?" }]);
+    expect(calls()).toBe(0);
+    expect(logs.some((l) => l.startsWith("coordinator chat"))).toBe(true);
+  });
+
+  test("a message that came in on the gateway inbox hands its row over, so a restart can cut the turn and run it again", async () => {
+    const seen: OwnerMessage[] = [];
+    const { llm } = llmCalls();
+    const { handle, msg } = build({ llm, streamUpdates: false, coordinatorChat: async (m) => (seen.push(m), true) });
+    await handle(typed(msg("what are you tracking?", "100.1", "100.9"), { inbox: { rowId: 55, attempt: 2 } }));
+    expect(seen[0]?.inboxRowId).toBe(55);
+  });
+
+  test("a message the coordinator does not take is the normal bot's", async () => {
+    const { llm, calls } = llmCalls();
+    const { handle, msg, said } = build({ llm, streamUpdates: false, coordinatorChat: async () => false });
+    await handle(typed(msg("hello")));
+    expect(calls()).toBe(1);
+    expect(said.map((s) => s.text)).toEqual(["normal reply"]);
+  });
+
+  test("what a person did not type (a button, a replay), a followed thread, a bot's message and a command line never reach it", async () => {
+    const seen: OwnerMessage[] = [];
+    const { llm } = llmCalls();
+    const { handle, msg } = build({ llm, streamUpdates: false, coordinatorChat: async (m) => (seen.push(m), true) });
+    await handle(msg("not typed by anyone"));
+    await handle(typed(msg("following"), { following: true }));
+    await handle(typed(msg("via a bot"), { viaBot: true }));
+    await handle(typed(msg("//bot status")));
+    expect(seen).toEqual([]);
+  });
+
+  test("a coordinator that throws leaves the message to the normal bot", async () => {
+    const { llm, calls } = llmCalls();
+    const { handle, msg, logs } = build({
+      llm,
+      streamUpdates: false,
+      coordinatorChat: async () => {
+        throw new Error("db locked");
+      },
+    });
+    await handle(typed(msg("hello")));
+    expect(calls()).toBe(1);
+    expect(logs.some((l) => l.includes("coordinator chat failed") && l.includes("db locked"))).toBe(true);
   });
 });
