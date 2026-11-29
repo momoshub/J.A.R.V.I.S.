@@ -30,6 +30,8 @@ export type TurnRequest = {
    * included) and not that it was ignored or cut for a restart, which `hold` alone reports as nothing, like a silence, `cut` that a restart cut it (its inbox row is run again by the next process), and `usage` is what the turn cost when the model reported it.
    */
   reportRan?: boolean;
+  /** Answer `{ cut: true }` when a restart cut the turn (it is run again by the next process), nothing otherwise; the reply is posted as usual. */
+  reportCut?: boolean;
   /** The gateway inbox row the turn answers, so a restart can cut it and the next process runs the message again. */
   inboxRowId?: number;
   /** What the bot's own sender is, for the reply's footer. */
@@ -46,7 +48,7 @@ export const createTurnRunner =
     /** The model a loop's fire runs on. */
     loopModel: () => string | undefined;
   }) =>
-  async ({ channelId, threadTs, slackUserId, text, keepSession, autoContinue, unprompted, workerLane, loop, hold, reportRan, inboxRowId, trigger, watchGrant }: TurnRequest) => {
+  async ({ channelId, threadTs, slackUserId, text, keepSession, autoContinue, unprompted, workerLane, loop, hold, reportRan, reportCut, inboxRowId, trigger, watchGrant }: TurnRequest) => {
     const result = await d.respond({
       channelId,
       slackUserId,
@@ -79,6 +81,7 @@ export const createTurnRunner =
       };
     }
     if (hold) return result.kind === "ignored" ? undefined : loopReplyOf(result.text);
+    if (reportCut && result.kind === "ignored" && result.cut) return { text: "", cut: true };
     if (result.kind !== "ignored" && result.text.trim() && !isSilenceNote(result.text)) {
       // Signed with what the turn cost, as a reply streamed live would be.
       await d.post(

@@ -140,7 +140,7 @@ no classes.
   mode (`quiet` comes back to the brain, the rest is posted to the thread). A
   handed-off command that later fails says so in the thread, not only in the log.
 - **Timers.** `watcher` polls each due watch's predicate and hands the thread a
-  fresh turn when it is ready (a watch of a journey - `watch --journey <id>`, or a PR of an open journey in its request - is homed in that journey's linked thread (`journeyHome`), so a button pressed on a top-level message cannot make it post top-level; a watch the owner created in their own turn (`watches.created_by`, `watches.write_targets`) hands the turn its write targets as a scoped grant on the Slack ticket, see the proxy paragraph above; a watch lasts up to 30 days: the 10s tick compares the clock to the stored `deadline_at`, never a `setTimeout`, so a long deadline cannot overflow; one that runs its full 30 days is expired with one last line and not re-armed; `watch worker <dispatchId>` polls an Orca worker
+  fresh turn when it is ready ((a watch of a journey - `watch --journey <id>`, or a PR of an open journey in its request - is homed in that journey's linked thread (`journeyHome`), so a button pressed on a top-level message cannot make it post top-level; a watch the owner created in their own turn (`watches.created_by`, `watches.write_targets`) hands the turn its write targets as a scoped grant on the Slack ticket, see the proxy paragraph above; a watch lasts up to 30 days: the 10s tick compares the clock to the stored `deadline_at`, never a `setTimeout`, so a long deadline cannot overflow; one that runs its full 30 days is expired with one last line and not re-armed; a `--critical` watch (owner only) that fired and whose turn fails or ends without a critical successor (`watch --critical --of <id>`) is armed again by the watcher (`guardCritical`, slower each time) and the owner is DMed once, held through quiet hours (`watches.critical`, `alert`, `successor_of`, `watch done <id>` ends one on purpose; an expired watch or a broken check is not re-armed but the owner is told once it gave up; a turn a restart cut is not judged); `watch worker <dispatchId>` polls an Orca worker
   through `bin/orca-worker-wait.ts` and says whether it finished, died - also
   when it stopped without reporting - or waits for input, or sits idle at its prompt for 15 minutes with no report - a finished or dead worker's hand-back also names the tokens
   and list-price cost its Claude transcript used, stored in
@@ -259,6 +259,12 @@ no classes.
   every report from someone else's conversation, still waits for the owner's
   buttons, and the owner can Reject what the coordinator approved. Nothing a
   non-owner writes can cause an approval, and the fix and stop turns the bot starts itself from a report's brief carry no owner bit (`unprompted` / `composed`). Its tick also holds the writer claims:
+  A blocker can also be about another
+  person (`unblock`, or `coordinator blocker --for <user> --thread <link>`): the owner
+  is asked to unblock THAT person, and the owner's Approve starts a turn in the
+  stuck person's thread (a Reject posts one line there), decided in code at the
+  press, never through the tick. The coordinator never approves an unblock itself
+  and that turn carries no owner bit either (its need and plan are a non-owner's words).
   one writer per job (`bug:<id>`, `journey:<id>`, `branch:<name>`), taken before
   `worker-start`, refused for a second claimant with the holder's dispatch id and
   thread, released when the worker ends or dies, with dead and duplicate ones

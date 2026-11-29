@@ -173,6 +173,7 @@ import { recordedOwners, recordPrThread } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
 import { createStuckSweeper } from "./application/stuckSweeper.ts";
 import { createCoordinator, rearmWatch } from "./application/coordinator.ts";
+import { inQuietHours } from "./domain/coordinator.ts";
 import { createCoordinatorRepo } from "./infrastructure/db/coordinatorRepo.ts";
 import { createCoordinatorPrProbe } from "./infrastructure/system/coordinatorPrProbe.ts";
 import { createIdleReaper } from "./application/idleReaper.ts";
@@ -781,6 +782,7 @@ const main = async () => {
     staleJourneyMs: config.coordinator.staleJourneyMs,
     repingMs: config.coordinator.prodRepingMs,
     prefix: config.commandPrefix,
+    scheduled: config.coordinator.intervalMs > 0,
     log: (msg) => console.error(`[coordinator] ${msg}`),
   });
   const deps: RespondDeps = {
@@ -1329,6 +1331,11 @@ const main = async () => {
     // The enforced allowlist: a switched-off role's shell watches stop with it.
     mayRun: (id) => id === config.ownerSlackId || !!users.get(id),
     log: (msg) => console.error(`[watch] ${msg}`),
+    // A critical watch whose turn failed or left no successor is armed again, and the owner told once (held through quiet hours).
+    rearm: (w, extra) => rearmWatch(watches, w, clock(), extra),
+    tellOwner: async (text) =>
+      !!(await slackAdmin.postDm(config.ownerSlackId, `<@${config.ownerSlackId}> ${text}`, SIGNATURES.watch)),
+    quiet: () => inQuietHours(clock(), config.coordinator.tzOffsetMin, config.coordinator.quietStartHour, config.coordinator.quietEndHour),
     // A `watch worker` that fired printed the worker's usage; keep it.
     onFired: (w, output) => {
       keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);

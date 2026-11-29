@@ -138,8 +138,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
     // The confirmation is for the brain, not the thread: it already says what
     // it is waiting for in its own words, and a second notice is just noise.
     quiet: true,
-    usage: "pr|checks|reply|url|worker <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | cancel [<id>]",
-    summary: "wait for a PR, CI, a reply, a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow)",
+    usage: "pr|checks|reply|url|worker <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--critical [--of <id>]] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | cancel [<id>] | done <id>",
+    summary: "wait for a PR, CI, a reply, a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow); --critical (owner only) marks a watch that must never stop silently: if its fired turn fails or ends without setting the next one (`watch --critical --of <id> ...`) it is armed again (slower each time) and the owner is DMed once (held until quiet hours end); `watch done <id>` says a critical job is finished",
     run: async ({ can, roles, deps, actor, args, rest, prefix, threadTs, channelId, ownerTurn, watchGrant }) => {
       if (!deps.watches) return "I have nowhere to keep a watch right now.";
       const sub = (args[0] ?? "").toLowerCase();
@@ -154,9 +154,21 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         return waiting
           .map(
             (w) =>
-              `- #${w.id} <#${w.channelId}> ${w.check ? `\`${w.check.slice(0, 60)}\`` : "timer"} - every ${humanDuration(w.everyMs)}, ${humanDuration(Math.max(0, w.deadlineAt - now))} left, ${w.attempts} checks${w.writeTargets.length ? `, may write to ${w.writeTargets.length} other place${w.writeTargets.length === 1 ? "" : "s"}${w.parentWatchId ? `, re-armed from #${w.parentWatchId}` : ""}` : ""}`,
+              `- #${w.id} <#${w.channelId}> ${w.check ? `\`${w.check.slice(0, 60)}\`` : "timer"} - every ${humanDuration(w.everyMs)}, ${humanDuration(Math.max(0, w.deadlineAt - now))} left, ${w.attempts} checks${w.critical ? ", critical" : ""}${w.writeTargets.length ? `, may write to ${w.writeTargets.length} other place${w.writeTargets.length === 1 ? "" : "s"}${w.parentWatchId ? `, re-armed from #${w.parentWatchId}` : ""}` : ""}`,
           )
           .join("\n");
+      }
+
+      // `done <id>`: a critical job that is truly finished says so, so its fired turn is not re-armed for ending without a successor.
+      if (sub === "done") {
+        const idArg = (args[1] ?? "").replace(/^#/, "");
+        if (!/^\d{1,9}$/.test(idArg) || args.length > 2) return `\`${prefix} watch done <id>\` - the id is the #number the critical watch printed.`;
+        const w = deps.watches.get(Number(idArg));
+        if (!w) return `There is no watch #${idArg}.`;
+        if (actor.slackId !== deps.ownerSlackId) return `A critical watch is the owner's: only they end it.`;
+        if (!w.critical) return `Watch #${w.id} is not critical: nothing to end.`;
+        deps.watches.setCritical(w.id, false);
+        return `watch #${w.id} is finished: it will not be armed again.`;
       }
 
       if (sub === "cancel" || sub === "stop") {
@@ -206,6 +218,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       if (parsed.check && !can(PERM.shellWatch)) {
         return `A shell check needs the *${PERM.shellWatch}* permission (held by ${roleNamesWith(roles, PERM.shellWatch)}). \`${prefix} watch pr|checks|reply|url|worker <target> <what to do>\` is open to you.`;
       }
+      // A critical watch DMs the owner when it stops: only the owner may set one (a fired turn re-arming one runs as its setter, the owner).
+      if (parsed.critical && actor.slackId !== deps.ownerSlackId) return "`--critical` is the owner's: it DMs them when the watch stops. Nothing was set.";
       const now = deps.clock();
       // A named wait builds its own predicate. The raw `-- <shell>` form still
       // wins if both were given: somebody who wrote a command meant it.
@@ -311,6 +325,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           createdBy,
           writeTargets,
           parentWatchId,
+          ...(parsed.critical ? { critical: true, ...(parsed.of ? { successorOf: parsed.of } : {}) } : {}),
         },
         now,
       );
