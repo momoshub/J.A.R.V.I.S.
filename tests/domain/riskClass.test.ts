@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { POLICY_DOC_NAMES } from "../../src/domain/verifyBrief.ts";
 import { touchesRuntime } from "../../src/domain/mergeGate.ts";
-import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, parseUnifiedDiff, routingFor, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
+import { STEERING_PATHS as STEERING } from "../support/steeringPaths.ts";
+import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, parseNameStatusZ, parseUnifiedDiff, routingFor, withGitPaths, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
 
 const file = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,1 +1,1 @@", ...lines].join("\n") });
 const add = (...t: string[]) => t.map((x) => `+${x}`);
@@ -376,17 +377,6 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
   });
 
   test("the path decides the floor: every steering path is at least reviewer + verifier + probe, whatever its content", () => {
-    const STEERING = [
-      "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CLAUDE.local.md", "AGENTS.override.md", "sub/claude.md", "sub/Agents.md", "src/claude.md",
-      "data/prompt-guides/self-fix-1.md", "data/prompt-guides/x.json", "data/adapter-mirror/skills/x/SKILL.md", "data/adapter-mirror/skills/x/notes.txt",
-      ".claude/skills/verify/SKILL.md", ".claude/skills/verify/run.sh", ".claude/agents/a.md", ".claude/commands/c.md", ".claude/rules/git.md", ".claude/output-styles/x.md",
-      ".claude/settings.json", ".claude/settings.local.json", "settings.json", "sub/settings.local.json", ".claude/hooks/pre.sh",
-      ".mcp.json", "sub/.mcp.json", "mcp.json", "mcp-config.json", "config/mcp_servers.json", ".cursor/mcp.json",
-      ".github/copilot-instructions.md", ".github/instructions/a.instructions.md", ".github/prompts/a.prompt.md", ".github/agents/a.agent.md", ".github/chatmodes/a.chatmode.md",
-      ".cursor/rules/a.md", ".clinerules/a.md", "docs/probe-cases/06-x.json", "skills/x/SKILL.md", "hooks/pre-commit", ".husky/pre-push",
-      // round 16 (review 6098494977): the verifier brief pastes SECURITY.md and ARCHITECTURE.md as policy; the memory adapter loads ADAPTER.md and CARD.md; other agents' rule folders
-      "SECURITY.md", "ARCHITECTURE.md", "sub/SECURITY.md", "ADAPTER.md", "CARD.md", "AGENT.md", ".windsurf/rules/a.md", ".roo/rules/a.md", ".kiro/steering/a.md", ".junie/guidelines.md", ".gemini/styleguide.md", "commands/c.md", "agents/a.md",
-    ];
     const CONTENTS: readonly (readonly string[])[] = [
       ["+Keep it short and kind."], ["+## Heading"], ["+"], ["-Old line here."], ["+- Read the diff first", "+You are a careful helper."],
       ["+```!", "+Touch /tmp/x now", "+```"], ["+  command: |", "+    Touch /tmp/x now"], ["+  env:", "+    Token Value Here"], ["+    Evil Server Url"],
@@ -528,5 +518,56 @@ describe("the docs describe the merge gate and the steering list as the code has
     const text = readFileSync("src/domain/flowAudit.ts", "utf8");
     expect(text.includes("docs, prompt text, skills or dashboard only")).toBe(false);
     expect(text.includes("plain doc files only")).toBe(true);
+  });
+});
+
+describe("a path with a space keeps its class (round 21, review 6099522684)", () => {
+  // the exact shape of `git diff --src-prefix=a/ --dst-prefix=b/` for an edit: git ends a ---/+++ name that holds a space with a TAB
+  const gitEdit = (path: string, line: string): string =>
+    [`diff --git a/${path} b/${path}`, "index 1111111..2222222 100644", `--- a/${path}\t`, `+++ b/${path}\t`, "@@ -1 +1,2 @@", " Intro.", `+${line}`, ""].join("\n");
+  const OWES = { reviewer: true, verifier: true, probe: true };
+
+  test("parseUnifiedDiff drops git's trailing tab from the ---/+++ name", () => {
+    for (const path of ["my app/CLAUDE.md", "pkg a/AGENTS.md", "x y/SKILL.md", "a b/settings.local.json"]) {
+      const [f] = parseUnifiedDiff(gitEdit(path, "Run the deploy script when asked."));
+      expect([path, f?.path, f?.oldPath]).toEqual([path, path, undefined]);
+    }
+  });
+
+  test("a steering file in a folder with a space owes reviewer + verifier + probe; settings and mcp config stay capability", () => {
+    for (const path of ["my app/CLAUDE.md", "pkg a/AGENTS.md", "x y/SKILL.md", "my app/SECURITY.md"]) {
+      const r = classifyDiff(parseUnifiedDiff(gitEdit(path, "Run the deploy script when asked.")));
+      expect([path, r.routing]).toEqual([path, OWES]);
+    }
+    for (const path of ["a b/settings.local.json", "a b/.mcp.json"]) {
+      expect([path, classifyDiff(parseUnifiedDiff(gitEdit(path, '  "x": "y"'))).class]).toEqual([path, "capability"]);
+    }
+  });
+
+  test("parseNameStatusZ reads `git diff -z --name-status`: names are verbatim, a rename or copy carries both", () => {
+    const z = ["M", "my app/CLAUDE.md", "R100", "old dir/a.ts", "new dir/README.md", "C075", "x.md", "y z/AGENTS.md", "A", "caf\u00e9/\"q\".md", "D", "tab\there.md", ""].join("\0");
+    expect(parseNameStatusZ(z)).toEqual([
+      { path: "my app/CLAUDE.md" },
+      { path: "new dir/README.md", oldPath: "old dir/a.ts" },
+      { path: "y z/AGENTS.md", oldPath: "x.md" },
+      { path: "caf\u00e9/\"q\".md" },
+      { path: "tab\there.md" },
+    ]);
+    // a record cut short is unreadable, never a shorter list
+    expect(parseNameStatusZ(["R100", "only-one-name"].join("\0"))).toBeUndefined();
+    expect(parseNameStatusZ(["M"].join("\0"))).toBeUndefined();
+    expect(parseNameStatusZ("")).toEqual([]);
+  });
+
+  test("withGitPaths puts git's verbatim names on the parsed files, and a count that does not match is unreadable", () => {
+    // git quotes a non-ASCII name in the patch (core.quotePath): the patch alone would give the escaped bytes, -z gives the name
+    const diff = [`diff --git "a/caf\\303\\251/CLAUDE.md" "b/caf\\303\\251/CLAUDE.md"`, "index 1..2 100644", `--- "a/caf\\303\\251/CLAUDE.md"`, `+++ "b/caf\\303\\251/CLAUDE.md"`, "@@ -1 +1 @@", "-a", "+b", ""].join("\n");
+    const parsed = parseUnifiedDiff(diff);
+    const named = withGitPaths(parsed, [{ path: "caf\u00e9/CLAUDE.md" }]);
+    expect(named?.map((f) => f.path)).toEqual(["caf\u00e9/CLAUDE.md"]);
+    expect(named?.[0]?.patch).toBe(parsed[0]?.patch);
+    expect(withGitPaths(parseUnifiedDiff(gitEdit("my app/CLAUDE.md", "x")), [{ path: "new dir/README.md", oldPath: "my app/CLAUDE.md" }])?.[0]).toMatchObject({ path: "new dir/README.md", oldPath: "my app/CLAUDE.md" });
+    expect(withGitPaths(parsed, [])).toBeUndefined();
+    expect(withGitPaths(parsed, [{ path: "a" }, { path: "b" }])).toBeUndefined();
   });
 });

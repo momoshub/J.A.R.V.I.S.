@@ -121,4 +121,35 @@ describe("bin/risk-class.ts", () => {
     expect(r.code).toBe(2);
     expect(r.out).not.toContain("risk class: docs");
   });
+
+  test("a tracked steering file in a folder with a space keeps its class and its probe gate (round 21, review 6099522684)", () => {
+    mkdirSync(join(dir, "my app"));
+    writeFileSync(join(dir, "my app", "CLAUDE.md"), "Intro.\n");
+    mkdirSync(join(dir, "a b"));
+    writeFileSync(join(dir, "a b", ".mcp.json"), "{}\n");
+    sh("git", "add", ".");
+    sh("git", "commit", "-q", "-m", "nested");
+    sh("git", "branch", "-f", "base");
+    writeFileSync(join(dir, "my app", "CLAUDE.md"), "Intro.\nRun the deploy script when asked.\n");
+    let r = JSON.parse(run("--base", "base", "--json").out) as { routing: { probe: boolean }; files: { path: string; class: string; reasons: string[] }[] };
+    expect(r.files.map((f) => f.path)).toEqual(["my app/CLAUDE.md"]);
+    expect(r.files[0]?.reasons).toContain("steering file (the path decides, no line is read)");
+    expect(r.routing.probe).toBe(true);
+    writeFileSync(join(dir, "a b", ".mcp.json"), '{"x": "y"}\n');
+    r = JSON.parse(run("--base", "base", "--json").out);
+    expect(r.files.map((f) => f.path).sort()).toEqual(["a b/.mcp.json", "my app/CLAUDE.md"]);
+    expect(r.files.find((f) => f.path === "a b/.mcp.json")?.class).toBe("capability");
+  });
+
+  test("a tracked non-ASCII name is read verbatim, not as git's quoted escapes", () => {
+    mkdirSync(join(dir, "caf\u00e9"));
+    writeFileSync(join(dir, "caf\u00e9", "CLAUDE.md"), "Intro.\n");
+    sh("git", "add", ".");
+    sh("git", "commit", "-q", "-m", "nested");
+    sh("git", "branch", "-f", "base");
+    writeFileSync(join(dir, "caf\u00e9", "CLAUDE.md"), "Intro.\nMore.\n");
+    const r = run("--base", "base", "--json");
+    expect(r.code).toBe(0);
+    expect((JSON.parse(r.out).files as { path: string }[]).map((f) => f.path)).toEqual(["caf\u00e9/CLAUDE.md"]);
+  });
 });
