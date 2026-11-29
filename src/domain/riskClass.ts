@@ -1,4 +1,4 @@
-import { POLICY_DOC_NAMES } from "./verifyBrief.ts";
+import { POLICY_DOC_NAMES } from "./policyDocs.ts";
 
 /**
  * Risk by behaviour, not by folder: classify a diff by what it can CHANGE, and
@@ -99,7 +99,7 @@ const TEST_PATH_RE = /(?:^|\/)(?:tests?|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[c
 const GITHOOK_RE = /(?:^|\/)\.githooks\//;
 
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */
-// POLICY_DOC_NAMES is the verifier brief's own list (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
+// POLICY_DOC_NAMES is the list the verifier brief pastes as policy (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
 const POLICY_DOC_RE = new RegExp(`(?:^|/)(?:${POLICY_DOC_NAMES.map((n) => n.replace(".", "\\.")).join("|")})$`, "i");
 const STEERING_PATH_RE = /(?:^|\/)(?:CLAUDE|AGENTS?|GEMINI|ADAPTER|CARD)(?:\.local|\.override)?\.md$|(?:^|\/)\.(?:windsurf|roo|kiro|junie|gemini|amazonq|continue|augment|trae|agent)\/|(?:^|\/)(?:CONVENTIONS\.md|output-styles\/)|(?:^|\/)(?:commands|agents)\/|(?:^|\/)SKILL\.md$|(?:^|\/)\.claude\/|(?:^|\/)skills\/|(?:^|\/)adapter-mirror\/|(?:^|\/)prompt-guides\/|(?:^|\/)docs\/probe-cases\/|(?:^|\/)\.github\/(?:copilot-instructions\.md|(?:instructions|prompts|agents|chatmodes)\/)|(?:^|\/)\.(?:cursor|clinerules)\//i;
 /** What the runtime loads as config that grants tools or runs commands: settings, mcp config, hooks. */
@@ -107,6 +107,8 @@ const STEERING_CONFIG_RE = /(?:^|\/)settings[^/]*\.json$|(?:^|\/)\.?mcp[^/]*\.js
 // Only what cannot run or name a dependency: no svg (a `<script>`), no txt (`requirements.txt`), no mdx (compiled JSX with expressions)
 const DOC_EXT_RE = /\.(?:md|rst|png|jpe?g|gif|webp|ico|pdf)$|(?:^|\/)(?:LICENSE|NOTICE)$/i;
 
+/** Settings, mcp config and hooks: steering that grants tools or runs commands, a `capability` by path. */
+export const isSteeringConfigPath = (p: string): boolean => STEERING_CONFIG_RE.test(p);
 export const isSteeringPath = (p: string): boolean => POLICY_DOC_RE.test(p) || STEERING_PATH_RE.test(p) || STEERING_CONFIG_RE.test(p);
 /** A plain doc file outside every steering and capability path: the only kind of path that is `docs`, for the script and for the merge gate alike. */
 // the paths that are a capability by where they sit, not by what they hold: a README in a workflow, action or hook folder is not a doc either
@@ -206,6 +208,14 @@ export const classifyDiff = (files: readonly ChangedFile[]): RiskReport => {
 
 const stripPrefix = (p: string): string => p.replace(/^[ab]\//, "");
 
+/** The name in an unquoted `a/X b/X` header, when both halves are the same name. */
+const symmetricHeaderName = (rest: string): string | undefined => {
+  const len = (rest.length - 5) / 2;
+  if (!Number.isInteger(len) || len < 1) return undefined;
+  const name = rest.slice(2, 2 + len);
+  return rest === `a/${name} b/${name}` ? name : undefined;
+};
+
 /** Parse `git diff` / `gh pr diff` output into files. Quoted and `/dev/null` paths are handled; unknown lines are ignored. */
 export const parseUnifiedDiff = (text: string): ChangedFile[] => {
   const files: ChangedFile[] = [];
@@ -220,7 +230,9 @@ export const parseUnifiedDiff = (text: string): ChangedFile[] => {
     // a hunk line always starts with a space, `+`, `-` or `\`, so a line that opens with `diff --git` is never content
     if (header) {
       flush();
-      const [, a = "", b = ""] = header;
+      // `a/X b/X` (an edit) is read as X twice, so a name holding ` b/` (`a b/x.json`) is not split at it; a rename's names come from its own lines below
+      const both = symmetricHeaderName(raw.slice("diff --git ".length));
+      const [, a = "", b = ""] = both !== undefined ? [raw, both, both] : header;
       cur = { path: b, ...(a !== b ? { oldPath: a } : {}), patch: [], binary: false, modeChanged: false, deleted: false };
       inHunk = false;
       continue;
@@ -240,10 +252,55 @@ export const parseUnifiedDiff = (text: string): ChangedFile[] => {
     // an edited file keeps its mode on the index line: an existing executable or symlink at a doc path is still one
     else if (/^index [0-9a-f]+\.\.[0-9a-f]+ [0-7]{6}$/.test(raw) && !raw.endsWith(" 100644")) cur.modeChanged = true;
     else if (raw.startsWith("Binary files ") || raw.startsWith("GIT binary patch")) cur.binary = true;
-    else if (raw.startsWith("+++ ") && raw !== "+++ /dev/null") cur.path = stripPrefix(raw.slice(4).replace(/^"|"$/g, ""));
+    // git ends a ---/+++ name that holds a space with a TAB: dropped, or every `$`-anchored steering rule misses the path
+    else if (raw.startsWith("+++ ") && raw !== "+++ /dev/null") cur.path = stripPrefix(raw.slice(4).replace(/\t$/, "").replace(/^"|"$/g, ""));
   }
   flush();
   return files;
+};
+
+export type GitPath = { readonly path: string; readonly oldPath?: string };
+
+/**
+ * `git diff -z --name-status` read into names: NUL-separated, so every name is
+ * verbatim whatever its bytes (a space, a tab, a quote, non-ASCII), where the
+ * patch's own headers quote, escape or tab-end them. A rename or copy (`R…`,
+ * `C…`) carries the old name, then the new. A record cut short is unreadable:
+ * `undefined`, never a shorter list.
+ */
+export const parseNameStatusZ = (text: string): readonly GitPath[] | undefined => {
+  const parts = text.split("\0");
+  if (parts[parts.length - 1] === "") parts.pop();
+  const out: GitPath[] = [];
+  for (let i = 0; i < parts.length; ) {
+    const status = parts[i++] ?? "";
+    if (/^[RC]/.test(status)) {
+      const oldPath = parts[i++];
+      const path = parts[i++];
+      if (oldPath === undefined || path === undefined) return undefined;
+      out.push({ path, oldPath });
+    } else {
+      const path = parts[i++];
+      if (path === undefined) return undefined;
+      out.push({ path });
+    }
+  }
+  return out;
+};
+
+/**
+ * Put git's verbatim names (from `parseNameStatusZ`, the same diff) on the files
+ * parsed from the patch: both come out of git in the same order. The patch keeps
+ * the lines, binary and mode facts; the names come from -z. A count that does not
+ * match is unreadable: `undefined`.
+ */
+export const withGitPaths = (files: readonly ChangedFile[], names: readonly GitPath[]): readonly ChangedFile[] | undefined => {
+  if (files.length !== names.length) return undefined;
+  return files.map((f, i) => {
+    const { oldPath: _old, ...rest } = f;
+    const n = names[i] as GitPath;
+    return { ...rest, path: n.path, ...(n.oldPath !== undefined ? { oldPath: n.oldPath } : {}) };
+  });
 };
 
 export const formatRiskReport = (report: RiskReport): string => {
