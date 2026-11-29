@@ -80,4 +80,15 @@ describe("createTurnRunner", () => {
     const ignored = make({ kind: "ignored" });
     expect(await ignored.runTurn({ ...req, text: "x", hold: true, reportRan: true })).toEqual({ text: "", ran: false });
   });
+
+  test("reportCut says a restart cut the turn, and only then; a cut turn posts nothing", async () => {
+    const cut = make({ kind: "ignored", cut: true });
+    expect(await cut.runTurn({ ...req, text: "x", reportCut: true })).toEqual({ text: "", cut: true });
+    expect(cut.posted).toHaveLength(0);
+    expect(await make({ kind: "ignored", cut: true }).runTurn({ ...req, text: "x" })).toBeUndefined();
+    expect(await make({ kind: "ignored" }).runTurn({ ...req, text: "x", reportCut: true })).toBeUndefined();
+    const reply = make({ kind: "reply", text: "done" });
+    expect(await reply.runTurn({ ...req, text: "x", reportCut: true })).toBeUndefined();
+    expect(reply.posted).toHaveLength(1);
+  });
 });

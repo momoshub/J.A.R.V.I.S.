@@ -33,12 +33,22 @@ export type Watch = {
   readonly writeTargets: readonly WriteTarget[];
   /** The watch whose fired turn re-armed this one and handed it (a subset of) its grant; 0 for any other watch. For the audit trail only. */
   readonly parentWatchId: number;
+  /** Set with `watch --critical`: it may not stop without a successor (see {@link WatchRepo.hasCriticalSuccessor}). */
+  readonly critical: boolean;
+  /** The owner's one "it stopped" DM for this watch's chain: empty (none owed), `held:<why>` (owed, waiting out quiet hours) or `sent`. */
+  readonly alert: string;
+  /** The fired critical watch this one was set to follow (`--of <id>`); 0 for any other watch. */
+  readonly successorOf: number;
 };
 
-export type NewWatch = Omit<Watch, "id" | "state" | "attempts" | "errors" | "lastError" | "nextAt" | "createdBy" | "writeTargets" | "parentWatchId"> & {
+export type NewWatch = Omit<Watch, "id" | "state" | "attempts" | "errors" | "lastError" | "nextAt" | "createdBy" | "writeTargets" | "parentWatchId" | "critical" | "alert" | "successorOf"> & {
   readonly createdBy?: string;
   readonly writeTargets?: readonly WriteTarget[];
   readonly parentWatchId?: number;
+  readonly critical?: boolean;
+  /** A watch re-armed from one whose owner DM was already sent or held starts as `sent`, so the chain is told once. */
+  readonly alerted?: boolean;
+  readonly successorOf?: number;
 };
 
 type Row = {
@@ -59,6 +69,9 @@ type Row = {
   created_by: string | null;
   write_targets: string | null;
   parent_watch_id: number | null;
+  critical: number | null;
+  alert: string | null;
+  successor_of: number | null;
 };
 
 const STATES: readonly string[] = ["waiting", "fired", "expired", "cancelled", "failed"];
@@ -82,6 +95,9 @@ const toWatch = (r: Row): Watch => ({
   createdBy: r.created_by ?? "",
   writeTargets: parseTargets(r.write_targets),
   parentWatchId: r.parent_watch_id ?? 0,
+  critical: (r.critical ?? 0) === 1,
+  alert: r.alert ?? "",
+  successorOf: r.successor_of ?? 0,
 });
 
 export type WatchRepo = {
@@ -104,15 +120,23 @@ export type WatchRepo = {
   lapsedSince: (since: number, limit?: number) => Watch[];
   /** Re-bind the waiting watches of one thread to another; returns how many. */
   rebind: (channelId: string, fromTs: string, toTs: string) => number;
+  /** Whether a critical watch (not cancelled) was set to follow watch `id` (`--of <id>`): the successor a fired critical watch's turn owes. */
+  hasCriticalSuccessor: (id: number) => boolean;
+  /** Clear (or set) the critical flag on one watch in any state (`watch done`); false when there is no such watch. */
+  setCritical: (id: number, critical: boolean) => boolean;
+  /** Record that the owner is owed the "it stopped" DM for this watch (`held:<why>`) or has had it (`sent`). */
+  setAlert: (id: number, alert: string) => void;
+  /** Watches whose owner DM is owed and held for quiet hours. */
+  alertsHeld: (limit?: number) => Watch[];
 };
 
 export const createWatchRepo = (db: DbClient): WatchRepo => {
   const insertStmt = db.query(
     `INSERT INTO watches
        (channel_id, thread_ts, slack_user_id, note, check_cmd, every_ms, deadline_at, next_at,
-        state, attempts, errors, last_error, created_at, updated_at, created_by, write_targets, parent_watch_id)
+        state, attempts, errors, last_error, created_at, updated_at, created_by, write_targets, parent_watch_id, critical, alert, successor_of)
      VALUES ($channelId, $threadTs, $slackUserId, $note, $check, $everyMs, $deadlineAt, $nextAt,
-        'waiting', 0, 0, '', $at, $at, $createdBy, $writeTargets, $parentWatchId)
+        'waiting', 0, 0, '', $at, $at, $createdBy, $writeTargets, $parentWatchId, $critical, $alert, $successorOf)
      RETURNING *`,
   );
   const dueStmt = db.query<Row, [number, number]>(
@@ -148,7 +172,18 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     "UPDATE watches SET thread_ts = $toTs WHERE channel_id = $channelId AND thread_ts = $fromTs AND state = 'waiting'",
   );
 
+  const successorStmt = db.query<{ n: number }, [number]>(
+    "SELECT COUNT(*) AS n FROM watches WHERE successor_of = ? AND critical = 1 AND state != 'cancelled'",
+  );
+  const setCriticalStmt = db.query("UPDATE watches SET critical = $critical WHERE id = $id");
+  const setAlertStmt = db.query("UPDATE watches SET alert = $alert WHERE id = $id");
+  const alertsHeldStmt = db.query<Row, [number]>("SELECT * FROM watches WHERE alert LIKE 'held:%' ORDER BY id ASC LIMIT ?");
+
   return {
+    hasCriticalSuccessor: (id) => (successorStmt.get(id)?.n ?? 0) > 0,
+    setCritical: (id, critical) => setCriticalStmt.run({ $id: id, $critical: critical ? 1 : 0 }).changes > 0,
+    setAlert: (id, alert) => void setAlertStmt.run({ $id: id, $alert: alert.slice(0, 40) }),
+    alertsHeld: (limit = 20) => alertsHeldStmt.all(Math.max(1, limit)).map(toWatch),
     lapsedSince: (since, limit = 50) => lapsedStmt.all(since, Math.max(1, limit)).map(toWatch),
     waitingAt: (channelId, threadTs) => waitingAtStmt.get(channelId, threadTs)?.n ?? 0,
     rebind: (channelId, fromTs, toTs) => rebindStmt.run({ $channelId: channelId, $fromTs: fromTs, $toTs: toTs }).changes,
@@ -171,6 +206,9 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
           $writeTargets: w.createdBy ? serializeTargets((w.writeTargets ?? []).slice(0, MAX_WRITE_TARGETS)) : "",
           // Only a watch that holds a grant has a parent worth naming.
           $parentWatchId: w.createdBy && w.writeTargets?.length ? (w.parentWatchId ?? 0) : 0,
+          $critical: w.critical ? 1 : 0,
+          $alert: w.alerted ? "sent" : "",
+          $successorOf: w.critical ? (w.successorOf ?? 0) : 0,
         }) as Row,
       ),
     due: (now, limit = 20) => dueStmt.all(now, Math.max(1, limit)).map(toWatch),

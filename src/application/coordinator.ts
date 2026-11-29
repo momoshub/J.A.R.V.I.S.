@@ -85,6 +85,8 @@ export const rearmWatch = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
+  /** A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already accounted for. */
+  extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
 ): number => {
   let root = w;
   for (let hops = 0; root.parentWatchId && hops < 100; hops++) root = watches.get(root.parentWatchId) ?? root;
@@ -97,9 +99,11 @@ export const rearmWatch = (
       slackUserId: w.slackUserId,
       note: w.note,
       check: w.check,
-      everyMs: w.everyMs,
+      everyMs: extra?.everyMs ?? w.everyMs,
       deadlineAt: plan.deadlineAt,
       createdAt: now,
+      ...(extra?.critical ? { critical: true } : {}),
+      ...(extra?.alerted ? { alerted: true } : {}),
       ...(plan.grant ? { createdBy: w.createdBy, writeTargets: w.writeTargets, parentWatchId: w.id } : {}),
     },
     now,
