@@ -259,8 +259,8 @@ export const parseUnifiedDiff = (text: string): ChangedFile[] => {
   return files;
 };
 
-/** A name from `git diff -z --name-status`; `typeChange` marks a `T` record (git writes its patch as two blocks). */
-export type GitPath = { readonly path: string; readonly oldPath?: string; readonly typeChange?: true };
+/** A name from `git diff -z --name-status`, verbatim; a rename or copy also carries the old one. */
+export type GitPath = { readonly path: string; readonly oldPath?: string };
 
 /**
  * `git diff -z --name-status` read into names: NUL-separated, so every name is
@@ -283,38 +283,43 @@ export const parseNameStatusZ = (text: string): readonly GitPath[] | undefined =
     } else {
       const path = parts[i++];
       if (path === undefined) return undefined;
-      out.push({ path, ...(status.startsWith("T") ? { typeChange: true as const } : {}) });
+      out.push({ path });
     }
   }
   return out;
 };
 
 /**
- * Put git's verbatim names (from `parseNameStatusZ`, the same diff) on the files
- * parsed from the patch: both come out of git in the same order. The patch keeps
- * the lines, binary and mode facts; the names come from -z. A type change (`T`, a
- * file turned into a symlink or back) is one record but two patch blocks, a delete
- * and an add of the same name: both take the name. Any other count that does not
- * match is unreadable: `undefined`.
+ * Put one `-z` record's verbatim name on every block of that record's own diff
+ * (`git diff ... -- :(literal)<names>`), so no name is ever read from a patch
+ * header: git quotes, escapes or tab-ends those, and a quoted name holding ` b/`
+ * splits wrong. A type change (file to symlink) gives two blocks, a delete and an
+ * add: both take the name. A diff that gives no block is still a change and fails
+ * closed: an unreadable file at that name (never docs, and its path still decides
+ * the floor).
  */
-export const withGitPaths = (files: readonly ChangedFile[], names: readonly GitPath[]): readonly ChangedFile[] | undefined => {
-  const named = (f: ChangedFile, n: GitPath): ChangedFile => {
+export const namedBlocks = (blocks: readonly ChangedFile[], name: GitPath): readonly ChangedFile[] => {
+  const withName = (f: ChangedFile): ChangedFile => {
     const { oldPath: _old, ...rest } = f;
-    return { ...rest, path: n.path, ...(n.oldPath !== undefined ? { oldPath: n.oldPath } : {}) };
+    return { ...rest, path: name.path, ...(name.oldPath !== undefined ? { oldPath: name.oldPath } : {}) };
   };
-  const out: ChangedFile[] = [];
-  let k = 0;
-  for (const n of names) {
-    const f = files[k++];
-    if (f === undefined) return undefined;
-    out.push(named(f, n));
-    const next = files[k];
-    if (n.typeChange === true && next !== undefined && next.path === f.path && next.oldPath === f.oldPath) {
-      out.push(named(next, n));
-      k++;
-    }
-  }
-  return k === files.length ? out : undefined;
+  return blocks.length > 0 ? blocks.map(withName) : [withName({ path: name.path, patch: "", modeChanged: true })];
+};
+
+export type UntrackedContent = { readonly kind: "link" } | { readonly kind: "binary"; readonly executable: boolean } | { readonly kind: "text"; readonly executable: boolean; readonly text: string };
+
+/**
+ * An untracked file as an addition, built from the file itself rather than a
+ * diff text, so its name is never written into a header that could be misread
+ * and no name is refused. A symlink or a directory is not text (never docs), an
+ * executable is a mode change, like `new file mode 100755` in a real diff.
+ */
+export const untrackedFile = (path: string, content: UntrackedContent): ChangedFile => {
+  if (content.kind === "link") return { path, patch: "@@ -0,0 +1 @@\n+symlink", binary: false, modeChanged: true, deleted: false };
+  if (content.kind === "binary") return { path, patch: "", binary: true, modeChanged: content.executable, deleted: false };
+  const lines = content.text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return { path, patch: [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)].join("\n"), binary: false, modeChanged: content.executable, deleted: false };
 };
 
 export const formatRiskReport = (report: RiskReport): string => {

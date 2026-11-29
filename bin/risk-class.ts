@@ -6,16 +6,20 @@
 //
 // Default: the diff from the merge base with <base> to the working tree, plus
 // untracked files, of the current directory (base defaults to origin/main), so it can run in a
-// worktree before the commit or after the push. `--diff <file>` (or `-` for
-// stdin) reads a unified diff instead, e.g. `gh pr diff <n>`.
+// worktree before the commit or after the push. Names come from
+// `git diff -z --name-status` and `ls-files -z`, never from a patch header: each
+// record's lines come from its own `git diff -- :(literal)<names>`, and untracked
+// files are read from disk. `--diff <file>` (or `-` for stdin) reads a unified
+// diff instead, e.g. `gh pr diff <n>`.
 //
 // Prints the class (docs | runtime | capability) and what it owes:
 // reviewer, verifier, probe gate. `--json` prints the whole report. Exit 0
-// whatever the class (it routes, it does not gate), 2 on a usage problem or a
-// diff it cannot read - the self-fix guide treats that as `runtime`.
+// whatever the class (it routes, it does not gate), 2 on a usage problem, a
+// failed git call or a `--diff` it cannot read - the self-fix guide treats that
+// as `runtime`.
 // The rules are `classifyDiff` in src/domain/riskClass.ts.
 import { lstatSync, readFileSync } from "node:fs";
-import { type ChangedFile, classifyDiff, formatRiskReport, parseNameStatusZ, parseUnifiedDiff, withGitPaths } from "../src/domain/riskClass.ts";
+import { type ChangedFile, classifyDiff, formatRiskReport, namedBlocks, parseNameStatusZ, parseUnifiedDiff, untrackedFile } from "../src/domain/riskClass.ts";
 
 const USAGE = "usage: bun bin/risk-class.ts [--base <ref>] [--diff <file>|-] [--json]";
 const fail = (msg: string): never => {
@@ -45,24 +49,19 @@ const git = (...cmd: string[]): string => {
   return new TextDecoder().decode(proc.stdout);
 };
 
-// untracked files are additions: written as a diff here rather than touching the index
-// -z: names come back unquoted whatever their bytes; a directory or a symlink is not text, so it is an addition of mode 120000 (never docs)
-const untrackedNames = (): readonly string[] => git("ls-files", "-z", "--others", "--exclude-standard").split("\0").filter((f) => f !== "");
-const untrackedDiff = (names: readonly string[]): string =>
-  names
+// untracked files are additions, built from the files themselves rather than a diff text (no name is written into a header, none is refused)
+// -z: names come back unquoted whatever their bytes; a directory or a symlink is not text, so it is never docs
+const untrackedFiles = (): readonly ChangedFile[] =>
+  git("ls-files", "-z", "--others", "--exclude-standard")
+    .split("\0")
+    .filter((f) => f !== "")
     .map((f) => {
-      // a name with a newline, a quote or a backslash cannot be written into a diff header the parser would read: unreadable, so exit 2
-      if (/[\n"\\]/.test(f)) return fail(`cannot read the untracked file name ${JSON.stringify(f)}`);
       const st = lstatSync(f);
-      if (st.isSymbolicLink() || st.isDirectory()) return `diff --git a/${f} b/${f}\nnew file mode 120000\n--- /dev/null\n+++ b/${f}\n@@ -0,0 +1 @@\n+symlink\n`;
-      const mode = st.mode & 0o111 ? "100755" : "100644";
+      if (st.isSymbolicLink() || st.isDirectory()) return untrackedFile(f, { kind: "link" });
+      const executable = (st.mode & 0o111) !== 0;
       const text = readFileSync(f, "utf8");
-      if (text.includes("\0")) return `diff --git a/${f} b/${f}\nnew file mode ${mode}\nBinary files /dev/null and b/${f} differ\n`;
-      const lines = text.split("\n");
-      if (lines[lines.length - 1] === "") lines.pop();
-      return `diff --git a/${f} b/${f}\nnew file mode ${mode}\n--- /dev/null\n+++ b/${f}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join("\n")}\n`;
-    })
-    .join("");
+      return text.includes("\0") ? untrackedFile(f, { kind: "binary", executable }) : untrackedFile(f, { kind: "text", executable, text });
+    });
 
 const readFiles = (): readonly ChangedFile[] => {
   if (diffFile !== undefined) {
@@ -78,18 +77,16 @@ const readFiles = (): readonly ChangedFile[] => {
     if (files.length === 0) fail("no `diff --git` file headers found: pass `git diff --src-prefix=a/ --dst-prefix=b/` or `gh pr diff` output");
     return files;
   }
-  // committed work since the merge base and everything not committed yet, in one diff of the working tree
+  // committed work since the merge base and everything not committed yet, against the working tree
   const mergeBase = git("merge-base", base, "HEAD").trim();
-  // the same diff twice: the patch for the lines, binary and mode facts, and -z for the names, which the patch quotes, escapes or ends with a tab
-  const opts = ["--no-color", "--no-ext-diff", "--find-renames", mergeBase];
-  const tracked = parseUnifiedDiff(git("diff", "--src-prefix=a/", "--dst-prefix=b/", ...opts));
+  const opts = ["--no-color", "--no-ext-diff", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", mergeBase];
+  // the names come from -z, verbatim; the lines, binary and mode facts from one diff per record, limited to that record's own names,
+  // so every block of it belongs to that record and no name is read from a patch header (git quotes, escapes or tab-ends those)
   const names = parseNameStatusZ(git("diff", "-z", "--name-status", ...opts));
-  const named = names === undefined ? undefined : withGitPaths(tracked, names);
-  if (named === undefined) return fail("the patch and `git diff -z --name-status` do not list the same files: cannot read the diff");
-  const addedNames = untrackedNames();
-  const untracked = withGitPaths(parseUnifiedDiff(untrackedDiff(addedNames)), addedNames.map((path) => ({ path })));
-  if (untracked === undefined) return fail("cannot read the untracked files");
-  return [...named, ...untracked];
+  if (names === undefined) return fail("cannot read `git diff -z --name-status`");
+  const literal = (p: string): string => `:(literal)${p}`;
+  const tracked = names.flatMap((n) => namedBlocks(parseUnifiedDiff(git("diff", ...opts, "--", ...(n.oldPath !== undefined ? [literal(n.oldPath)] : []), literal(n.path))), n));
+  return [...tracked, ...untrackedFiles()];
 };
 
 const parsed = readFiles();
