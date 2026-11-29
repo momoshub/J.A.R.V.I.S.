@@ -779,9 +779,13 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(turns).toHaveLength(1);
       expect(turns[0]?.text).not.toContain("CRITICAL");
       expect(rearmed).toHaveLength(0);
-      expect(told).toHaveLength(0);
+      // not re-armed, but the owner is told once that it gave up
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("gave up");
+      expect(told[0]).toContain("not armed again");
+      expect(watches.get(1)?.alert).toBe("sent");
 
-      add({ critical: true });
+      add({ critical: true, deadlineAt: now + 100 * 60 * EVERY });
       const broken = createWatcher({
         watches,
         clock: () => now,
@@ -792,13 +796,62 @@ describe("describeCheck: one debuggable line per check", () => {
         tellOwner: async (text) => (told.push(text), true),
         quiet: () => false,
       });
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < MAX_CONSECUTIVE_ERRORS + 1; i++) {
         now += 2 * EVERY;
         await broken.tick();
       }
       await new Promise((r) => setTimeout(r, 20));
       await broken.tick();
       expect(rearmed).toHaveLength(0);
+      expect(told).toHaveLength(2);
+      expect(told[1]).toContain("#2");
+    });
+
+    test("a critical watch that gave up while the hand-back and the DM both failed is held and told once Slack is back", async () => {
+      add({ critical: true, deadlineAt: now + 2 * EVERY });
+      told = [];
+      let up = false;
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 1, output: "" }),
+        runTurn: async () => {
+          throw new Error("api unreachable");
+        },
+        say: async () => {
+          throw new Error("slack unreachable");
+        },
+        tellOwner: async (text) => (up ? (told.push(text), true) : false),
+        quiet: () => false,
+      });
+      now += 3 * EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
+      expect(told).toHaveLength(0);
+      expect(watches.get(1)?.alert).toBe("held:gave-up:bare");
+      up = true;
+      await w.tick();
+      await w.tick();
+      expect(told).toHaveLength(1);
+      expect(watches.get(1)?.alert).toBe("sent");
+    });
+
+    test("a plain watch that gives up never alerts the owner", async () => {
+      add({ deadlineAt: now + 2 * EVERY });
+      told = [];
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 1, output: "" }),
+        runTurn: async () => {},
+        say: async () => {},
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => false,
+      });
+      now += 3 * EVERY;
+      await w.tick();
+      await w.tick();
       expect(told).toHaveLength(0);
     });
   });

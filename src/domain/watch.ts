@@ -649,8 +649,8 @@ export const CRITICAL_REARM_MIN_EVERY_MS = 5 * 60_000;
 /** ... and each further re-arm of the same chain doubles the wait, up to this: a check that fires at once (a dead network) must not spin turns. */
 export const CRITICAL_REARM_MAX_EVERY_MS = 60 * 60_000;
 
-/** Why a critical watch was re-armed: its fired turn errored, or it ended and left no critical watch behind. */
-export type CriticalLapse = "turn-failed" | "no-successor";
+/** Why the owner is told: the fired turn errored, it ended and left no critical watch behind (both re-armed), or the watch itself gave up (expired, hit the cap, check kept failing: not re-armed). */
+export type CriticalLapse = "turn-failed" | "no-successor" | "gave-up";
 
 /** How often the re-armed copy of a critical watch polls: slower than the one that just fired, never faster than the floor, never slower than the cap. */
 export const criticalRearmEveryMs = (everyMs: number): number =>
@@ -666,14 +666,16 @@ export const criticalAlertText = (w: { readonly id: number; readonly note: strin
   const why =
     lapse === "turn-failed"
       ? "the turn it fired could not finish (the host may be offline)"
-      : "the turn it fired ended without setting the next watch";
-  const after = rearmed ? "I armed it again and it checks more slowly." : "I could not arm it again.";
+      : lapse === "gave-up"
+        ? "it gave up waiting (it ran out of time, or its check kept failing to run)"
+        : "the turn it fired ended without setting the next watch";
+  const after = rearmed ? "I armed it again and it checks more slowly." : lapse === "gave-up" ? "It is not armed again." : "I could not arm it again.";
   return `Critical watch #${w.id} stopped: ${why}. ${after} Task: ${what}`;
 };
 
 /** What `watches.alert` holds while that DM waits for quiet hours to end, and what it is read back as. */
 export const heldAlert = (lapse: CriticalLapse, rearmed: boolean): string => `held:${lapse}${rearmed ? "" : ":bare"}`;
 export const readHeldAlert = (alert: string): { readonly lapse: CriticalLapse; readonly rearmed: boolean } | undefined => {
-  const m = /^held:(turn-failed|no-successor)(:bare)?$/.exec(alert);
+  const m = /^held:(turn-failed|no-successor|gave-up)(:bare)?$/.exec(alert);
   return m ? { lapse: m[1] as CriticalLapse, rearmed: !m[2] } : undefined;
 };
