@@ -62,6 +62,27 @@ describe("watch of a journey posts in the journey's thread", () => {
     expect(await watchIn(deps, "watch --until 30m some other thing")).toContain("belongs to a thread");
   });
 
+  test("a non-owner keeps their own thread when the journey is in another channel, and cannot aim --journey at it", async () => {
+    const { deps, watches, j } = setup();
+    const pal = actor({ slackId: "UPAL", role: "pal" });
+    const run = (line: string) => dispatchCommand(deps, pal, "CPUBLIC", line, { fromBrainRun: true, threadTs: "9.9" });
+    await run(`watch pr ${PR} say hi`);
+    expect(watches.waiting()[0]).toMatchObject({ channelId: "CPUBLIC", threadTs: "9.9", slackUserId: "UPAL" });
+    expect(await run(`watch --journey ${j.id} --until 30m say hi`)).toContain("There is no journey");
+    expect(watches.waiting()).toHaveLength(1);
+  });
+
+  test("a non-owner reaches a journey linked in their own channel, and an id outside the 200 newest still works for the owner", async () => {
+    const { deps, watches, journeys, j } = setup();
+    const pal = actor({ slackId: "UPAL", role: "pal" });
+    await dispatchCommand(deps, pal, DM, `watch pr ${PR} say hi`, { fromBrainRun: true, threadTs: DIGEST_ROOT });
+    expect(watches.waiting()[0]?.threadTs).toBe(JOURNEY_THREAD);
+    for (let i = 0; i < 205; i++) journeys.add({ title: `x${i}`, status: "doing", area: "", channelId: "C9", threadTs: "", permalink: "", prs: [], progress: 0, now: "", next: "", createdBy: "U1" }, 100 + i);
+    const out = await watchIn(deps, `watch pr ${PR} --journey ${j.id} report`, DIGEST_ROOT);
+    expect(out).toContain("in the journey's thread");
+    expect(watches.waiting().at(-1)?.threadTs).toBe(JOURNEY_THREAD);
+  });
+
   test("an unknown journey id is refused and nothing is stored", async () => {
     const { deps, watches } = setup();
     expect(await watchIn(deps, "watch --journey 99 --until 30m report", DIGEST_ROOT)).toContain("There is no journey #99");

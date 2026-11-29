@@ -180,17 +180,20 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
 
       const parsed = parseWatchArgs(rest);
       // A watch of a journey carries on in the journey's linked thread, so a button pressed on a top-level message (whose turn is
-      // rooted at that message) does not make it post top-level. No journey: the thread it was run in, as before.
+      // rooted at that message) does not make it post top-level. No journey: the thread it was run in, as before. Journeys are the
+      // owner's own record: anyone else only reaches one linked in the channel they are in (never a hop into another channel, whose
+      // thread would then get a turn carrying their text).
+      const journeyRows = !parsed.ok
+        ? []
+        : parsed.journey !== undefined
+          ? [deps.journeys?.get(parsed.journey)].filter((j) => j !== undefined)
+          : (deps.journeys?.list({ limit: 200 }) ?? []);
+      const reachable = actor.role === "owner" ? journeyRows : journeyRows.filter((j) => j.channelId === channelId);
       const home = parsed.ok
-        ? journeyHome(deps.journeys?.list({ limit: 200 }) ?? [], {
-            journeyId: parsed.journey,
-            texts: [parsed.target ?? "", parsed.note],
-            channelId,
-            threadTs,
-          })
+        ? journeyHome(reachable, { journeyId: parsed.journey, texts: [parsed.target ?? "", parsed.note], channelId, threadTs })
         : undefined;
-      if (parsed.ok && parsed.journey !== undefined && !home && !deps.journeys?.get(parsed.journey)) {
-        return `There is no journey #${parsed.journey}. \`${prefix} journey list\``;
+      if (parsed.ok && parsed.journey !== undefined && reachable.length === 0) {
+        return `There is no journey #${parsed.journey} here. \`${prefix} journey list\``;
       }
       const watchChannel = home?.channelId ?? channelId;
       const watchThread = home?.threadTs ?? threadTs;
@@ -327,10 +330,10 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
                   ? `Orca worker \`${parsed.target}\` to finish, die${parsed.pastWait ? " or sit idle" : ", stop for input or sit idle"}`
                   : "";
       if (what) {
-        return `⏳ waiting for ${what}, checking every ${humanDuration(parsed.everyMs)} and giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on here by myself - you can still talk to me meanwhile. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;
+        return `⏳ waiting for ${what}, checking every ${humanDuration(parsed.everyMs)} and giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on ${home ? "in the journey's thread (`watch cancel` from there)" : "here"} by myself - you can still talk to me meanwhile. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;
       }
       return check
-        ? `⏳ watching: \`${check.slice(0, 80)}\`\nevery ${humanDuration(parsed.everyMs)}, giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on here by myself when it passes. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`
+        ? `⏳ watching: \`${check.slice(0, 80)}\`\nevery ${humanDuration(parsed.everyMs)}, giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on ${home ? "in the journey's thread (`watch cancel` from there)" : "here"} by myself when it passes. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`
         : `⏳ I will pick this up again in ${humanDuration(parsed.deadlineMs)}. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;
     },
   },
