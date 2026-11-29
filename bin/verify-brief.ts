@@ -91,7 +91,8 @@ if (args.cmd === "help") {
   } else {
     head = verifyRef(args.head);
     baseRef = args.base;
-    paths = git("diff", "--name-only", `${verifyRef(baseRef)}...${head}`).split("\n").map((x) => x.trim()).filter(Boolean);
+    // -z: names verbatim, never git's quoted escapes (a non-ASCII steering name would miss its boundary)
+    paths = git("diff", "-z", "--name-only", `${verifyRef(baseRef)}...${head}`).split("\0").filter(Boolean);
   }
   paths = [...new Set(paths)].sort();
 

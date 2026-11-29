@@ -259,7 +259,8 @@ export const parseUnifiedDiff = (text: string): ChangedFile[] => {
   return files;
 };
 
-export type GitPath = { readonly path: string; readonly oldPath?: string };
+/** A name from `git diff -z --name-status`; `typeChange` marks a `T` record (git writes its patch as two blocks). */
+export type GitPath = { readonly path: string; readonly oldPath?: string; readonly typeChange?: true };
 
 /**
  * `git diff -z --name-status` read into names: NUL-separated, so every name is
@@ -282,7 +283,7 @@ export const parseNameStatusZ = (text: string): readonly GitPath[] | undefined =
     } else {
       const path = parts[i++];
       if (path === undefined) return undefined;
-      out.push({ path });
+      out.push({ path, ...(status.startsWith("T") ? { typeChange: true as const } : {}) });
     }
   }
   return out;
@@ -291,16 +292,29 @@ export const parseNameStatusZ = (text: string): readonly GitPath[] | undefined =
 /**
  * Put git's verbatim names (from `parseNameStatusZ`, the same diff) on the files
  * parsed from the patch: both come out of git in the same order. The patch keeps
- * the lines, binary and mode facts; the names come from -z. A count that does not
+ * the lines, binary and mode facts; the names come from -z. A type change (`T`, a
+ * file turned into a symlink or back) is one record but two patch blocks, a delete
+ * and an add of the same name: both take the name. Any other count that does not
  * match is unreadable: `undefined`.
  */
 export const withGitPaths = (files: readonly ChangedFile[], names: readonly GitPath[]): readonly ChangedFile[] | undefined => {
-  if (files.length !== names.length) return undefined;
-  return files.map((f, i) => {
+  const named = (f: ChangedFile, n: GitPath): ChangedFile => {
     const { oldPath: _old, ...rest } = f;
-    const n = names[i] as GitPath;
     return { ...rest, path: n.path, ...(n.oldPath !== undefined ? { oldPath: n.oldPath } : {}) };
-  });
+  };
+  const out: ChangedFile[] = [];
+  let k = 0;
+  for (const n of names) {
+    const f = files[k++];
+    if (f === undefined) return undefined;
+    out.push(named(f, n));
+    const next = files[k];
+    if (n.typeChange === true && next !== undefined && next.path === f.path && next.oldPath === f.oldPath) {
+      out.push(named(next, n));
+      k++;
+    }
+  }
+  return k === files.length ? out : undefined;
 };
 
 export const formatRiskReport = (report: RiskReport): string => {
