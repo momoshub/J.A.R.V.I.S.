@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createSettingsRepo, SETTING_KEYS } from "../../src/infrastructure/db/settingsRepo.ts";
 import { loadBotProfile } from "../../src/application/botProfile.ts";
+import { DEFAULT_THINKING_LABELS } from "../../src/domain/thinkingLabels.ts";
 
 const settings = () => createSettingsRepo(openDatabase(":memory:"));
-const defaults = { name: "EnvName", thinkingLabel: "env-thinking" };
+const defaults = { name: "EnvName", thinkingLabels: ["env-thinking"] };
 
 describe("loadBotProfile precedence", () => {
   test("DB setting wins over the env default", () => {
@@ -18,7 +19,7 @@ describe("loadBotProfile precedence", () => {
   });
 
   test("built-in default when both setting and env are absent", () => {
-    expect(loadBotProfile(settings(), { thinkingLabel: "x" }).name).toBe("Assistant");
+    expect(loadBotProfile(settings(), { thinkingLabels: ["x"] }).name).toBe("Assistant");
   });
 
   test("whitespace-only settings fall through", () => {
@@ -27,7 +28,7 @@ describe("loadBotProfile precedence", () => {
     s.set(SETTING_KEYS.thinkingLabel, "  ");
     const p = loadBotProfile(s, defaults);
     expect(p.name).toBe("EnvName");
-    expect(p.thinkingLabel).toBe("env-thinking");
+    expect(p.thinkingLabels).toEqual(["env-thinking"]);
   });
 
   test("persona is undefined unless a system_prompt is set", () => {
@@ -37,10 +38,11 @@ describe("loadBotProfile precedence", () => {
     expect(loadBotProfile(s, defaults).persona).toBe("custom persona");
   });
 
-  test("the thinking label resolves from settings then defaults", () => {
+  test("the thinking labels resolve from settings (one per line), then defaults, then the built-in list", () => {
     const s = settings();
-    expect(loadBotProfile(s, defaults).thinkingLabel).toBe("env-thinking");
-    s.set(SETTING_KEYS.thinkingLabel, "🐦‍🔥");
-    expect(loadBotProfile(s, defaults).thinkingLabel).toBe("🐦‍🔥");
+    expect(loadBotProfile(s, defaults).thinkingLabels).toEqual(["env-thinking"]);
+    s.set(SETTING_KEYS.thinkingLabel, "🐦‍🔥\n brewing \n\n🐦‍🔥");
+    expect(loadBotProfile(s, defaults).thinkingLabels).toEqual(["🐦‍🔥", "brewing"]);
+    expect(loadBotProfile(settings(), { thinkingLabels: [] }).thinkingLabels).toEqual(DEFAULT_THINKING_LABELS);
   });
 });

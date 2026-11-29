@@ -94,6 +94,7 @@ const build = (opts: {
   streamUpdates: boolean;
   rec?: Recorded;
   thinkingAfterMs?: number;
+  thinkingLabels?: readonly string[];
   /** `say` throws on any post carrying blocks, as Slack does on `invalid_blocks`. */
   refuseBlocks?: boolean;
   /** `chat.update` throws on any message carrying blocks other than markdown/context, as Slack does on `invalid_blocks`. */
@@ -142,7 +143,7 @@ const build = (opts: {
     appToken: "x",
     streamUpdates: opts.streamUpdates,
     botName: "Jarvis",
-    thinkingLabel: () => "thinking..",
+    thinkingLabels: () => opts.thinkingLabels ?? ["thinking.."],
     commandPrefix: "//bot",
     slashCommand: "/bot",
     thinkingAfterMs: opts.thinkingAfterMs ?? 5,
@@ -870,6 +871,20 @@ describe("createHandler streaming truth table", () => {
     expect(thinkingCard(b.rec.appends)).toBe(false);
     await new Promise((r) => setTimeout(r, 40));
     expect(b.status.deletes).toEqual(["444.1"]);
+  });
+  test("with several labels the thinking placeholder is still the header card alone", async () => {
+    const slow: LlmPort = {
+      complete: async () => "ok",
+      stream: async (_p, sink) => {
+        await new Promise((r) => setTimeout(r, 25));
+        sink({ type: "text", delta: "ok" });
+        return "ok";
+      },
+    };
+    const b = build({ llm: slow, streamUpdates: true, thinkingAfterMs: 1, thinkingLabels: ["a", "b", "c"] });
+    await b.handle(b.msg("hi"));
+    const first = b.status.posts[0] as { blocks?: { type: string }[] } | undefined;
+    expect(first?.blocks?.filter((x) => x.type === "task_card")).toHaveLength(1);
   });
   test("a message queued behind a running turn opens no reply until its own turn starts", async () => {
     // Opened on arrival, the queued turn's reply sat above the running turn's

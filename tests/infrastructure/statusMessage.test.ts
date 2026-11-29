@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createStatusMessage, retryAfterMs, sweepStatusMessages, type StatusApi } from "../../src/infrastructure/slack/statusMessage.ts";
+import { createLabelPicker } from "../../src/domain/thinkingLabels.ts";
 import type { StatusView } from "../../src/domain/statusSteps.ts";
 
 type Call = { op: "post" | "update" | "remove"; ts?: string; text: string; at: number };
@@ -83,6 +84,56 @@ describe("the status message while the turn runs", () => {
     expect(f.calls.at(-1)?.text).toBe("Cooking…\nerror: A\n🔧 1 steps, 1 failed");
   });
 
+  test("a label picker gives each send its own random label, never the one just shown, and adds no send of its own", async () => {
+    const f = fake();
+    let picks = 0;
+    const pick = createLabelPicker(() => ["a", "b", "c"]);
+    const m = createStatusMessage({
+      api: f.api,
+      ...FAST,
+      label: () => {
+        picks++;
+        return pick();
+      },
+    });
+    for (let i = 0; i < 8; i++) {
+      m.step({ id: `s${i}`, title: `Step ${i}`, state: "in_progress" });
+      await Bun.sleep(40);
+    }
+    // a send per step, and one pick per send: nothing else asked for a label
+    expect(f.calls).toHaveLength(8);
+    expect(picks).toBe(8);
+    const heads = f.calls.map((c) => c.text.split("\n")[0]);
+    for (let i = 1; i < heads.length; i++) expect(heads[i]).not.toBe(heads[i - 1]);
+    await m.end();
+    await m.idle();
+  });
+
+  test("the thinking placeholder is the header alone, one label, even with a picker", async () => {
+    const f = fake();
+    const pick = createLabelPicker(() => ["a", "b", "c"]);
+    const m = createStatusMessage({ api: f.api, ...FAST, label: pick });
+    m.thinking("something else");
+    await Bun.sleep(40);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]?.text.split("\n")).toHaveLength(1);
+    await m.end();
+    await m.idle();
+  });
+
+  test("the final collapse picks again, not the label last shown", async () => {
+    const f = fake();
+    const pick = createLabelPicker(() => ["a", "b", "c"]);
+    const m = createStatusMessage({ api: f.api, ...FAST, label: pick });
+    m.step({ id: "x", title: "X", state: "error" });
+    await Bun.sleep(40);
+    await m.end();
+    await m.idle();
+    const heads = f.calls.map((c) => c.text.split("\n")[0]);
+    expect(heads).toHaveLength(2);
+    expect(heads[1]).not.toBe(heads[0]);
+  });
+
   test("a finishing update keeps the log line the step started with, and the step its place", async () => {
     const f = fake();
     const m = createStatusMessage({ api: f.api, ...FAST });
@@ -133,12 +184,12 @@ describe("the status message while the turn runs", () => {
     await m.idle();
   });
 
-  test("the thinking line is posted, then replaced by the first step", async () => {
+  test("the thinking line is posted as the header alone, then replaced by the first step", async () => {
     const f = fake();
     const m = createStatusMessage({ api: f.api, ...FAST });
     m.thinking("working on it...");
     await Bun.sleep(15);
-    expect(f.calls[0]).toMatchObject({ op: "post", text: "Burning token…\nin_progress: working on it..." });
+    expect(f.calls[0]).toMatchObject({ op: "post", text: "Burning token…" });
     m.step({ id: "a", title: "A", state: "in_progress" });
     await Bun.sleep(80);
     expect(f.calls.at(-1)).toMatchObject({ op: "update", text: "Burning token…\nin_progress: A\n1 step" });

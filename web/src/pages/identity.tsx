@@ -11,7 +11,7 @@ export const action = guard(async ({ request }) => {
   else
     await post("identity", {
       name: fd.get("name"),
-      thinkingLabel: fd.get("thinkingLabel"),
+      thinkingLabels: fd.get("thinkingLabels"),
       prompt: fd.get("prompt"),
     });
   return { ok: true };
@@ -35,11 +35,11 @@ export function IdentityPage() {
             <span>bot name</span>
             <input name="name" defaultValue={id.name} required />
           </label>
-          <label>
-            <span>thinking label (long messages)</span>
-            <input name="thinkingLabel" defaultValue={id.thinkingLabel} />
-          </label>
         </div>
+        <label>
+          <span>thinking labels (long messages) - one per line, a random one on each status update</span>
+          <textarea name="thinkingLabels" defaultValue={id.thinkingLabels} spellCheck={false} rows={8} />
+        </label>
         <label>
           <span>system prompt - personality &amp; rules</span>
           <textarea name="prompt" defaultValue={id.persona} spellCheck={false} rows={16} />
