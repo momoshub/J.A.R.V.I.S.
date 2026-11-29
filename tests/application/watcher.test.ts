@@ -837,6 +837,39 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(watches.get(1)?.alert).toBe("sent");
     });
 
+    test("a re-armed copy that then gives up tells the owner once more: the chain ending is a terminal event", async () => {
+      add({ critical: true });
+      turnResult = "fail";
+      await run();
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("armed it again");
+      const copy = watches.get(rearmed[0]!.id);
+      expect(copy?.alert).toBe("sent");
+      // the outage goes on: the copy's check never answers until its own deadline
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 1, output: "" }),
+        runTurn: async () => {
+          throw new Error("api unreachable");
+        },
+        say: async () => {
+          throw new Error("slack unreachable");
+        },
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => false,
+      });
+      now = copy!.deadlineAt + 1;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
+      expect(told).toHaveLength(2);
+      expect(told[1]).toContain("gave up");
+      expect(told[1]).toContain(`#${copy!.id}`);
+      await w.tick();
+      expect(told).toHaveLength(2);
+    });
+
     test("a plain watch that gives up never alerts the owner", async () => {
       add({ deadlineAt: now + 2 * EVERY });
       told = [];

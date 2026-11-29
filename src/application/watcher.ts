@@ -318,8 +318,9 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     deps.watches.settle(w.id, state, deps.clock(), error);
     // A critical watch that stops here (expired, the 30-day cap, a check that kept failing) is not re-armed - that would loop a
     // broken or never-ready watch - but it must not vanish: the hand-back turn and its thread line need the very network that may
-    // be down, so the owner is owed one DM, sent by the next tick (held for quiet hours, retried until it goes).
-    if (w.critical && w.alert === "" && deps.tellOwner) deps.watches.setAlert(w.id, heldAlert("gave-up", false));
+    // be down, so the owner is owed one DM, sent by the next tick (held for quiet hours, retried until it goes). A re-armed copy owes it too:
+    // the chain's earlier "armed again" notice (the copy starts `sent`) does not stand in for its ending, a terminal event that happens once per watch.
+    if (w.critical && deps.tellOwner) deps.watches.setAlert(w.id, heldAlert("gave-up", false));
     handBack(w, text);
   };
 
