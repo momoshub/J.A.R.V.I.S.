@@ -207,6 +207,8 @@ export type WatchArgs =
       readonly pastWait?: boolean;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
       readonly to?: readonly string[];
+      /** `--journey <id>`: the journey this watch belongs to, so it carries on in that journey's linked thread. */
+      readonly journey?: number;
       /** `--critical`: the watch may not stop without a successor, and the owner is told once when it does. */
       readonly critical?: boolean;
       /** `--of <id>` with `--critical`: the fired critical watch this one is the successor of. */
@@ -215,7 +217,7 @@ export type WatchArgs =
   | { readonly ok: false; readonly error: string };
 
 /**
- * `watch [--every 1m] [--until 45m] [--to <thread-link|#channel>]... [-- <shell predicate>] <what to do next>`
+ * `watch [--every 1m] [--until 45m] [--journey <id>] [--to <thread-link|#channel>]... [-- <shell predicate>] <what to do next>`
  *
  * The predicate is separated by `--` because it is a whole command line, quotes
  * and pipes and all, and anything else would mangle it.
@@ -228,7 +230,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let head = rest.trim();
   // A leading `--` means the predicate was given and the follow-up was not,
   // which is a watch with nothing to do when it comes good.
-  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|critical|of)\b/i.test(head)) {
+  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|journey|critical|of)\b/i.test(head)) {
     return { ok: false, error: "say what to do once it is ready" };
   }
   const sep = head.indexOf(" -- ");
@@ -246,6 +248,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let from: string | undefined;
   let pastWait = false;
   const to: string[] = [];
+  let journey: number | undefined;
   let critical = false;
   let of: number | undefined;
   for (let i = 0; i < words.length; i++) {
@@ -289,6 +292,12 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
       to.push(target);
       continue;
     }
+    if (w === "--journey") {
+      const id = /^#?(\d+)$/.exec(words[++i] ?? "");
+      if (!id) return { ok: false, error: "`--journey` needs a journey id (`journey list` prints them)" };
+      journey = Number(id[1]);
+      continue;
+    }
     if (w === "--every" || w === "--interval") {
       const d = parseDuration(words[++i] ?? "");
       if (d === undefined) return { ok: false, error: "`--every` needs a duration like `30s` or `2m`" };
@@ -330,6 +339,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(from ? { from } : {}),
     ...(pastWait ? { pastWait } : {}),
     ...(to.length ? { to } : {}),
+    ...(journey !== undefined ? { journey } : {}),
     ...(critical ? { critical } : {}),
     ...(critical && of ? { of } : {}),
   };
