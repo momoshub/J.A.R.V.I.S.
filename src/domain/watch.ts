@@ -278,7 +278,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
       continue;
     }
     if (w === "--of") {
-      const id = /^#?(\d+)$/.exec(words[++i] ?? "")?.[1];
+      const id = /^#?(\d{1,9})$/.exec(words[++i] ?? "")?.[1];
       if (!id) return { ok: false, error: "`--of` needs the number of the critical watch that fired" };
       of = Number(id);
       continue;

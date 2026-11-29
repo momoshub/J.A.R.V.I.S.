@@ -161,7 +161,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       // `done <id>`: a critical job that is truly finished says so, so its fired turn is not re-armed for ending without a successor.
       if (sub === "done") {
         const idArg = (args[1] ?? "").replace(/^#/, "");
-        if (!/^\d+$/.test(idArg)) return `\`${prefix} watch done <id>\` - the id is the #number the critical watch printed.`;
+        if (!/^\d{1,9}$/.test(idArg) || args.length > 2) return `\`${prefix} watch done <id>\` - the id is the #number the critical watch printed.`;
         const w = deps.watches.get(Number(idArg));
         if (!w) return `There is no watch #${idArg}.`;
         if (actor.slackId !== deps.ownerSlackId) return `A critical watch is the owner's: only they end it.`;

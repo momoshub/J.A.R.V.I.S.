@@ -6,6 +6,7 @@ import {
   cancelWorkerWatches,
   createWatcher,
   describeCheck,
+  OWNER_DM_TIMEOUT_MS,
   type CheckResult,
 } from "../../src/application/watcher.ts";
 import { MAX_CONSECUTIVE_ERRORS, MAX_DEADLINE_MS } from "../../src/domain/watch.ts";
@@ -868,6 +869,71 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(told[1]).toContain(`#${copy!.id}`);
       await w.tick();
       expect(told).toHaveLength(2);
+    });
+
+    test("a critical plain timer that fires at its deadline is not a give-up, and its turn is guarded", async () => {
+      add({ critical: true, check: "", deadlineAt: now + 2 * EVERY });
+      told = [];
+      rearmed = [];
+      let fail = false;
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 1, output: "" }),
+        runTurn: async () => {
+          if (fail) throw new Error("slack unreachable");
+        },
+        say: async () => {},
+        rearm: (row, extra) => {
+          const c = watches.add({ ...row, everyMs: extra.everyMs, deadlineAt: now + 10 * EVERY, createdAt: now, critical: true, alerted: true }, now);
+          rearmed.push({ id: c.id, everyMs: extra.everyMs });
+          return c.id;
+        },
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => false,
+      });
+      now += 3 * EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
+      expect(watches.get(1)?.state).toBe("fired");
+      // its turn ended without a successor: re-armed and told, but never "gave up"
+      expect(rearmed).toHaveLength(1);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("without setting the next watch");
+      expect(told[0]).not.toContain("gave up");
+      fail = true;
+    });
+
+    test("owed alerts share one budget per pass: the rest wait for the next tick", async () => {
+      for (const n of [1, 2, 3]) {
+        add({ critical: true });
+        watches.setAlert(n, "held:turn-failed");
+      }
+      told = [];
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 1, output: "" }),
+        runTurn: async () => {},
+        // each DM takes just over the whole budget, as on a black-holed network
+        tellOwner: async (text) => (await new Promise((r) => setTimeout(r, 30)), told.push(text), true),
+        quiet: () => false,
+      });
+      const realNow = Date.now;
+      let t = 0;
+      Date.now = () => (t += OWNER_DM_TIMEOUT_MS);
+      try {
+        await w.tick();
+      } finally {
+        Date.now = realNow;
+      }
+      expect(told.length).toBeLessThan(3);
+      expect(watches.alertsHeld().length).toBeGreaterThan(0);
+      await w.tick();
+      await w.tick();
+      await w.tick();
+      expect(told).toHaveLength(3);
     });
 
     test("a plain watch that gives up never alerts the owner", async () => {

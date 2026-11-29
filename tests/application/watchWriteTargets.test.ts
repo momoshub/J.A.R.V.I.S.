@@ -443,6 +443,11 @@ describe("watch --critical and watch done", () => {
     expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch done ${id}`, OWN_THREAD)).toContain("not critical");
     expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch done 999", OWN_THREAD)).toContain("no watch #999");
     expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch done x", OWN_THREAD)).toContain("watch done <id>");
+    // one id only: a stray token ends nothing
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --critical --until 30m again", OWN_THREAD);
+    const again = watches.waiting().at(-1)!.id;
+    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch done ${again} 2`, OWN_THREAD)).toContain("watch done <id>");
+    expect(watches.get(again)?.critical).toBe(true);
   });
 
   test("`--of <id>` records which fired watch the new one follows, and only a critical watch keeps it", async () => {

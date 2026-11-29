@@ -158,6 +158,7 @@ describe("humanDuration", () => {
     expect(ok.ok && ok.deadlineMs).toBe(MAX_DEADLINE_MS);
     const bad = parseWatchArgs("--until 31d check it again");
     expect(bad.ok).toBe(false);
+    expect(parseWatchArgs("--critical --of 99999999999999999999 --until 2h keep going").ok).toBe(false);
     expect(!bad.ok && bad.error).toContain("at most 30d");
   });
   test("a watch set for the full cap is told to close with one last line and not re-arm", () => {

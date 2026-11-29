@@ -129,7 +129,7 @@ export type WatcherDeps = {
 /** How long the thread read behind a hand-back's language note may take: the read is a nicety, the hand-back is the point. */
 export const THREAD_READ_TIMEOUT_MS = 5_000;
 
-/** How long the owner DM of a critical watch may take before it is left held for the next tick. */
+/** How long the owner DMs of critical watches may take, all of them together, before the rest are left held for the next tick. */
 export const OWNER_DM_TIMEOUT_MS = 15_000;
 
 /** How long one predicate may run before it is treated as an error. */
@@ -304,7 +304,10 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
   /** Owed alerts go out once it is not quiet hours; `sent` is written only after the DM went, so a crash in between sends it again. */
   const sendHeldAlerts = async (): Promise<void> => {
     if (!deps.tellOwner || deps.quiet?.()) return;
+    // One budget for the whole pass, not per alert: on a black-holed network three owed alerts must not hold every due watch for three timeouts.
+    const started = Date.now();
     for (const w of deps.watches.alertsHeld()) {
+      if (Date.now() - started >= OWNER_DM_TIMEOUT_MS) break;
       const held = readHeldAlert(w.alert);
       if (held && (await alertOwner(w, held.lapse, held.rearmed))) deps.watches.setAlert(w.id, "sent");
     }
@@ -320,8 +323,9 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     // broken or never-ready watch - but it must not vanish: the hand-back turn and its thread line need the very network that may
     // be down, so the owner is owed one DM, sent by the next tick (held for quiet hours, retried until it goes). A re-armed copy owes it too:
     // the chain's earlier "armed again" notice (the copy starts `sent`) does not stand in for its ending, a terminal event that happens once per watch.
-    if (w.critical && deps.tellOwner) deps.watches.setAlert(w.id, heldAlert("gave-up", false));
-    handBack(w, text);
+    if (state !== "fired" && w.critical && deps.tellOwner) deps.watches.setAlert(w.id, heldAlert("gave-up", false));
+    // A plain timer is the one watch `finish` settles as fired: its deadline IS the event, so its turn is guarded like any fired watch's.
+    handBack(w, text, state === "fired" ? onTurnEnd(w) : undefined);
   };
 
   const one = async (w: Watch): Promise<void> => {
