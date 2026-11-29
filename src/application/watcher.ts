@@ -79,6 +79,8 @@ export type WatcherDeps = {
     unprompted?: boolean;
     /** What started it, for the reply's footer. */
     trigger?: InternalKind;
+    /** Answer `{ cut: true }` when a restart cut the turn short (it is run again by the next process). */
+    reportCut?: boolean;
     /** The watch was set in the owner's turn with named write targets: the turn may write there, nowhere else outside its thread. */
     watchGrant?: WatchGrant;
   }) => Promise<unknown>;
@@ -126,6 +128,9 @@ export type WatcherDeps = {
 
 /** How long the thread read behind a hand-back's language note may take: the read is a nicety, the hand-back is the point. */
 export const THREAD_READ_TIMEOUT_MS = 5_000;
+
+/** How long the owner DM of a critical watch may take before it is left held for the next tick. */
+export const OWNER_DM_TIMEOUT_MS = 15_000;
 
 /** How long one predicate may run before it is treated as an error. */
 export const CHECK_TIMEOUT_MS = 30_000;
@@ -188,7 +193,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
   // The row is settled before the turn starts, so the turn itself is never
   // awaited: a hand-back can run for half an hour, and a tick held on it left
   // every other due watch unchecked for just as long (#190 held #191 that way).
-  const handBack = (w: Watch, text: string, onEnd?: (failed: string | undefined) => void): void => {
+  const handBack = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void): void => {
     // The turn is the point of the watch, so losing it is worth a word in
     // the thread rather than only a line in the log.
     const lost = (e: unknown): Promise<void> => {
@@ -199,7 +204,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
         Promise.resolve()
       )
         .catch(logAndIgnore("watch resume-failed notice"))
-        .finally(() => onEnd?.(msg || "turn failed"));
+        .finally(() => onEnd?.({ failed: msg || "turn failed" }));
     };
     // Only a watch the owner created in their own turn, and only when it named somewhere to write.
     const grant: WatchGrant | undefined =
@@ -211,7 +216,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
             channelId: w.channelId,
             threadTs: w.threadTs,
             slackUserId: w.slackUserId,
-            text: `${grant ? `${text}\n\n${grantNote(w.id, grant.targets)}` : text}${w.critical ? `\n\n${criticalNote(w.id)}` : ""}\n\n${note}`,
+            text: `${grant ? `${text}\n\n${grantNote(w.id, grant.targets)}` : text}${onEnd ? `\n\n${criticalNote(w.id)}` : ""}\n\n${note}`,
             ...(grant ? { watchGrant: grant } : {}),
             // The session that set the watch holds the job; a restart in between
             // (shipping a feature, say) must not hand it to a cold turn.
@@ -219,8 +224,9 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
             // The bot's own note to itself, not a message anyone sent.
             unprompted: true,
             trigger: "watch",
+            ...(onEnd ? { reportCut: true } : {}),
           })
-          .then(() => onEnd?.(undefined), lost);
+          .then((r) => onEnd?.({ cut: typeof r === "object" && r !== null && (r as { cut?: unknown }).cut === true }), lost);
       } catch (e) {
         void lost(e);
       }
@@ -252,7 +258,12 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
   const alertOwner = async (w: Watch, lapse: CriticalLapse, rearmed: boolean): Promise<boolean> => {
     if (!deps.tellOwner) return false;
     try {
-      return await deps.tellOwner(criticalAlertText(w, lapse, rearmed));
+      // A black-holed network must not hold the tick (and every other due watch) for the OS's TCP timeout.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const slow = new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), OWNER_DM_TIMEOUT_MS);
+      });
+      return await Promise.race([deps.tellOwner(criticalAlertText(w, lapse, rearmed)), slow]).finally(() => clearTimeout(timer));
     } catch (e) {
       log(`watch ${w.id}: could not tell the owner: ${e instanceof Error ? e.message : String(e)}`);
       return false;
@@ -260,59 +271,52 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
   };
 
   /**
-   * The dead-man check of a critical watch, run when the turn it fired is over: that turn failed (`failed` is why), or it ended with
-   * no critical watch waiting in the thread and without `watch done`. Either way the watch is armed again (slower each time, so a
-   * check that passes at once on a dead network cannot spin turns) and the owner is told ONCE for the chain: a re-armed watch
-   * starts `sent`, so its own failures say nothing more. During quiet hours the DM is held (`alert` = `held:...`), sent by a tick after.
+   * The dead-man check of a critical watch that FIRED, run when the turn it started is over: that turn failed (`failed` is why),
+   * or it ended without a critical watch set to follow it (`watch --critical --of <id>`) and without `watch done`. Either way the
+   * watch is armed again (slower each time, so a check that passes at once on a dead network cannot spin turns) and the owner
+   * is told ONCE for the chain: a re-armed watch starts `sent`, so its own failures say nothing more. The DM itself is only
+   * recorded here (`alert` = `held:...`) and sent by the next tick, which also holds it through quiet hours and retries it.
+   * A turn a restart cut is run again by the next process, so it is not judged here. A watch that expired, or whose check kept
+   * failing, is not guarded: re-arming those would loop a broken or never-ready watch forever (the hand-back turn reports them).
    */
-  const guardCritical = (w: Watch, firedAt: number, failed: string | undefined): void => {
+  const guardCritical = (w: Watch, end: { failed?: string; cut?: boolean }): void => {
     try {
+      if (end.cut) return;
       const row = deps.watches.get(w.id);
       if (!row?.critical) return; // `watch done`: the job is finished
-      if (!failed && deps.watches.hasCriticalSuccessor(w.channelId, w.threadTs, firedAt)) return;
-      const lapse: CriticalLapse = failed ? "turn-failed" : "no-successor";
+      if (!end.failed && deps.watches.hasCriticalSuccessor(w.id)) return;
+      const lapse: CriticalLapse = end.failed ? "turn-failed" : "no-successor";
       let rearmed = false;
       try {
         const id = deps.rearm?.(row, { everyMs: criticalRearmEveryMs(row.everyMs), critical: true, alerted: true });
         rearmed = id !== undefined;
-        log(`watch ${w.id} (critical) ${lapse}${failed ? `: ${failed}` : ""}; ${id !== undefined ? `armed again as #${id}` : "not re-armed"}`);
+        log(`watch ${w.id} (critical) ${lapse}${end.failed ? `: ${end.failed}` : ""}; ${id !== undefined ? `armed again as #${id}` : "not re-armed"}`);
       } catch (e) {
         log(`watch ${w.id} (critical): could not re-arm: ${e instanceof Error ? e.message : String(e)}`);
       }
       // Told once per chain: a watch re-armed from one already alerted carries `sent`.
-      if (row.alert !== "") return;
-      if (deps.quiet?.() || !deps.tellOwner) {
-        if (deps.tellOwner) deps.watches.setAlert(w.id, heldAlert(lapse, rearmed));
-        return;
-      }
-      deps.watches.setAlert(w.id, "sent");
-      void alertOwner(w, lapse, rearmed).then((ok) => {
-        if (!ok) deps.watches.setAlert(w.id, heldAlert(lapse, rearmed));
-      });
+      if (row.alert === "" && deps.tellOwner) deps.watches.setAlert(w.id, heldAlert(lapse, rearmed));
     } catch (e) {
       log(`watch ${w.id} (critical): guard failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
-  /** Alerts held for quiet hours go out once they end. */
+  /** Owed alerts go out once it is not quiet hours; `sent` is written only after the DM went, so a crash in between sends it again. */
   const sendHeldAlerts = async (): Promise<void> => {
     if (!deps.tellOwner || deps.quiet?.()) return;
     for (const w of deps.watches.alertsHeld()) {
       const held = readHeldAlert(w.alert);
-      if (!held) continue;
-      deps.watches.setAlert(w.id, "sent");
-      if (!(await alertOwner(w, held.lapse, held.rearmed))) deps.watches.setAlert(w.id, w.alert);
+      if (held && (await alertOwner(w, held.lapse, held.rearmed))) deps.watches.setAlert(w.id, "sent");
     }
   };
 
   /** What a hand-back reports to: a critical watch's dead-man check, run when its turn is over. */
-  const onTurnEnd = (w: Watch, firedAt: number): ((failed: string | undefined) => void) | undefined =>
-    w.critical ? (failed) => guardCritical(w, firedAt, failed) : undefined;
+  const onTurnEnd = (w: Watch): ((end: { failed?: string; cut?: boolean }) => void) | undefined =>
+    w.critical ? (end) => guardCritical(w, end) : undefined;
 
   const finish = (w: Watch, state: WatchState, text: string, error?: string): void => {
-    const at = deps.clock();
-    deps.watches.settle(w.id, state, at, error);
-    handBack(w, text, onTurnEnd(w, at));
+    deps.watches.settle(w.id, state, deps.clock(), error);
+    handBack(w, text);
   };
 
   const one = async (w: Watch): Promise<void> => {
@@ -403,13 +407,12 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       // behind whatever the thread is doing and may be a long way off.
       // The row is settled FIRST: a process that exits while the line is being
       // posted must not find the watch still waiting and fire it a second time.
-      const firedAt = deps.clock();
-      deps.watches.settle(w.id, "fired", firedAt);
+      deps.watches.settle(w.id, "fired", deps.clock());
       const death = workerDeath(res.output);
       if (death && deps.say) {
         await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
       }
-      handBack(w, readyMessage(w.note, waited, res.output), onTurnEnd(w, firedAt));
+      handBack(w, readyMessage(w.note, waited, res.output), onTurnEnd(w));
       return;
     }
 

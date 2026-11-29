@@ -548,7 +548,7 @@ describe("describeCheck: one debuggable line per check", () => {
     let told: string[];
     let rearmed: { id: number; everyMs: number }[];
     let quiet: boolean;
-    let turnResult: "ok" | "fail";
+    let turnResult: "ok" | "fail" | "cut";
 
     /** Fires the critical watch once; `during` runs inside the fired turn (it may set a successor, say). */
     const run = async (during: () => void = () => {}) => {
@@ -563,6 +563,7 @@ describe("describeCheck: one debuggable line per check", () => {
           turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId });
           during();
           if (turnResult === "fail") throw new Error("slack unreachable");
+          if (turnResult === "cut") return { text: "", cut: true };
         },
         say: async () => {},
         rearm: (row, extra) => {
@@ -576,6 +577,8 @@ describe("describeCheck: one debuggable line per check", () => {
       now += EVERY;
       await w.tick();
       await new Promise((r) => setTimeout(r, 20));
+      // the guard only records the DM as owed; the next tick sends it (or holds it for quiet hours)
+      await w.tick();
       return w;
     };
 
@@ -609,14 +612,14 @@ describe("describeCheck: one debuggable line per check", () => {
 
     test("a successor set in the turn means nothing is re-armed and nobody is told", async () => {
       add({ critical: true });
-      await run(() => void add({ critical: true, createdAt: now }));
+      await run(() => void add({ critical: true, successorOf: 1 }));
       expect(rearmed).toHaveLength(0);
       expect(told).toHaveLength(0);
     });
 
     test("a plain (non-critical) successor does not count", async () => {
       add({ critical: true });
-      await run(() => void add({ createdAt: now }));
+      await run(() => void add({ successorOf: 1 }));
       expect(rearmed).toHaveLength(1);
     });
 
@@ -637,9 +640,10 @@ describe("describeCheck: one debuggable line per check", () => {
 
     test("the fired turn is told the rule", async () => {
       add({ critical: true });
-      await run(() => void add({ critical: true, createdAt: now }));
+      await run(() => void add({ critical: true, successorOf: 1 }));
       expect(turns[0]?.text).toContain("CRITICAL");
       expect(turns[0]?.text).toContain("watch done 1");
+      expect(turns[0]?.text).toContain("--of 1");
     });
 
     test("the owner is told once for a whole chain: the re-armed copy failing again stays quiet", async () => {
@@ -663,6 +667,7 @@ describe("describeCheck: one debuggable line per check", () => {
       now += 10 * 60_000;
       await w.tick();
       await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
       expect(told).toHaveLength(1);
       expect(watches.waiting().length).toBe(1);
       // and each re-arm polls slower than the last, up to the cap
@@ -705,11 +710,96 @@ describe("describeCheck: one debuggable line per check", () => {
       now += EVERY;
       await w.tick();
       await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
       expect(watches.get(1)?.alert).toBe("held:no-successor");
       up = true;
       await w.tick();
       expect(told).toHaveLength(1);
       expect(watches.get(1)?.alert).toBe("sent");
+    });
+    test("two critical watches fired in one thread: one's successor is not the other's", async () => {
+      add({ critical: true });
+      add({ critical: true });
+      told = [];
+      rearmed = [];
+      let n = 0;
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: "ready" }),
+        runTurn: async () => {
+          // only the first turn sets its successor, and says whose
+          if (n++ === 0) add({ critical: true, successorOf: 1 });
+        },
+        say: async () => {},
+        rearm: (row, extra) => {
+          const c = watches.add({ ...row, everyMs: extra.everyMs, deadlineAt: now + 10 * EVERY, createdAt: now, critical: true, alerted: true }, now);
+          rearmed.push({ id: c.id, everyMs: extra.everyMs });
+          return c.id;
+        },
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => false,
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
+      expect(rearmed).toHaveLength(1);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("#2");
+    });
+
+    test("a turn a restart cut is not judged: no re-arm, no DM", async () => {
+      add({ critical: true });
+      turnResult = "cut";
+      await run();
+      expect(rearmed).toHaveLength(0);
+      expect(told).toHaveLength(0);
+    });
+
+    test("a critical watch that expires or whose check keeps failing is handed back but never re-armed", async () => {
+      add({ critical: true, deadlineAt: now + 2 * EVERY });
+      told = [];
+      rearmed = [];
+      turns = [];
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 1, output: "" }),
+        runTurn: async (r) => void turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId }),
+        say: async () => {},
+        rearm: () => (rearmed.push({ id: 0, everyMs: 0 }), 0),
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => false,
+      });
+      now += 3 * EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
+      expect(turns).toHaveLength(1);
+      expect(turns[0]?.text).not.toContain("CRITICAL");
+      expect(rearmed).toHaveLength(0);
+      expect(told).toHaveLength(0);
+
+      add({ critical: true });
+      const broken = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 127, output: "", error: "command not found" }),
+        runTurn: async () => {},
+        say: async () => {},
+        rearm: () => (rearmed.push({ id: 0, everyMs: 0 }), 0),
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => false,
+      });
+      for (let i = 0; i < 4; i++) {
+        now += 2 * EVERY;
+        await broken.tick();
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      await broken.tick();
+      expect(rearmed).toHaveLength(0);
+      expect(told).toHaveLength(0);
     });
   });
 });

@@ -707,6 +707,14 @@ describe("critical watches", () => {
     expect(parseWatchArgs("--until 2h check it").ok && (parseWatchArgs("--until 2h check it") as { critical?: boolean }).critical).toBeFalsy();
   });
 
+  test("--of names the fired watch, with or without a #, and needs a number", () => {
+    const a = parseWatchArgs("--critical --of #12 --until 2h keep going");
+    expect(a.ok && a.of).toBe(12);
+    expect(a.ok && a.note).toBe("keep going");
+    const bad = parseWatchArgs("--critical --of x --until 2h keep going");
+    expect(bad.ok).toBe(false);
+  });
+
   test("re-armed watches poll slower each time, between the floor and the cap", () => {
     expect(criticalRearmEveryMs(60_000)).toBe(5 * 60_000);
     expect(criticalRearmEveryMs(5 * 60_000)).toBe(10 * 60_000);

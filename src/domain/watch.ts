@@ -209,6 +209,8 @@ export type WatchArgs =
       readonly to?: readonly string[];
       /** `--critical`: the watch may not stop without a successor, and the owner is told once when it does. */
       readonly critical?: boolean;
+      /** `--of <id>` with `--critical`: the fired critical watch this one is the successor of. */
+      readonly of?: number;
     }
   | { readonly ok: false; readonly error: string };
 
@@ -226,7 +228,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let head = rest.trim();
   // A leading `--` means the predicate was given and the follow-up was not,
   // which is a watch with nothing to do when it comes good.
-  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|critical)\b/i.test(head)) {
+  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|critical|of)\b/i.test(head)) {
     return { ok: false, error: "say what to do once it is ready" };
   }
   const sep = head.indexOf(" -- ");
@@ -245,6 +247,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let pastWait = false;
   const to: string[] = [];
   let critical = false;
+  let of: number | undefined;
   for (let i = 0; i < words.length; i++) {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
@@ -272,6 +275,12 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     }
     if (w === "--critical") {
       critical = true;
+      continue;
+    }
+    if (w === "--of") {
+      const id = /^#?(\d+)$/.exec(words[++i] ?? "")?.[1];
+      if (!id) return { ok: false, error: "`--of` needs the number of the critical watch that fired" };
+      of = Number(id);
       continue;
     }
     if (w === "--to") {
@@ -322,6 +331,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(pastWait ? { pastWait } : {}),
     ...(to.length ? { to } : {}),
     ...(critical ? { critical } : {}),
+    ...(critical && of ? { of } : {}),
   };
 };
 
@@ -648,7 +658,7 @@ export const criticalRearmEveryMs = (everyMs: number): number =>
 
 /** What the turn a critical watch fires is told on top of the hand-back: the rule it will be held to. */
 export const criticalNote = (id: number): string =>
-  `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch ... --critical\` in this thread. If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once.`;
+  `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`;
 
 /** The owner's one DM when a critical watch stopped without a successor (the tag is added by whoever sends it). */
 export const criticalAlertText = (w: { readonly id: number; readonly note: string }, lapse: CriticalLapse, rearmed: boolean): string => {

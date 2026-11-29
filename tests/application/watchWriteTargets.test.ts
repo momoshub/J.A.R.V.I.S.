@@ -436,10 +436,24 @@ describe("watch --critical and watch done", () => {
     const watches = createWatchRepo(db);
     await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --critical --until 30m keep checking", OWN_THREAD);
     const id = watches.waiting()[0]!.id;
-    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch done ${id}`, OWN_THREAD)).toContain("finished");
+    expect(await dispatchCommand({ ...deps, watches }, actor({ slackId: "U0PAL0001", role: "pal" }), "C1", `watch done ${id}`, OWN_THREAD)).toContain("owner's");
+    expect(watches.get(id)?.critical).toBe(true);
+    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch done #${id}`, OWN_THREAD)).toContain("finished");
     expect(watches.get(id)?.critical).toBe(false);
     expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch done ${id}`, OWN_THREAD)).toContain("not critical");
     expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch done 999", OWN_THREAD)).toContain("no watch #999");
     expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch done x", OWN_THREAD)).toContain("watch done <id>");
+  });
+
+  test("`--of <id>` records which fired watch the new one follows, and only a critical watch keeps it", async () => {
+    const deps = build();
+    const watches = createWatchRepo(db);
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --critical --of 4 --until 30m keep checking", OWN_THREAD);
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --of 4 --until 30m plain one", OWN_THREAD);
+    const [a, b] = watches.waiting();
+    expect(a?.successorOf).toBe(4);
+    expect(b?.successorOf).toBe(0);
+    expect(watches.hasCriticalSuccessor(4)).toBe(true);
+    expect(watches.hasCriticalSuccessor(5)).toBe(false);
   });
 });
