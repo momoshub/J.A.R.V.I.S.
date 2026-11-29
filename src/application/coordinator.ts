@@ -38,6 +38,8 @@ import {
   inQuietHours,
   journeyAction,
   coordinatorTurnText,
+  coordinatorChatText,
+  addressedTo,
   localDay,
   lapsedWorkerDispatch,
   wordsOf,
@@ -54,6 +56,7 @@ import {
   type BlockerKind,
   type BlockerRoute,
   type CoordinatorLang,
+  type CoordinatorPostKind,
   type OwnPr,
   type Picture,
   type PictureItem,
@@ -127,7 +130,21 @@ export type CoordinatorTurnRequest = {
   hold: boolean;
   /** Answer whether the turn really ran: an ignored or restart-cut turn is not one that handled its picture. */
   reportRan: true;
-  trigger: "loop";
+  trigger?: "loop";
+  /** The inbox row of the owner's message this turn answers, so a restart cuts it and the next process answers again. */
+  inboxRowId?: number;
+};
+
+/** A message the owner typed in their DM, as the Slack intake saw it. */
+export type OwnerMessage = {
+  readonly channelId: string;
+  readonly userId: string;
+  /** The thread it was written in; its own ts for a top-level message. */
+  readonly threadTs: string;
+  readonly messageTs: string;
+  readonly text: string;
+  /** The gateway inbox row it came in on; set, a restart cuts the turn and the next process answers the message again. */
+  readonly inboxRowId?: number;
 };
 
 export type CoordinatorDeps = {
@@ -137,7 +154,7 @@ export type CoordinatorDeps = {
   readonly name: string;
   readonly repo: CoordinatorRepo;
   readonly journeys: JourneyRepo;
-  readonly slack: Pick<SlackAdminPort, "postDm" | "update" | "postDmInteractive" | "settleInteractive"> & {
+  readonly slack: Pick<SlackAdminPort, "postDm" | "update" | "postDmInteractive" | "settleInteractive" | "post"> & {
     openDm?: SlackAdminPort["openDm"];
   };
   /** Bound worker tickets never revoked, live or lapsed, and the renewal that revives them (inside the owner's role: it is the minter's own ticket). */
@@ -162,7 +179,7 @@ export type CoordinatorDeps = {
   readonly ownPrs: () => Promise<{ readonly prs: readonly OwnPr[]; readonly problem?: string }>;
   readonly unanswered: (slackUserId: string, since: number, before: number) => readonly EndedThread[];
   /** `usage` is what the turn cost, when the model reported it: it goes into the digest's footer, and only for a turn that `ran`. */
-  readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; usage?: FooterUsage } | undefined | void>;
+  readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; cut?: boolean; usage?: FooterUsage } | undefined | void>;
   /** The language of the digest, of blockers and of what the turn writes. Vietnamese when left out. */
   readonly lang?: CoordinatorLang;
   /** Minutes east of UTC the owner's day is read in. */
@@ -198,6 +215,11 @@ export type Coordinator = {
   fixed: (key: string, line: string) => Promise<boolean>;
   /** What the coordinator holds right now, for `coordinator status`. */
   status: () => string;
+  /**
+   * The owner wrote to it: a reply under one of its messages, or a top-level message that opens with its name, in the owner's
+   * DM. True when it took the message (a turn ran, or failed and said so); false when the message is for the normal bot.
+   */
+  chat: (m: OwnerMessage) => Promise<boolean>;
 };
 
 const ref = (kind: string, id: string | number): string => `${kind}:${id}`;
@@ -244,6 +266,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       const posted = await deps.slack.postDm(deps.ownerSlackId, text, deps.name, undefined, footer);
       if (posted) {
         deps.repo.setDigest(day, posted.channel, posted.ts);
+        deps.repo.addPost(posted.channel, posted.ts, "digest", deps.clock());
         rendered.set(day, written);
       }
     }
@@ -273,6 +296,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     }
     const before = { channel: b.noticeChannel, ts: b.noticeTs };
     deps.repo.setNotice(b.id, posted.channel, posted.ts);
+    deps.repo.addPost(posted.channel, posted.ts, "blocker", deps.clock());
     deps.repo.raised(b.id, deps.clock());
     if (before.channel && before.ts) {
       await deps.slack
@@ -367,9 +391,10 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     if (stored?.state === "pending") await closeAsked(stored, words.fixedByMe);
     await act(words.prodFix(line));
     // A direct line, quiet hours or not: a prod item was touched and the owner hears it.
-    await deps.slack
+    const sent = await deps.slack
       .postDm(deps.ownerSlackId, selfFixDmText(deps.name, k, line, deps.lang), deps.name)
       .catch(logAndIgnore("coordinator self-fix DM"));
+    if (sent) deps.repo.addPost(sent.channel, sent.ts, "fixed", deps.clock());
     return true;
   };
 
@@ -585,6 +610,62 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     })();
   };
 
+  // ------------------------------------------------------------ the owner talks to it
+
+  let dmChannel: string | undefined;
+  const ownerDm = async (): Promise<string | undefined> => (dmChannel ??= await deps.slack.openDm?.(deps.ownerSlackId).catch(logAndIgnore("coordinator DM lookup")));
+
+  /**
+   * A message the owner typed in their DM. It is for the coordinator when it sits in the thread of a message the coordinator
+   * posted (a lookup in `coordinator_posts`, never the text), or when it is top-level and opens with the coordinator's name.
+   * Anyone else, any other thread and any other channel is the normal bot's. The turn is the tick's own session (`dayThreadTs`,
+   * queued behind a running tick turn like any held turn), as the owner's role with no owner bit (`unprompted`), and quiet hours
+   * do not hold it: the owner is awake if they are writing. Its closing reply is posted here, in the thread the owner wrote in,
+   * signed with the name; the turn itself posts nothing.
+   */
+  const chat = async (m: OwnerMessage): Promise<boolean> => {
+    if (m.userId !== deps.ownerSlackId || !m.text.trim()) return false;
+    let under: CoordinatorPostKind | "name" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
+    let opened = false;
+    if (!under && m.threadTs === m.messageTs && addressedTo(deps.name, m.text) !== undefined && m.channelId === (await ownerDm())) {
+      under = "name";
+      opened = true;
+    }
+    if (!under) return false;
+    // The thread the owner opened is the coordinator's from now on: replies in it route here too.
+    if (opened) deps.repo.addPost(m.channelId, m.threadTs, "chat", deps.clock());
+    const day = today();
+    const answerIn = (text: string, usage?: FooterUsage): Promise<unknown> =>
+      deps.slack.post(m.channelId, text, m.threadTs, deps.name, usage).catch(logAndIgnore("coordinator chat reply"));
+    try {
+      const reply = await deps.runTurn({
+        channelId: m.channelId,
+        // The tick's own session: the coordinator's day, its state read back, whoever starts the turn.
+        threadTs: dayThreadTs(day),
+        slackUserId: deps.ownerSlackId,
+        text: coordinatorChatText(deps.name, day, under, m.text, deps.prefix, deps.lang),
+        unprompted: true,
+        loop: false,
+        hold: true,
+        reportRan: true,
+        ...(m.inboxRowId !== undefined ? { inboxRowId: m.inboxRowId } : {}),
+      });
+      const text = reply?.text.trim();
+      if (reply?.cut) {
+        // Cut at a restart's budget: the inbox row stays open and the next process runs this message again from the top.
+        log("a message to me was cut for a restart, it is answered again after it");
+      } else if (!reply?.ran) {
+        // Ignored (not a restart cut, which is answered again): say so rather than drop it silently.
+        log("a message to me was not answered (the turn was ignored or cut for a restart)");
+        await answerIn(words.chatFailed);
+      } else if (text) await answerIn(text, reply.usage);
+    } catch (e) {
+      log(`chat turn failed: ${e instanceof Error ? e.message : String(e)}`);
+      await answerIn(words.chatFailed);
+    }
+    return true;
+  };
+
   const claimLines = (): string => {
     const live = deps.claims?.live() ?? [];
     const now = deps.clock();
@@ -619,6 +700,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     act,
     fixed,
     status,
+    chat,
   };
 };
 

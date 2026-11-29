@@ -89,6 +89,8 @@ export type Words = {
   readonly fixedByMe: string;
   readonly prodFix: (line: string) => string;
   readonly note: (text: string) => string;
+  /** The line posted when the owner wrote to the coordinator and the turn could not answer. */
+  readonly chatFailed: string;
 };
 
 const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
@@ -120,6 +122,7 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     fixedByMe: "fixed by me (urgent, low-risk)",
     prodFix: (line) => `prod fix by me (urgent, low-risk): ${line}`,
     note: (text) => `note: ${text}`,
+    chatFailed: `*${name}* - I could not answer that just now. Please write again in a moment.`,
   }),
   vi: (name) => ({
     digestTitle: (day) => `*${name}* - bản tin dọn dẹp, ${day}`,
@@ -149,6 +152,7 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     fixedByMe: "em đã tự sửa (gấp, rủi ro thấp)",
     prodFix: (line) => `em tự sửa việc prod (gấp, rủi ro thấp): ${line}`,
     note: (text) => `ghi chú: ${text}`,
+    chatFailed: `*${name}* - em chưa trả lời được lúc này. Anh nhắn lại giúp em sau ít phút nhé.`,
   }),
 };
 
@@ -862,3 +866,64 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     .trimEnd();
 
 export const ageLine = (ms: number): string => humanDuration(ms);
+
+// ---------------------------------------------------------------- talking to it
+
+/** What a message the coordinator posted is (`chat`: the root of a thread the owner opened by addressing it by name), so a reply under it says what it answers. */
+export const COORDINATOR_POST_KINDS = ["digest", "blocker", "fixed", "chat"] as const;
+export type CoordinatorPostKind = (typeof COORDINATOR_POST_KINDS)[number];
+export const isPostKind = (v: string): v is CoordinatorPostKind => (COORDINATOR_POST_KINDS as readonly string[]).includes(v);
+
+/** What may follow the name for it to count as addressing: a space, punctuation or the end (so `Aidean` is not `Aide`). */
+const SEPARATORS = /^[\s,.:;!?\u2026-]+/u;
+
+/**
+ * The owner's top-level message addressed to the coordinator by its name ("<name> oi ...", "<name>, ..."), case
+ * as typed, with the name and its separator cut off. Undefined when the text does not open with the name, or is
+ * only the name. Only the start counts: a name inside a sentence is a sentence about it, not to it.
+ */
+export const addressedTo = (name: string, text: string): string | undefined => {
+  const n = name.trim().normalize("NFC").toLowerCase();
+  const t = text.trim().normalize("NFC");
+  if (!n || !t.toLowerCase().startsWith(n)) return undefined;
+  const rest = t.slice(n.length);
+  if (rest !== "" && !SEPARATORS.test(rest)) return undefined;
+  return rest.replace(SEPARATORS, "").trim() || undefined;
+};
+
+/** What a reply is under, per kind of post. */
+const UNDER: Readonly<Record<CoordinatorPostKind, string>> = {
+  digest: "your digest",
+  blocker: "a blocker you raised",
+  fixed: "a self-fix note of yours",
+  chat: "a thread the owner opened by addressing you",
+};
+
+/**
+ * The text of a turn the owner started by writing to the coordinator (a reply under one of its messages, or a message
+ * that opens with its name). Same session and same powers as the tick's turn, never the owner bit; the answer is its
+ * closing reply, which code posts in the thread the owner wrote in, signed with the name.
+ */
+export const coordinatorChatText = (
+  name: string,
+  day: string,
+  under: CoordinatorPostKind | "name",
+  said: string,
+  prefix: string,
+  lang: CoordinatorLang = DEFAULT_LANG,
+): string =>
+  [
+    `[coordinator ${day}] You are ${name}, the owner's housekeeping coordinator. The owner wrote to you in their DM${under === "name" ? ", addressing you by name" : `, as a reply under ${UNDER[under]}`}. Nobody else can reach you this way.`,
+    `Your state is the journeys, watches, Orca runs, open PRs and threads, never memory: read them back (\`${prefix} journey list\`, \`${prefix} journey show <id>\`, \`${prefix} coordinator status\`) before you answer what you are tracking.`,
+    "",
+    "- They are awake and talking to you: answer now. Quiet hours do not apply to this turn.",
+    `- Answer as a person would: short and direct, in your final reply. Code posts that reply in the thread they wrote in, signed ${name}. Do not post it yourself, and do not end with NO_REPLY unless there is truly nothing to say.`,
+    `- You have the same powers as your tick, inside the owner's role and nothing beyond it: close or update a journey they name, renew what lapsed, drop a blocker (\`${prefix} coordinator blocker\` still decides in code, \`${prefix} coordinator act "<what I did>"\` records it in the digest). Do what they ask when it is inside that; say plainly when it is not. A prod write, a grant beyond the role or a decision that is theirs is still theirs.`,
+    lang === "vi"
+      ? `- Language: the owner talks to you in Vietnamese: answer in Vietnamese (call the owner "anh", yourself "em"), and write the text of every \`coordinator act\` in Vietnamese too, same style as ever: no capital at the start of a line, no trailing dot, no em dashes. Keep ids, keys, commands and PR numbers as they are.`
+      : `- Language: answer in English, and write the text of every \`coordinator act\` in English, same style as ever: no capital at the start of a line, no trailing dot, no em dashes.`,
+    `- Sign nothing as Jarvis: you are ${name}.`,
+    "",
+    "The owner wrote:",
+    said.trim(),
+  ].join("\n");

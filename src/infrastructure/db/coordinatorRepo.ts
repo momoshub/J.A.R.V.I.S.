@@ -4,7 +4,7 @@
  * the message the digest lives on, and the blockers put to the owner.
  */
 import type { DbClient } from "./client.ts";
-import { addDayUsage, isBlockerKind, type BlockerKind, type BlockerSubject, type DayUsage } from "../../domain/coordinator.ts";
+import { addDayUsage, isBlockerKind, isPostKind, type BlockerKind, type BlockerSubject, type CoordinatorPostKind, type DayUsage } from "../../domain/coordinator.ts";
 import type { FooterUsage } from "../../domain/usageFooter.ts";
 
 export type CoordinatorBlocker = {
@@ -137,6 +137,10 @@ export type CoordinatorRepo = {
   /** Approved, not yet handed to a turn. */
   approvedUnhandled: () => CoordinatorBlocker[];
   markHandled: (id: number, at: number) => void;
+  /** A message the coordinator posted (or a thread the owner opened by addressing it): a reply under it is for the coordinator. */
+  addPost: (channel: string, ts: string, kind: CoordinatorPostKind, at: number) => void;
+  /** What the coordinator posted at this ts, or undefined when it is not one of its messages. */
+  postKind: (channel: string, ts: string) => CoordinatorPostKind | undefined;
 };
 
 export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
@@ -204,6 +208,11 @@ export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
   );
   const handledStmt = db.query("UPDATE coordinator_blockers SET handled_at = $at WHERE id = $id");
 
+  const addPostStmt = db.query(
+    "INSERT INTO coordinator_posts (channel, ts, kind, at) VALUES ($channel, $ts, $kind, $at) ON CONFLICT(channel, ts) DO NOTHING",
+  );
+  const postStmt = db.query<{ kind: string }, [string, string]>("SELECT kind FROM coordinator_posts WHERE channel = ? AND ts = ?");
+
   return {
     addLine: (day, at, text) => void addLine.run({ $day: day, $at: at, $line: text }),
     lines: (day) => linesStmt.all(day).map((r) => ({ at: r.at, text: r.line })),
@@ -247,5 +256,10 @@ export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
     pending: () => pendingStmt.all().map(toBlocker),
     approvedUnhandled: () => approvedStmt.all().map(toBlocker),
     markHandled: (id, at) => void handledStmt.run({ $id: id, $at: at }),
+    addPost: (channel, ts, kind, at) => void addPostStmt.run({ $channel: channel, $ts: ts, $kind: kind, $at: at }),
+    postKind: (channel, ts) => {
+      const k = postStmt.get(channel, ts)?.kind;
+      return k !== undefined && isPostKind(k) ? k : undefined;
+    },
   };
 };

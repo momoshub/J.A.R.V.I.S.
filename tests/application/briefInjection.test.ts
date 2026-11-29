@@ -150,7 +150,7 @@ describe("briefs are marked read only after the turn ran", () => {
     deps.threadQueue = createThreadQueue();
     deps.runs = runs;
     leave("survives the cut");
-    expect(await respond(deps, turn())).toEqual({ kind: "ignored" });
+    expect(await respond(deps, turn())).toEqual({ kind: "ignored", cut: true });
     expect(briefs.unread(TARGET.channel, TARGET.thread, "sandbox")).toHaveLength(1);
   });
 

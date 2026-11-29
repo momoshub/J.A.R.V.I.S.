@@ -133,6 +133,17 @@ describe("the lookups the coordinator reads other tables with", () => {
     expect(r.usage("d")!.costUsd).toBeCloseTo(0.3);
     expect(r.usage("e")).toMatchObject({ ticks: 1, last: u });
   });
+
+  test("posts: a message the coordinator posted is found by channel and ts, nothing else is; the first kind stays", () => {
+    const r = repo();
+    expect(r.postKind("D1", "1.1")).toBeUndefined();
+    r.addPost("D1", "1.1", "digest", 1);
+    r.addPost("D1", "1.1", "blocker", 2);
+    r.addPost("D1", "2.2", "blocker", 3);
+    expect(r.postKind("D1", "1.1")).toBe("digest");
+    expect(r.postKind("D1", "2.2")).toBe("blocker");
+    expect(r.postKind("D2", "1.1")).toBeUndefined();
+  });
 });
 
 describe("coordinatorRepo: a blocker about another person", () => {
@@ -164,7 +175,7 @@ describe("coordinatorRepo: a blocker about another person", () => {
     expect(r.unblocksSince(1000)).toBe(0);
   });
 
-  test("a table from before v56 gains the columns, and its rows read as the owner's own", () => {
+  test("a table from before v57 gains the columns, and its rows read as the owner's own", () => {
     const db = new Database(":memory:");
     db.exec(`CREATE TABLE coordinator_blockers (
       id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, prod INTEGER NOT NULL DEFAULT 0,

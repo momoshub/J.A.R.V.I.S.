@@ -127,6 +127,7 @@ export const migrate = (db: Database): void => {
   migrateReviewRounds(db);
   migrateCoordinator(db);
   migrateWriterClaims(db);
+  migrateCoordinatorPosts(db);
 };
 
 /**
@@ -1730,7 +1731,7 @@ const migrateCoordinator = (db: Database): void => {
         decided_at     INTEGER NOT NULL DEFAULT 0
       );
     `);
-    // v56: a blocker may be about a person other than the owner (who is stuck, and where their thread is).
+    // v57: a blocker may be about a person other than the owner (who is stuck, and where their thread is).
     const cols = db.query<{ name: string }, []>("PRAGMA table_info(coordinator_blockers)").all().map((c) => c.name);
     for (const col of ["for_user", "channel_id", "thread_ts", "permalink", "plan"]) {
       if (!cols.includes(col)) db.exec(`ALTER TABLE coordinator_blockers ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
@@ -1738,7 +1739,7 @@ const migrateCoordinator = (db: Database): void => {
     const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
       user_version: 0,
     };
-    if (user_version < 56) db.exec("PRAGMA user_version = 56;");
+    if (user_version < 57) db.exec("PRAGMA user_version = 57;");
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");
@@ -1777,4 +1778,26 @@ const migrateWriterClaims = (db: Database): void => {
     user_version: 0,
   };
   if (user_version < 55) db.exec("PRAGMA user_version = 55;");
+};
+
+/**
+ * Migration v56: the messages the coordinator posted in the owner's DM (`coordinator_posts`: the digest, a blocker
+ * and each re-ask of it, a self-fix note, and the root of a thread the owner opened by addressing it by name). A reply under
+ * one is routed to the coordinator's own session, so which ts are its is a lookup, never a guess from the text. A blocker
+ * keeps only its latest notice ts, which is why this is its own table.
+ */
+const migrateCoordinatorPosts = (db: Database): void => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS coordinator_posts (
+      channel TEXT NOT NULL,
+      ts      TEXT NOT NULL,
+      kind    TEXT NOT NULL,
+      at      INTEGER NOT NULL,
+      PRIMARY KEY (channel, ts)
+    );
+  `);
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
+    user_version: 0,
+  };
+  if (user_version < 56) db.exec("PRAGMA user_version = 56;");
 };

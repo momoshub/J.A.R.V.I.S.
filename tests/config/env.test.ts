@@ -10,7 +10,28 @@ const base = {
   OWNER_SLACK_ID: "U0OWNER0001",
 };
 
+describe("loadConfig: the merge gate's flow audit and app-only verdicts", () => {
+  test("both default off", () => {
+    const g = loadConfig(base).githubApp.mergeGate;
+    expect([g.flowAudit, g.appVerdicts]).toEqual([false, false]);
+  });
+  test("MERGE_GATE_FLOW_AUDIT=on is read", () => {
+    expect(loadConfig({ ...base, MERGE_GATE_FLOW_AUDIT: "on" }).githubApp.mergeGate.flowAudit).toBe(true);
+  });
+  test("MERGE_GATE_APP_VERDICTS=on refuses to start without MERGE_GATE_ROLE_TICKETS=on", () => {
+    expect(() => loadConfig({ ...base, MERGE_GATE_APP_VERDICTS: "on" })).toThrow("MERGE_GATE_ROLE_TICKETS");
+    expect(loadConfig({ ...base, MERGE_GATE_APP_VERDICTS: "on", MERGE_GATE_ROLE_TICKETS: "on" }).githubApp.mergeGate.appVerdicts).toBe(true);
+  });
+});
+
 describe("loadConfig", () => {
+  test("the release supervisor's source checkout and releases folder are unset by default and read from the env", () => {
+    const c = loadConfig(base);
+    expect([c.sourceRepo, c.releasesDir]).toEqual([undefined, undefined]);
+    const o = loadConfig({ ...base, JARVIS_SOURCE_REPO: "/src/jarvis", JARVIS_RELEASES_DIR: "/rel" });
+    expect([o.sourceRepo, o.releasesDir]).toEqual(["/src/jarvis", "/rel"]);
+  });
+
   test("voice transcription has sane defaults and every path can be set", () => {
     const c = loadConfig(base);
     expect(c.whisperBin).toBe("/opt/homebrew/bin/whisper-cli");
@@ -201,5 +222,12 @@ describe("loadConfig", () => {
       author: "writer",
       reviewer: "checker",
     });
+  });
+
+  test("SEATBELT is off unless switched on, and the secret path expands ~", () => {
+    expect(loadConfig(base).seatbelt).toEqual({ enabled: false, secretPath: join(homedir(), ".config", "jarvis", "sandbox-secret") });
+    expect(loadConfig({ ...base, SEATBELT: "on", SEATBELT_SECRET_PATH: "~/s" }).seatbelt).toEqual({ enabled: true, secretPath: join(homedir(), "s") });
+    expect(loadConfig({ ...base, SEATBELT: "off" }).seatbelt.enabled).toBe(false);
+    expect(() => loadConfig({ ...base, SEATBELT: "yes" })).toThrow();
   });
 });
