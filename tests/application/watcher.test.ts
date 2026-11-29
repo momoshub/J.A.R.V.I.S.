@@ -543,4 +543,173 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(turns[0]?.text).toContain("ONE line");
     });
   });
+
+  describe("critical watches", () => {
+    let told: string[];
+    let rearmed: { id: number; everyMs: number }[];
+    let quiet: boolean;
+    let turnResult: "ok" | "fail";
+
+    /** Fires the critical watch once; `during` runs inside the fired turn (it may set a successor, say). */
+    const run = async (during: () => void = () => {}) => {
+      told = [];
+      rearmed = [];
+      turns = [];
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: "ready" }),
+        runTurn: async (r) => {
+          turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId });
+          during();
+          if (turnResult === "fail") throw new Error("slack unreachable");
+        },
+        say: async () => {},
+        rearm: (row, extra) => {
+          const c = watches.add({ ...row, everyMs: extra.everyMs, deadlineAt: now + 10 * EVERY, createdAt: now, critical: true, alerted: true }, now);
+          rearmed.push({ id: c.id, everyMs: extra.everyMs });
+          return c.id;
+        },
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => quiet,
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      return w;
+    };
+
+    beforeEach(() => {
+      quiet = false;
+      turnResult = "ok";
+    });
+
+    test("a turn that fails re-arms the watch and tells the owner once, tagged", async () => {
+      add({ critical: true });
+      turnResult = "fail";
+      await run();
+      expect(rearmed).toHaveLength(1);
+      expect(rearmed[0]?.everyMs).toBe(5 * 60_000);
+      const child = watches.get(rearmed[0]!.id);
+      expect(child?.critical).toBe(true);
+      expect(child?.state).toBe("waiting");
+      expect(child?.alert).toBe("sent");
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("Critical watch #1 stopped");
+      expect(told[0]).toContain("could not finish");
+    });
+
+    test("a turn that ends with no successor is re-armed and told about", async () => {
+      add({ critical: true });
+      await run();
+      expect(rearmed).toHaveLength(1);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("without setting the next watch");
+    });
+
+    test("a successor set in the turn means nothing is re-armed and nobody is told", async () => {
+      add({ critical: true });
+      await run(() => void add({ critical: true, createdAt: now }));
+      expect(rearmed).toHaveLength(0);
+      expect(told).toHaveLength(0);
+    });
+
+    test("a plain (non-critical) successor does not count", async () => {
+      add({ critical: true });
+      await run(() => void add({ createdAt: now }));
+      expect(rearmed).toHaveLength(1);
+    });
+
+    test("`watch done` before the turn ends settles the job: no re-arm, no DM", async () => {
+      add({ critical: true });
+      await run(() => void watches.setCritical(1, false));
+      expect(rearmed).toHaveLength(0);
+      expect(told).toHaveLength(0);
+    });
+
+    test("a plain watch is never guarded", async () => {
+      add();
+      turnResult = "fail";
+      await run();
+      expect(rearmed).toHaveLength(0);
+      expect(told).toHaveLength(0);
+    });
+
+    test("the fired turn is told the rule", async () => {
+      add({ critical: true });
+      await run(() => void add({ critical: true, createdAt: now }));
+      expect(turns[0]?.text).toContain("CRITICAL");
+      expect(turns[0]?.text).toContain("watch done 1");
+    });
+
+    test("the owner is told once for a whole chain: the re-armed copy failing again stays quiet", async () => {
+      add({ critical: true });
+      await run();
+      expect(told).toHaveLength(1);
+      // the copy fires and fails too
+      turnResult = "fail";
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: "ready" }),
+        runTurn: async () => {
+          throw new Error("slack unreachable");
+        },
+        say: async () => {},
+        rearm: (row, extra) => watches.add({ ...row, everyMs: extra.everyMs, deadlineAt: now + 10 * EVERY, createdAt: now, critical: true, alerted: true }, now).id,
+        tellOwner: async (text) => (told.push(text), true),
+        quiet: () => false,
+      });
+      now += 10 * 60_000;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(told).toHaveLength(1);
+      expect(watches.waiting().length).toBe(1);
+      // and each re-arm polls slower than the last, up to the cap
+      expect(watches.waiting()[0]?.everyMs).toBe(10 * 60_000);
+    });
+
+    test("quiet hours hold the tag: nothing goes until they end, then it goes once", async () => {
+      add({ critical: true });
+      quiet = true;
+      turnResult = "fail";
+      const w = await run();
+      expect(rearmed).toHaveLength(1);
+      expect(told).toHaveLength(0);
+      expect(watches.get(1)?.alert).toBe("held:turn-failed");
+      await w.tick();
+      expect(told).toHaveLength(0);
+      quiet = false;
+      await w.tick();
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain("Critical watch #1 stopped");
+      expect(watches.get(1)?.alert).toBe("sent");
+      await w.tick();
+      expect(told).toHaveLength(1);
+    });
+
+    test("a DM that did not go is kept and tried again", async () => {
+      add({ critical: true });
+      let up = false;
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: "ready" }),
+        runTurn: async () => {},
+        say: async () => {},
+        rearm: () => 99,
+        tellOwner: async (text) => (up ? (told = [text], true) : false),
+        quiet: () => false,
+      });
+      told = [];
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(watches.get(1)?.alert).toBe("held:no-successor");
+      up = true;
+      await w.tick();
+      expect(told).toHaveLength(1);
+      expect(watches.get(1)?.alert).toBe("sent");
+    });
+  });
 });

@@ -413,3 +413,33 @@ describe("end to end through the ticket and the proxy", () => {
     expect(logs).toEqual(["slack proxy chat.postMessage channel=C1"]);
   });
 });
+
+describe("watch --critical and watch done", () => {
+  test("the owner sets a critical watch and `watch list` says so", async () => {
+    const deps = build();
+    const watches = createWatchRepo(db);
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --critical --until 30m keep checking the queue", OWN_THREAD);
+    expect(watches.waiting()[0]?.critical).toBe(true);
+    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch list", OWN_THREAD)).toContain("critical");
+  });
+
+  test("nobody else may set one: it would DM the owner", async () => {
+    const deps = build();
+    const watches = createWatchRepo(db);
+    const out = await dispatchCommand({ ...deps, watches }, actor({ slackId: "U0PAL0001", role: "pal" }), "C1", "watch --critical --until 30m keep checking", OWN_THREAD);
+    expect(out).toContain("owner's");
+    expect(watches.waiting()).toEqual([]);
+  });
+
+  test("`watch done <id>` clears the flag so the turn that finished the job is not re-armed", async () => {
+    const deps = build();
+    const watches = createWatchRepo(db);
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --critical --until 30m keep checking", OWN_THREAD);
+    const id = watches.waiting()[0]!.id;
+    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch done ${id}`, OWN_THREAD)).toContain("finished");
+    expect(watches.get(id)?.critical).toBe(false);
+    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch done ${id}`, OWN_THREAD)).toContain("not critical");
+    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch done 999", OWN_THREAD)).toContain("no watch #999");
+    expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch done x", OWN_THREAD)).toContain("watch done <id>");
+  });
+});

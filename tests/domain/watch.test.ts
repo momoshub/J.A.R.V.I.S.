@@ -10,6 +10,10 @@ import {
   MIN_EVERY_MS,
   parseDuration,
   parseWatchArgs,
+  criticalAlertText,
+  criticalRearmEveryMs,
+  heldAlert,
+  readHeldAlert,
   QUIET_RULES,
   readyMessage,
   builtinCheck,
@@ -689,5 +693,33 @@ describe("readyMessage quiet rules", () => {
   test("a worker waiting on a person's answer is not told to stay quiet", () => {
     const m = readyMessage("merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "Allow edit?" }));
     expect(m).not.toContain(QUIET_RULES);
+  });
+});
+
+describe("critical watches", () => {
+  test("--critical is read anywhere in the flags and is not part of the note", () => {
+    const a = parseWatchArgs("--critical --every 1m --until 2h check the alert channel -- true");
+    expect(a.ok && a.critical).toBe(true);
+    expect(a.ok && a.note).toBe("check the alert channel");
+    const b = parseWatchArgs("--until 2h check the alert channel --critical");
+    expect(b.ok && b.critical).toBe(true);
+    expect(b.ok && b.note).toBe("check the alert channel");
+    expect(parseWatchArgs("--until 2h check it").ok && (parseWatchArgs("--until 2h check it") as { critical?: boolean }).critical).toBeFalsy();
+  });
+
+  test("re-armed watches poll slower each time, between the floor and the cap", () => {
+    expect(criticalRearmEveryMs(60_000)).toBe(5 * 60_000);
+    expect(criticalRearmEveryMs(5 * 60_000)).toBe(10 * 60_000);
+    expect(criticalRearmEveryMs(40 * 60_000)).toBe(60 * 60_000);
+  });
+
+  test("the held alert round-trips and names no more than the watch's id and task", () => {
+    expect(readHeldAlert(heldAlert("turn-failed", true))).toEqual({ lapse: "turn-failed", rearmed: true });
+    expect(readHeldAlert(heldAlert("no-successor", false))).toEqual({ lapse: "no-successor", rearmed: false });
+    expect(readHeldAlert("sent")).toBeUndefined();
+    expect(readHeldAlert("")).toBeUndefined();
+    const text = criticalAlertText({ id: 7, note: "watch   the\nqueue" }, "no-successor", true);
+    expect(text).toContain("#7");
+    expect(text).toContain("watch the queue");
   });
 });
