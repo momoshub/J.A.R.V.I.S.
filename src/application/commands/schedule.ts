@@ -1,6 +1,7 @@
 /** Things that run later or on their own: follow, mute, watch, remind, loop, mindful. */
 
 import { type MessageRef, parseMessageLink, parsePostTarget } from "../../domain/slackLinks.ts";
+import { journeyHome } from "../../domain/journey.ts";
 import { builtinCheck, humanDuration, MAX_DEADLINE_MS, parseWatchArgs } from "../../domain/watch.ts";
 import { formatWhen, humanLead, parseRemindArgs } from "../../domain/reminder.ts";
 import {
@@ -177,10 +178,25 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         return n > 0 ? `stopped ${n} watch${n === 1 ? "" : "es"} here` : "nothing was being watched here.";
       }
 
-      if (!threadTs) {
+      const parsed = parseWatchArgs(rest);
+      // A watch of a journey carries on in the journey's linked thread, so a button pressed on a top-level message (whose turn is
+      // rooted at that message) does not make it post top-level. No journey: the thread it was run in, as before.
+      const home = parsed.ok
+        ? journeyHome(deps.journeys?.list({ limit: 200 }) ?? [], {
+            journeyId: parsed.journey,
+            texts: [parsed.target ?? "", parsed.note],
+            channelId,
+            threadTs,
+          })
+        : undefined;
+      if (parsed.ok && parsed.journey !== undefined && !home && !deps.journeys?.get(parsed.journey)) {
+        return `There is no journey #${parsed.journey}. \`${prefix} journey list\``;
+      }
+      const watchChannel = home?.channelId ?? channelId;
+      const watchThread = home?.threadTs ?? threadTs;
+      if (!watchThread) {
         return "A watch belongs to a thread - run it in the one that should carry on.";
       }
-      const parsed = parseWatchArgs(rest);
       if (!parsed.ok) {
         return `${parsed.error}. \`${prefix} watch pr <url> <what to do>\`, or \`${prefix} watch <what to do> -- <shell check>\``;
       }
@@ -248,7 +264,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           createdBy = actor.slackId;
           // This channel already takes the turn's writes; only other places need a grant.
           writeTargets = normalizeTargets([...explicit, ...ownerTurn.named, ...targetsNamedIn([parsed.note, parsed.target ?? ""].join(" "))]).filter(
-            (t) => t.channel !== channelId,
+            (t) => t.channel !== watchChannel,
           );
         } else if (inherit) {
           // A re-armed watch is never wider than the one that fired: a `--to` the parent grant does not already cover is refused.
@@ -270,7 +286,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           createdBy = inherit.createdBy;
           parentWatchId = inherit.watchId;
           // Without `--to` the child keeps the whole parent grant; with it, only the named part of it.
-          writeTargets = (explicit.length ? normalizeTargets(explicit) : normalizeTargets(inherit.targets)).filter((t) => t.channel !== channelId);
+          writeTargets = (explicit.length ? normalizeTargets(explicit) : normalizeTargets(inherit.targets)).filter((t) => t.channel !== watchChannel);
           if (writeTargets.length === 0) createdBy = "";
         }
         if (writeTargets.length > MAX_WRITE_TARGETS) {
@@ -281,8 +297,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       }
       const w = deps.watches.add(
         {
-          channelId,
-          threadTs,
+          channelId: watchChannel,
+          threadTs: watchThread,
           slackUserId: actor.slackId,
           note: parsed.note,
           check,
