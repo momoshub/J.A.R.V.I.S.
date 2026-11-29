@@ -123,4 +123,15 @@ describe("bin/verify-brief.ts", () => {
     expect(r.code).toBe(2);
     expect(r.err).toContain("usage:");
   });
+
+  test("--base/--head reads names with -z: a non-ASCII steering name is verbatim and gets the steering cases (round 22, review 6100936365 nit)", () => {
+    git("init", "-q", "-b", "main");
+    commit("start", { "caf\u00e9/CLAUDE.md": "Intro.\n" });
+    git("checkout", "-q", "-b", "change");
+    commit("steer", { "caf\u00e9/CLAUDE.md": "Intro.\nMore.\n" });
+    const r = run("brief", "--base", "main", "--head", "change", "--no-gh");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("- `caf\u00e9/CLAUDE.md`");
+    expect(r.out).toContain("**steering.1**");
+  });
 });

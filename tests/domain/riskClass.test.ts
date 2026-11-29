@@ -570,4 +570,20 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
     expect(withGitPaths(parsed, [])).toBeUndefined();
     expect(withGitPaths(parsed, [{ path: "a" }, { path: "b" }])).toBeUndefined();
   });
+
+  test("a type change is one T record over two patch blocks (a delete and an add of the same name): both get the name (round 22, review 6100936365)", () => {
+    const diff = [
+      "diff --git a/CLAUDE.md b/CLAUDE.md", "deleted file mode 100644", "index 1111111..0000000", "--- a/CLAUDE.md", "+++ /dev/null", "@@ -1 +0,0 @@", "-Intro.",
+      "diff --git a/CLAUDE.md b/CLAUDE.md", "new file mode 120000", "index 0000000..2222222", "--- /dev/null", "+++ b/CLAUDE.md", "@@ -0,0 +1 @@", "+AGENTS.md", "\\ No newline at end of file",
+      "diff --git a/AGENTS.md b/AGENTS.md", "index 3333333..4444444 100644", "--- a/AGENTS.md", "+++ b/AGENTS.md", "@@ -1 +1,2 @@", " Intro.", "+More.", "",
+    ].join("\n");
+    const names = parseNameStatusZ(["T", "CLAUDE.md", "M", "AGENTS.md", ""].join("\0"));
+    const named = withGitPaths(parseUnifiedDiff(diff), names ?? []);
+    expect(named?.map((f) => f.path)).toEqual(["CLAUDE.md", "CLAUDE.md", "AGENTS.md"]);
+    expect(classifyDiff(named ?? []).routing).toEqual({ reviewer: true, verifier: true, probe: true });
+    // a T record with only one block (git did not split it) is still read
+    expect(withGitPaths(parseUnifiedDiff(diff.split("diff --git").slice(2).map((b) => `diff --git${b}`).join("")), parseNameStatusZ(["T", "CLAUDE.md", "M", "AGENTS.md", ""].join("\0")) ?? [])?.map((f) => f.path)).toEqual(["CLAUDE.md", "AGENTS.md"]);
+    // an M record never swallows a second block: the counts still have to match
+    expect(withGitPaths(parseUnifiedDiff(diff), parseNameStatusZ(["M", "CLAUDE.md", "M", "AGENTS.md", ""].join("\0")) ?? [])).toBeUndefined();
+  });
 });

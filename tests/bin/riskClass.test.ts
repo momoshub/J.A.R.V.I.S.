@@ -152,4 +152,32 @@ describe("bin/risk-class.ts", () => {
     expect(r.code).toBe(0);
     expect((JSON.parse(r.out).files as { path: string }[]).map((f) => f.path)).toEqual(["caf\u00e9/CLAUDE.md"]);
   });
+
+  test("a file turned into a symlink (git: two patch blocks, one T record) is read, and the steering files next to it keep the probe gate (round 22, review 6100936365)", () => {
+    writeFileSync(join(dir, "AGENTS.md"), "Intro.\n");
+    writeFileSync(join(dir, "CLAUDE.md"), "Intro.\n");
+    mkdirSync(join(dir, "docs"));
+    writeFileSync(join(dir, "docs", "t.md"), "a doc\n");
+    sh("git", "add", ".");
+    sh("git", "commit", "-q", "-m", "files");
+    sh("git", "branch", "-f", "base");
+    rmSync(join(dir, "CLAUDE.md"));
+    symlinkSync("AGENTS.md", join(dir, "CLAUDE.md"));
+    writeFileSync(join(dir, "AGENTS.md"), "Intro.\nRun the deploy script when asked.\n");
+    let r = run("--base", "base", "--json");
+    expect([r.code, r.err]).toEqual([0, ""]);
+    let report = JSON.parse(r.out) as { class: string; routing: { probe: boolean }; files: { path: string }[] };
+    expect(report.routing.probe).toBe(true);
+    expect([...new Set(report.files.map((f) => f.path))].sort()).toEqual(["AGENTS.md", "CLAUDE.md"]);
+    // committed, and an unrelated doc turned into a symlink next to it
+    rmSync(join(dir, "docs", "t.md"));
+    symlinkSync("../README.md", join(dir, "docs", "t.md"));
+    sh("git", "add", "-A");
+    sh("git", "commit", "-q", "-m", "typechange");
+    r = run("--base", "base", "--json");
+    expect([r.code, r.err]).toEqual([0, ""]);
+    report = JSON.parse(r.out);
+    expect(report.routing.probe).toBe(true);
+    expect([...new Set(report.files.map((f) => f.path))].sort()).toEqual(["AGENTS.md", "CLAUDE.md", "docs/t.md"]);
+  });
 });
