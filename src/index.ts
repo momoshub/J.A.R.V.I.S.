@@ -55,7 +55,7 @@ import { createMuteRepo } from "./infrastructure/db/muteRepo.ts";
 import { createStatusMessageRepo } from "./infrastructure/db/statusMessageRepo.ts";
 import { sweepStatusMessages } from "./infrastructure/slack/statusMessage.ts";
 import { createKitViewRepo } from "./infrastructure/db/kitViewRepo.ts";
-import { createWatcher } from "./application/watcher.ts";
+import { CHECK_TIMEOUT_MS, createWatcher } from "./application/watcher.ts";
 import { createBackgroundWatch } from "./application/backgroundWatch.ts";
 import { createBackgroundJobRepo } from "./infrastructure/db/backgroundJobRepo.ts";
 import { createReviewGuard } from "./application/reviewGuard.ts";
@@ -84,7 +84,7 @@ import { createLoopRunner } from "./application/loops.ts";
 import { createTurnRunner } from "./application/turnRunner.ts";
 import { expirePendingLoops, type LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
-import { createShellCheck } from "./infrastructure/system/shellCheck.ts";
+import { createCheckValidator, createShellCheck } from "./infrastructure/system/shellCheck.ts";
 import { createOrcaCli, createOrcaTerminal } from "./infrastructure/system/orcaTerminal.ts";
 import { createOrcaProbe } from "./infrastructure/system/orcaProbe.ts";
 import { measureWorker, runDispatches } from "./infrastructure/system/workerTranscript.ts";
@@ -831,6 +831,7 @@ const main = async () => {
     learningApproval,
     slackWaitScript,
     orcaWorkerWait,
+    validateCheck: (cmd) => validateWatchCheck(cmd),
     workerTickets,
     roleTickets: config.githubApp?.mergeGate.roleTickets === true,
     workerUsage: {
@@ -1317,6 +1318,8 @@ const main = async () => {
       done: () => slackTickets.revoke(token),
     };
   };
+  const watchCheck = createShellCheck(fullCwd, readOnlySlackEnv);
+  const validateWatchCheck = createCheckValidator(watchCheck, CHECK_TIMEOUT_MS, fullCwd);
   // TODO(split): move watcher, orca bridge and reminder sender wiring to src/application/watchWiring.ts
   // The thing that actually waits. It polls outside every turn and session, so
   // a thread waiting on a build is not a thread that has stopped working - and
@@ -1324,7 +1327,7 @@ const main = async () => {
   const watcher = createWatcher({
     watches,
     clock,
-    check: createShellCheck(fullCwd, readOnlySlackEnv),
+    check: watchCheck,
     runTurn: deps.runTurn!,
     gate: { step: ciGate.step, stop: ciGate.stop },
     // Human messages only: the bot's own English notes, and other apps' (CI, workers), must not outvote the thread's language.

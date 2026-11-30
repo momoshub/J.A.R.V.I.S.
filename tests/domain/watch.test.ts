@@ -203,6 +203,14 @@ describe("named waits", () => {
     expect("check" in r && r.check).toContain("curl -sfS");
   });
 
+  test("a url wait exits 1 for everything but curl itself missing", () => {
+    const r = builtinCheck("url", "https://api.test/health");
+    const check = "check" in r ? r.check : "";
+    expect(check).toContain("[ $c -eq 0 ] && exit 0");
+    expect(check).toContain("[ $c -eq 127 ] && exit 127");
+    expect(check.endsWith("exit 1")).toBe(true);
+  });
+
   test("a target that is not what the kind needs is refused, not guessed", () => {
     expect("error" in builtinCheck("pr", "the big one")).toBe(true);
     expect("error" in builtinCheck("url", "not-a-url")).toBe(true);

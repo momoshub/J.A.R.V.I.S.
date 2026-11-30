@@ -241,6 +241,12 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         if ("error" in built) return built.error;
         check = built.check;
       }
+      // A broken check (a syntax error, a missing file, a helper that cannot read its source) used to sit silent until its
+      // deadline, up to 30 days: refuse it now, with the reason, instead of arming it.
+      if (check && deps.validateCheck) {
+        const why = await deps.validateCheck(check);
+        if (why) return `Not set: this check is broken - ${why}. A check exits 0 when ready, 1 when not yet, and anything else counts as broken.`;
+      }
       if (!check && !parsed.kind) {
         // A plain timer, which is allowed - but say so, because "watch" with
         // no check reads like it is watching something.

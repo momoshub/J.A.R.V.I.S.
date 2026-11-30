@@ -123,8 +123,8 @@ describe("bin/orca-worker-wait.ts", () => {
     expect(quiet.code).toBe(1);
   });
 
-  test("an answer that is not a worker record keeps polling (2)", async () => {
+  test("an answer that is not a worker record is not yet (1), never a broken check (2)", async () => {
     const r = await run(fakeOrca({ ok: false, error: { code: "runtime_unavailable" } }), ["ctx_abc"]);
-    expect(r.code).toBe(2);
+    expect(r.code).toBe(1);
   });
 });
