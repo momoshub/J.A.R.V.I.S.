@@ -171,7 +171,7 @@ export type SlackAdminPort = {
   /**
    * Post a message with buttons into a channel or thread, rather than a DM.
    * Used where the ask belongs in the conversation it came from - asking someone
-   * for their own Claude token in the thread they ran the command in.
+   * for a 2FA setup key in the thread they ran the command in.
    */
   postInteractive: (
     channel: string,

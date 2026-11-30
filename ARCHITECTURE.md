@@ -153,14 +153,14 @@ no classes.
   `quick-review`, deadline one hour; see "CI comes first" in the README);
   `reviewInbox` polls GitHub for review requests of the host's own account and
   hands each to `autoReview`, which opens the PR's one Slack thread in the
-  review inbox channel and runs the quick review in it on the requester's token
+  review inbox channel and runs the quick review in it on the bot's own login
   (a request to the GitHub App arrives on its webhook and takes the same road,
   answered as the app; the approval is always the host account's, see
   "Reviews that start by themselves" in CLAUDE.md; with `review_auto` off the
   inbox only announces); `reviewRounds` follows every PR a quick review finished
   on (a row per PR in `review_rounds`: reviewed head, round, asker, identity,
   thread) and polls it once a minute: a new head that stays still for two minutes
-  gets the next round by itself, in the same thread on the same asker's token,
+  gets the next round by itself, in the same thread as the same asker,
   reviewing the delta since the last reviewed head; it stops on merge or close,
   after the round cap and after an idle week (see "Review rounds" in CLAUDE.md); `orcaQuestions` reads the Orca mailbox of every Run a thread
   started a worker in (linked from the turn's tool trace as `worker-start`
@@ -432,7 +432,7 @@ Orchestrates the domain and depends on **ports**, not concrete adapters.
 - `githubApp.ts` - calls from the GitHub App: dedupe/queue, identity mapping, the turn, the answer back
 - `workflow.ts`, `workflowFront.ts`, `workflowContinue.ts` - long tasks driven from one thread on a durable session
 - `accessRequests.ts` - unknown people ask the owner and admins, who decide with a reaction; on ✅ the person's original message (stored whole, with its Slack ts) is answered as a normal turn through the Slack intake, falling back to a short "you are in" line if the replay fails
-- `adapterMemory.ts`, `botProfile.ts`, `claudeTokens.ts` - memory, instance identity and CLI tokens (`adapterMemory.ts` also holds `rememberFact` / `forgetFact`: `adapter forget <fact>` drops one fact's line as a new revision, since an approved fact has no learnings row left to delete by id)
+- `adapterMemory.ts`, `botProfile.ts` - memory and instance identity (`adapterMemory.ts` also holds `rememberFact` / `forgetFact`: `adapter forget <fact>` drops one fact's line as a new revision, since an approved fact has no learnings row left to delete by id)
 - `slackAdmin.ts`, `draftReply.ts` - Console + power tools port, AI reply drafting
 - `conversationDirectory.ts` - every channel and DM (`conversations.list`, all cursor pages) held in memory for the Console sidebar's search, refreshed every 10 min, a failed refresh keeps the last list
 - `dashboard.ts` - the dashboard's use cases (users, roles, memory, identity, commands, usage, modals) over narrow ports, returning an `Outcome` the server maps to a status
@@ -459,7 +459,7 @@ Concrete implementations of the seams and the transports.
 - `mcp/approvals.ts` + `domain/mcpApproval.ts` + `application/commands/mcpTools.ts` - discovery is not exposure: per-server approval state in `<schema cache>/approvals/<server>.json`; the proxy takes a server's first-run tools as the baseline, hides any tool listed later from `tools/list` and refuses its `tools/call` until the owner runs `mcp-tools approve`
 - `mcp/codeMode.ts` + `mcp/sandbox.ts` + `domain/mcpCodeMode.ts` + `domain/mcpTypes.ts` + `domain/mcpSandbox.ts` + `bin/mcp.ts` - the `mcp list | search | schema | call | types | run` CLI: reads tool lists from the schema cache, calls through the same lazy proxy, writes the full result to a file and prints a short summary; `--fields` projects JSON; `types` generates TypeScript declarations from the cache and `run` executes one model-written script in a QuickJS/WASM isolate (no network, files, process or env; only `mcp.<server>.<tool>()` bridged to the host, each call gated like `call`, with time, memory, call-count and output limits); refuses what the turn's role (`BOT_MCP_ACCESS`, `BOT_MCP_DENY`) may not use
 - `llm/anthropic.ts` - alternative `LlmPort` backed by the Anthropic API
-- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, workflows, usage, turn and command logs, Orca worker threads and questions, ...), `secretBox.ts` for encrypted tokens, `tokenKeyStore.ts` for where its key lives (file, or a macOS Keychain item via the `security` CLI, `TOKEN_KEY_SOURCE`)
+- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, workflows, usage, turn and command logs, Orca worker threads and questions, ...), `secretBox.ts` and `tokenDatabase.ts` for the encrypted 2FA seeds, `tokenKeyStore.ts` for where its key lives (file, or a macOS Keychain item via the `security` CLI, `TOKEN_KEY_SOURCE`)
 - `adapter/adapterStore.ts` - the memory adapter in the `adapter_files` table, mirrored to `data/adapter-mirror` so skills can be read by path
 - `github/` - `gh` CLI wrapper and review-request polling; the GitHub App's fetch client (`appClient.ts`, RS256 JWT -> cached installation token), credentials from files (`appCredentials.ts`) and webhook listener (`webhookServer.ts`)
 - `system/` - host probes (system load, Accessibility access, shell checks for watches, `orcaProbe.ts` reading Orca's status, newest Runs and their tasks for `sys` under one deadline), `guideWriter.ts`, which writes the prompt's how-to guides to `data/prompt-guides`, and `orcaTerminal.ts`, the bot's own Orca terminal (created once, checked against Orca at most once a minute, re-created when gone) whose handle every spawned turn gets as `ORCA_TERMINAL_HANDLE` so it can open Orca Runs and start workers, and `workerTranscript.ts`, which finds an Orca worker's Claude Code session (one message id from `worker-read --source transcript`, matched to the `uuid` in a `~/.claude/projects` jsonl) and sums what it used

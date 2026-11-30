@@ -3,17 +3,17 @@
  *
  * Every quick review that finishes (asked in Slack, or started by a request on
  * GitHub, see autoReview.ts) leaves a row in `review_rounds`: the head it
- * reviewed, the round, whose token paid, the identity its comments went out as
+ * reviewed, the round, who it ran as, the identity its comments went out as
  * and the Slack thread. A timer then polls the PRs that are still followed:
  *
  * - a head nobody reviewed that stays the same for the quiet period (a burst of
- *   pushes is one round) starts the next round, in the same thread, on the same
- *   person's token and as the same identity. The review is the very command a
+ *   pushes is one round) starts the next round, in the same thread, as the same
+ *   person and as the same identity. The review is the very command a
  *   person types (`startReview`), so the CI gate, the policy and the comment
  *   shape all hold per round; it is told which head it reviewed last;
  * - following stops when the PR is merged or closed, after the round cap, or
  *   after the idle window without a push. Asking for a review again starts over;
- * - no token on file for the asker: nothing runs, one line in the thread.
+ * - the asker is gone from the access list: nothing runs, one line in the thread.
  *
  * Never two rounds of one PR at once: `begin` is a compare-and-set in the table,
  * and the review command's own guard backs it up.
@@ -23,7 +23,7 @@ import {
   capText,
   DEFAULT_ROUND_LIMITS,
   nextStep,
-  noRoundTokenText,
+  noRoundActorText,
   type PrNow,
   type RoundLimits,
 } from "../domain/reviewRounds.ts";
@@ -52,7 +52,6 @@ export type ReviewRoundsDeps = {
   clock: Clock;
   rounds: ReviewRoundRepo;
   users: { get: (slackId: string) => AllowedUser | undefined };
-  hasToken: (slackId: string) => boolean;
   /** The PR's state and head, or undefined when it cannot be read (then nothing happens this poll). */
   pr: (url: string) => Promise<PrNow | undefined>;
   post: (channel: string, text: string, threadTs?: string) => Promise<string | undefined>;
@@ -137,10 +136,10 @@ export const createReviewRounds = (deps: ReviewRoundsDeps): ReviewRounds => {
         // The compare-and-set is what keeps two rounds of one PR apart, whoever asks.
         if (!deps.rounds.begin(f.prKey, f.round, now)) return;
         const actor = deps.users.get(f.actorSlack);
-        if (!actor || !deps.hasToken(actor.slackId)) {
+        if (!actor) {
           deps.rounds.end(f.prKey, step.round.to, now);
-          log(`${f.url}: round ${step.round.number} skipped, nobody to pay for it`);
-          await say(f, noRoundTokenText(f.url, step.round.number, step.round.to, f.actorSlack ? `<@${f.actorSlack}>` : "whoever asked"));
+          log(`${f.url}: round ${step.round.number} skipped, nobody to run it as`);
+          await say(f, noRoundActorText(f.url, step.round.number, step.round.to, f.actorSlack ? `<@${f.actorSlack}>` : "whoever asked"));
           return;
         }
         // Not awaited: a review takes minutes and the other PRs should not wait on it.

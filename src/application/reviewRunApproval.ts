@@ -1,10 +1,10 @@
 /**
- * The owner's Approve / Reject on a review that has nobody's token to run on.
+ * The owner's Approve / Reject on a review whose asker is not a known, linked user.
  *
  * Decided in code by its own Slack listener (the kit listener skips
  * `jv:review-run:`), never by a model turn: a turn that runs as the owner would
- * pass every check a command could make, so the bot could approve spending the
- * owner's credential with nobody pressing. Only a press carries `body.user.id`
+ * pass every check a command could make, so the bot could approve running a review
+ * as the owner with nobody pressing. Only a press carries `body.user.id`
  * and the channel/ts of the message pressed, and only the owner's counts.
  */
 import {

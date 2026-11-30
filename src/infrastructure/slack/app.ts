@@ -45,14 +45,6 @@ import {
   sessionStoppedLog,
 } from "../../domain/agentSession.ts";
 import {
-  decodeRequest,
-  submitClaudeToken,
-  TOKEN_ACTION,
-  TOKEN_BLOCK,
-  TOKEN_INPUT,
-  TOKEN_VIEW,
-} from "../../application/claudeTokens.ts";
-import {
   decodeTotpRequest,
   submitTotpSecret,
   TOTP_ACTION,
@@ -60,7 +52,6 @@ import {
   TOTP_INPUT,
   TOTP_VIEW,
 } from "../../application/totp.ts";
-import { tokenGuide, tokenHint, TOKEN_PREFIX } from "../../domain/claudeToken.ts";
 import { bookOf, commandLineOf, dispatchCommand, isKnownCommandLine, listCommandInfo } from "../../application/commands.ts";
 import {
   clip,
@@ -1091,7 +1082,7 @@ export const createKitListeners = (
   };
 
   /**
-   * Approve / Reject on a review that has no token to run on. Decided HERE and
+   * Approve / Reject on a review whose GitHub requester is unknown or unlinked. Decided HERE and
    * never handed to the model (`onKitAction` skips `REVIEW_RUN_ACTION_PREFIX`):
    * only the owner's press counts, checked in `decideReviewRunPress`.
    */
@@ -1818,90 +1809,9 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
     }
   }) as never);
 
-  // TODO(split): move tokenModal/totpModal to src/infrastructure/slack/credentialModals.ts
-  // A token never travels as a Slack message: the button opens a modal, and a
-  // modal's input is not posted, not searchable, and not in the bot's memory.
-  const tokenModal = (metadata: string) => ({
-    type: "modal",
-    callback_id: TOKEN_VIEW,
-    private_metadata: metadata,
-    title: { type: "plain_text", text: "Claude Code token" },
-    submit: { type: "plain_text", text: "Save" },
-    close: { type: "plain_text", text: "Cancel" },
-    blocks: [
-      { type: "section", text: { type: "mrkdwn", text: tokenGuide(config.slashCommand) } },
-      {
-        type: "input",
-        block_id: TOKEN_BLOCK,
-        label: { type: "plain_text", text: "Your token" },
-        hint: {
-          type: "plain_text",
-          text: `starts with ${TOKEN_PREFIX} - stored encrypted, never shown in a channel`,
-        },
-        element: {
-          type: "plain_text_input",
-          action_id: TOKEN_INPUT,
-          placeholder: { type: "plain_text", text: `${TOKEN_PREFIX}...` },
-        },
-      },
-    ],
-  });
-
-  app.action({ action_id: TOKEN_ACTION }, (async ({ ack, body, action, client }: ModalButtonArgs) => {
-    await ack();
-    if (!body.trigger_id) return;
-    try {
-      await client.views.open({ trigger_id: body.trigger_id, view: tokenModal(action.value ?? "") });
-    } catch (err) {
-      log(`token modal failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }) as never);
-
-  app.view(TOKEN_VIEW, (async ({ ack, body, view }: ViewArgs) => {
-    const userId = body.user?.id;
-    const token = view.state?.values?.[TOKEN_BLOCK]?.[TOKEN_INPUT]?.value ?? "";
-    const outcome = submitClaudeToken(deps, {
-      slackUserId: userId ?? "",
-      token,
-      request: decodeRequest(view.private_metadata),
-    });
-    if (outcome.kind !== "saved") {
-      // Keep the modal open with the reason on the field, so a mistyped paste is
-      // fixed where it happened rather than re-explained in a channel.
-      const error =
-        outcome.kind === "invalid" ? outcome.error.replace(/`/g, "") : "I have nowhere to store that right now";
-      await ack({ response_action: "errors", errors: { [TOKEN_BLOCK]: error } });
-      return;
-    }
-    await ack();
-    if (!userId) return;
-
-    const req = outcome.request;
-    const channel = req?.channelId;
-    const saved = `🔐 got it, token ${tokenHint(token)} saved for <@${userId}>`;
-    try {
-      if (channel) await deps.slack?.post(channel, saved, req?.threadTs, SIGNATURES.command);
-      else await deps.slack?.postDm(userId, saved, SIGNATURES.command);
-      log(`claude token saved for ${userId}`);
-      // Resume whatever was blocked on it, so nobody has to type it twice.
-      const actor = deps.users.get(userId);
-      if (req?.line && channel && actor) {
-        await dispatchCommand(deps, actor, channel, req.line, {
-          prefix: config.commandPrefix,
-          slash: config.slashCommand,
-          threadTs: req.threadTs,
-          reply: deps.slack
-            ? async (text: string) => void (await deps.slack!.post(channel, text, req.threadTs, SIGNATURES.command))
-            : undefined,
-        });
-      }
-    } catch (err) {
-      log(`token follow-up failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }) as never);
-
-  // A 2FA setup key travels the same way a token does, and for the same reason:
-  // a modal's input is not a message, so it is not in history, not searchable,
+  // TODO(split): move totpModal to src/infrastructure/slack/credentialModals.ts
+  // A 2FA setup key never travels as a Slack message: the button opens a modal,
+  // and a modal's input is not a message, so it is not in history, not searchable,
   // and not in the bot's memory. The label rides along in private_metadata.
   const totpModal = (metadata: string) => {
     const label = decodeTotpRequest(metadata)?.label ?? "this login";
@@ -2419,24 +2329,9 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
   // the general dispatcher; /rv, /br, /jrp are shortcuts to those commands.
   const runSlash =
     (sub: string) =>
-    async ({ command, ack, respond: reply, client }: SlashArgs) => {
+    async ({ command, ack, respond: reply }: SlashArgs) => {
       await ack();
       const line = `${sub} ${command.text ?? ""}`.trim();
-      // `token` is the one command whose input must not be a message, and a
-      // slash command is the only place a trigger_id exists to open a box with.
-      // Anyone off the allowlist gets the ordinary path, which turns them away.
-      if (/^token(\s+(add|set))?$/i.test(line) && command.trigger_id && deps.users.get(command.user_id)) {
-        try {
-          await (client as ViewOpener).views.open({
-            trigger_id: command.trigger_id,
-            view: tokenModal(JSON.stringify({ channelId: command.channel_id })),
-          });
-          await reply({ response_type: "ephemeral", text: "opening a box for it 🔐" });
-          return;
-        } catch (err) {
-          log(`token modal failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
       const result = await respond(deps, {
         channelId: command.channel_id,
         slackUserId: command.user_id,
