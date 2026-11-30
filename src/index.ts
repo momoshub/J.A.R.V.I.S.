@@ -455,6 +455,21 @@ const main = async () => {
   // How `watch worker` asks whether an Orca worker finished, died or waits for
   // input. Run with this process's own bun: launchd's PATH may not have one.
   const orcaWorkerWait = [process.execPath, join(import.meta.dir, "..", "bin", "orca-worker-wait.ts")];
+  // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
+  // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
+  // Slack ticket for the length of the check.
+  const readOnlySlackEnv = () => {
+    const token = slackTickets.issue({});
+    return {
+      env: {
+        JARVIS_SLACK_TICKET: token,
+        JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
+      },
+      done: () => slackTickets.revoke(token),
+    };
+  };
+  const watchCheck = createShellCheck(fullCwd, readOnlySlackEnv);
+  const validateWatchCheck = createCheckValidator(watchCheck, CHECK_TIMEOUT_MS, fullCwd);
   // Drives any Mac app through the Accessibility API - no Automation needed.
   const macUiScript = join(import.meta.dir, "..", "bin", "mac-ui.js");
   // The second driver, for every app but Arc. launchd's PATH has no Homebrew,
@@ -831,7 +846,7 @@ const main = async () => {
     learningApproval,
     slackWaitScript,
     orcaWorkerWait,
-    validateCheck: (cmd) => validateWatchCheck(cmd),
+    validateCheck: validateWatchCheck,
     workerTickets,
     roleTickets: config.githubApp?.mergeGate.roleTickets === true,
     workerUsage: {
@@ -1305,21 +1320,6 @@ const main = async () => {
     console.log(`[ui] ${line}`);
   });
 
-  // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
-  // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
-  // Slack ticket for the length of the check.
-  const readOnlySlackEnv = () => {
-    const token = slackTickets.issue({});
-    return {
-      env: {
-        JARVIS_SLACK_TICKET: token,
-        JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
-      },
-      done: () => slackTickets.revoke(token),
-    };
-  };
-  const watchCheck = createShellCheck(fullCwd, readOnlySlackEnv);
-  const validateWatchCheck = createCheckValidator(watchCheck, CHECK_TIMEOUT_MS, fullCwd);
   // TODO(split): move watcher, orca bridge and reminder sender wiring to src/application/watchWiring.ts
   // The thing that actually waits. It polls outside every turn and session, so
   // a thread waiting on a build is not a thread that has stopped working - and

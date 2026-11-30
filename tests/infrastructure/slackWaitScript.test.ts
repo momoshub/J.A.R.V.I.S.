@@ -107,7 +107,7 @@ describe("slack-wait.sh on a long thread", () => {
     expect(r.code).toBe(1);
   });
 
-  test("an unreadable thread is exit 2 with a reason, never a quiet 1", async () => {
+  test("no answer at all from the Slack proxy is not yet (1), never a broken check", async () => {
     current = { ...fakeProxy([]) };
     current.server.stop(true);
     const proc = Bun.spawn({
@@ -117,7 +117,66 @@ describe("slack-wait.sh on a long thread", () => {
       env: { ...process.env, JARVIS_SLACK_TICKET: "jvsl_test", JARVIS_SLACK_API_URL: current.url },
     });
     const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-    expect(code).toBe(2);
+    expect(code).toBe(1);
     expect(stderr.trim()).not.toBe("");
   });
+
+  const answering = async (error: string) => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        await req.json();
+        return Response.json({ ok: false, error });
+      },
+    });
+    try {
+      const proc = Bun.spawn({
+        cmd: ["bash", SCRIPT, "C1", "1000.000001", "1.0"],
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, JARVIS_SLACK_TICKET: "jvsl_test", JARVIS_SLACK_API_URL: `http://127.0.0.1:${server.port}/api/slack` },
+      });
+      const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+      return { stderr, code };
+    } finally {
+      server.stop(true);
+    }
+  };
+
+  test("a transient Slack error is not yet (1), on the root read and on the replies read", async () => {
+    for (const error of ["ratelimited", "service_unavailable"]) {
+      const root = await answering(error);
+      expect(root.code).toBe(1);
+      expect(root.stderr).toContain(error);
+    }
+    // the root read succeeds, the page read is rate limited: still not yet
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const body = (await req.json()) as { params: Record<string, string> };
+        return body.params.limit === "1"
+          ? Response.json({ ok: true, messages: [{ ts: "1000.000001" }] })
+          : Response.json({ ok: false, error: "ratelimited" });
+      },
+    });
+    try {
+      const proc = Bun.spawn({
+        cmd: ["bash", SCRIPT, "C1", "1000.000001", "1.0"],
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, JARVIS_SLACK_TICKET: "jvsl_test", JARVIS_SLACK_API_URL: `http://127.0.0.1:${server.port}/api/slack` },
+      });
+      expect(await proc.exited).toBe(1);
+    } finally {
+      server.stop(true);
+    }
+  }, 90_000);
+
+  test("a permanent Slack error is exit 2 with its reason: the check is broken", async () => {
+    for (const error of ["thread_not_found", "invalid_auth"]) {
+      const res = await answering(error);
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain(error);
+    }
+  }, 60_000);
 });
