@@ -19,7 +19,7 @@ import { reviewRequestIn } from "../domain/reviewRequest.ts";
 import { nameOfRequest } from "../domain/runControl.ts";
 import { coalesceKind, queuedInput } from "../domain/queuedBatch.ts";
 import { sessionThreadKey } from "../domain/agentSession.ts";
-import { isRestartCut, RESTART_STOPPER, type RunRegistry } from "./runRegistry.ts";
+import { isRestartCut, OWNER_INTERRUPT_STOPPER, RESTART_STOPPER, type RunRegistry } from "./runRegistry.ts";
 import type { ThreadQueue } from "./threadQueue.ts";
 import type { PostedRef } from "./slackAdmin.ts";
 import type { TurnOutcome } from "../infrastructure/db/turnLogRepo.ts";
@@ -34,6 +34,13 @@ export type RespondDeps = HandleMessageDeps & Pick<FrontDeps, "workerCalls"> & {
    * merged into one turn when it ends (`coalesce`), not one turn each.
    */
   threadQueue?: ThreadQueue;
+  /**
+   * The owner's own message into a thread whose turn is running ends that turn
+   * (`OWNER_INTERRUPT`), so it is read at once instead of after the turn: a turn
+   * blocked on a long tool call left an order unread for minutes. Same stop as
+   * the button, so the queued message runs next on the resumed session.
+   */
+  ownerInterrupt?: boolean;
   /** In-flight turns, so one can be stopped from a button or a command. */
   runs?: RunRegistry;
   /** Background agents a thread's turns left running, so `stop` ends them too. */
@@ -318,8 +325,15 @@ export const respond = async (
     if (!queue) return chatTurn(own, inbound);
     // A turn the bot started itself keeps its own turn (see `coalesceKind`).
     const kind = coalesceKind(inbound);
+    // Called right after the message is queued, never before: the turn ends and the
+    // chain moves on, so the message must already be waiting in it.
+    const interrupt = (): void => {
+      if (!deps.ownerInterrupt || kind === undefined || inbound.slackUserId !== deps.ownerSlackId) return;
+      const running = deps.runs?.current(key);
+      if (running && !running.background) deps.runs?.stopThread(key, OWNER_INTERRUPT_STOPPER);
+    };
     if (kind === undefined) return queue.run(key, () => chatTurn(own, inbound));
-    return queue.coalesce<PendingTurn, HandleResult>({
+    const queued = queue.coalesce<PendingTurn, HandleResult>({
       key,
       kind,
       item: own,
@@ -330,6 +344,8 @@ export const respond = async (
         return at < 0 ? items.length - 1 : at;
       },
     });
+    interrupt();
+    return queued;
   }
 
   const decision = decideAccess(inbound.slackUserId, deps.ownerSlackId, deps.users.get);

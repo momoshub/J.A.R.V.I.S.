@@ -877,6 +877,7 @@ const main = async () => {
     // run at once, doing the same work twice - two branches, two PRs - and
     // resuming the same CLI session from two processes while they did it.
     threadQueue: createThreadQueue(),
+    ownerInterrupt: config.ownerInterrupt,
     // Handles on the turns in flight, so one can be stopped from a button or
     // `stop` instead of being waited out.
     runs,

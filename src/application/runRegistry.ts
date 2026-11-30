@@ -270,6 +270,9 @@ export type RunPressOutcome =
 /** Who a restart's cut is recorded as, in place of a Slack id. */
 export const RESTART_STOPPER = "restart";
 
+/** The `by` of a stop that an owner's message made, so it is told apart from a person pressing stop. */
+export const OWNER_INTERRUPT_STOPPER = "owner-interrupt";
+
 /**
  * Cut the turns an inbox row started, because it ran past its budget while a
  * restart waits. Returns what was cut, one per run; empty when nothing of it

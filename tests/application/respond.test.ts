@@ -320,6 +320,77 @@ describe("respond", () => {
     expect(await turn).toEqual({ kind: "ignored" });
   });
 
+  describe("owner interrupt", () => {
+    // a turn that sits on a long tool call until its signal fires, then the next one answers at once
+    const slowThenFast = (): { deps: RespondDeps; started: string[]; killed: string[] } => {
+      const started: string[] = [];
+      const killed: string[] = [];
+      const deps = build({
+        complete: async (p) => {
+          const asked = (p.messages[p.messages.length - 1]?.content ?? "").split(TURN_CONTEXT_OPEN)[0]!;
+          started.push(asked);
+          if (!asked.includes("long job")) return "ok";
+          await new Promise<void>((resolve, reject) => {
+            p.signal?.addEventListener("abort", () => {
+              killed.push(asked);
+              reject(new Error("claude CLI exited with code 143: no output"));
+            });
+            setTimeout(resolve, 300);
+          });
+          return "done";
+        },
+      });
+      deps.threadQueue = createThreadQueue();
+      deps.runs = createRunRegistry();
+      return { deps, started, killed };
+    };
+    const thread = { channelId: "C1", threadTs: "100.1" };
+
+    test("the owner's message ends the running turn and runs next", async () => {
+      const { deps, started, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      await new Promise((r) => setTimeout(r, 20));
+      const order = await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      expect(order).toEqual({ kind: "reply", text: "ok" });
+      expect(killed).toEqual(["long job"]);
+      expect(started.at(-1)).toContain("promote it");
+      expect(await long).toEqual({ kind: "ignored" });
+    });
+
+    test("another user's message still queues behind the turn", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      deps.users.upsert({ slackId: "U0OTHER0001", role: "executer", displayName: "o", addedBy: "system", createdAt: 1 });
+      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      await new Promise((r) => setTimeout(r, 20));
+      const other = await respond(deps, { ...thread, slackUserId: "U0OTHER0001", text: "hello", messageTs: "100.2" });
+      expect(killed).toEqual([]);
+      expect(other.kind).toBe("reply");
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("with the setting off the owner queues like anyone", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = false;
+      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("a bot-started turn (tell, watch) is not an interrupt", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, { ...thread, slackUserId: OWNER, text: "steer", messageTs: "100.2", unprompted: true });
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+  });
+
   test("a message queued behind a running turn posts nothing, and still runs after it", async () => {
     const posted: string[] = [];
     const seen: string[] = [];

@@ -27,6 +27,7 @@ import type {
   UsagePayer,
   UsageSink,
 } from "../../application/ports.ts";
+import { agentGuardSettings } from "../../domain/agentGuard.ts";
 import type { PromptMessage } from "../../domain/types.ts";
 import type { ToolPolicy } from "../../domain/toolPolicy.ts";
 import { claudeAuthError } from "../../domain/threadSession.ts";
@@ -560,6 +561,7 @@ const spawnClaude = (
   const claudeCmd = [
     config.binPath ?? "claude",
     ...args,
+    ...agentGuardArgs(),
     ...(ownerTicket ? ["--disallowedTools", SLACK_CONNECTOR_SERVER] : []),
     ...connectorArgs(config, turnPolicy, useHostLogin, !!ownerTicket),
   ];
@@ -617,6 +619,15 @@ const spawnClaude = (
   if (ownerTicket) void proc.exited.then(() => ownerTicket.end());
   return proc;
 };
+
+/** The PreToolUse hook that refuses a foreground Agent call doing a writer's, PR's or CI's work (`domain/agentGuard.ts`). */
+const AGENT_GUARD_SCRIPT = join(import.meta.dir, "..", "..", "..", "bin", "agent-guard-hook.ts");
+
+/** `--settings` for a turn: the agent guard, as a command the CLI runs with this process's own bun. */
+export const agentGuardArgs = (bun: string = process.execPath, script: string = AGENT_GUARD_SCRIPT): string[] => [
+  "--settings",
+  agentGuardSettings(`${JSON.stringify(bun)} ${JSON.stringify(script)}`),
+];
 
 const LAZY_PROXY_SCRIPT = join(import.meta.dir, "..", "..", "..", "bin", "mcp-lazy-proxy.ts");
 
