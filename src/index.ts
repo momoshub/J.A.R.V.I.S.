@@ -949,8 +949,7 @@ const main = async () => {
     noTools: noTools(config.dbMcpServers),
     draft,
     toolPolicy,
-    // A person's own Claude Code credential: required by `quick-review`, used by every
-    // other turn of theirs when they have one on file.
+    // Shared 2FA seeds for the `2fa` command, sealed in the token database.
     totp,
     // The dashboard API is loopback-only, so the brain can save a learning the
     // same way the dashboard does - offered to admins/owner conversations only.

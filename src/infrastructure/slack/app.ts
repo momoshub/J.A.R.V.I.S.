@@ -1082,7 +1082,7 @@ export const createKitListeners = (
   };
 
   /**
-   * Approve / Reject on a review that has no token to run on. Decided HERE and
+   * Approve / Reject on a review whose GitHub requester is unknown or unlinked. Decided HERE and
    * never handed to the model (`onKitAction` skips `REVIEW_RUN_ACTION_PREFIX`):
    * only the owner's press counts, checked in `decideReviewRunPress`.
    */

@@ -512,7 +512,7 @@ export const REVIEW_COMMANDS: readonly CommandDef[] = [
     name: "review-inbox",
     minRole: "pal",
     usage: "| channel <#channel>|off | auto on|off | link <github-login> [@someone] | unlink <github-login>",
-    summary: "where review requests of my GitHub account and of the GitHub App get one thread per PR, reviewed by themselves on the requester's token, and who is who",
+    summary: "where review requests of my GitHub account and of the GitHub App get one thread per PR, reviewed by themselves on my own Claude login, and who is who",
     run: ({ can, deps, actor, args, prefix }) => {
       const settings = deps.settings;
       if (!settings) return "I have nowhere to keep settings right now.";
