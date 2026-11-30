@@ -85,8 +85,11 @@ describe("claimFindings", () => {
 
 describe("ticket job keys and covering claims", () => {
   test("keys named in a report, one spelling each", () => {
-    expect(ticketJobKeys("bug #29 and bug:29, also journey 7 on branch:fix/x")).toEqual(["bug:29", "branch:fix/x", "journey:7"]);
+    expect(ticketJobKeys("bug #29 and bug:29, also journey #7 on branch:fix/x")).toEqual(["bug:29", "branch:fix/x", "journey:7"]);
     expect(ticketJobKeys("the inbox will not load")).toEqual([]);
+    // prose is not a key: a bare "bug 2" needs its #, and a trailing dot is not part of a branch
+    expect(ticketJobKeys("it broke bug 2 days ago")).toEqual([]);
+    expect(ticketJobKeys("see branch:fix/x.")).toEqual(["branch:fix/x"]);
   });
 
   test("a claim covers a ticket by its thread or by a named key; an unthreaded ticket matches on keys only", () => {

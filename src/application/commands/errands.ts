@@ -425,26 +425,33 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       const now = deps.clock();
       const covering = claims ? claimsCoveringTicket(claims.live(), who, ticketJobKeys(report)) : [];
       const fixKey = claims && covering.length === 0 ? ticketFixKey(who, now) : undefined;
-      const taken = claims && fixKey ? claims.take([fixKey], { ...who, actor: actor.slackId }) : undefined;
       const inFlight = covering.map((c) => `${c.key}: ${holderLine(c, now)}`);
-      if (taken && !taken.ok) inFlight.push(taken.error);
+      let taken = false;
       const release = () => {
-        if (claims && fixKey && taken?.ok) claims.release(fixKey, who, false);
+        if (claims && fixKey && taken) claims.release(fixKey, who, false);
       };
-      const params = {
-        system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, await deps.github?.whoami(), inFlight),
-        messages: [{ role: "user" as const, content: report }],
-        assistantName: name,
-        policy,
-        // Not the caller's token, and not the bot's: a ticket has to read Notion,
-        // and a `claude setup-token` credential carries no claude.ai connector
-        // authorisation at all (verified: zero mcp__ tools under one). Only the
-        // host's interactive login has the connectors, so this one task uses it.
-        useHostLogin: true,
-        bill: { actor: actor.slackId, kind: "ticket", channel: channelId, threadTs },
+      // The claim is taken inside the try, so every path out of the run releases it.
+      const takeClaim = () => {
+        const r = claims && fixKey ? claims.take([fixKey], { ...who, actor: actor.slackId }, { ticketFix: true }) : undefined;
+        taken = r?.ok === true;
+        if (r && !r.ok) inFlight.push(r.error);
       };
+      const reviewer = await deps.github?.whoami();
 
       try {
+        takeClaim();
+        const params = {
+          system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, reviewer, inFlight),
+          messages: [{ role: "user" as const, content: report }],
+          assistantName: name,
+          policy,
+          // Not the caller's token, and not the bot's: a ticket has to read Notion,
+          // and a `claude setup-token` credential carries no claude.ai connector
+          // authorisation at all (verified: zero mcp__ tools under one). Only the
+          // host's interactive login has the connectors, so this one task uses it.
+          useHostLogin: true,
+          bill: { actor: actor.slackId, kind: "ticket", channel: channelId, threadTs },
+        };
         if (!reply) {
           const out = await deps.llm.complete(params);
           return out.trim() || "I could not raise that one.";

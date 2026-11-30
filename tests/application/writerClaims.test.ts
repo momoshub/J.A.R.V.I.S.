@@ -176,8 +176,29 @@ describe("ticket respects claims (bug #29)", () => {
     expect(seen[0]?.system).not.toContain("Do NOT open a PR: someone");
     expect(seen[0]?.liveDuring).toEqual(["branch:ticket-fix/C1-1.1"]);
     expect(repo.live()).toHaveLength(0);
-    // while it ran, a writer for the same thread's job would have been refused
+    // once it is over the thread is free again
     expect(writerClaims.take(["bug:29"], { channelId: "C1", threadTs: "1.1", actor: OWNER })).toEqual({ ok: true });
+  });
+
+  test("the reverse race: while the ticket's fix runs, a writer in its thread is refused on any key, and cannot take or refresh the ticket's own", async () => {
+    const { deps, repo, writerClaims } = ticketSetup();
+    const same = { channelId: "C1", threadTs: "1.1", actor: OWNER };
+    const during: { ok: boolean; error?: string }[] = [];
+    deps.llm = {
+      complete: async () => {
+        for (const key of ["bug:29", "branch:fix/inbox", "branch:ticket-fix/C1-1.1"]) during.push(writerClaims.take([key], same));
+        during.push(writerClaims.take(["bug:29"], { channelId: "C2", threadTs: "9.9", actor: OWNER }));
+        return "raised it";
+      },
+    };
+    await run(deps, "ticket the inbox will not load");
+    expect(during.slice(0, 3).every((r) => !r.ok)).toBe(true);
+    expect(during[0]?.error).toContain("branch:ticket-fix/C1-1.1 is held by a writer not started yet");
+    expect(during[2]?.error).toContain("ticket command's own claim");
+    // another thread's unrelated job is not blocked
+    expect(during[3]).toEqual({ ok: true });
+    expect(repo.live().map((c) => c.key)).toEqual(["bug:29"]);
+    expect(repo.live()).toHaveLength(1);
   });
 
   test("a ticket fix in flight holds the thread: a second ticket there opens no PR, and a failed run still releases", async () => {

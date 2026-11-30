@@ -102,8 +102,8 @@ export const ticketJobKeys = (report: string): string[] => {
   const add = (k: string | undefined) => {
     if (k && !keys.includes(k)) keys.push(k);
   };
-  for (const m of report.matchAll(/\b(bug|journey|branch):\s?#?([\w./-]+)/gi)) add(parseClaimKey(`${m[1]}:${m[2]}`));
-  for (const m of report.matchAll(/\b(bug|journey)\s+#?(\d+)\b/gi)) add(parseClaimKey(`${m[1]}:${m[2]}`));
+  for (const m of report.matchAll(/\b(bug|journey|branch):\s?#?([\w./-]+)/gi)) add(parseClaimKey(`${m[1]}:${(m[2] ?? "").replace(/[.]+$/, "")}`));
+  for (const m of report.matchAll(/\b(bug|journey)\s+#(\d+)\b/gi)) add(parseClaimKey(`${m[1]}:${m[2]}`));
   return keys;
 };
 
@@ -117,3 +117,11 @@ export const claimsCoveringTicket = (live: readonly ClaimFacts[], who: Claimant,
 /** The key a ticket's own fix takes: one per thread (or, unthreaded, per run), so a second ticket or a writer sees it held. */
 export const ticketFixKey = (who: Claimant, now: number): string =>
   `branch:${`ticket-fix/${who.channelId}-${who.threadTs || now}`.replace(/[^\w./-]/g, "-").replace(/\.\.+/g, ".")}`;
+
+const TICKET_FIX_PREFIX = "branch:ticket-fix/";
+/** Only the `ticket` command's own fix takes or holds these: a writer is never handed one, nor lets one be refreshed. */
+export const isTicketFixKey = (key: string): boolean => key.startsWith(TICKET_FIX_PREFIX);
+
+/** The ticket fix running in the claimant's thread, if any: a writer started there would be the second PR. */
+export const ticketFixInThread = (live: readonly ClaimFacts[], who: Claimant): ClaimFacts | undefined =>
+  who.threadTs === "" ? undefined : live.find((c) => isTicketFixKey(c.key) && sameThread(c, who));
