@@ -271,7 +271,8 @@ describe("reviewHelp", () => {
     expect(h).toContain("still for 2 minutes");
     expect(h).toContain("I stop after 5 rounds");
     expect(h).toContain("7 days without a push");
-    expect(h).toContain("no token on file: one line in the thread, nothing runs");
+    expect(h).toContain("gone from the access list: one line in the thread, nothing runs");
+    expect(h).not.toContain("token");
     expect(h).not.toContain("only reviewed again when it is asked for again");
     expect(reviewHelp("X", false, 3, "Bot", undefined, 3)).toContain("I stop after 3 rounds");
   });

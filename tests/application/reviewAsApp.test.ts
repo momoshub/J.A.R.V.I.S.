@@ -225,14 +225,10 @@ describe("a review as the GitHub App", () => {
     expect(await start()).toContain("not wired up");
   });
 
-  test("an actor without a token runs on the bot's credential only when the owner allowed it", async () => {
-    const { deps, start } = setup();
-    deps.claudeTokens = { ...deps.claudeTokens!, get: () => undefined, has: () => false };
-    const asked = await start({ actor: actor({ slackId: OWNER }) });
-    expect(asked).toBe(""); // the ask for a token went into the thread
-    expect(log).not.toContain("brain");
-    await start({ actor: actor({ slackId: OWNER }), botCredentialOk: true });
+  test("it runs on the bot's default login: nothing asks for a token, whoever the actor is", async () => {
+    const { start } = setup();
+    const out = await start({ actor: actor({ slackId: OWNER }) });
+    expect(out).not.toContain("token");
     expect(log).toContain("brain");
-    expect(seen?.oauthToken).toBeUndefined();
   });
 });

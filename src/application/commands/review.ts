@@ -22,11 +22,10 @@ import {
 import { GITHUB_LINK_PREFIX, githubLinkKey } from "../../domain/reviewInbox.ts";
 import { postedBody } from "../../domain/ghCommand.ts";
 import { failedList } from "../../domain/ciGate.ts";
-import { tokenFor } from "../claudeTokens.ts";
 import { authorReviewPolicyKey, reviewPolicyKey, SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
 import { isClaudeAuthError } from "../../domain/threadSession.ts";
 import { parsePrUrl, type ReviewIdentity } from "../../domain/reviewIdentity.ts";
-import { type CommandDeps, type Context, PR_URL, type CommandDef, askForToken, reviewAgentsOf, botNameOf } from "./shared.ts";
+import { type CommandDeps, type Context, PR_URL, type CommandDef, reviewAgentsOf, botNameOf } from "./shared.ts";
 import { logAndIgnore } from "../ignoredError.ts";
 import { PERM } from "../../domain/permissions.ts";
 
@@ -35,6 +34,9 @@ const RELAYED_BODY_CHARS = 3000;
 
 const clip = (s: string): string =>
   s.length > RELAYED_BODY_CHARS ? `${s.slice(0, RELAYED_BODY_CHARS)}…\n(truncated - full text is on the PR)` : s;
+
+/** The one line for a refused login: never the CLI's raw error. */
+const REFUSED_LOGIN = "🔑 I could not run that review - my Claude login was refused. Someone with access to the machine needs to renew it.";
 
 /** review clones + spawns child agents, so allow much longer than a chat reply. */
 const REVIEW_TIMEOUT_MS = 900_000;
@@ -96,11 +98,11 @@ export type ReviewRunOptions = {
    */
   identity?: ReviewIdentity;
   /**
-   * Run on the asker's own Claude token when there is one and the bot's own
-   * credential when there is not, instead of asking for a token. Only set once
-   * the owner has said yes to exactly that.
+   * The owner pressed Approve on this run for an asker who is not a known, linked user: it runs as
+   * the owner and is not followed for later rounds (those would carry the owner's identity over to
+   * reviews nobody approved).
    */
-  botCredentialOk?: boolean;
+  ownerApproved?: boolean;
   /**
    * Set by the round poll: a later round of a PR already reviewed. The review reads the delta since
    * `round.from`, says which round it is, and the PR's guard cooldown does not hold it back.
@@ -119,16 +121,6 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
     const { deps, actor, args, prefix, reply, channelId } = ctx;
     if (args.length === 0) return `Which PR? \`${prefix} quick-review <pr-url>\``;
     if (!deps.llm) return "My brain is not wired up right now.";
-    // A review runs on the caller's own Claude Code credential, never the
-    // bot's: it is the long, expensive job, and the usage belongs to whoever
-    // asked for it. No token, no review - but the ask carries the box to put
-    // one in, and the command resumes itself once it lands.
-    const oauthToken = tokenFor(deps, actor);
-    if (!oauthToken && !opts.botCredentialOk) {
-      return deps.claudeTokens
-        ? askForToken(ctx, `quick-review ${args.join(" ")}`.trim())
-        : "I have nowhere to keep a Claude Code token right now, and a review only ever runs on the caller's own. Ask an admin to check the token store.";
-    }
     // A policy asked for on the line itself, for this run only. Pulled out
     // first so it reaches neither the url parser nor the free-text note.
     const { asked, rest, bad } = parsePolicyArg(args);
@@ -147,7 +139,7 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
     const urls = [...new Set(rest.flatMap((a) => a.match(PR_URL) ?? []))];
     // A shorthand the brain can resolve is fine; a stray word is not. Without
     // this, `review help` spawned a full review of a PR named "help" - minutes
-    // of work on the asker's own credential, to answer a question.
+    // of work, to answer a question.
     const shorthand = urls.length === 0 ? rest.filter(looksLikePrRef) : [];
     const wanted = urls.length > 0 ? urls : shorthand;
     if (wanted.length === 0) {
@@ -292,9 +284,9 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
       // round's, never swallowed by this one. Only a review in a thread can be followed: the rounds
       // answer in the same place.
       const followed = new Map<string, string>();
-      // Never one run on the bot's own credential (the owner pressed approve for exactly that run): the
-      // rounds would carry the owner's identity over and spend the owner's token on reviews nobody approved.
-      if (deps.reviewRounds && channelId && ctx.threadTs && urls.length > 0 && !opts.botCredentialOk) {
+      // Never one the owner approved for an unknown asker: the rounds would carry the owner's identity
+      // over to reviews nobody approved.
+      if (deps.reviewRounds && channelId && ctx.threadTs && urls.length > 0 && !opts.ownerApproved) {
         for (const url of mine) {
           const head = opts.round?.to ?? (await deps.github?.headSha?.(url));
           if (head) followed.set(url, head);
@@ -305,7 +297,6 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
         messages: [{ role: "user" as const, content: `review ${targets.join(" ")}${note ? `\n\n${note}` : ""}` }],
         assistantName: name,
         policy,
-        oauthToken,
         ...(scoped ? { env: { GH_TOKEN: scoped.token } } : {}),
         bill: { actor: actor.slackId, kind: "review", channel: channelId, threadTs: ctx.threadTs },
       };
@@ -317,7 +308,7 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
           out = await deps.llm.complete(params);
         } catch (err) {
           if (!isClaudeAuthError(err)) throw err;
-          return askForToken(ctx, `quick-review ${args.join(" ")}`.trim(), true, true);
+          return REFUSED_LOGIN;
         }
         return [...busy, ...ciLines, out.trim() || "I could not put a review together for that one."].join("\n");
       }
@@ -385,10 +376,9 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
           out = await deps.llm.complete(params);
         }
       } catch (err) {
-        // Their token was refused mid-run: say so in one line and offer the box,
-        // never the CLI's own error text. Nothing is deleted; the modal overwrites.
+        // The bot's own login was refused mid-run: one plain line, never the CLI's own error text.
         if (!isClaudeAuthError(err)) throw err;
-        return askForToken(ctx, `quick-review ${args.join(" ")}`.trim(), true, true);
+        return REFUSED_LOGIN;
       }
 
       if (cutOff) {
@@ -541,7 +531,7 @@ export const REVIEW_COMMANDS: readonly CommandDef[] = [
         settings.set(SETTING_KEYS.reviewInboxChannel, id);
         // From now: a backlog of old requests is not what this was turned on for.
         settings.set(SETTING_KEYS.reviewInboxCursor, new Date(deps.clock()).toISOString());
-        return `review requests of my GitHub account and of the GitHub App now get one thread per PR in <#${id}>, and the review runs in it by itself on the requester's own Claude token (\`${prefix} review-inbox auto off\` stops that)`;
+        return `review requests of my GitHub account and of the GitHub App now get one thread per PR in <#${id}>, and the review runs in it by itself on my own Claude login (\`${prefix} review-inbox auto off\` stops that)`;
       }
 
       if (sub === "auto") {
@@ -583,7 +573,7 @@ export const REVIEW_COMMANDS: readonly CommandDef[] = [
           ? `review requests of my GitHub account and of the GitHub App get one thread per PR in <#${channel}>; ${
               settings.get(SETTING_KEYS.reviewAuto)?.trim().toLowerCase() === "off"
                 ? "reviews do not start by themselves (`review-inbox auto on` changes that)"
-                : "the review runs in the thread by itself, on the requester's own Claude token"
+                : "the review runs in the thread by itself, on my own Claude login"
             }`
           : `review inbox is off - \`${prefix} review-inbox channel #channel\``,
         ...(links.length ? ["GitHub links:", ...links] : []),

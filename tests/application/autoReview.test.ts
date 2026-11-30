@@ -39,7 +39,6 @@ let reviewOut: string | Error;
 let sha: string | undefined;
 let enabled: boolean;
 let channel: string;
-let tokens: Set<string>;
 let people: AllowedUser[];
 let links: Map<string, string>;
 
@@ -55,7 +54,6 @@ const make = (over: Partial<AutoReviewDeps> = {}): AutoReview =>
       githubName: async () => undefined,
     },
     users: { get: (id) => people.find((p) => p.slackId === id) },
-    hasToken: (id) => tokens.has(id),
     ownerSlackId: OWNER,
     allowedOwners: ["acme"],
     headSha: async () => sha,
@@ -91,12 +89,11 @@ beforeEach(() => {
   sha = "abcdef1234567";
   enabled = true;
   channel = "CREV";
-  tokens = new Set(["U1"]);
   people = [user("U1", "Dev Person"), user(OWNER, "Owner", "owner")];
   links = new Map([["github_login:dev-gh", "U1"]]);
 });
 
-describe("a request whose requester has a token", () => {
+describe("a request whose requester is linked to a person on the access list", () => {
   test("opens the PR's thread, then runs the review in it as the requester, as the identity asked", async () => {
     const review = make();
     expect(await review.request(ask())).toBe("started");
@@ -113,7 +110,7 @@ describe("a request whose requester has a token", () => {
       identity: "app",
     });
     expect(started[0]?.actor.slackId).toBe("U1");
-    expect(started[0]?.botCredentialOk).toBe(false);
+    expect(started[0]?.ownerApproved).toBe(false);
     expect(runs.find("acme/web#7", "abcdef1234567", "app")?.state).toBe("done");
   });
 
@@ -205,19 +202,27 @@ describe("one review per PR head per identity", () => {
   });
 });
 
-describe("nobody to run it on", () => {
-  test("a requester with no token: nothing runs, the owner is asked in the PR's thread with two buttons", async () => {
-    tokens.clear();
+describe("nobody to run it as", () => {
+  test("a requester nobody has linked: nothing runs, the owner is asked in the PR's thread with two buttons", async () => {
+    links.clear();
     expect(await make().request(ask())).toBe("asked");
     await settle();
 
     expect(started).toHaveLength(0);
     expect(asks).toHaveLength(1);
     expect(asks[0]?.threadTs).toBe("ts1");
-    expect(asks[0]?.text).toContain("no Claude Code token on file");
+    expect(asks[0]?.text).not.toContain("token");
     expect(asks[0]?.actions.map((a) => a.actionId)).toEqual([REVIEW_RUN_APPROVE_ACTION, REVIEW_RUN_REJECT_ACTION]);
     const run = runs.find("acme/web#7", "abcdef1234567", "app");
-    expect(run).toMatchObject({ state: "asking", askChannel: "CREV", askTs: "ask1", askReason: "no-token", requesterSlack: "U1" });
+    expect(run).toMatchObject({ state: "asking", askChannel: "CREV", askTs: "ask1", askReason: "unknown" });
+  });
+
+  test("a linked requester runs with no token stored anywhere, and the owner is never asked", async () => {
+    expect(await make().request(ask())).toBe("started");
+    await settle();
+    expect(asks).toHaveLength(0);
+    expect(started).toHaveLength(1);
+    expect(started[0]?.ownerApproved).toBe(false);
   });
 
   test("a requester nobody can place on Slack is asked about too, never run on a guess", async () => {
@@ -229,7 +234,7 @@ describe("nobody to run it on", () => {
     expect(runs.find("acme/web#7", "abcdef1234567", "app")?.askReason).toBe("unknown");
   });
 
-  test("a requester matched to Slack by name only is not billed: the owner is asked, and the thread says why", async () => {
+  test("a requester matched to Slack by name only is not run as: the owner is asked, and the thread says why", async () => {
     links.clear(); // no explicit link, but exactly one person is named "Dev Person"
     expect(await make({ identity: { settings: { get: (k) => links.get(k) }, users: { list: () => people }, githubName: async () => "Dev Person" } }).request(ask())).toBe("asked");
     expect(started).toHaveLength(0);
@@ -238,7 +243,7 @@ describe("nobody to run it on", () => {
   });
 
   test("a second request on the same head does not ask the owner twice", async () => {
-    tokens.clear();
+    links.clear();
     const review = make();
     await review.request(ask());
     expect(await review.request(ask())).toBe("duplicate");
@@ -267,10 +272,10 @@ describe("the owner's press", () => {
 
   beforeEach(async () => {
     settled = [];
-    tokens.clear();
+    links.clear();
   });
 
-  test("approve runs the review as the owner, on the owner's own token or the bot's credential", async () => {
+  test("approve runs the review as the owner, as the owner, on the bot's login", async () => {
     const review = make();
     await review.request(ask());
     expect(await decideReviewRunPress(wire(review), press())).toEqual({ kind: "approved", id: 1 });
@@ -278,7 +283,7 @@ describe("the owner's press", () => {
 
     expect(started).toHaveLength(1);
     expect(started[0]?.actor.slackId).toBe(OWNER);
-    expect(started[0]?.botCredentialOk).toBe(true);
+    expect(started[0]?.ownerApproved).toBe(true);
     expect(started[0]?.threadTs).toBe("ts1");
     expect(started[0]?.identity).toBe("app");
     expect(settled[0]?.text).toContain("approved by <@UOWNER>");
@@ -392,8 +397,8 @@ describe("what others do on the PR", () => {
   });
 
   test("a restart fails what it cut off, so asking again retries", async () => {
+    links.clear();
     const review = make();
-    tokens.clear();
     await review.request(ask());
     expect(review.recover()).toBe(0); // a pending question is not cut off
     runs.move(1, ["asking"], "running", now);

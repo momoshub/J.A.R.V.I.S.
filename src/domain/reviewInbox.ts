@@ -5,8 +5,8 @@
  * is switched off).
  *
  * Nothing here talks to GitHub or Slack. It decides which requests are new,
- * who on Slack asked, and what each line says. A review spends the
- * requester's own Claude token, so the matching is deliberately strict: an
+ * who on Slack asked, and what each line says. A review runs as the
+ * requester, so the matching is deliberately strict: an
  * explicit link, or exactly one person whose name matches - never a guess
  * between two.
  */

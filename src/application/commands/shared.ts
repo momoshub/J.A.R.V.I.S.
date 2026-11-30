@@ -17,9 +17,6 @@ import type { AdapterStore } from "../../infrastructure/adapter/adapterStore.ts"
 import type { AdapterRevisionRepo } from "../../infrastructure/db/adapterRevisionRepo.ts";
 import { asAgentCap, DEFAULT_REVIEW_AGENTS } from "../../domain/reviewPrompt.ts";
 import { mentionedId } from "../../domain/mentions.ts";
-import { encodeRequest, TOKEN_ACTION, type ClaudeTokenPort } from "../claudeTokens.ts";
-import { tokenGuide, tokenWhy } from "../../domain/claudeToken.ts";
-import { SIGNATURES } from "../../domain/messageFooter.ts";
 import { type TotpPort } from "../totp.ts";
 import type { RunRegistry } from "../runRegistry.ts";
 import type { ThreadQueue } from "../threadQueue.ts";
@@ -58,7 +55,6 @@ import type { CommandApprovalRepo } from "../../infrastructure/db/commandApprova
 import type { CloudwatchDeps } from "../cloudwatch.ts";
 import { SETTING_KEYS, type SettingsRepo } from "../../infrastructure/db/settingsRepo.ts";
 import type { WatchGrant, WriteTarget } from "../../domain/writeTargets.ts";
-import { logAndIgnore } from "../ignoredError.ts";
 
 /** Neutral fallbacks; the real prefix/slash come from config (see index.ts). */
 export const DEFAULT_COMMAND_PREFIX = "//bot";
@@ -216,8 +212,6 @@ export type CommandDeps = {
   noTools?: readonly string[];
   /** Where a finished review reports so the PR is followed for later rounds (application/reviewRounds.ts), and what `quick-review help` says about it. */
   reviewRounds?: Pick<ReviewRounds, "reviewed"> & { maxRounds?: () => number };
-  /** Per-user Claude Code tokens. `quick-review` requires one; everything else prefers one. */
-  claudeTokens?: ClaudeTokenPort;
   /** Shared 2FA setup keys, for the `2fa` command. */
   totp?: TotpPort;
   /** In-flight turns, so `stop` can end one without waiting it out. */
@@ -379,55 +373,6 @@ export const parseWindow = (token?: string): number | undefined => {
   const unit = m[2] ?? "h";
   const ms = unit === "m" ? 60_000 : unit === "d" ? 86_400_000 : unit === "w" ? 7 * 86_400_000 : 3_600_000;
   return n * ms;
-};
-
-/**
- * Ask someone for their own Claude Code token, with the button that opens the
- * modal. The token itself is never typed into Slack as a message: the button
- * carries only what command to resume once it is in.
- *
- * Nobody is asked twice: once the full ask has gone out it is remembered, and a
- * later attempt gets one line pointing back at the box rather than the whole
- * walkthrough again. Answering (or clearing) a token resets that.
- *
- * `lapsed` is for a token that is on file but was refused (revoked, expired): a
- * single plain line and the same button, whose submit overwrites the old one.
- *
- * Returns "" when the ask was posted (the thread has it), or the text to show
- * when there is nowhere to put a button - a slash invocation, or no Slack wired
- * up at all. Either way the user is told exactly how to mint one.
- */
-export const askForToken = async (ctx: Pick<Context, "deps" | "actor" | "channelId" | "threadTs" | "slash" | "reply">, line: string, force = false, lapsed = false): Promise<string> => {
-  const { deps, actor, channelId, threadTs, slash } = ctx;
-  const ask = lapsed
-    ? `🔑 <@${actor.slackId}> your Claude Code token no longer works, so I could not run that - add a new one to replace it.\n\n${tokenGuide(slash)}`
-    : `🔑 <@${actor.slackId}> I need your own Claude Code token before I can run that - ${tokenWhy}\n\n${tokenGuide(slash)}`;
-  if (!force && deps.claudeTokens?.asked(actor.slackId)) {
-    return `🔑 still waiting on your Claude Code token - \`${slash} token\` opens the box, or use the one I sent you earlier`;
-  }
-  if (ctx.reply && deps.slack?.postInteractive) {
-    const posted = await deps.slack
-      .postInteractive(
-        channelId,
-        ask,
-        [
-          {
-            actionId: TOKEN_ACTION,
-            label: "Paste my token",
-            value: encodeRequest({ channelId, threadTs, line }),
-            style: "primary",
-          },
-        ],
-        threadTs,
-        SIGNATURES.command,
-      )
-      .catch(logAndIgnore("command reply post"));
-    if (posted) {
-      deps.claudeTokens?.markAsked(actor.slackId);
-      return "";
-    }
-  }
-  return `${ask}\n\nrun \`${slash} token\` and a box will open for it`;
 };
 
 /** Rough age of something, for a list nobody reads timestamps out of. */

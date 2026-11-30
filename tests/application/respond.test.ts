@@ -98,7 +98,7 @@ describe("respond", () => {
 
   const REVIEW_PR = "https://github.com/o/r/pull/1";
 
-  /** A respond() whose chat brain records that it ran; `workflowThread` puts a live workflow under the thread. */
+  /** A respond() whose chat brain records that it ran (`ran.review` is the quick-review brain instead, told apart by its prompt); `workflowThread` puts a live workflow under the thread. */
   const withBrain = (workflowThread?: string) => {
     const db = openDatabase(":memory:");
     let t = 1;
@@ -106,11 +106,17 @@ describe("respond", () => {
     if (workflowThread) {
       workflows.start({ channelId: "C1", threadTs: workflowThread, sessionId: "s1", task: "the blog", startedBy: OWNER }, 1);
     }
-    const ran = { brain: false };
+    const ran = { brain: false, review: false };
     const deps: RespondDeps = {
       users: createUserRepo(db),
       messages: createMessageRepo(db),
-      llm: { complete: async () => ((ran.brain = true), "I would love to review that for you") },
+      llm: {
+        complete: async (p) => {
+          if (p.system.includes("doing a real code review")) ran.review = true;
+          else ran.brain = true;
+          return "I would love to review that for you";
+        },
+      },
       clock: () => t++,
       ownerSlackId: OWNER,
       contextWindow: 10,
@@ -121,8 +127,7 @@ describe("respond", () => {
 
   test("a human tagging the bot with review or approve runs quick-review, not a chat reply", async () => {
     // the gap this closes: `@bot review <url>` reached the chat brain, which
-    // talked about the review - and about the token - instead of running one
-    // and offering the box that takes it. `approve` is the same ask.
+    // talked about the review instead of running one. `approve` is the same ask.
     for (const verb of ["review", "approve"]) {
       const { deps, ran } = withBrain();
       const res = await respond(deps, {
@@ -132,9 +137,10 @@ describe("respond", () => {
         mentioned: true,
       });
       expect(ran.brain).toBe(false); // the chat brain never ran
-      // the quick-review command answered: no token store wired here, so it refuses
+      // the quick-review command did, on the bot's own login: nothing asked for a token
+      expect(ran.review).toBe(true);
       expect(res.kind).toBe("reply");
-      expect(res.kind === "reply" ? res.text : "").toContain("caller's own");
+      expect(res.kind === "reply" ? res.text : "").not.toContain("token");
     }
   });
 
@@ -143,7 +149,7 @@ describe("respond", () => {
     // from the text; respond only sees the flag. Same for a thread reply in a DM.
     for (const extra of [{}, { threadTs: "5.5" }]) {
       const { deps, ran } = withBrain();
-      const res = await respond(deps, {
+      await respond(deps, {
         channelId: "D1",
         slackUserId: OWNER,
         text: `<@UBOT> review ${REVIEW_PR}`,
@@ -151,12 +157,12 @@ describe("respond", () => {
         ...extra,
       });
       expect(ran.brain).toBe(false);
-      expect(res.kind === "reply" ? res.text : "").toContain("caller's own");
+      expect(ran.review).toBe(true);
     }
     const { deps, ran } = withBrain();
-    const res = await respond(deps, { channelId: "D1", slackUserId: OWNER, text: `review ${REVIEW_PR}` });
+    await respond(deps, { channelId: "D1", slackUserId: OWNER, text: `review ${REVIEW_PR}` });
     expect(ran.brain).toBe(true);
-    expect(res.kind === "reply" ? res.text : "").not.toContain("caller's own");
+    expect(ran.review).toBe(false);
   });
 
   test("a pal, the lowest role, can tag the bot for a quick review too", async () => {
@@ -169,8 +175,8 @@ describe("respond", () => {
       mentioned: true,
     });
     expect(ran.brain).toBe(false);
+    expect(ran.review).toBe(true);
     expect(res.kind).toBe("reply");
-    expect(res.kind === "reply" ? res.text : "").toContain("caller's own");
   });
 
   test("a raw quick-review line from a turn the bot started is dropped", async () => {

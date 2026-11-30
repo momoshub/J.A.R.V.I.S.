@@ -18,10 +18,11 @@
  *   re-request on the same head never runs twice. A push AFTER a review needs no
  *   new request: the finished review leaves the PR in the rounds table and the
  *   next round starts by itself (application/reviewRounds.ts);
- * - the requester's own Claude token pays. Nobody known, or no token on file:
- *   nothing runs, and the thread asks the owner - in code, only the owner's
- *   press counts (application/reviewRunApproval.ts) - whether to run it on the
- *   owner's or the bot's credential.
+ * - the review runs on the bot's own login, as the requester when their GitHub
+ *   login is explicitly linked to a person on the access list (their role then
+ *   decides whether they may run it). Nobody known: nothing runs, and the
+ *   thread asks the owner - in code, only the owner's press counts
+ *   (application/reviewRunApproval.ts) - whether to run it as the owner.
  */
 import { isAllowedOwner } from "../domain/githubApp.ts";
 import {
@@ -76,8 +77,6 @@ export type AutoReviewDeps = {
   /** How a GitHub login is placed on Slack, as for every call from GitHub. */
   identity: GithubIdentityDeps;
   users: { get: (slackId: string) => AllowedUser | undefined };
-  /** Who has a Claude Code token on file. The token itself never passes through here. */
-  hasToken: (slackId: string) => boolean;
   ownerSlackId: string;
   /** Owners the app may act for; a request to the app on any other owner's repo is ignored. */
   allowedOwners: readonly string[];
@@ -116,7 +115,7 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 
 export const askLineOf = (run: ReviewRun, ownerSlackId: string): AskLine => ({
   asker: { login: run.requester, ...(run.requesterSlack ? { slackId: run.requesterSlack } : {}) },
-  reason: run.askReason === "unknown" || run.askReason === "unlinked" ? run.askReason : "no-token",
+  reason: run.askReason === "unlinked" ? "unlinked" : "unknown",
   ownerSlackId,
   identity: run.identity,
   url: run.url,
@@ -149,7 +148,7 @@ export const createAutoReview = (deps: AutoReviewDeps): AutoReview => {
   };
 
   /** Run the review of a row already moved to `running`, in its PR's thread. */
-  const execute = async (run: ReviewRun, actor: AllowedUser, botCredentialOk: boolean): Promise<void> => {
+  const execute = async (run: ReviewRun, actor: AllowedUser, ownerApproved: boolean): Promise<void> => {
     const where = deps.runs.thread(run.prKey);
     if (!where) {
       deps.runs.move(run.id, ["running"], "failed", deps.clock());
@@ -166,12 +165,12 @@ export const createAutoReview = (deps: AutoReviewDeps): AutoReview => {
         url: run.url,
         ...(run.note ? { note: run.note } : {}),
         identity: run.identity,
-        botCredentialOk,
+        ownerApproved,
         reply: say,
         prefix: deps.prefix,
       });
       // `runReview` returns nothing once it has delivered its own lines to the thread. Text coming
-      // back means it did not run (a refused role, a busy PR, no credential): say it, and leave the
+      // back means it did not run (a refused role, a busy PR): say it, and leave the
       // head free to be asked for again.
       if (out.trim()) await say(out.trim());
       deps.runs.move(run.id, ["running"], out.trim() ? "failed" : "done", deps.clock());
@@ -208,8 +207,8 @@ export const createAutoReview = (deps: AutoReviewDeps): AutoReview => {
 
     const slackId = await slackIdOfGithub(deps.identity, ask.requester);
     if (slackId) deps.runs.setRequesterSlack(run.id, slackId, deps.clock());
-    // Whose token is spent is decided by an explicit link only: a name match is good enough to tag
-    // somebody, never to bill them. Matched-by-name-only asks the owner like an unknown requester.
+    // Who the review runs as is decided by an explicit link only: a name match is good enough to tag
+    // somebody, never to run as them. Matched-by-name-only asks the owner like an unknown requester.
     const linked = deps.identity.settings.get(githubLinkKey(ask.requester))?.trim();
     const account = (await deps.account(ask.identity).catch(logAndIgnore("review account") as () => undefined)) ?? "me";
     const opened = await thread(
@@ -233,15 +232,15 @@ export const createAutoReview = (deps: AutoReviewDeps): AutoReview => {
     }
 
     const actor = linked ? deps.users.get(linked) : undefined;
-    if (actor && deps.hasToken(actor.slackId)) {
+    if (actor) {
       if (!deps.runs.move(run.id, ["claimed"], "running", deps.clock())) return "duplicate";
       // Not awaited: a review takes minutes and the next request should not wait on it.
       void execute({ ...run, state: "running", requesterSlack: slackId ?? "" }, actor, false);
       return "started";
     }
 
-    // Nobody known, or nobody with a token: nothing runs until the owner says so.
-    const reason = actor ? "no-token" : slackId && !linked ? "unlinked" : "unknown";
+    // Nobody known: nothing runs until the owner says so.
+    const reason = slackId && !linked ? "unlinked" : "unknown";
     deps.runs.move(run.id, ["claimed"], "asking", deps.clock());
     const asked = await deps
       .postInteractive(

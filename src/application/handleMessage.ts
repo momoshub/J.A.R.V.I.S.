@@ -67,7 +67,6 @@ import type { McpToolsPort } from "../infrastructure/mcp/approvals.ts";
 import type { SettingsRepo } from "../infrastructure/db/settingsRepo.ts";
 import { requestAccess } from "./accessRequests.ts";
 import type { CommandTickets } from "./commandTickets.ts";
-import type { ClaudeTokenPort } from "./claudeTokens.ts";
 import type { TotpPort } from "./totp.ts";
 import { isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
 import { promptFingerprint } from "../domain/promptFingerprint.ts";
@@ -141,7 +140,7 @@ export type HandleMessageDeps = {
   skillDraftApproval?: SkillDraftApprovalDeps;
   /** The owner's Approve / Reject on a bug report, decided by the Slack listener in code. */
   bugReportApproval?: BugReportApprovalDeps;
-  /** The owner's Approve / Reject on a review with nobody's token to run on, decided in code. */
+  /** The owner's Approve / Reject on a review whose asker is not a known, linked user, decided in code. */
   reviewRunApproval?: ReviewRunApprovalDeps;
   /** The owner's Approve / Reject on a coordinator blocker, decided in code; the press never reaches a turn. */
   coordinatorApproval?: CoordinatorApprovalDeps;
@@ -209,8 +208,6 @@ export type HandleMessageDeps = {
   noTools?: readonly string[];
   /** Review rounds a finished review reports to (see `CommandDeps`). */
   reviewRounds?: Pick<ReviewRounds, "reviewed"> & { maxRounds?: () => number };
-  /** Per-user Claude Code tokens: only `quick-review` runs on one, and `token` manages them. */
-  claudeTokens?: ClaudeTokenPort;
   /** Shared 2FA setup keys, for the `2fa` command. */
   totp?: TotpPort;
   /** One CLI session per thread, so a follow-up costs a follow-up. */

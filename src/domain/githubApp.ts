@@ -6,7 +6,7 @@
  * trigger label), whether it came from an org the app may act for, and what
  * every line it writes says. The app is public so an org can install it, which
  * means anybody can install it: the owner allowlist is the thing that keeps a
- * stranger's repository from spending somebody's Claude token.
+ * stranger's repository from spending the bot's Claude usage.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 

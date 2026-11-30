@@ -25,10 +25,9 @@ import { createRestartCutter, createRunRegistry, drainSettled } from "./applicat
 import { createSystemProbe, createSystemTracker } from "./infrastructure/system/systemProbe.ts";
 import { createTotpRepo } from "./infrastructure/db/totpRepo.ts";
 import {
-  createClaudeTokenRepo,
   openTokenDatabase,
   tokenDatabaseHasRows,
-} from "./infrastructure/db/claudeTokenRepo.ts";
+} from "./infrastructure/db/tokenDatabase.ts";
 import { resolveTokenKey, runSecurity } from "./infrastructure/db/tokenKeyStore.ts";
 import { createUserRepo } from "./infrastructure/db/userRepo.ts";
 import { createMessageRepo } from "./infrastructure/db/messageRepo.ts";
@@ -276,7 +275,7 @@ const main = async () => {
   const journeys = createJourneyRepo(db);
   const bugReports = createBugReportRepo(db);
   const reviewRuns = createReviewRunRepo(db);
-  // Filled in below, once `deps` exists: the owner's press on a review with nobody's token resolves through it.
+  // Filled in below, once `deps` exists: the owner's press on a review whose asker is not a known, linked user resolves through it.
   let autoReview: AutoReview | undefined;
   // Same for the rounds: a review that finishes reports to it, and it starts reviews through `deps`.
   let reviewRounds: ReviewRounds | undefined;
@@ -306,7 +305,7 @@ const main = async () => {
     extraMcpServers: (settings.get(SETTING_KEYS.roleMcpServers) ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   });
   seedRoles({ repo: roleRepo, settings, clock: () => Date.now(), legacyPolicies: () => readLegacyPolicies(db), input: roleSeedInput });
-  // Separate database on purpose: the main one is committed, and user tokens
+  // Separate database on purpose: the main one is committed, and the 2FA seeds
   // must never be able to reach git. Encrypted under a key kept beside it.
   adoptDatabase(config.tokenDatabasePath, config.tokenDatabaseMigrateFrom, { mode: 0o600, log: console.log });
   const tokenDb = openTokenDatabase(config.tokenDatabasePath);
@@ -323,13 +322,12 @@ const main = async () => {
   // stay unwired and the commands already answer "no store" for them.
   if (tokenKeyOutcome.kind === "unavailable") {
     console.error(
-      `[token-key] WARNING: per-user tokens and 2FA seeds are DISABLED until restart - ${tokenKeyOutcome.cause}`,
+      `[token-key] WARNING: 2FA seeds are DISABLED until restart - ${tokenKeyOutcome.cause}`,
     );
   }
   const tokenKey = tokenKeyOutcome.kind === "key" ? tokenKeyOutcome.key : undefined;
-  const claudeTokens = tokenKey ? createClaudeTokenRepo(tokenDb, tokenKey) : undefined;
-  // Shared 2FA seeds live beside the tokens, under the same key: a seed is a
-  // credential, so it gets the credential database rather than the committed one.
+  // Shared 2FA seeds: a seed is a credential, so it gets the credential database
+  // rather than the committed one.
   const totp = tokenKey ? createTotpRepo(tokenDb, tokenKey) : undefined;
   // Activity log to the logs/ folder: every command (and message) is recorded,
   // failed commands additionally land in errors.log.
@@ -953,7 +951,6 @@ const main = async () => {
     toolPolicy,
     // A person's own Claude Code credential: required by `quick-review`, used by every
     // other turn of theirs when they have one on file.
-    claudeTokens,
     totp,
     // The dashboard API is loopback-only, so the brain can save a learning the
     // same way the dashboard does - offered to admins/owner conversations only.
@@ -1427,7 +1424,7 @@ const main = async () => {
   });
   // Reviews that start by themselves: a request on GitHub (to the app, or to the
   // host's own account) opens the PR's one thread in the inbox channel and runs
-  // the quick review in it on the requester's own Claude token. See
+  // the quick review in it on the bot's own login. See
   // application/autoReview.ts.
   const ghRequests = createGhReviewRequests();
   const reviewChannel = (): string =>
@@ -1439,7 +1436,6 @@ const main = async () => {
     channel: reviewChannel,
     identity: { settings, users, githubName: ghRequests.githubName },
     users,
-    hasToken: (slackId) => claudeTokens?.has(slackId) ?? false,
     ownerSlackId: config.ownerSlackId,
     allowedOwners: config.githubApp.allowedOwners,
     headSha: async (url) => github.headSha?.(url),
@@ -1456,7 +1452,6 @@ const main = async () => {
     clock,
     rounds: createReviewRoundRepo(db),
     users,
-    hasToken: (slackId) => claudeTokens?.has(slackId) ?? false,
     pr: async (url) => github.prHead?.(url),
     post: async (channel, text, thread) => (await slackAdmin.post(channel, text, thread, SIGNATURES.reviewInbox))?.ts,
     review: (start) => startReview(deps, start),

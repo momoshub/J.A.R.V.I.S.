@@ -34,7 +34,6 @@ let posts: Post[];
 let started: ReviewStart[];
 let reviewOut: string | Error;
 let gate: Promise<void> | undefined;
-let tokens: Set<string>;
 let people: AllowedUser[];
 let maxRounds: number;
 let prReads: number;
@@ -44,7 +43,6 @@ const make = (): ReviewRounds => {
     clock: () => now,
     rounds: repo,
     users: { get: (id) => people.find((p) => p.slackId === id) },
-    hasToken: (id) => tokens.has(id),
     pr: async () => {
       prReads++;
       return pr;
@@ -84,7 +82,6 @@ beforeEach(() => {
   started = [];
   reviewOut = "";
   gate = undefined;
-  tokens = new Set(["U1"]);
   people = [person];
   maxRounds = 5;
   prReads = 0;
@@ -339,8 +336,9 @@ describe("when following stops", () => {
 });
 
 describe("rounds that cannot run", () => {
-  test("no token on file: one line in the thread, nothing runs, and the head is not retried", async () => {
-    tokens.clear();
+  test("an asker who is no longer on the access list: one line in the thread, nothing runs, and the head is not retried", async () => {
+    const gone = people;
+    people = [];
     const rounds = make();
     rounds.reviewed(report());
     pr = { state: "OPEN", headSha: B };
@@ -351,10 +349,11 @@ describe("rounds that cannot run", () => {
     expect(posts[0]).toMatchObject({ channel: "C1", threadTs: "1.1" });
     expect(posts[0]?.text).toContain("did not run");
     expect(posts[0]?.text).toContain("<@U1>");
+    expect(posts[0]?.text).not.toContain("token");
     for (let i = 0; i < 3; i++) await poll(rounds);
     expect(posts).toHaveLength(1);
-    // a later push, with a token by then, is reviewed
-    tokens.add("U1");
+    // a later push, with the asker back on the list, is reviewed
+    people = gone;
     pr = { state: "OPEN", headSha: C };
     await poll(rounds);
     await poll(rounds, QUIET);
@@ -362,15 +361,14 @@ describe("rounds that cannot run", () => {
     expect(started[0]?.round).toEqual({ number: 2, from: A, to: C });
   });
 
-  test("an asker who is no longer on the access list is the same: one line, nothing runs", async () => {
-    people = [];
+  test("a round runs with no Claude token stored for anyone", async () => {
     const rounds = make();
     rounds.reviewed(report());
     pr = { state: "OPEN", headSha: B };
     await poll(rounds);
     await poll(rounds, QUIET);
-    expect(started).toHaveLength(0);
-    expect(posts).toHaveLength(1);
+    expect(started).toHaveLength(1);
+    expect(posts).toHaveLength(0);
   });
 
   test("a review that says why it did not run is relayed once, and the head is not retried", async () => {
@@ -417,7 +415,6 @@ describe("rounds that cannot run", () => {
       clock: () => now,
       rounds: repo,
       users: { get: () => person },
-      hasToken: () => true,
       pr: async () => {
         n++;
         if (n === 1) throw new Error("gh exploded");
