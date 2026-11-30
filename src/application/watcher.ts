@@ -21,6 +21,7 @@ import {
   capReachedMessage,
   gaveUpMessage,
   hitMaxCap,
+  currentCheck,
   MAX_CONSECUTIVE_ERRORS,
   readyMessage,
   stoppedDispatchIds,
@@ -45,10 +46,10 @@ import { logAndIgnore } from "./ignoredError.ts";
 
 /** Result of running a watch's predicate. */
 export type CheckResult = {
-  /** Exit code; 0 means ready. */
+  /** Exit code; 0 means ready, 1 not yet. Anything else is reported through `error`. */
   readonly code: number;
   readonly output: string;
-  /** Set when the command could not be run at all. */
+  /** Set when the check is broken: it could not be run, timed out, exited 127, or exited 2 and up (its first stderr line). */
   readonly error?: string;
 };
 
@@ -382,7 +383,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
 
     const startedAt = deps.clock();
-    const res = await deps.check(w.check, CHECK_TIMEOUT_MS);
+    const res = await deps.check(currentCheck(w.check), CHECK_TIMEOUT_MS);
     log(describeCheck(w, res, deps.clock() - startedAt));
     // The check can take seconds, and the watch may have been cancelled while
     // it ran - by `watch cancel`, or because the bot stopped that very worker on
@@ -435,8 +436,8 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       );
       return;
     }
-    // Not ready, not out of time: ask again later. A non-zero exit is the
-    // normal answer here, so it clears the error streak rather than feeding it.
+    // Not ready, not out of time: ask again later. Exit 1 is the normal "not yet"
+    // (2 and up arrives as `res.error` above), so it clears the error streak.
     deps.watches.reschedule(w.id, now + w.everyMs, now);
   };
 

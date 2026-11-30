@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { actOnMessageReaction, messageActionFor } from "../../src/application/messageReactions.ts";
+import { NOTICE_NOT_FIXABLE, actOnMessageReaction, messageActionFor } from "../../src/application/messageReactions.ts";
 import type { SlackAdminPort, SlackMessageRef } from "../../src/application/slackAdmin.ts";
 
 const OWNER = "UOWNER";
@@ -39,6 +39,36 @@ const reply = (over: Partial<SlackMessageRef> = {}): SlackMessageRef => ({
 });
 
 const react = (reaction: string, slackUserId = OWNER) => ({ slackUserId, reaction, channel: "C1", ts: "2.0" });
+
+describe("bug on an approval notice", () => {
+  test("starts no turn and tells the owner why, in the notice's thread", async () => {
+    const { deps } = build(reply());
+    const out = await actOnMessageReaction({ ...deps, isNotice: (c, ts) => c === "C1" && ts === "2.0" }, react("bug"));
+    expect(out).toEqual({ kind: "notice_skipped", ts: "2.0", threadTs: "1.0", notice: NOTICE_NOT_FIXABLE });
+  });
+
+  test("a notice that is a top-level message answers in its own thread", async () => {
+    const { deps } = build(reply({ threadTs: undefined }));
+    const out = await actOnMessageReaction({ ...deps, isNotice: () => true }, react("bug"));
+    expect(out).toMatchObject({ kind: "notice_skipped", threadTs: "2.0" });
+  });
+
+  test("a message that is not a notice is still fixed", async () => {
+    const { deps } = build(reply());
+    expect((await actOnMessageReaction({ ...deps, isNotice: () => false }, react("bug"))).kind).toBe("format_flagged");
+  });
+
+  test("other reactions on a notice are unaffected", async () => {
+    const { calls, deps } = build(reply());
+    await actOnMessageReaction({ ...deps, isNotice: () => true }, react("sausage_punch"));
+    expect(calls).toEqual(["remove C1 2.0"]);
+  });
+
+  test("only the owner is told: another user's bug is still ignored", async () => {
+    const { deps } = build(reply());
+    expect(await actOnMessageReaction({ ...deps, isNotice: () => true }, react("bug", "UOTHER"))).toEqual({ kind: "ignored", why: "not the owner" });
+  });
+});
 
 describe("message reactions", () => {
   test("maps the three reactions, skin tones included", () => {

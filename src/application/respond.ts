@@ -43,6 +43,8 @@ export type RespondDeps = HandleMessageDeps & Pick<FrontDeps, "workerCalls"> & {
    * owner typed is ended: a member's or a bot-started turn keeps running and the message queues.
    */
   ownerInterrupt?: boolean;
+  /** Whether a message is a stored approval notice: the bug reaction leaves those alone (`messageReactions.ts`). */
+  isNotice?: (channel: string, ts: string) => boolean;
   /** In-flight turns, so one can be stopped from a button or a command. */
   runs?: RunRegistry;
   /** Background agents a thread's turns left running, so `stop` ends them too. */
