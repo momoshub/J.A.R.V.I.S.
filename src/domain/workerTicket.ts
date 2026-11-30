@@ -119,8 +119,9 @@ export const parseTtl = (v: string): number | undefined => {
 export const normRepo = (repo: string): string => repo.trim().toLowerCase();
 
 /**
- * `<owner/repo> <dispatchId|pending> [actions...] [--ttl 3h]`. The TTL is
- * clamped to `WORKER_TTL_MAX_MS` rather than refused, and says so; an action
+ * `<owner/repo> <dispatchId|pending> [actions...] [--ttl 3h]`. Every plain
+ * ticket carries `DEFAULT_WORKER_ACTIONS`; the actions named add to them (there
+ * is no way to mint fewer). The TTL is clamped to `WORKER_TTL_MAX_MS` rather than refused, and says so; an action
  * outside the ceiling is refused, never dropped.
  */
 export const parseWorkerTicketArgs = (
@@ -154,7 +155,8 @@ export const parseWorkerTicketArgs = (
     }
     if (!actions.includes(name as WorkerGrant)) actions.push(name as WorkerGrant);
   }
-  return ttlOf(ttl, repo, dispatch, actions.length > 0 ? (actions.includes(COMMIT_IDENTITY) ? actions : [...actions, COMMIT_IDENTITY]) : [...DEFAULT_WORKER_ACTIONS]);
+  // Named actions are opt-ins ON TOP of the defaults, never a replacement: `pending merge-gate` once dropped pr-create, comment and pr-edit (bug #36).
+  return ttlOf(ttl, repo, dispatch, [...new Set<WorkerGrant>([...DEFAULT_WORKER_ACTIONS, ...actions])]);
 };
 
 /** The `--ttl` half of a mint, shared by the plain and the role forms (a role ticket gets no commit identity). */
