@@ -420,6 +420,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       // One writer per job: a claim held by this thread (a worker bound to it) or on a key the report names means the fix is
       // already being written, so this ticket links to it and opens no PR. Otherwise its own fix takes a claim for the run, so a
       // writer started meanwhile is refused instead of opening the second PR.
+      const reviewer = await deps.github?.whoami();
       const who = { channelId, threadTs: threadTs ?? "" };
       const claims = deps.writerClaims;
       const now = deps.clock();
@@ -436,7 +437,6 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         taken = r?.ok === true;
         if (r && !r.ok) inFlight.push(r.error);
       };
-      const reviewer = await deps.github?.whoami();
 
       try {
         takeClaim();

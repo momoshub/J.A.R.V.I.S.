@@ -45,6 +45,12 @@ export const createWriterClaims = (clock: Clock, repo: WriterClaimRepo): WriterC
         const live = repo.liveOfKey(key);
         return { key, live, verdict: takeVerdict(live, who) };
       });
+      // The ticket's own claim is never refreshed: a live holder of the key is another ticket run in this thread, and refusing it
+      // sends that run to the "already fixing" prompt, and keeps one run from releasing the row another is still guarding with.
+      if (opts?.ticketFix) {
+        const held = verdicts.find((v) => v.live[0]);
+        if (held?.live[0]) return { ok: false, error: refusalText(held.key, held.live[0], now) };
+      }
       for (const v of verdicts) if (!v.verdict.ok) return { ok: false, error: refusalText(v.key, v.verdict.holder, now) };
       for (const v of verdicts) {
         if (v.verdict.ok && v.verdict.refresh && v.live[0]) repo.refresh(v.live[0].id, now);

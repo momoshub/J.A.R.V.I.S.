@@ -224,4 +224,41 @@ describe("ticket respects claims (bug #29)", () => {
     expect(await run(deps, "ticket the inbox will not load")).toContain("boom");
     expect(repo.live()).toHaveLength(0);
   });
+
+  test("two tickets raised at once in one thread (a slow whoami): exactly one may open a PR, and the claim outlives the first to end", async () => {
+    const { deps, repo } = ticketSetup();
+    deps.github = { ...deps.github, whoami: async () => (await new Promise((r) => setTimeout(r, 5)), undefined) } as typeof deps.github;
+    const prompts: string[] = [];
+    const gate: { open: () => void } = { open: () => {} };
+    const slow = new Promise<void>((r) => (gate.open = r));
+    let calls = 0;
+    deps.llm = {
+      complete: async (p) => {
+        prompts.push(p.system);
+        // the first run to reach the brain is held until the second one has finished
+        if (calls++ === 0) await slow;
+        else gate.open();
+        return "raised it";
+      },
+    };
+    const [a, b] = await Promise.all([run(deps, "ticket the inbox will not load"), run(deps, "ticket the inbox will not load, again")]);
+    expect([a, b]).toEqual(["raised it", "raised it"]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts.filter((p) => p.includes("Do NOT open a PR: someone is already fixing this"))).toHaveLength(1);
+    expect(prompts.filter((p) => p.includes("When it is small:"))).toHaveLength(1);
+    expect(repo.live()).toHaveLength(0);
+  });
+
+  test("the ticket's own claim is taken once: a second take of it is refused, not refreshed, and the first release frees it", () => {
+    const { writerClaims, repo } = ticketSetup();
+    const who = { channelId: "C1", threadTs: "1.1", actor: OWNER };
+    expect(writerClaims.take(["branch:ticket-fix/C1-1.1"], who, { ticketFix: true })).toEqual({ ok: true });
+    const again = writerClaims.take(["branch:ticket-fix/C1-1.1"], who, { ticketFix: true });
+    expect(again.ok).toBe(false);
+    expect(repo.live()).toHaveLength(1);
+    // a writer still cannot get in while it is held
+    expect(writerClaims.take(["bug:1"], who).ok).toBe(false);
+    expect(writerClaims.release("branch:ticket-fix/C1-1.1", who, false)).toEqual({ ok: true });
+    expect(repo.live()).toHaveLength(0);
+  });
 });
