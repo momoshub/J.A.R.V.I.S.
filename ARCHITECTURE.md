@@ -312,7 +312,7 @@ no classes.
   An Orca worker outlives the turn's 3-hour ticket, so a turn mints it a
   **worker ticket** (`worker-ticket`, `workerTickets.ts`; its token file also carries the bot's base URL on line 2 for the helper scripts, rows in
   `worker_tickets` holding only the token's sha-256): one repo, a short action
-  list (the app's commit identity by default, so commits go out as the app with
+  list (the writer defaults `pr-create`, `comment`, `pr-edit` and the app's commit identity always, named opt-ins added on top of them and never replacing them, so commits go out as the app with
   no token; `push` is the opt-in that adds a push-capable `git-auth` token,
   otherwise a worker pushes with the one-shot human credential), bound to its dispatch id, 3h (max 6h), ended when the
   `watch worker` sees it finish or die, on `revoke`, or by the expiry sweep. A

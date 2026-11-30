@@ -31,22 +31,29 @@ describe("parseWorkerTicketArgs", () => {
 
   test("git and push are the git-auth action (a push-capable token), opt-in only; duplicates collapse", () => {
     const r = parseWorkerTicketArgs(["o/r", "ctx_abc", "git", "push", "pr-create"]);
-    expect(r.ok && r.req.actions).toEqual(["git-auth", "pr-create", "git-commit"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS, "git-auth"]);
     expect(r.ok && mayPush(r.req.actions)).toBe(true);
   });
 
-  test("the commit identity rides on every mint, even one that names other actions", () => {
+  test("named actions add to the defaults and never replace them (bug #36); the commit identity rides on every mint", () => {
     const r = parseWorkerTicketArgs(["o/r", "pending", "comment"]);
-    expect(r.ok && r.req.actions).toEqual(["comment", "git-commit"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS]);
     expect(r.ok && mayPush(r.req.actions)).toBe(false);
   });
 
   test("merge-gate is an explicit opt-in: never a default, grantable, and the raw merge stays out of reach", () => {
     expect(DEFAULT_WORKER_ACTIONS).not.toContain("merge-gate");
     const r = parseWorkerTicketArgs(["o/r", "pending", "merge-gate"]);
-    expect(r.ok && r.req.actions).toEqual(["merge-gate", "git-commit"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS, "merge-gate"]);
     expect(r.ok && mayPush(r.req.actions)).toBe(false);
     expect(parseWorkerTicketArgs(["o/r", "pending", "pr-merge"]).ok).toBe(false);
+  });
+
+  test("every opt-in lands on top of the defaults, once, in any order", () => {
+    const r = parseWorkerTicketArgs(["o/r", "pending", "labels-add", "merge-gate", "push", "git", "comment", "merge-gate", "reviewers-request"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS, "labels-add", "merge-gate", "git-auth", "reviewers-request"]);
+    const none = parseWorkerTicketArgs(["o/r", "pending"]);
+    expect(none.ok && none.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS]);
   });
 
   test("an action beyond the ceiling is refused, never dropped", () => {

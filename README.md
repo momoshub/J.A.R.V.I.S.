@@ -1390,7 +1390,7 @@ brain's own run bridge, so a typed line, a schedule, an errand or the menu never
 mint one):
 
 ```
-worker-ticket <owner/repo> pending [pr-create|comment|pr-edit|push|labels-add|reviewers-request|merge-gate ...] [--ttl 3h]
+worker-ticket <owner/repo> pending [push|labels-add|reviewers-request|merge-gate ...] [--ttl 3h]   # always pr-create, comment, pr-edit, git-commit; named words ADD to them
 worker-ticket <owner/repo> pending role:reviewer|verifier|flow-auditor [--ttl 3h]   # a verdict ticket, see "Verdict identity"
 worker-ticket bind <id> <ctx_...>      # after worker-start prints the dispatch id
 worker-ticket revoke <id|ctx_...>
@@ -1403,7 +1403,7 @@ is written once to a mode-0600 file in a 0700 folder
 path, to `export` before `bin/github-app.sh` (the helper reads the first line of
 that file; the brain never reads, prints or posts it, and the file is deleted
 when the ticket ends). The ticket works for that one repo and those actions only
-(default `pr-create`, `comment`, `pr-edit` and the app's commit identity; never review, raw merge or close; `merge-gate` only when named on the mint, see [Who merges](#who-merges-one-principal-per-job)), cannot
+(always `pr-create`, `comment`, `pr-edit` and the app's commit identity, and any opt-in named on the mint - `push`, `labels-add`, `reviewers-request`, `merge-gate` - is added on top, never in place of them; never review, raw merge or close; `merge-gate` only when named on the mint, see [Who merges](#who-merges-one-principal-per-job)), cannot
 run any command, is checked against the minting person's role on every call,
 expires in 3 hours (max 6) and ends when the worker finishes or dies (the turn's
 `watch worker`), on `worker-ticket revoke`, or at expiry. Tickets are rows in
@@ -1433,7 +1433,7 @@ audited like a mint.
 **Commits come as the app by default; pushing does not.** Every worker ticket
 carries the app's commit identity (`git-commit`: name and email, an empty
 token), so `bin/github-app.sh git <owner/repo> <dir> -- commit ...` works as the
-app for a worker minted with no extra words (the helper runs git with that
+app for any worker ticket (the helper runs git with that
 identity and no credential, exactly like an executer). A worker pushes with the
 org's own one-shot human credential (the `kai-at-acme` of the rule above; where
 the app has Contents read-only it cannot push anyway). `push` (the same as

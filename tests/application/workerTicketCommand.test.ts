@@ -24,9 +24,19 @@ describe("the worker-ticket command", () => {
     expect(token).toStartWith("jvwk_");
     expect(out).not.toContain(token);
     expect(out).not.toContain("jvwk_");
-    expect(out).toContain("comment, pr-create");
+    expect(out).toContain("pr-create, comment, pr-edit, git-commit");
     expect(out).toContain("worker-ticket bind");
     expect(rig.tickets.redeem(token, { action: "pr-create", repo: "o/r" })).toMatchObject({ ok: false, reason: "pending" });
+  });
+
+  test("merge-gate on the mint adds to the defaults: the writer can still open its PR and comment (bug #36)", async () => {
+    const { rig, deps } = setup();
+    const out = await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_w3 merge-gate", brain);
+    const token = rig.tokenOf(idOfFile(fileOf(out)));
+    for (const action of ["pr-create", "comment", "pr-edit", "merge-gate"]) {
+      expect(rig.tickets.redeem(token, { action, repo: "o/r" })).toMatchObject({ ok: true });
+    }
+    expect(out).toContain("pr-create, comment, pr-edit, git-commit (commit as the app, no push token), merge-gate");
   });
 
   test("the default grant commits as the app (identity, no push token); push is the opt-in for a token", async () => {
@@ -57,7 +67,7 @@ describe("the worker-ticket command", () => {
     const { rig, deps } = setup();
     const token = rig.tokenOf(idOfFile(fileOf(await dispatchCommand(deps, admin(), "C1", "wticket o/r ctx_w2 comment", brain))));
     expect(rig.tickets.redeem(token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: true, dispatchId: "ctx_w2" });
-    expect(rig.tickets.redeem(token, { action: "pr-create", repo: "o/r" })).toMatchObject({ ok: false, reason: "action" });
+    expect(rig.tickets.redeem(token, { action: "merge-gate", repo: "o/r" })).toMatchObject({ ok: false, reason: "action" });
   });
 
   test("pal and executer cannot mint; a bad action is refused", async () => {
