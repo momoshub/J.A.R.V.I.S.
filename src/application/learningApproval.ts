@@ -23,6 +23,7 @@ import {
   approvalCore,
   appliesIn,
   approvalText,
+  normalizeProposal,
   oneLine,
   proposalProblem,
   agentSettledText,
@@ -153,7 +154,7 @@ export const proposeLearning = async (
   source?: LearningSource,
   scope: LearningScope = GLOBAL_SCOPE,
 ): Promise<Proposed> => {
-  const text = oneLine(fact);
+  const text = normalizeProposal(oneLine(fact));
   const problem = proposalProblem(text);
   if (problem) return { ok: false, error: problem };
   const waiting = deps.learnings.pending();
@@ -343,10 +344,12 @@ export const rewordLearning = async (
   fact: string,
   by: { readonly slackId: string; readonly owner: boolean },
 ): Promise<{ readonly ok: true; readonly learning: Learning; readonly pending: boolean } | { readonly ok: false; readonly error: string }> => {
-  const text = oneLine(fact);
+  const typed = oneLine(fact);
   const before = deps.learnings.get(id);
   if (!before) return { ok: false, error: `I have no learning #${id}.` };
-  if (!text) return { ok: false, error: "Empty learning" };
+  if (!typed) return { ok: false, error: "Empty learning" };
+  // The owner's own wording is kept as typed; a proposal is put into the voice before the owner is asked.
+  const text = by.owner ? typed : normalizeProposal(typed);
   if (by.owner) {
     deps.learnings.update(id, text, before.status);
     return { ok: true, learning: { ...before, content: text }, pending: false };

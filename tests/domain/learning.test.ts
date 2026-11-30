@@ -9,6 +9,7 @@ import {
   approvalText,
   channelIdOf,
   factWordings,
+  normalizeProposal,
   parseLearnArgs,
   pendingApiMessage,
   pendingReply,
@@ -158,5 +159,28 @@ describe("learning scope", () => {
     expect(scoped).toContain("Scope: only in `C0TEST00001`");
     expect(scoped).not.toContain("<#");
     expect(scopeLabel([])).toBe("global (every channel)");
+  });
+});
+
+describe("normalizeProposal", () => {
+  test("semicolons and dashes become commas, a trailing dot goes", () => {
+    expect(normalizeProposal("keep replies short; no filler — ever.")).toBe("keep replies short, no filler, ever");
+    expect(normalizeProposal("range 1–2 is fine")).toBe("range 1, 2 is fine");
+  });
+
+  test("a common sentence opener is lowercased, at the start and after a full stop", () => {
+    expect(normalizeProposal("Always answer in English. When asked, I reply fast")).toBe("always answer in English. when asked, I reply fast");
+  });
+
+  test("I, acronyms and names keep their case", () => {
+    expect(normalizeProposal("I never guess. Kai prefers PRs")).toBe("I never guess. Kai prefers PRs");
+  });
+
+  test("code, links and entities are left as written", () => {
+    expect(normalizeProposal("run `a; b` or <https://x.y/a;b|a;b> &amp; stop; done")).toBe("run `a; b` or <https://x.y/a;b|a;b> &amp; stop, done");
+  });
+
+  test("an already clean fact is unchanged", () => {
+    expect(normalizeProposal("keep replies short, no filler")).toBe("keep replies short, no filler");
   });
 });

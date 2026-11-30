@@ -2138,6 +2138,11 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
               }),
           });
         }
+        if (outcome.kind === "notice_skipped") {
+          await client.chat
+            .postEphemeral({ channel: e.item.channel, user: e.user, thread_ts: outcome.threadTs, text: outcome.notice })
+            .catch(logAndIgnore("format fix notice skipped"));
+        }
         log(`message reaction ${e.reaction} on ${e.item.channel}/${e.item.ts}: ${outcome.kind}${outcome.kind === "ignored" ? ` (${outcome.why})` : ""}`);
       } catch (err) {
         log(`message reaction failed: ${err instanceof Error ? err.message : String(err)}`);
