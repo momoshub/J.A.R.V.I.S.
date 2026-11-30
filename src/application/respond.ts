@@ -8,6 +8,7 @@ import type { ReviewGuard } from "./reviewGuard.ts";
 import { decideAccess } from "../domain/access.ts";
 import { disabledRoleReason } from "../domain/rolePolicy.ts";
 import { cleanInboundText } from "../domain/conversation.ts";
+import { hasContent } from "../domain/mentions.ts";
 import { bookOf, commandLineOf, dispatchCommand, mayRun, notifiesOwner } from "./commands.ts";
 import { runFrontTurn, runWorkflowTurn } from "./workflow.ts";
 import { afterFailedStep, afterWorkflowTurn, steerWorker } from "./workflowContinue.ts";
@@ -331,6 +332,8 @@ export const respond = async (
     // chain moves on, so the message must already be waiting in it.
     const interrupt = (): void => {
       if (!deps.ownerInterrupt || kind === undefined || inbound.slackUserId !== deps.ownerSlackId) return;
+      // A message `handleMessage` drops (empty or a bare mention) runs nothing after the stop.
+      if (!hasContent(inbound.text)) return;
       const running = deps.runs?.current(key);
       if (running?.ownerTyped && !running.background) deps.runs?.stopThread(key, OWNER_INTERRUPT_STOPPER);
     };
