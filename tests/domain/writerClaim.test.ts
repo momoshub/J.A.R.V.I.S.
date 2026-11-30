@@ -3,10 +3,13 @@ import {
   CLAIM_MAX_MS,
   PENDING_CLAIM_MS,
   claimFindings,
+  claimsCoveringTicket,
   findingLine,
   parseClaimKey,
   refusalText,
   takeVerdict,
+  ticketFixKey,
+  ticketJobKeys,
   type ClaimFacts,
 } from "../../src/domain/writerClaim.ts";
 
@@ -77,5 +80,29 @@ describe("claimFindings", () => {
 
   test("a claim older than any worker's life is released even with no verdict on its worker", () => {
     expect(claimFindings([claim()], new Set(), CLAIM_MAX_MS)).toEqual([{ kind: "dead", claim: claim() }]);
+  });
+});
+
+describe("ticket job keys and covering claims", () => {
+  test("keys named in a report, one spelling each", () => {
+    expect(ticketJobKeys("bug #29 and bug:29, also journey 7 on branch:fix/x")).toEqual(["bug:29", "branch:fix/x", "journey:7"]);
+    expect(ticketJobKeys("the inbox will not load")).toEqual([]);
+  });
+
+  test("a claim covers a ticket by its thread or by a named key; an unthreaded ticket matches on keys only", () => {
+    const mine = claim({ id: 1, key: "bug:5", channelId: "C1", threadTs: "1.1" });
+    const named = claim({ id: 2, key: "bug:29", channelId: "C2", threadTs: "9.9" });
+    const unrelated = claim({ id: 3, key: "bug:30", channelId: "C3", threadTs: "3.3" });
+    const live = [mine, named, unrelated];
+    expect(claimsCoveringTicket(live, { channelId: "C1", threadTs: "1.1" }, ["bug:29"])).toEqual([mine, named]);
+    expect(claimsCoveringTicket(live, { channelId: "C1", threadTs: "1.1" }, [])).toEqual([mine]);
+    expect(claimsCoveringTicket([claim({ threadTs: "" })], { channelId: "C1", threadTs: "" }, [])).toEqual([]);
+  });
+
+  test("the ticket fix key is a valid claim key, one per thread", () => {
+    const k = ticketFixKey({ channelId: "C1", threadTs: "1.1" }, 5);
+    expect(k).toBe("branch:ticket-fix/C1-1.1");
+    expect(parseClaimKey(k)).toBe(k);
+    expect(ticketFixKey({ channelId: "C1", threadTs: "" }, 5)).toBe("branch:ticket-fix/C1-5");
   });
 });

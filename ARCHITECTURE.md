@@ -268,8 +268,10 @@ no classes.
   one writer per job (`bug:<id>`, `journey:<id>`, `branch:<name>`), taken before
   `worker-start`, refused for a second claimant with the holder's dispatch id and
   thread, released when the worker ends or dies, with dead and duplicate ones
-  reported in the digest. See "The coordinator sweeps" and "One writer per job"
-  in CLAUDE.md.
+  reported in the digest. The `ticket` command checks them too: a claim held by its
+  thread or on a key its report names means no fix PR from the ticket (it links the
+  existing worker), otherwise its own fix takes a claim for the run. See "The
+  coordinator sweeps" and "One writer per job" in CLAUDE.md.
 - **Followed threads: debounce and gate.** An untagged message in a thread the bot
   follows (the `asked` and `own-thread` routes; tagged messages, DMs, one-on-one
   threads and command lines skip all of this) is not a turn yet. `app.ts` hands it

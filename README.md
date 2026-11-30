@@ -615,6 +615,12 @@ It also goes and gets the evidence: the rest of the thread, the screenshots
 is worth ten that say "it is broken". Where it does not know something it leaves
 the field out and says so, rather than inventing an account id.
 
+A small fix may also get a PR, but never a second one: if a writer already holds
+the job (a claim bound to the same thread, or on a `bug:` / `journey:` / `branch:`
+key the report names) the ticket opens no PR and links the existing worker and PR
+instead, and when it does fix it takes a claim for the run so a writer started
+meanwhile is refused.
+
 When the issue is not trivial it adds a short **Risk** section, and that section
 is *measured*: "47 accounts hit this in the last 24h, rising" rather than
 "affects many merchants". It has the logs and dashboards, so it counts. Blast

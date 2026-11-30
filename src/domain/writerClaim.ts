@@ -95,3 +95,25 @@ export const findingLine = (f: ClaimFinding, now: number): string =>
 
 export const refusalText = (key: string, holder: ClaimFacts, now: number): string =>
   `${key} is held by ${holderLine(holder, now)}. Do not start a second writer for it: follow that one (its dispatch id and thread are above), or ask the owner to release it.`;
+
+/** The job keys a ticket report names outright: `bug:29`, `bug #29`, `journey:7`, `branch:fix/x`. */
+export const ticketJobKeys = (report: string): string[] => {
+  const keys: string[] = [];
+  const add = (k: string | undefined) => {
+    if (k && !keys.includes(k)) keys.push(k);
+  };
+  for (const m of report.matchAll(/\b(bug|journey|branch):\s?#?([\w./-]+)/gi)) add(parseClaimKey(`${m[1]}:${m[2]}`));
+  for (const m of report.matchAll(/\b(bug|journey)\s+#?(\d+)\b/gi)) add(parseClaimKey(`${m[1]}:${m[2]}`));
+  return keys;
+};
+
+/**
+ * The claims that already cover a ticket's job: every live claim held by the ticket's own thread (a writer bound to it, or
+ * a ticket fix already running there), and any claim on a key the report names. A ticket with no thread matches on keys alone.
+ */
+export const claimsCoveringTicket = (live: readonly ClaimFacts[], who: Claimant, keys: readonly string[]): ClaimFacts[] =>
+  live.filter((c) => (who.threadTs !== "" && sameThread(c, who)) || keys.includes(c.key));
+
+/** The key a ticket's own fix takes: one per thread (or, unthreaded, per run), so a second ticket or a writer sees it held. */
+export const ticketFixKey = (who: Claimant, now: number): string =>
+  `branch:${`ticket-fix/${who.channelId}-${who.threadTs || now}`.replace(/[^\w./-]/g, "-").replace(/\.\.+/g, ".")}`;

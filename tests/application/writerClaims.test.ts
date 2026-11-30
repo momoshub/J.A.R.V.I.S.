@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { dispatchCommand, listCommandInfo, type CommandDeps } from "../../src/application/commands.ts";
 import { createWriterClaims, releaseClaimsOnWorkerEnd } from "../../src/application/writerClaims.ts";
 import { seededBook } from "../../src/domain/roleSeed.ts";
+import { createSettingsRepo } from "../../src/infrastructure/db/settingsRepo.ts";
 import { createWriterClaimRepo } from "../../src/infrastructure/db/writerClaimRepo.ts";
 import { OWNER, actor, build, db } from "./commandsFixture.ts";
 
@@ -119,5 +120,87 @@ describe("releaseClaimsOnWorkerEnd (the watcher's onFired)", () => {
     const { writerClaims } = held();
     releaseClaimsOnWorkerEnd(writerClaims, helper)(watch, "orca worker ctx_w1 finished: done");
     expect(writerClaims.take(["bug:1"], { channelId: "C2", threadTs: "2.2", actor: OWNER })).toEqual({ ok: true });
+  });
+});
+
+describe("ticket respects claims (bug #29)", () => {
+  const ticketSetup = () => {
+    const { deps, repo, writerClaims } = setup();
+    deps.settings = createSettingsRepo(db);
+    deps.settings.set("ticket_tracker", "https://notion.so/roadmap");
+    deps.settings.set("ticket_repos", "acme/acme-api");
+    deps.toolPolicy = () => ({ skipPermissions: true });
+    const seen: { system: string; liveDuring: string[] }[] = [];
+    deps.llm = {
+      complete: async (p) => {
+        seen.push({ system: p.system, liveDuring: repo.live().map((c) => c.key) });
+        return "raised it";
+      },
+    };
+    return { deps, repo, writerClaims, seen };
+  };
+
+  test("a claim held by the thread's worker: no fix PR, the ticket links the existing worker", async () => {
+    const { deps, repo, writerClaims, seen } = ticketSetup();
+    writerClaims.take(["bug:29"], { channelId: "C1", threadTs: "1.1", actor: OWNER });
+    writerClaims.bind(["bug:29"], "ctx_writer1", { channelId: "C1", threadTs: "1.1" });
+
+    expect(await run(deps, "ticket the inbox will not load")).toBe("raised it");
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.system).toContain("Do NOT open a PR: someone is already fixing this");
+    expect(seen[0]?.system).toContain("worker ctx_writer1");
+    expect(seen[0]?.system).toContain("linked to the existing fix");
+    expect(seen[0]?.system).not.toContain("When it is small:");
+    // it took no claim of its own and left the worker's alone
+    expect(repo.live().map((c) => c.key)).toEqual(["bug:29"]);
+  });
+
+  test("a claim on a job key the report names, held by another thread, also skips the fix", async () => {
+    const { deps, writerClaims, seen } = ticketSetup();
+    writerClaims.take(["bug:29"], { channelId: "C2", threadTs: "9.9", actor: OWNER });
+    writerClaims.bind(["bug:29"], "ctx_other", { channelId: "C2", threadTs: "9.9" });
+
+    await run(deps, "ticket bug #29 again: the inbox will not load");
+
+    expect(seen[0]?.system).toContain("worker ctx_other");
+    expect(seen[0]?.system).toContain("Do NOT open a PR");
+  });
+
+  test("no claim: the fix proceeds, takes its own claim for the run and releases it after", async () => {
+    const { deps, repo, writerClaims, seen } = ticketSetup();
+
+    await run(deps, "ticket the inbox will not load");
+
+    expect(seen[0]?.system).toContain("When it is small:");
+    expect(seen[0]?.system).not.toContain("Do NOT open a PR: someone");
+    expect(seen[0]?.liveDuring).toEqual(["branch:ticket-fix/C1-1.1"]);
+    expect(repo.live()).toHaveLength(0);
+    // while it ran, a writer for the same thread's job would have been refused
+    expect(writerClaims.take(["bug:29"], { channelId: "C1", threadTs: "1.1", actor: OWNER })).toEqual({ ok: true });
+  });
+
+  test("a ticket fix in flight holds the thread: a second ticket there opens no PR, and a failed run still releases", async () => {
+    const { deps, repo } = ticketSetup();
+    const nested: string[] = [];
+    deps.llm = {
+      complete: async (p) => {
+        if (nested.length === 0) {
+          nested.push("started");
+          nested.push(await run(deps, "ticket the inbox will not load again"));
+        }
+        return p.system;
+      },
+    };
+    const outer = await run(deps, "ticket the inbox will not load");
+    expect(outer).toContain("When it is small:");
+    // the second ticket ran while the first held its claim, so its prompt said "someone is already fixing this"
+    expect(nested[1]).toContain("Do NOT open a PR: someone is already fixing this");
+    expect(nested[1]).toContain("branch:ticket-fix/C1-1.1");
+    expect(repo.live()).toHaveLength(0);
+
+    deps.llm = { complete: async () => Promise.reject(new Error("boom")) };
+    expect(await run(deps, "ticket the inbox will not load")).toContain("boom");
+    expect(repo.live()).toHaveLength(0);
   });
 });

@@ -13,6 +13,7 @@ import { logSourceOrder } from "../../domain/investigation.ts";
 import { investigatePrompt } from "../../domain/investigatePrompt.ts";
 import { fanoutPrompt } from "../../domain/fanoutPrompt.ts";
 import { readPrompt } from "../../domain/readPrompt.ts";
+import { claimsCoveringTicket, holderLine, ticketFixKey, ticketJobKeys } from "../../domain/writerClaim.ts";
 import { isClaudeAuthError } from "../../domain/threadSession.ts";
 import { parseNoteArgs } from "../../domain/noteTarget.ts";
 import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
@@ -373,7 +374,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
     aliases: ["bug", "raise"],
     minRole: "pal",
     usage: "<what is wrong> | config [key] [value]",
-    summary: "raise a properly written, correctly routed ticket",
+    summary: "raise a properly written, correctly routed ticket (no second fix PR when a writer already holds the job)",
     run: async (ctx) => {
       const { deps, actor, channelId, threadTs, args, rest, prefix, reply } = ctx;
       const get = (k: string) => deps.settings?.get(k)?.trim() || undefined;
@@ -415,8 +416,23 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       const full = deps.toolPolicy?.("owner") ?? { skipPermissions: true };
       const policy = { ...full, timeoutMs: TICKET_TIMEOUT_MS };
       const name = botNameOf(deps);
+
+      // One writer per job: a claim held by this thread (a worker bound to it) or on a key the report names means the fix is
+      // already being written, so this ticket links to it and opens no PR. Otherwise its own fix takes a claim for the run, so a
+      // writer started meanwhile is refused instead of opening the second PR.
+      const who = { channelId, threadTs: threadTs ?? "" };
+      const claims = deps.writerClaims;
+      const now = deps.clock();
+      const covering = claims ? claimsCoveringTicket(claims.live(), who, ticketJobKeys(report)) : [];
+      const fixKey = claims && covering.length === 0 ? ticketFixKey(who, now) : undefined;
+      const taken = claims && fixKey ? claims.take([fixKey], { ...who, actor: actor.slackId }) : undefined;
+      const inFlight = covering.map((c) => `${c.key}: ${holderLine(c, now)}`);
+      if (taken && !taken.ok) inFlight.push(taken.error);
+      const release = () => {
+        if (claims && fixKey && taken?.ok) claims.release(fixKey, who, false);
+      };
       const params = {
-        system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, await deps.github?.whoami()),
+        system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, await deps.github?.whoami(), inFlight),
         messages: [{ role: "user" as const, content: report }],
         assistantName: name,
         policy,
@@ -428,42 +444,46 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         bill: { actor: actor.slackId, kind: "ticket", channel: channelId, threadTs },
       };
 
-      if (!reply) {
-        const out = await deps.llm.complete(params);
-        return out.trim() || "I could not raise that one.";
-      }
-
-      await reply(`🎫 raising a ticket for <@${actor.slackId}>`);
-      let out = "";
       try {
-        if (deps.llm.stream) {
-          const seen = new Set<string>();
-          const announce = (line: string) => {
-            if (seen.has(line)) return;
-            seen.add(line);
-            void reply(line);
-          };
-          out = await deps.llm.stream(params, (ev) => {
-            if (ev.type !== "tool" || ev.status !== "complete") return;
-            const ran = (ev.command ?? ev.title).toLowerCase();
-            if (/mcp: 🔌 [^\n]*notion-create-pages/.test(ran)) announce("📝 created the ticket");
-            if (/gh pr create\b/.test(ran)) announce("🔧 opened a PR for it");
-            if (/gh pr edit[^\n]*--add-reviewer/.test(ran)) announce("👀 asked for a review");
-          });
-        } else {
-          out = await deps.llm.complete(params);
+        if (!reply) {
+          const out = await deps.llm.complete(params);
+          return out.trim() || "I could not raise that one.";
         }
-      } catch (err) {
-        // The known failure mode of running on the host session: it lapsed. Say
-        // that, because nothing in the thread would otherwise suggest a login.
-        if (!isClaudeAuthError(err)) throw err;
-        await reply(
-          "🔑 I could not raise that one - the login on my host has lapsed, and a ticket needs it for Notion. Someone with access to the machine needs to run `claude` there and sign in again.",
-        );
+
+        await reply(`🎫 raising a ticket for <@${actor.slackId}>`);
+        let out = "";
+        try {
+          if (deps.llm.stream) {
+            const seen = new Set<string>();
+            const announce = (line: string) => {
+              if (seen.has(line)) return;
+              seen.add(line);
+              void reply(line);
+            };
+            out = await deps.llm.stream(params, (ev) => {
+              if (ev.type !== "tool" || ev.status !== "complete") return;
+              const ran = (ev.command ?? ev.title).toLowerCase();
+              if (/mcp: 🔌 [^\n]*notion-create-pages/.test(ran)) announce("📝 created the ticket");
+              if (/gh pr create\b/.test(ran)) announce("🔧 opened a PR for it");
+              if (/gh pr edit[^\n]*--add-reviewer/.test(ran)) announce("👀 asked for a review");
+            });
+          } else {
+            out = await deps.llm.complete(params);
+          }
+        } catch (err) {
+          // The known failure mode of running on the host session: it lapsed. Say
+          // that, because nothing in the thread would otherwise suggest a login.
+          if (!isClaudeAuthError(err)) throw err;
+          await reply(
+            "🔑 I could not raise that one - the login on my host has lapsed, and a ticket needs it for Notion. Someone with access to the machine needs to run `claude` there and sign in again.",
+          );
+          return "";
+        }
+        await reply(out.trim() || "I could not raise that one.");
         return "";
+      } finally {
+        release();
       }
-      await reply(out.trim() || "I could not raise that one.");
-      return "";
     },
   },
 ];
