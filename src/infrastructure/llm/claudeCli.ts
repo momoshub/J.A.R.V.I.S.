@@ -561,7 +561,8 @@ const spawnClaude = (
   const claudeCmd = [
     config.binPath ?? "claude",
     ...args,
-    ...agentGuardArgs(),
+    // Chat turns only: a workflow step is a background run that never blocked a thread, and its prompt tells it to run agents in the foreground.
+    ...(bill?.kind === "chat" ? agentGuardArgs() : []),
     ...(ownerTicket ? ["--disallowedTools", SLACK_CONNECTOR_SERVER] : []),
     ...connectorArgs(config, turnPolicy, useHostLogin, !!ownerTicket),
   ];

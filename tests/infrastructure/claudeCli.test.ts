@@ -387,6 +387,18 @@ describe("createClaudeCliLlm", () => {
     }
   });
 
+  test("the agent guard rides chat turns only, not a workflow step or a command", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$(printf '%s' "$*" | grep -c -- --settings)]\\"}"`,
+    );
+    const llm = createClaudeCliLlm({ binPath: bin, claudeJsonPath: join(tmpdir(), "does-not-exist.json") });
+    const ask = (kind: string) =>
+      llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], bill: { actor: "U1", kind } });
+    expect(await ask("chat")).toBe("[1]");
+    expect(await ask("workflow")).toBe("[0]");
+    expect(await ask("review")).toBe("[0]");
+  });
+
   test("an unreadable host config leaves MCP config alone instead of loading nothing", async () => {
     const bin = fakeBin(
       `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$(printf '%s' "$*" | tr -d '\\"\\\\')]\\"}"`,

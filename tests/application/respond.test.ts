@@ -380,6 +380,27 @@ describe("respond", () => {
       expect(await long).toEqual({ kind: "reply", text: "done" });
     });
 
+    test("a member's running turn is not ended by the owner's message", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      deps.users.upsert({ slackId: "U0OTHER0001", role: "executer", displayName: "o", addedBy: "system", createdAt: 1 });
+      const long = respond(deps, { ...thread, slackUserId: "U0OTHER0001", text: "long job", messageTs: "100.1" });
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("a bot-started running turn is not ended by the owner's message", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1", unprompted: true });
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
     test("a bot-started turn (tell, watch) is not an interrupt", async () => {
       const { deps, killed } = slowThenFast();
       deps.ownerInterrupt = true;

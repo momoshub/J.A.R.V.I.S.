@@ -156,8 +156,8 @@ const schema = z
     // While a restart waits, new messages still run, but each turn on this
     // budget (ms). Past it the thread is told to hold on and the turn is cut,
     // then picked up again by the next process on the same session.
-    OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
     RESTART_TURN_BUDGET_MS: z.coerce.number().int().positive().default(RESTART_TURN_BUDGET_MS),
+    OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
     // Not config of the bot: JARVIS_TEST_LOCK, JARVIS_TEST_LOCK_TIMEOUT_MS,
     // JARVIS_TEST_NICE and JARVIS_TEST_LOCK_DIR are read by the `bun test`
     // preload (tests/support/hostLock.ts) so full test runs queue per host.

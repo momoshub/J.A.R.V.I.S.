@@ -41,6 +41,11 @@ describe("agent guard", () => {
     }
   });
 
+  test("a call that says it only reads, or is an Explore agent, is research and passes", () => {
+    expect(agent({ prompt: "Find why git push fails in the pre-push hook; read only" }).decision).toBe("allow");
+    expect(agent({ subagent_type: "Explore", prompt: "how does gh pr checks get called" }).decision).toBe("allow");
+  });
+
   test("a background call is let through whatever it does", () => {
     expect(agent({ prompt: "git push and gh pr checks --watch", run_in_background: true }).decision).toBe("allow");
   });

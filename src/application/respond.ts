@@ -38,7 +38,8 @@ export type RespondDeps = HandleMessageDeps & Pick<FrontDeps, "workerCalls"> & {
    * The owner's own message into a thread whose turn is running ends that turn
    * (`OWNER_INTERRUPT`), so it is read at once instead of after the turn: a turn
    * blocked on a long tool call left an order unread for minutes. Same stop as
-   * the button, so the queued message runs next on the resumed session.
+   * the button, so the queued message runs next on the resumed session. Only a turn the
+   * owner typed is ended: a member's or a bot-started turn keeps running and the message queues.
    */
   ownerInterrupt?: boolean;
   /** In-flight turns, so one can be stopped from a button or a command. */
@@ -141,6 +142,7 @@ export const respond = async (
       messageTs: inbound.messageTs,
       startedAt: deps.clock(),
       ...(workflowThread ? { background: true } : {}),
+      ...(coalesceKind(inbound) !== undefined && inbound.slackUserId === deps.ownerSlackId ? { ownerTyped: true } : {}),
       ...(inbound.inboxRowId !== undefined ? { inboxRowId: inbound.inboxRowId } : {}),
     });
     const own: PendingTurn = { inbound, sink, onTurnStart, onRunTicket, tracked, runId };
@@ -330,7 +332,7 @@ export const respond = async (
     const interrupt = (): void => {
       if (!deps.ownerInterrupt || kind === undefined || inbound.slackUserId !== deps.ownerSlackId) return;
       const running = deps.runs?.current(key);
-      if (running && !running.background) deps.runs?.stopThread(key, OWNER_INTERRUPT_STOPPER);
+      if (running?.ownerTyped && !running.background) deps.runs?.stopThread(key, OWNER_INTERRUPT_STOPPER);
     };
     if (kind === undefined) return queue.run(key, () => chatTurn(own, inbound));
     const queued = queue.coalesce<PendingTurn, HandleResult>({

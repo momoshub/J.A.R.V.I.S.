@@ -53,6 +53,8 @@ export const guardAgentCall = (call: HookCall): GuardDecision => {
   const input = (call.tool_input && typeof call.tool_input === "object" ? call.tool_input : {}) as Record<string, unknown>;
   if (input.run_in_background === true) return { decision: "allow" };
   const text = (v: unknown): string => (typeof v === "string" ? v : "");
+  // Asked to only read: a question about how `git push` fails is research, not a push.
+  if (input.subagent_type === "Explore" || /\bread[- ]only\b/i.test(`${text(input.description)} ${text(input.prompt)}`)) return { decision: "allow" };
   const reason = longJobReason(text(input.description), text(input.prompt));
   return reason === undefined ? { decision: "allow" } : { decision: "deny", reason: foregroundAgentRefusal(reason) };
 };

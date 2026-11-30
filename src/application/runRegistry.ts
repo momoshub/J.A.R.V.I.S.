@@ -47,6 +47,11 @@ export type TrackedRun = {
    */
   readonly background?: boolean;
   /**
+   * The owner typed the message that started it (`respond`). Only such a turn is ended by the owner's next
+   * message (`OWNER_INTERRUPT`): a member's turn and a bot-started one (tell, watch hand-back, loop, nudge) keep running.
+   */
+  readonly ownerTyped?: boolean;
+  /**
    * The gateway inbox row that started it, if any. A turn started while a
    * restart waits runs on a budget, and past it the row is cut: this is how
    * the row finds the turn to stop.
