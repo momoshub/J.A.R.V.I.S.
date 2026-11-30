@@ -373,6 +373,7 @@ const main = async () => {
   // Host connector access: a turn the owner's own message started holds one, and nobody else's does.
   const ownerTickets = createOwnerTickets(() => Date.now());
   const selfPosts = createSelfPosts();
+  const isNotice = createNoticeLookup(db);
   const slackProxy = createSlackProxy({
     tickets: slackTickets,
     selfPosts,
@@ -380,7 +381,7 @@ const main = async () => {
     ownerSlackId: config.ownerSlackId,
     botToken: config.slackBotToken,
     // A turn may not rewrite an approval notice: its buttons decide things.
-    isNotice: createNoticeLookup(db),
+    isNotice,
     // The owner's extra methods (`slack-methods`), read per call; the built-in lists stay the floor.
     extraMethods: () => parseExtraMethods(settings.get(SETTING_KEYS.slackExtraMethods)),
     // An owner's chat.update outside the turn's channel is allowed only on a message this id wrote.
@@ -788,6 +789,7 @@ const main = async () => {
     log: (msg) => console.error(`[coordinator] ${msg}`),
   });
   const deps: RespondDeps = {
+    isNotice,
     users,
     messages,
     llm,

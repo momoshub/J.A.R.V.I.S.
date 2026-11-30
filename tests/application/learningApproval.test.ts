@@ -257,6 +257,31 @@ describe("only the owner can decide", () => {
   });
 });
 
+describe("a proposal is put into the voice before the owner is asked", () => {
+  test("the stored learning and the approval notice carry the normalised wording", async () => {
+    const d = build();
+    const p = await proposeLearning(d.learningApproval!, "Always keep replies short; no filler — ever.", MEMBER.slackId);
+    expect(p.ok && p.learning.content).toBe("always keep replies short, no filler, ever");
+    expect(slackCalls.posts[0]?.text).toContain("always keep replies short, no filler, ever");
+    // the quoted fact line has no semicolon (the template's own `&lt;` entity does)
+    expect(slackCalls.posts[0]?.text.split("\n").find((l) => l.startsWith("> "))).not.toContain(";");
+  });
+
+  test("the same fact in two spellings is one proposal", async () => {
+    const d = build();
+    const a = await proposeLearning(d.learningApproval!, "Keep it short; always", MEMBER.slackId);
+    const b = await proposeLearning(d.learningApproval!, "keep it short, always", MEMBER.slackId);
+    expect(a.ok && b.ok && a.learning.id === b.learning.id).toBe(true);
+    expect(d.learnings!.pending()).toHaveLength(1);
+  });
+
+  test("the owner's own typed fact is kept as typed", async () => {
+    const d = build();
+    await run(d, actor(), "learn Keep it short; always");
+    expect(d.learnings!.list().map((l) => l.content)).toEqual(["Keep it short; always"]);
+  });
+});
+
 describe("the Approve / Reject buttons", () => {
   const proposed = async () => {
     const d = build();
