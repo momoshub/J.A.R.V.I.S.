@@ -619,7 +619,8 @@ A small fix may also get a PR, but never a second one: if a writer already holds
 the job (a claim bound to the same thread, or on a `bug:` / `journey:` / `branch:`
 key the report names) the ticket opens no PR and links the existing worker and PR
 instead, and when it does fix it takes a claim for the run so a writer started
-meanwhile is refused.
+meanwhile in the same thread is refused (a writer in another thread can still take
+a `bug:` key the report named while the ticket runs).
 
 When the issue is not trivial it adds a short **Risk** section, and that section
 is *measured*: "47 accounts hit this in the last 24h, rising" rather than
