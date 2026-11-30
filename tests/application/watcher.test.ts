@@ -213,6 +213,16 @@ describe("watcher", () => {
     expect(turns).toHaveLength(0);
   });
 
+  test("a url watch stored before the exit contract is run wrapped, so a refused connection is not broken", async () => {
+    add({ check: "curl -sfS --max-time 20 -o /dev/null 'https://api.test/'" });
+    const seen: string[] = [];
+    const w = build(async (cmd) => (seen.push(cmd), { code: 1, output: "" }));
+    now += EVERY;
+    await w.tick();
+    expect(seen[0]).toContain("exit 1");
+    expect(seen[0]).toContain("c=$?");
+  });
+
   test("a check that errors once and then works is not held against it", async () => {
     add();
     let first = true;

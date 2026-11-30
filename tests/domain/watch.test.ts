@@ -17,6 +17,7 @@ import {
   QUIET_RULES,
   readyMessage,
   builtinCheck,
+  currentCheck,
   shellQuote,
   orcaWorkerEvent,
   WORKER_IDLE_MS,
@@ -201,6 +202,16 @@ describe("named waits", () => {
   test("a deployment, once there is something to curl", () => {
     const r = builtinCheck("url", "https://api.test/health");
     expect("check" in r && r.check).toContain("curl -sfS");
+  });
+
+  test("a url row armed before the exit contract runs wrapped, other checks are untouched", () => {
+    const legacy = "curl -sfS --max-time 20 -o /dev/null 'https://api.test/health?a=1&b=it'\\''s'";
+    const built = builtinCheck("url", "https://api.test/health?a=1&b=it's");
+    expect(currentCheck(legacy)).toBe("check" in built ? built.check : "");
+    expect(currentCheck("grep -q x /f")).toBe("grep -q x /f");
+    expect(currentCheck("curl -sfS --max-time 20 -o /dev/null 'https://x.test/'; rm -rf /")).toBe(
+      "curl -sfS --max-time 20 -o /dev/null 'https://x.test/'; rm -rf /",
+    );
   });
 
   test("a url wait exits 1 for everything but curl itself missing", () => {

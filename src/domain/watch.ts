@@ -141,6 +141,22 @@ export const watchesWorker = (check: string, dispatchId: string): boolean =>
 /** Single-quote for `sh -c`, so a url with an `&` cannot become two commands. */
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** The url check as watches armed before the exit contract stored it: bare curl, whose exit 7 or 28 is "not up yet". */
+const LEGACY_URL_CHECK = /^curl -sfS --max-time 20 -o \/dev\/null ('(?:[^']|'\\'')*')$/;
+
+/** The curl wrapper of the `url` kind for an already-quoted target. */
+const urlCheck = (quotedTarget: string): string =>
+  `curl -sfS --max-time 20 -o /dev/null ${quotedTarget} 2>/dev/null; c=$?; [ $c -eq 0 ] && exit 0; [ $c -eq 127 ] && exit 127; exit 1`;
+
+/**
+ * A stored check as it should run now. A `url` row armed before the exit contract holds bare curl, which would count a
+ * refused connection as broken and fail the watch after ten ticks; it runs wrapped instead, with no migration of the row.
+ */
+export const currentCheck = (check: string): string => {
+  const m = LEGACY_URL_CHECK.exec(check.trim());
+  return m?.[1] ? urlCheck(m[1]) : check;
+};
+
 /**
  * The shell predicate behind a named kind. Exit 0 means ready, 1 not yet; 2 and up is a broken check (see `MAX_CONSECUTIVE_ERRORS`),
  * so no kind may use it for a state that is only "not yet".
@@ -181,9 +197,7 @@ export const builtinCheck = (
   if (kind === "url") {
     if (!/^https?:\/\//i.test(target)) return { error: "`watch url` needs an http url" };
     // Only curl missing (127) is broken. Refused, reset, DNS, timeout and HTTP errors are a deploy that is not up yet: exit 1.
-    return {
-      check: `curl -sfS --max-time 20 -o /dev/null ${shellQuote(target)} 2>/dev/null; c=$?; [ $c -eq 0 ] && exit 0; [ $c -eq 127 ] && exit 127; exit 1`,
-    };
+    return { check: urlCheck(shellQuote(target)) };
   }
   // reply
   if (!opts.slackWaitScript) return { error: "I have no way to watch a Slack thread here" };

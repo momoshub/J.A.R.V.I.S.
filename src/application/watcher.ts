@@ -21,6 +21,7 @@ import {
   capReachedMessage,
   gaveUpMessage,
   hitMaxCap,
+  currentCheck,
   MAX_CONSECUTIVE_ERRORS,
   readyMessage,
   stoppedDispatchIds,
@@ -382,7 +383,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
 
     const startedAt = deps.clock();
-    const res = await deps.check(w.check, CHECK_TIMEOUT_MS);
+    const res = await deps.check(currentCheck(w.check), CHECK_TIMEOUT_MS);
     log(describeCheck(w, res, deps.clock() - startedAt));
     // The check can take seconds, and the watch may have been cancelled while
     // it ran - by `watch cancel`, or because the bot stopped that very worker on
