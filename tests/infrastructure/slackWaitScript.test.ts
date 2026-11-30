@@ -172,6 +172,31 @@ describe("slack-wait.sh on a long thread", () => {
     }
   }, 90_000);
 
+  test("a private channel the bot was not invited to is exit 2 (not_in_channel), never not yet", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const { method } = (await req.json()) as { method: string };
+        return method === "conversations.info"
+          ? Response.json({ ok: true, channel: { is_private: true } })
+          : Response.json({ ok: false, error: "not_in_channel" });
+      },
+    });
+    try {
+      const proc = Bun.spawn({
+        cmd: ["bash", SCRIPT, "C1", "1000.000001", "1.0"],
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, JARVIS_SLACK_TICKET: "jvsl_test", JARVIS_SLACK_API_URL: `http://127.0.0.1:${server.port}/api/slack` },
+      });
+      const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+      expect(code).toBe(2);
+      expect(stderr).toContain("Slack said: not_in_channel");
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
+
   test("a permanent Slack error is exit 2 with its reason: the check is broken", async () => {
     for (const error of ["thread_not_found", "invalid_auth"]) {
       const res = await answering(error);

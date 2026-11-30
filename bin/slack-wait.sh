@@ -6,7 +6,7 @@
 # Exits 0 as soon as a reply newer than <after-ts> exists (optionally only one
 # from a given person), 1 while there is nothing new, and 2 if the thread could
 # not be read for good (channel_not_found, thread_not_found, invalid_auth,
-# missing_scope, an unreadable answer): a watch counts exit 2 as a BROKEN check
+# missing_scope, not_in_channel on a private channel, an unreadable answer): a watch counts exit 2 as a BROKEN check
 # and gives up after ten in a row, with the reason from stderr. A read that
 # fails for a moment (ratelimited, fatal_error, internal_error,
 # service_unavailable, request_timeout, or no answer at all from the proxy) is
@@ -35,10 +35,10 @@ from=${4:-}
 # <thread-ts> may be a REPLY's ts (a link to a message inside a thread): Slack then
 # returns just that one message, so the check would sit at exit 1 forever. Ask
 # which thread it belongs to first and poll that root.
-rootout=$("$here/slack-read.sh" root "$channel" "$thread" 2>/dev/null) || {
-  echo "slack-wait: could not read the thread (slack-read.sh root failed)" >&2
-  exit 1
-}
+# slack-read.sh's own status is not the answer (a private channel the bot was not invited to
+# returns its not_in_channel JSON AND a non-zero status): read what it printed, whatever the
+# status, and let the parser below decide - empty is "no answer" (1), not_in_channel is for good (2).
+rootout=$("$here/slack-read.sh" root "$channel" "$thread" 2>/dev/null)
 root=$(printf '%s' "$rootout" | python3 -c '
 import json, sys
 raw = sys.stdin.read()
@@ -67,10 +67,7 @@ cursor=""
 page=0
 
 while [ "$page" -lt "$max_pages" ]; do
-  out=$("$here/slack-read.sh" replies-since "$channel" "$thread" "$after" $cursor 2>/dev/null) || {
-    echo "slack-wait: could not read the thread (slack-read.sh replies-since failed)" >&2
-    exit 1
-  }
+  out=$("$here/slack-read.sh" replies-since "$channel" "$thread" "$after" $cursor 2>/dev/null)
   # prints "hit" or "none <next-cursor>"; exits 2 when the page is not usable
   res=$(printf '%s' "$out" | python3 -c '
 import json, sys
