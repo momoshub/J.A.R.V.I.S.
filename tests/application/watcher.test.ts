@@ -182,6 +182,47 @@ describe("watcher", () => {
     expect(turns[0]?.text).toContain("kept failing to run");
   });
 
+  test("exit 2 and up is a broken check: ten in a row settle the watch as failed and hand back its first stderr line", async () => {
+    const created = add();
+    const w = build(async () => ({ code: 2, output: "", error: "exit 2: thread_not_found" }));
+    for (let i = 0; i < MAX_CONSECUTIVE_ERRORS - 1; i++) {
+      now += EVERY;
+      await w.tick();
+    }
+    expect(watches.get(created.id)?.state).toBe("waiting");
+    expect(turns).toHaveLength(0);
+    now += EVERY;
+    await w.tick();
+    expect(watches.get(created.id)?.state).toBe("failed");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain("kept failing to run");
+    expect(turns[0]?.text).toContain("thread_not_found");
+  });
+
+  test("exit 1 is not yet: it resets the error streak, so broken checks only count when consecutive", async () => {
+    const created = add({ deadlineAt: now + 100 * EVERY });
+    let n = 0;
+    const w = build(async () =>
+      ++n % 10 === 0 ? { code: 1, output: "" } : { code: 2, output: "", error: "exit 2: broken" },
+    );
+    for (let i = 0; i < 25; i++) {
+      now += EVERY;
+      await w.tick();
+    }
+    expect(watches.get(created.id)?.state).toBe("waiting");
+    expect(turns).toHaveLength(0);
+  });
+
+  test("a url watch stored before the exit contract is run wrapped, so a refused connection is not broken", async () => {
+    add({ check: "curl -sfS --max-time 20 -o /dev/null 'https://api.test/'" });
+    const seen: string[] = [];
+    const w = build(async (cmd) => (seen.push(cmd), { code: 1, output: "" }));
+    now += EVERY;
+    await w.tick();
+    expect(seen[0]).toContain("exit 1");
+    expect(seen[0]).toContain("c=$?");
+  });
+
   test("a check that errors once and then works is not held against it", async () => {
     add();
     let first = true;

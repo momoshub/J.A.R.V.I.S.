@@ -5,9 +5,11 @@
 //   orca-worker-wait.ts <dispatch-id> [--past-wait[=<armed-at-ms>]]
 //
 // Exits 0 and prints `orca worker <id> finished|died|waiting: <detail>` the
-// moment one of the three is true, 1 while it is still running, and 2 when
+// moment one of the three is true, and 1 while it is still running or when
 // Orca could not say (down, timed out, an answer that is not a worker
-// record) - which a watch keeps polling rather than reading as a death.
+// record): both are "not yet", which a watch keeps polling rather than
+// reading as a death. A watch counts exit 2 and up as a BROKEN check, so
+// only a bad dispatch id (a usage error) exits 2.
 // `orca` itself missing or failing to start exits 127, which the watcher
 // counts as a broken check and reports, instead of polling it for hours.
 // A worker silent at its prompt for 15 minutes with no report counts as
@@ -74,7 +76,7 @@ if (ev.kind === "running") {
 }
 if (ev.kind === "unknown") {
   console.log(`orca worker ${id}: could not tell (${ev.detail})`);
-  process.exit(2);
+  process.exit(1);
 }
 console.log(workerEventLine(id, ev));
 if (ev.kind !== "waiting") {

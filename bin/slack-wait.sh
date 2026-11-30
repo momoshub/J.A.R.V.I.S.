@@ -5,7 +5,12 @@
 #
 # Exits 0 as soon as a reply newer than <after-ts> exists (optionally only one
 # from a given person), 1 while there is nothing new, and 2 if the thread could
-# not be read at all (the reason goes to stderr, where the watch runner logs it).
+# not be read for good (channel_not_found, thread_not_found, invalid_auth,
+# missing_scope, not_in_channel on a private channel, an unreadable answer): a watch counts exit 2 as a BROKEN check
+# and gives up after ten in a row, with the reason from stderr. A read that
+# fails for a moment (ratelimited, fatal_error, internal_error,
+# service_unavailable, request_timeout, or no answer at all from the proxy) is
+# "not yet", exit 1, so an outage of Slack never ends a long watch.
 #
 # This is what lets the bot wait for an ANSWER: another agent's investigation
 # posted back into the thread, a colleague confirming a deploy, Amazon Q
@@ -18,6 +23,9 @@
 # the watch answered "nothing new" until its deadline.
 set -uo pipefail
 
+# Slack answers that say "try again", not "this will never work".
+TRANSIENT='ratelimited fatal_error internal_error service_unavailable request_timeout'
+
 here=$(cd "$(dirname "$0")" && pwd)
 channel=${1:?channel}
 thread=${2:?thread ts}
@@ -27,25 +35,30 @@ from=${4:-}
 # <thread-ts> may be a REPLY's ts (a link to a message inside a thread): Slack then
 # returns just that one message, so the check would sit at exit 1 forever. Ask
 # which thread it belongs to first and poll that root.
-rootout=$("$here/slack-read.sh" root "$channel" "$thread" 2>/dev/null) || {
-  echo "slack-wait: could not read the thread (slack-read.sh root failed)" >&2
-  exit 2
-}
+# slack-read.sh's own status is not the answer (a private channel the bot was not invited to
+# returns its not_in_channel JSON AND a non-zero status): read what it printed, whatever the
+# status, and let the parser below decide - empty is "no answer" (1), not_in_channel is for good (2).
+rootout=$("$here/slack-read.sh" root "$channel" "$thread" 2>/dev/null)
 root=$(printf '%s' "$rootout" | python3 -c '
 import json, sys
+raw = sys.stdin.read()
+if not raw.strip():
+    print("no answer from Slack", file=sys.stderr)
+    sys.exit(1)
 try:
-    d = json.load(sys.stdin)
+    d = json.loads(raw)
     m = (d.get("messages") or [{}])[0]
     if not d.get("ok"):
-        print("Slack said: %s" % d.get("error", "not ok"), file=sys.stderr)
-        sys.exit(2)
+        e = d.get("error", "not ok")
+        print("Slack said: %s" % e, file=sys.stderr)
+        sys.exit(1 if e in sys.argv[2].split() else 2)
     print(m.get("thread_ts") or m.get("ts") or sys.argv[1])
 except SystemExit:
     raise
 except Exception:
     print("unreadable answer from Slack", file=sys.stderr)
     sys.exit(2)
-' "$thread") || exit 2
+' "$thread" "$TRANSIENT") || exit $?
 thread=$root
 
 # A bound, not a target: 20 pages of 200 is 4000 new replies in one interval.
@@ -54,23 +67,25 @@ cursor=""
 page=0
 
 while [ "$page" -lt "$max_pages" ]; do
-  out=$("$here/slack-read.sh" replies-since "$channel" "$thread" "$after" $cursor 2>/dev/null) || {
-    echo "slack-wait: could not read the thread (slack-read.sh replies-since failed)" >&2
-    exit 2
-  }
+  out=$("$here/slack-read.sh" replies-since "$channel" "$thread" "$after" $cursor 2>/dev/null)
   # prints "hit" or "none <next-cursor>"; exits 2 when the page is not usable
   res=$(printf '%s' "$out" | python3 -c '
 import json, sys
 after = float(sys.argv[1])
 who = sys.argv[2]
+raw = sys.stdin.read()
+if not raw.strip():
+    print("no answer from Slack", file=sys.stderr)
+    sys.exit(1)
 try:
-    d = json.load(sys.stdin)
+    d = json.loads(raw)
 except Exception:
     print("unreadable answer from Slack", file=sys.stderr)
     sys.exit(2)
 if not d.get("ok"):
-    print("Slack said: %s" % d.get("error", "not ok"), file=sys.stderr)
-    sys.exit(2)
+    e = d.get("error", "not ok")
+    print("Slack said: %s" % e, file=sys.stderr)
+    sys.exit(1 if e in sys.argv[3].split() else 2)
 for m in d.get("messages", []):
     try:
         ts = float(m.get("ts", 0))
@@ -84,7 +99,7 @@ for m in d.get("messages", []):
     print("hit " + m.get("text", "")[:300].replace("\n", " "))
     sys.exit(0)
 print("none " + ((d.get("response_metadata") or {}).get("next_cursor") or ""))
-' "$after" "$from") || exit 2
+' "$after" "$from" "$TRANSIENT") || exit $?
   case "$res" in
     hit*) printf '%s\n' "${res#hit }"; exit 0 ;;
   esac

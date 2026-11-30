@@ -44,7 +44,7 @@ export const DEFAULT_DEADLINE_MS = 45 * 60_000;
  */
 export const WORKER_EVERY_MS = 30_000;
 export const WORKER_DEADLINE_MS = 3 * 60 * 60_000;
-/** Consecutive predicate errors before a watch gives up and says so. */
+/** Consecutive predicate errors (exit 2 and up, 127, a timeout) before a watch gives up and says so. Exit 1 is "not yet" and resets the streak. */
 export const MAX_CONSECUTIVE_ERRORS = 10;
 
 export type WatchState = "waiting" | "fired" | "expired" | "cancelled" | "failed";
@@ -141,8 +141,25 @@ export const watchesWorker = (check: string, dispatchId: string): boolean =>
 /** Single-quote for `sh -c`, so a url with an `&` cannot become two commands. */
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** The url check as watches armed before the exit contract stored it: bare curl, whose exit 7 or 28 is "not up yet". */
+const LEGACY_URL_CHECK = /^curl -sfS --max-time 20 -o \/dev\/null ('(?:[^']|'\\'')*')$/;
+
+/** The curl wrapper of the `url` kind for an already-quoted target. */
+const urlCheck = (quotedTarget: string): string =>
+  `curl -sfS --max-time 20 -o /dev/null ${quotedTarget} 2>/dev/null; c=$?; [ $c -eq 0 ] && exit 0; [ $c -eq 127 ] && exit 127; exit 1`;
+
 /**
- * The shell predicate behind a named kind. Exit 0 means ready.
+ * A stored check as it should run now. A `url` row armed before the exit contract holds bare curl, which would count a
+ * refused connection as broken and fail the watch after ten ticks; it runs wrapped instead, with no migration of the row.
+ */
+export const currentCheck = (check: string): string => {
+  const m = LEGACY_URL_CHECK.exec(check.trim());
+  return m?.[1] ? urlCheck(m[1]) : check;
+};
+
+/**
+ * The shell predicate behind a named kind. Exit 0 means ready, 1 not yet; 2 and up is a broken check (see `MAX_CONSECUTIVE_ERRORS`),
+ * so no kind may use it for a state that is only "not yet".
  *
  * `gh pr checks` exit codes are measured, not guessed: 0 when every check
  * passed, 8 while any is still running, 1 when one failed. Waiting for CI
@@ -179,7 +196,8 @@ export const builtinCheck = (
   }
   if (kind === "url") {
     if (!/^https?:\/\//i.test(target)) return { error: "`watch url` needs an http url" };
-    return { check: `curl -sfS --max-time 20 -o /dev/null ${shellQuote(target)}` };
+    // Only curl missing (127) is broken. Refused, reset, DNS, timeout and HTTP errors are a deploy that is not up yet: exit 1.
+    return { check: urlCheck(shellQuote(target)) };
   }
   // reply
   if (!opts.slackWaitScript) return { error: "I have no way to watch a Slack thread here" };
@@ -192,7 +210,7 @@ export const builtinCheck = (
 export type WatchArgs =
   | {
       readonly ok: true;
-      /** Shell predicate; exit 0 means ready. Empty means a plain timer. */
+      /** Shell predicate; exit 0 means ready, 1 not yet, anything else a broken check. Empty means a plain timer. */
       readonly check: string;
       readonly everyMs: number;
       readonly deadlineMs: number;
