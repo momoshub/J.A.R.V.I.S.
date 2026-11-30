@@ -165,7 +165,22 @@ describe("learning scope", () => {
 describe("normalizeProposal", () => {
   test("semicolons and dashes become commas, a trailing dot goes", () => {
     expect(normalizeProposal("keep replies short; no filler — ever.")).toBe("keep replies short, no filler, ever");
-    expect(normalizeProposal("range 1–2 is fine")).toBe("range 1, 2 is fine");
+    expect(normalizeProposal("a pause — then go")).toBe("a pause, then go");
+  });
+
+  test("a dash with no spaces is a range or a compound and becomes a hyphen", () => {
+    expect(normalizeProposal("office hours 9–5, Mon–Fri")).toBe("office hours 9-5, Mon-Fri");
+    expect(normalizeProposal("well—known fact")).toBe("well-known fact");
+  });
+
+  test("a fact that opens with a dash or semicolon does not start with a comma", () => {
+    expect(normalizeProposal("— start here")).toBe("start here");
+    expect(normalizeProposal("; start here")).toBe("start here");
+  });
+
+  test("spacing and commas inside code are untouched", () => {
+    expect(normalizeProposal("call `f(a , b)` and `,,` now")).toBe("call `f(a , b)` and `,,` now");
+    expect(normalizeProposal("use `split(\",,\")`; then stop")).toBe("use `split(\",,\")`, then stop");
   });
 
   test("a common sentence opener is lowercased, at the start and after a full stop", () => {

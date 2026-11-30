@@ -64,17 +64,18 @@ export const normalizeProposal = (fact: string): string => {
     last = (m.index ?? 0) + m[0].length;
   }
   parts.push({ text: fact.slice(last), prose: true });
-  const joined = parts
-    .map((p) =>
-      p.prose
-        ? p.text
-            .replace(/\s*[–—]\s*/g, ", ")
-            .replace(/\s*;\s*/g, ", ")
-            .replace(/(^|[.!?]\s+)([\p{L}']+)/gu, (_, lead: string, word: string) => lead + lowerStart(word))
-        : p.text,
-    )
-    .join("");
-  return joined.replace(/,\s*,/g, ",").replace(/\s+,/g, ",").replace(/[.\s]+$/, "");
+  const prose = (text: string): string =>
+    text
+      // a dash glued to both sides is a range or a compound (9–5, Mon–Fri), not a clause break
+      .replace(/(\S)[–—](?=\S)/g, "$1-")
+      .replace(/\s*[–—]\s*/g, ", ")
+      .replace(/\s*;\s*/g, ", ")
+      .replace(/(^|[.!?]\s+)([\p{L}']+)/gu, (_, lead: string, word: string) => lead + lowerStart(word))
+      .replace(/,(?:\s*,)+/g, ",")
+      .replace(/\s+,/g, ",");
+  // The comma clean-up stays inside prose parts so a code span or link comes back byte for byte.
+  const joined = parts.map((p) => (p.prose ? prose(p.text) : p.text)).join("");
+  return joined.replace(/^[,\s]+/, "").replace(/[.\s]+$/, "");
 };
 
 /** Button ids. `jv:` like every element of ours, but decided in code, never handed to the model. */
