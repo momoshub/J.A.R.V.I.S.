@@ -70,6 +70,14 @@ type PendingTurn = {
 /** The footer's `trigger`, when the bot's own sender (not a person) named one on the inbound. */
 const triggerPart = (inbound: InboundMessage) => (inbound.trigger ? { trigger: inbound.trigger } : {});
 
+/**
+ * The owner TYPED this message: a person-kind message (`coalesceKind`) of the owner's that the Slack intake marked as
+ * typed (`humanMessages`, set only for a tag, a DM or a followed-thread message). A reaction's prompt (the bug 🐛 format-fix)
+ * carries the owner's id and no marker, so it neither ends a running turn nor is a turn that one may end.
+ */
+const ownerTypedBy = (inbound: InboundMessage, owner: string): boolean =>
+  coalesceKind(inbound) !== undefined && inbound.slackUserId === owner && !!inbound.humanMessages?.length;
+
 export const respond = async (
   deps: RespondDeps,
   inbound: InboundMessage,
@@ -145,7 +153,7 @@ export const respond = async (
       messageTs: inbound.messageTs,
       startedAt: deps.clock(),
       ...(workflowThread ? { background: true } : {}),
-      ...(coalesceKind(inbound) !== undefined && inbound.slackUserId === deps.ownerSlackId ? { ownerTyped: true } : {}),
+      ...(ownerTypedBy(inbound, deps.ownerSlackId) ? { ownerTyped: true } : {}),
       ...(inbound.inboxRowId !== undefined ? { inboxRowId: inbound.inboxRowId } : {}),
     });
     const own: PendingTurn = { inbound, sink, onTurnStart, onRunTicket, tracked, runId };
@@ -333,7 +341,7 @@ export const respond = async (
     // Called right after the message is queued, never before: the turn ends and the
     // chain moves on, so the message must already be waiting in it.
     const interrupt = (): void => {
-      if (!deps.ownerInterrupt || kind === undefined || inbound.slackUserId !== deps.ownerSlackId) return;
+      if (!deps.ownerInterrupt || !ownerTypedBy(inbound, deps.ownerSlackId)) return;
       // A message `handleMessage` drops (empty or a bare mention) runs nothing after the stop.
       if (!hasContent(inbound.text)) return;
       const running = deps.runs?.current(key);

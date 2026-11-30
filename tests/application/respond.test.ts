@@ -345,13 +345,15 @@ describe("respond", () => {
       return { deps, started, killed };
     };
     const thread = { channelId: "C1", threadTs: "100.1" };
+    // what the Slack intake sets on a message a person typed
+    const typed = (userId: string, text: string, ts: string) => ({ ...thread, slackUserId: userId, text, messageTs: ts, humanMessages: [{ userId, text, messageTs: ts }] });
 
     test("the owner's message ends the running turn and runs next", async () => {
       const { deps, started, killed } = slowThenFast();
       deps.ownerInterrupt = true;
-      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
       await new Promise((r) => setTimeout(r, 20));
-      const order = await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      const order = await respond(deps, typed(OWNER, "promote it", "100.2"));
       expect(order).toEqual({ kind: "reply", text: "ok" });
       expect(killed).toEqual(["long job"]);
       expect(started.at(-1)).toContain("promote it");
@@ -362,9 +364,9 @@ describe("respond", () => {
       const { deps, killed } = slowThenFast();
       deps.ownerInterrupt = true;
       deps.users.upsert({ slackId: "U0OTHER0001", role: "executer", displayName: "o", addedBy: "system", createdAt: 1 });
-      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
       await new Promise((r) => setTimeout(r, 20));
-      const other = await respond(deps, { ...thread, slackUserId: "U0OTHER0001", text: "hello", messageTs: "100.2" });
+      const other = await respond(deps, typed("U0OTHER0001", "hello", "100.2"));
       expect(killed).toEqual([]);
       expect(other.kind).toBe("reply");
       expect(await long).toEqual({ kind: "reply", text: "done" });
@@ -373,9 +375,9 @@ describe("respond", () => {
     test("with the setting off the owner queues like anyone", async () => {
       const { deps, killed } = slowThenFast();
       deps.ownerInterrupt = false;
-      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
       await new Promise((r) => setTimeout(r, 20));
-      await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      await respond(deps, typed(OWNER, "promote it", "100.2"));
       expect(killed).toEqual([]);
       expect(await long).toEqual({ kind: "reply", text: "done" });
     });
@@ -383,21 +385,39 @@ describe("respond", () => {
     test("an empty or mention-only owner message does not end the running turn", async () => {
       const { deps, killed } = slowThenFast();
       deps.ownerInterrupt = true;
-      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
       await new Promise((r) => setTimeout(r, 20));
-      await respond(deps, { ...thread, slackUserId: OWNER, text: "", messageTs: "100.2" });
-      await respond(deps, { ...thread, slackUserId: OWNER, text: "<@UBOT00001>", messageTs: "100.3" });
+      await respond(deps, typed(OWNER, "", "100.2"));
+      await respond(deps, typed(OWNER, "<@UBOT00001>", "100.3"));
       expect(killed).toEqual([]);
       expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("an owner reaction prompt (no typed marker) neither ends a running turn nor is one that can be ended", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      // the bug-reaction shape: the owner's id, the bot's own text, no humanMessages
+      await respond(deps, { ...thread, slackUserId: OWNER, text: "fix the format of that message", messageTs: "100.2" });
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+      const { deps: d2, killed: k2 } = slowThenFast();
+      d2.ownerInterrupt = true;
+      const reaction = respond(d2, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(d2, typed(OWNER, "promote it", "100.2"));
+      expect(k2).toEqual([]);
+      expect(await reaction).toEqual({ kind: "reply", text: "done" });
     });
 
     test("a member's running turn is not ended by the owner's message", async () => {
       const { deps, killed } = slowThenFast();
       deps.ownerInterrupt = true;
       deps.users.upsert({ slackId: "U0OTHER0001", role: "executer", displayName: "o", addedBy: "system", createdAt: 1 });
-      const long = respond(deps, { ...thread, slackUserId: "U0OTHER0001", text: "long job", messageTs: "100.1" });
+      const long = respond(deps, typed("U0OTHER0001", "long job", "100.1"));
       await new Promise((r) => setTimeout(r, 20));
-      await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      await respond(deps, typed(OWNER, "promote it", "100.2"));
       expect(killed).toEqual([]);
       expect(await long).toEqual({ kind: "reply", text: "done" });
     });
@@ -407,7 +427,7 @@ describe("respond", () => {
       deps.ownerInterrupt = true;
       const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1", unprompted: true });
       await new Promise((r) => setTimeout(r, 20));
-      await respond(deps, { ...thread, slackUserId: OWNER, text: "promote it", messageTs: "100.2" });
+      await respond(deps, typed(OWNER, "promote it", "100.2"));
       expect(killed).toEqual([]);
       expect(await long).toEqual({ kind: "reply", text: "done" });
     });
@@ -415,7 +435,7 @@ describe("respond", () => {
     test("a bot-started turn (tell, watch) is not an interrupt", async () => {
       const { deps, killed } = slowThenFast();
       deps.ownerInterrupt = true;
-      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
       await new Promise((r) => setTimeout(r, 20));
       await respond(deps, { ...thread, slackUserId: OWNER, text: "steer", messageTs: "100.2", unprompted: true });
       expect(killed).toEqual([]);
