@@ -42,12 +42,19 @@ describe("agent guard", () => {
   });
 
   test("a call that says it only reads, or is an Explore agent, is research and passes", () => {
-    expect(agent({ prompt: "Find why git push fails in the pre-push hook; read only" }).decision).toBe("allow");
+    expect(agent({ prompt: "Summarise how the review loop works in selfUpdate.ts; read only" }).decision).toBe("allow");
     expect(agent({ subagent_type: "Explore", prompt: "how does gh pr checks get called" }).decision).toBe("allow");
+  });
+
+  test("read only never excuses a hard command: the bug-32 writer brief is still refused", () => {
+    expect(agent({ prompt: "the main checkout is read-only; work in your worktree, git push, then gh pr checks --watch" }).decision).toBe("deny");
+    expect(agent({ prompt: "read only: gh -R momoshub/x pr create --fill" }).decision).toBe("deny");
+    expect(agent({ prompt: "gh api repos/a/b/pulls/3/merge -X PUT" }).decision).toBe("deny");
   });
 
   test("a background call is let through whatever it does", () => {
     expect(agent({ prompt: "git push and gh pr checks --watch", run_in_background: true }).decision).toBe("allow");
+    expect(agent({ prompt: "git push", run_in_background: "true" }).decision).toBe("allow");
   });
 
   test("an unset run_in_background is guarded like false", () => {

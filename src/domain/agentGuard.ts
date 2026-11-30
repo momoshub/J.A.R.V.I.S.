@@ -25,21 +25,26 @@ export const AGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
 export const AGENT_GUARD_MATCHER = "Agent|Task";
 
 /** Words that make a helper's job a writer's, a PR's, CI's or a review loop's. */
-const LONG_JOB: readonly { name: string; re: RegExp }[] = [
-  { name: "git push", re: /\bgit\s+(?:-C\s+\S+\s+)?push\b/i },
-  { name: "gh pr create/checks/merge/review", re: /\bgh\s+pr\s+(?:create|checks|merge|review|ready)\b/i },
-  { name: "pr-create", re: /\bpr-create\b|\bgithub-app\.sh\b|\bmerge-when-green\b/i },
+const LONG_JOB: readonly { name: string; re: RegExp; hard?: true }[] = [
+  { name: "git push", re: /\bgit\s+(?:-C\s+\S+\s+)?push\b/i, hard: true },
+  { name: "gh pr create/checks/merge/review", re: /\bgh\s+(?:(?:-R|--repo)\s+\S+\s+)?pr\s+(?:create|checks|merge|review|ready)\b/i, hard: true },
+  { name: "gh api pull merge", re: /\bgh\s+api\b[^\n]{0,80}\/pulls\/\d+\/merge\b/i, hard: true },
+  { name: "pr-create", re: /\bpr-create\b|\bgithub-app\.sh\b|\bmerge-when-green\b/i, hard: true },
   { name: "open a PR", re: /\b(?:open|opens|opening|create|creates|creating|raise|file)\s+(?:a|the|an)?\s*(?:new\s+)?(?:PR|pull request)\b/i },
   { name: "watching checks", re: /\b(?:wait(?:ing)?\s+(?:for|on)|watch(?:ing)?|poll(?:ing)?)\b[^.\n]{0,40}\b(?:CI|checks|pipeline|workflow run|build)\b/i },
   { name: "CI green", re: /\bCI\b[^.\n]{0,40}\b(?:green|pass(?:es|ing)?|finish(?:es)?|complete[sd]?)\b/ },
-  { name: "--watch", re: /--watch\b/ },
+  { name: "--watch", re: /--watch\b/, hard: true },
   { name: "review loop", re: /\breview[\s-]+(?:loop|rounds?)\b/i },
   { name: "PR writer", re: /\b(?:PR|pull request)\s+writer\b|\bwriter\b[^.\n]{0,30}\b(?:PR|pull request)\b/i },
 ];
 
-/** Why an Agent call is a long job, or undefined when it reads as a short one. */
-export const longJobReason = (description: string, prompt: string): string | undefined =>
-  LONG_JOB.find((j) => j.re.test(`${description}\n${prompt}`))?.name;
+/**
+ * Why an Agent call is a long job, or undefined when it reads as a short one. `readOnly` (the call says it only
+ * reads) skips the soft wording only: a brief that names `git push` or `gh pr checks --watch` is refused even if it
+ * also says "read-only" ("the main checkout is read-only; git push from your worktree" is the bug-32 writer).
+ */
+export const longJobReason = (description: string, prompt: string, readOnly = false): string | undefined =>
+  LONG_JOB.find((j) => (j.hard || !readOnly) && j.re.test(`${description}\n${prompt}`))?.name;
 
 /** What the turn is told when its call is refused: the reason and the way to do it. */
 export const foregroundAgentRefusal = (reason: string): string =>
@@ -51,11 +56,12 @@ export type GuardDecision = { decision: "allow" } | { decision: "deny"; reason: 
 export const guardAgentCall = (call: HookCall): GuardDecision => {
   if (typeof call.tool_name !== "string" || !AGENT_TOOLS.has(call.tool_name)) return { decision: "allow" };
   const input = (call.tool_input && typeof call.tool_input === "object" ? call.tool_input : {}) as Record<string, unknown>;
-  if (input.run_in_background === true) return { decision: "allow" };
+  if (input.run_in_background === true || input.run_in_background === "true") return { decision: "allow" };
   const text = (v: unknown): string => (typeof v === "string" ? v : "");
-  // Asked to only read: a question about how `git push` fails is research, not a push.
-  if (input.subagent_type === "Explore" || /\bread[- ]only\b/i.test(`${text(input.description)} ${text(input.prompt)}`)) return { decision: "allow" };
-  const reason = longJobReason(text(input.description), text(input.prompt));
+  // An Explore agent only reads; a prompt that says so skips the soft wording (see `longJobReason`).
+  if (input.subagent_type === "Explore") return { decision: "allow" };
+  const readOnly = /\bread[- ]only\b/i.test(`${text(input.description)} ${text(input.prompt)}`);
+  const reason = longJobReason(text(input.description), text(input.prompt), readOnly);
   return reason === undefined ? { decision: "allow" } : { decision: "deny", reason: foregroundAgentRefusal(reason) };
 };
 
