@@ -159,6 +159,21 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
   });
 });
 
+describe("selfUpdateRules: verdict identity", () => {
+  test("the Orca guide has the role-ticket rule once: mint per role, bind, post with --sha, the bot stamps, flags off keep the old flow", () => {
+    expect(rules.split("verdict identity: when `worker-ticket").length).toBe(2);
+    for (const part of ["role:reviewer|verifier|flow-auditor", "`MERGE_GATE_ROLE_TICKETS=on`", "orca orchestration ask", "bin/github-app.sh comment <owner/repo> <pr> <file> --sha", "never as a PR review", "the bot appends a hidden stamp", "`MERGE_GATE_APP_VERDICTS=on`", "(the default)"]) {
+      expect(rules).toContain(part);
+    }
+    // the writer's merge-gate stays the writer's alone
+    expect(rules).toContain("a reviewer, verifier or auditor is minted no `merge-gate`");
+    expect(rules).not.toContain("a reviewer or verifier is minted none");
+  });
+  test("the background-agent variant has no tickets, so no role-ticket rule", () => {
+    expect(agentRules).not.toContain("verdict identity");
+  });
+});
+
 describe("selfUpdateRules, the restart and the checks", () => {
   test("the checks are stated as a gate, with the reason they are not optional", () => {
     // restarting into code that does not compile is a crash-loop KeepAlive

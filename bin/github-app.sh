@@ -2,7 +2,7 @@
 # Act on GitHub AS THE GITHUB APP (not as a person).
 #
 #   github-app.sh pr-create <owner/repo> --head <branch> --base <branch> --title <t> --body-file <f> [--draft]
-#   github-app.sh comment <owner/repo> <number> <body-file>
+#   github-app.sh comment <owner/repo> <number> <body-file> [--sha <full-head-sha>]
 #   github-app.sh review <owner/repo> <number> <APPROVE|REQUEST_CHANGES|COMMENT> [body-file]
 #   github-app.sh pr-edit <owner/repo> <number> [--title <t>] [--body-file <f>]
 #   github-app.sh pr-close <owner/repo> <number>
@@ -23,6 +23,14 @@
 # pending (ask again), conflict, refused (github.reasons say why) or disabled
 # (the bot's MERGE_GATE is off). Only a ticket that names merge-gate may ask;
 # bin/merge-when-green.sh is its caller.
+#
+# comment with a ROLE ticket (reviewer, verifier or flow-auditor: comment-only, minted by the
+# bot with `worker-ticket <owner/repo> <dispatch> role:<r>`) is how a verdict is posted as the
+# app: --sha, the full head sha the verdict judged, is required, and the bot itself appends a
+# hidden stamp (role, ticket id, dispatch id, that sha) as the last line of the comment and
+# records it; the worker never writes the stamp, a body that names it is refused, and only a
+# stamped comment counts for the merge gate with MERGE_GATE_APP_VERDICTS=on. Other tickets
+# take no --sha.
 #
 # ticket-renew is for an Orca worker: it extends its OWN worker ticket to now +
 # ttl (default 3h, at most 6h per renewal, 24h in all from the bind) and prints
@@ -62,7 +70,7 @@
 set -uo pipefail
 
 if [ "$#" -lt 2 ]; then
-  sed -n '3,44p' "$0" >&2
+  sed -n '3,52p' "$0" >&2
   exit 2
 fi
 
@@ -255,9 +263,13 @@ if action == "pr-create":
         p["body"] = read(f["--body-file"])
 elif action == "comment":
     p["number"] = number()
-    if len(rest) != 1:
+    if not rest:
         die("comment needs <body-file>")
-    p["body"] = read(rest[0])
+    body_file = rest.pop(0)
+    f = flags(["--sha"])
+    p["body"] = read(body_file)
+    if "--sha" in f:
+        p["sha"] = f["--sha"]
 elif action == "review":
     p["number"] = number()
     if not rest:

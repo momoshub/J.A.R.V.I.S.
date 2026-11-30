@@ -112,6 +112,20 @@ describe("github-app.sh", () => {
     expect(none.code).toBe(3);
   }, SLOW);
 
+  test("comment --sha carries the head sha a role ticket's verdict judged; a missing body file or a bad flag is exit 2, no stack trace", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const r = await run(["comment", "o/r", "5", file("[review round 1]\nVERDICT: clean"), "--sha", sha]);
+    expect(r.json()).toMatchObject({ action: "comment", number: 5, sha, body: "[review round 1]\nVERDICT: clean" });
+    expect("sha" in (await run(["comment", "o/r", "5", file("hi")])).json()).toBe(false);
+    const bad = await run(["comment", "o/r", "5", file("hi"), "--sha"]);
+    expect([bad.code, bad.stderr]).toEqual([2, expect.stringContaining("unexpected argument --sha")]);
+    const unknown = await run(["comment", "o/r", "5", file("hi"), "--nope", "x"]);
+    expect(unknown.code).toBe(2);
+    const missing = await run(["comment", "o/r", "5", "/nonexistent", "--sha", sha]);
+    expect([missing.code, missing.stderr]).toEqual([2, "cannot read /nonexistent\n"]);
+    expect(missing.stderr).not.toContain("Traceback");
+  }, SLOW);
+
   test("the other actions", async () => {
     expect((await run(["comment", "o/r", "5", file("hi")])).json()).toMatchObject({ action: "comment", number: 5, body: "hi" });
     expect((await run(["review", "o/r", "5", "APPROVE"])).json()).toMatchObject({ action: "review", event: "APPROVE" });

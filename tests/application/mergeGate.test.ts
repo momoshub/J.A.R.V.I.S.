@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createGithubActions, type GithubActionDeps } from "../../src/application/githubAppActions.ts";
 import { runMergeGate, type MergeGateConfig } from "../../src/application/mergeGate.ts";
 import type { AllowedUser } from "../../src/domain/types.ts";
+import { bodyHashOf, kindOf, stampBody, type VerdictStamp } from "../../src/domain/verdictStamp.ts";
+import type { VerdictRole } from "../../src/domain/workerTicket.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const config: MergeGateConfig = { enabled: true, requiredChecks: ["checks", "gitleaks"], attesters: ["rev"], botLogin: "jarvis[bot]" };
@@ -11,7 +13,7 @@ type World = {
   files?: ({ filename: string; previous_filename?: string } | string)[];
   checks?: { name: string; status: string; conclusion: string | null }[];
   reviews?: { user: { login: string; type?: string }; body: string; commit_id: string }[];
-  comments?: { user: { login: string; type?: string }; body: string; created_at?: string; updated_at?: string }[];
+  comments?: { id?: number; user: { login: string; type?: string }; body: string; created_at?: string; updated_at?: string }[];
   mergeFails?: Error;
 };
 
@@ -67,17 +69,61 @@ describe("runMergeGate", () => {
     expect(await runMergeGate(config, github().request, "o/r", 9, SHA)).toMatchObject({ decision: "merged" });
   });
 
-  test("appVerdicts reads GitHub's user.type: a human reviewer is refused, a bot one merges", async () => {
-    const mk = (type: string) =>
-      github({
-        reviews: [{ user: { login: "rev", type }, body: "[review round 1]\nVERDICT: clean", commit_id: SHA }],
-        comments: [{ user: { login: "rev", type }, body: `[verify] ${SHA}\nVERDICT: verified` }],
-      });
-    const human = mk("User");
-    expect(await runMergeGate({ ...config, appVerdicts: true }, human.request, "o/r", 9, SHA)).toMatchObject({ decision: "refused" });
-    expect(human.calls.some((c) => c.startsWith("PUT"))).toBe(false);
-    expect(await runMergeGate({ ...config, appVerdicts: true }, mk("Bot").request, "o/r", 9, SHA)).toMatchObject({ decision: "merged" });
-    expect(await runMergeGate(config, mk("User").request, "o/r", 9, SHA)).toMatchObject({ decision: "merged" });
+  describe("appVerdicts: only role-stamped comments of the app, backed by the bot's own rows", () => {
+    const AUDIT = `[flow-audit]\nHEAD: ${SHA}\n| 1 | x | ${SHA.slice(0, 7)} | SUPPORTED |\nVERDICT: clean`;
+    const ROLE_TEXT: Record<VerdictRole, string> = { reviewer: "[review round 1]\nVERDICT: clean", verifier: `[verify] ${SHA}\nVERDICT: verified`, "flow-auditor": AUDIT };
+    const ROLES: VerdictRole[] = ["reviewer", "verifier", "flow-auditor"];
+    const marker = (role: VerdictRole, o: { sha?: string; dispatch?: string } = {}) => ({ role, ticketId: `${ROLES.indexOf(role)}`.repeat(8), dispatchId: o.dispatch ?? `ctx_${role}`, sha: o.sha ?? SHA });
+    const stampedComment = (id: number, role: VerdictRole, o: { sha?: string; dispatch?: string } = {}) => ({ id, user: { login: "jarvis[bot]", type: "Bot" }, body: stampBody(ROLE_TEXT[role], marker(role, o)) });
+    const hashOf = (role: VerdictRole) => bodyHashOf(stampBody(ROLE_TEXT[role], marker(role)));
+    const rows = (): Map<number, VerdictStamp> => new Map(ROLES.map((r, i) => [i + 1, { repo: "o/r", number: 9, commentId: i + 1, ...marker(r), kind: kindOf(ROLE_TEXT[r]), createdAt: 1, bodyHash: hashOf(r) } satisfies VerdictStamp]));
+    const gate = { ...config, appVerdicts: true, attesters: [] as string[] };
+    const run = (g: ReturnType<typeof github>, stamps: Map<number, VerdictStamp>, writerDispatch?: string) =>
+      runMergeGate(gate, g.request, "o/r", 9, SHA, { stamps: () => [...stamps.values()], ...(writerDispatch ? { writerDispatch } : {}) });
+    const three = () => ROLES.map((r, i) => stampedComment(i + 1, r));
+    const noReviews = { reviews: [] as NonNullable<World["reviews"]> };
+
+    test("three stamped comments whose rows match merge", async () => {
+      const g = github({ ...noReviews, comments: three() });
+      expect(await run(g, rows())).toMatchObject({ decision: "merged" });
+      expect(g.calls.some((c) => c.startsWith("PUT"))).toBe(true);
+    });
+
+    test("a human reviewer and verifier (even named attesters) are refused, nothing merges", async () => {
+      const mk = (type: string) =>
+        github({ reviews: [{ user: { login: "rev", type }, body: "[review round 1]\nVERDICT: clean", commit_id: SHA }], comments: [{ user: { login: "rev", type }, body: `[verify] ${SHA}\nVERDICT: verified` }] });
+      const human = mk("User");
+      expect(await runMergeGate({ ...gate, attesters: ["rev"] }, human.request, "o/r", 9, SHA)).toMatchObject({ decision: "refused" });
+      expect(human.calls.some((c) => c.startsWith("PUT"))).toBe(false);
+      // a bot-typed login is no stamp either
+      expect(await runMergeGate({ ...gate, attesters: ["rev"] }, mk("Bot").request, "o/r", 9, SHA)).toMatchObject({ decision: "refused" });
+      // with the flag off it merges as before
+      expect(await runMergeGate({ ...config }, mk("User").request, "o/r", 9, SHA)).toMatchObject({ decision: "merged" });
+    });
+
+    test("a stamp typed into a comment of the app has no row, so it is refused", async () => {
+      const g = github({ ...noReviews, comments: three() });
+      const missing = rows();
+      missing.delete(1);
+      const out = await run(g, missing);
+      expect(out).toMatchObject({ decision: "refused" });
+      expect(g.calls.some((c) => c.startsWith("PUT"))).toBe(false);
+    });
+
+    test("a stamp on an old sha, and one from the writer's own dispatch, are refused", async () => {
+      const old = "b".repeat(40);
+      const stale = github({ ...noReviews, comments: [stampedComment(1, "reviewer", { sha: old }), ...three().slice(1)] });
+      const staleRows = rows();
+      staleRows.set(1, { ...staleRows.get(1)!, sha: old });
+      expect(await run(stale, staleRows)).toMatchObject({ decision: "refused" });
+      const own = github({ ...noReviews, comments: three() });
+      expect(await run(own, rows(), "ctx_verifier")).toMatchObject({ decision: "refused" });
+    });
+
+    test("an edited stamped comment is refused", async () => {
+      const edited = { ...three()[0]!, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z" };
+      expect(await run(github({ ...noReviews, comments: [edited, ...three().slice(1)] }), rows())).toMatchObject({ decision: "refused" });
+    });
   });
 
   test("a red check -> refused, no merge call", async () => {

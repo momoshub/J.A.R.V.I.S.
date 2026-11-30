@@ -80,7 +80,7 @@ export type ActionRequest = {
   draft?: unknown;
   event?: unknown;
   method?: unknown;
-  /** `merge-gate` only: the head commit the caller built and tested. */
+  /** `merge-gate`: the head commit the caller built and tested. `comment` with a role ticket: the head the verdict judged (40 hex; the bot stamps it). */
   sha?: unknown;
   labels?: unknown;
   reviewers?: unknown;
@@ -141,6 +141,7 @@ export const planAction = (req: ActionRequest): Plan => {
   switch (action) {
     case "comment":
       if (!text.trim()) return fail("comment needs a non-empty body");
+      if (req.sha !== undefined && !/^[0-9a-fA-F]{40}$/.test(str(req.sha).trim())) return fail("a comment's sha must be the full 40-hex head sha");
       return done([{ method: "POST", path: `${issue}/comments`, body: { body: text } }]);
     case "review": {
       const event = str(req.event).toUpperCase();

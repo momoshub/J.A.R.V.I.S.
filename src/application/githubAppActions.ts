@@ -11,6 +11,7 @@
  */
 import {
   type ActionRequest,
+  type GithubCall,
   deniedMessage,
   mayActAsApp,
   permissionFor,
@@ -24,7 +25,9 @@ import { seededBook } from "../domain/roleSeed.ts";
 import { isAllowedOwner } from "../domain/githubApp.ts";
 import type { AllowedUser } from "../domain/types.ts";
 import type { CommandLogRepo } from "../infrastructure/db/commandLogRepo.ts";
+import type { VerdictRole } from "../domain/workerTicket.ts";
 import { isWorkerToken, parseTtl, RENEW_ACTION, WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
+import { bodyHashOf, kindOf, MARKER_WORD, stampBody, type VerdictStamp } from "../domain/verdictStamp.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import { type MergeGateConfig, runMergeGate } from "./mergeGate.ts";
 import type { Clock } from "./ports.ts";
@@ -73,6 +76,13 @@ export type GithubActionDeps = {
   slug: string;
   /** The `merge-gate` action's rules (`MERGE_GATE*`). Absent = off: the action answers `disabled` and the script keeps its old path. */
   mergeGate?: Omit<MergeGateConfig, "botLogin">;
+  /**
+   * `MERGE_GATE_ROLE_TICKETS`: a role ticket's comment is stamped (role, ticket id, dispatch, the head sha it declared) and audited
+   * in `stamps`. Absent = off: a role ticket is refused every call, so none can be minted into use.
+   */
+  roleTickets?: boolean;
+  /** The bot's audit rows of stamped verdicts (`verdict_stamps`); the merge gate reads them back. */
+  stamps?: { add: (stamp: VerdictStamp) => void; ofPr: (repo: string, number: number) => VerdictStamp[] };
 };
 
 export type GithubActionResult = { url?: string; number?: number; github: unknown };
@@ -105,7 +115,7 @@ const describe = (req: ActionRequest): string =>
     req.base && `base=${String(req.base)}`,
     req.event,
     req.method,
-    req.action === "merge-gate" && typeof req.sha === "string" && `sha=${req.sha.slice(0, 7)}`,
+    (req.action === "merge-gate" || req.action === "comment") && typeof req.sha === "string" && `sha=${req.sha.slice(0, 7)}`,
     typeof req.ttl === "string" && req.ttl && `ttl=${req.ttl.slice(0, 12)}`,
     req.action === "pr-create" && `draft=${req.draft === true}`,
     typeof req.title === "string" && req.title && `title=${req.title.length}ch`,
@@ -160,6 +170,29 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
     }
   };
 
+  /**
+   * What stamping a comment means. A role ticket's comment (needs MERGE_GATE_ROLE_TICKETS, a PR number and the declared head sha) goes out
+   * with the marker the bot writes; everything else must carry no marker and no sha. A string is the refusal.
+   */
+  const stampPlan = (
+    plan: Extract<ReturnType<typeof planAction>, { ok: true }>,
+    req: ActionRequest,
+    worker: { id: string; dispatchId: string; role?: VerdictRole } | undefined,
+  ): string | { calls: GithubCall[]; row: Pick<VerdictStamp, "ticketId" | "role" | "dispatchId" | "sha"> } | undefined => {
+    const body = typeof req.body === "string" ? req.body : "";
+    if (MARKER_WORD.test(body)) return "a comment may not contain the bot's verdict marker: the bot writes it, for a role ticket only";
+    if (!worker?.role) return req.sha === undefined ? undefined : "sha is only for a role ticket's verdict comment";
+    if (deps.roleTickets !== true) return "role tickets are off (MERGE_GATE_ROLE_TICKETS)";
+    if (!deps.stamps) return "role tickets are not wired here";
+    const sha = typeof req.sha === "string" ? req.sha.trim().toLowerCase() : "";
+    if (!/^[0-9a-f]{40}$/.test(sha)) return "a role ticket's comment must declare the full 40-hex head sha it judged (--sha)";
+    const marker = { role: worker.role, ticketId: worker.id, dispatchId: worker.dispatchId, sha };
+    return {
+      calls: plan.calls.map((c) => ({ ...c, body: { body: stampBody(body, marker) } })),
+      row: marker,
+    };
+  };
+
   return {
     endWorker: async (ticketId) => {
       const p = held.get(ticketId);
@@ -187,7 +220,8 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
           })
         : undefined;
       const ctx = worker?.ok ? worker : worker ? { actor: worker.actor ?? "worker-ticket", channel: worker.channel ?? "" } : deps.resolve(ticket);
-      const tag = worker ? ` worker=${worker.dispatchId ?? "unbound"} t=${worker.id ?? "?"}` : "";
+      const role = worker?.ok ? worker.role : undefined;
+      const tag = worker ? ` worker=${worker.dispatchId ?? "unbound"} t=${worker.id ?? "?"}${role ? ` role=${role}` : ""}` : "";
       const user = deps.users.get(ctx.actor);
       const log = (ok: boolean, result: string): void =>
         deps.audit.add(
@@ -269,12 +303,30 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
             plan.repo,
             Number(req.number),
             String(req.sha).trim(),
+            { stamps: deps.stamps?.ofPr, ...(worker?.ok && worker.dispatchId ? { writerDispatch: worker.dispatchId } : {}) },
           );
           log(outcome.decision === "merged", `merge-gate ${outcome.decision}${"reasons" in outcome ? `: ${outcome.reasons.join("; ")}` : ""}`);
           return { number: Number(req.number), github: outcome };
         }
+        // A verdict is stamped by the bot, never by its writer: a body carrying the marker's opening is refused for every caller (prose that only mentions the name is fine), and only a role ticket's comment gets one.
+        const stamp = plan.action === "comment" ? stampPlan(plan, req, worker?.ok ? worker : undefined) : undefined;
+        if (typeof stamp === "string") return refuse(stamp);
         const outs: unknown[] = [];
-        for (const c of plan.calls) outs.push(await deps.github.request(installation, c.method, c.path, c.body));
+        for (const c of stamp ? stamp.calls : plan.calls) outs.push(await deps.github.request(installation, c.method, c.path, c.body));
+        if (stamp) {
+          const commentId = Number((outs[0] as { id?: unknown } | undefined)?.id);
+          if (Number.isInteger(commentId)) {
+            try {
+              // Hash what GitHub says it stored (the POST's answer), else what was sent.
+              const posted = (outs[0] as { body?: unknown }).body;
+              const sent = (stamp.calls[0]?.body as { body?: string } | undefined)?.body ?? "";
+              deps.stamps?.add({ repo: plan.repo, number: Number(req.number), commentId, ...stamp.row, kind: kindOf(String(req.body)), createdAt: deps.clock(), bodyHash: bodyHashOf(typeof posted === "string" ? posted : sent) });
+            } catch (e) {
+              // The comment is posted without its audit row: the gate refuses a verdict-shaped comment with a stamp it has no row for.
+              logAndIgnore("record verdict stamp")(e);
+            }
+          }
+        }
         const out = outs.length === 1 ? outs[0] : outs;
         const summary = summarize(out);
         log(true, summary.url ?? `${plan.action} ok`);

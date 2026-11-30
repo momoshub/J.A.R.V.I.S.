@@ -19,6 +19,7 @@
  * Text in, text out: the script owns every git and gh call. Policy text is
  * passed in already read from origin/main, never from the PR branch.
  */
+import { parseStamp } from "./verdictStamp.ts";
 import { type PolicyDoc, policyExcerpts } from "./verifyBrief.ts";
 
 /** The most review rounds a PR gets without the owner approving an extension (self-fix guide). */
@@ -66,8 +67,9 @@ const statusOf = (cell: string): ClaimStatus | undefined => {
 
 /**
  * Every row of the claims table: a line with two or more pipes (a leading one is optional in markdown) that is not the header (last cell `Status`) or the `---` rule. The
- * status is the LAST non-empty cell, so a row with two status words (`| SUPPORTED | FALSE |`) reads as FALSE, and a row
- * whose last cell is no status at all comes back with `status: undefined`, never silently dropped.
+ * status is the worst of the row: UNSUPPORTED or FALSE in ANY cell makes the row that (lower case words in a claim's own text do not count, only
+ * the upper-case word an auditor writes as a status, e.g. `**FALSE**` in the evidence column), else the LAST non-empty cell must be SUPPORTED.
+ * A row whose last cell is no status and that names none elsewhere comes back with `status: undefined`, never silently dropped.
  */
 export const claimRows = (body: string): { line: string; status: ClaimStatus | undefined }[] =>
   body.split("\n").flatMap((raw) => {
@@ -80,8 +82,16 @@ export const claimRows = (body: string): { line: string; status: ClaimStatus | u
     if (cells.length === 0 || cells.every((c) => /^:?-{2,}:?$/.test(c))) return [];
     const last = cells[cells.length - 1] ?? "";
     if (statusWords(last) === "STATUS") return [];
-    return [{ line, status: statusOf(last) }];
+    const bad = [...cells.slice(0, -1).map(shoutedStatus), statusOf(last)].filter((s) => s === "UNSUPPORTED" || s === "FALSE");
+    return [{ line, status: bad.includes("UNSUPPORTED") ? "UNSUPPORTED" : bad.includes("FALSE") ? "FALSE" : statusOf(last) }];
   });
+
+/** A status word written in capitals inside any cell but the last: `UNSUPPORTED` or `FALSE`, however the markdown dresses it. */
+const shoutedStatus = (cell: string): ClaimStatus | undefined => {
+  const words = cell.replace(/[^A-Za-z]+/g, " ").split(" ");
+  if (words.includes("UNSUPPORTED")) return "UNSUPPORTED";
+  return words.includes("FALSE") ? "FALSE" : undefined;
+};
 
 export type ParsedAudit = { ok: true; verdict: typeof FLOW_AUDIT_CLEAN | typeof FLOW_AUDIT_BAD; sha: string } | { ok: false; reason: string };
 
@@ -93,8 +103,12 @@ export type ParsedAudit = { ok: true; verdict: typeof FLOW_AUDIT_CLEAN | typeof 
 export const parseFlowAudit = (body: string): ParsedAudit => {
   const lines = body.split("\n").map((l) => l.trim());
   if (!(lines.find(Boolean) ?? "").toLowerCase().startsWith(FLOW_AUDIT_MARKER)) return { ok: false, reason: `the comment does not open with ${FLOW_AUDIT_MARKER}` };
-  // a line counts as a VERDICT line however markdown dresses it: `**VERDICT: clean**`, `> VERDICT: ...`, `- VERDICT: ...`
-  const verdictLines = lines.filter((l) => /^verdict\b/i.test(l.replace(/^[\s>*_`#-]+/, "")));
+  // a line counts as a VERDICT line however it is dressed: `**VERDICT: clean**`, `> VERDICT: ...`, `- VERDICT: ...`, `1. VERDICT: ...`, `Final VERDICT: ...`.
+  // A table row is judged by its first cell, so a claim row quoting a verdict is no verdict line but `VERDICT: x | y | SUPPORTED` still is one.
+  const verdictLines = lines.filter((l) => {
+    const first = (l.match(/\|/g) ?? []).length >= 2 ? (l.replace(/^\|+\s*/, "").split("|")[0] ?? "") : l;
+    return /^[^|:]{0,20}\bverdict\b[^|:]{0,20}:/i.test(first.replace(/^[\s>*_`#+•-]*(?:\d+[.)]\s*)?[\s>*_`#+•-]*/, "").replace(/[*_`]/g, ""));
+  });
   if (verdictLines.length !== 1) return { ok: false, reason: `${verdictLines.length} VERDICT lines, exactly one is allowed` };
   const m = lastLine(body).match(/^VERDICT:\s*(clean|bullshit found)\s*$/i);
   if (!m) return { ok: false, reason: "the last line is not `VERDICT: clean` or `VERDICT: bullshit found`" };
@@ -184,7 +198,10 @@ export const markerOf = (body: string): { kind: MarkerKind; round?: number } => 
 };
 
 /** The verdict a body ends with, or the reason it has none: exactly one `VERDICT:` line, and it is the last. */
-export const verdictOf = (body: string): { verdict?: string; problem?: string } => {
+export const verdictOf = (raw: string): { verdict?: string; problem?: string } => {
+  // a verdict the bot stamped ends with its marker line: the worker's words are the text above it
+  const stamped = parseStamp(raw);
+  const body = stamped.ok ? stamped.text : raw;
   const count = body.split("\n").filter((l) => /^\s*verdict\b/i.test(l)).length;
   if (count !== 1) return { problem: `${count} VERDICT lines` };
   const m = lastLine(body).match(/^VERDICT:\s*(.+?)\s*$/i);
@@ -364,7 +381,7 @@ HEAD: <the full head sha above>
 <a few lines: every UNSUPPORTED or FALSE row and every computed gap you did not clear, with what would settle it>
 VERDICT: clean
 
-Status is exactly SUPPORTED (evidence found and it holds), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it). The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment starts with VERDICT. \`clean\` only when every row is SUPPORTED and every computed gap is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a gap you cannot clear, is \`bullshit found\`. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
+Status is exactly SUPPORTED (evidence found and it holds), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it). The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment is a VERDICT line, however it is numbered, bulleted or prefixed. \`clean\` only when every row is SUPPORTED and every computed gap is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a gap you cannot clear, is \`bullshit found\`. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
 
 const table = (head: readonly string[], rows: readonly (readonly string[])[]): string =>
   rows.length === 0 ? "(none)" : [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`)].join("\n");
