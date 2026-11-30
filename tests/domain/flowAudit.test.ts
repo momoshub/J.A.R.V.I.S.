@@ -181,6 +181,29 @@ describe("parseFlowAudit / flowAuditProblem", () => {
     expect(flowAuditProblem(`[flow-audit]\nHEAD: ${H2}\nnothing\nVERDICT: clean`, H2)).toContain("no claims table");
   });
 
+  test("a CORRECTED row (false when made, corrected on record by a named round or comment) stands under clean", () => {
+    for (const status of ["CORRECTED by fix round 3", "CORRECTED by comment 4400112233", "**CORRECTED by fix round 12**"]) {
+      expect(flowAuditProblem(audit({ status }), H2)).toBeUndefined();
+      expect(claimRows(table(status)).map((r) => r.status)).toEqual(["CORRECTED"]);
+    }
+    expect(flowAuditProblem(audit({ extra: "| 2 | docs claim retracted | comment-9 | the head has no such line | CORRECTED by fix round 2 |\n" }), H2)).toBeUndefined();
+  });
+
+  test("clean with a FALSE or UNSUPPORTED row is still rejected beside a CORRECTED one", () => {
+    for (const bad of ["FALSE", "UNSUPPORTED"]) {
+      const body = audit({ status: "CORRECTED by fix round 3", extra: `| 2 | x | c | e | ${bad} |\n` });
+      expect(flowAuditProblem(body, H2)).toContain("UNSUPPORTED or FALSE row");
+    }
+    expect(flowAuditProblem(audit({ status: "CORRECTED by fix round 3", extra: "| 2 | x | c | FALSE | CORRECTED by fix round 3 |\n" }), H2)).toContain("UNSUPPORTED or FALSE row");
+  });
+
+  test("a CORRECTED with no named correction is no status, so clean is rejected", () => {
+    for (const status of ["CORRECTED", "CORRECTED by fix round", "CORRECTED by someone", "CORRECTED (fixed later)", "CORRECTED by fix round 3 (maybe)", "corrected by fix round 3"]) {
+      expect(flowAuditProblem(audit({ status }), H2)).toContain("no recognisable status");
+    }
+    expect(flowAuditProblem(audit({ status: "CORRECTED", verdict: "bullshit found" }), H2)).toContain("no recognisable status");
+  });
+
   test("malformed: no marker, verdict not last, a missing or doubled HEAD, an unknown verdict", () => {
     expect(flowAuditProblem(audit().replace("[flow-audit]", "audit"), H2)).toContain("does not open with [flow-audit]");
     expect(flowAuditProblem(`${audit()}trailing words`, H2)).toContain("last line");
@@ -294,6 +317,8 @@ describe("buildFlowAuditBrief", () => {
   test("asks for the table, HEAD, and exactly one VERDICT line", () => {
     expect(brief).toContain("SUPPORTED");
     expect(brief).toContain("UNSUPPORTED");
+    expect(brief).toContain("CORRECTED by fix round <N>");
+    expect(brief).toContain("History alone never blocks the merge");
     expect(brief).toContain("VERDICT: bullshit found");
     expect(brief).toContain("no other line of the comment is a VERDICT line");
   });

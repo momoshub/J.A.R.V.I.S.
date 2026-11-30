@@ -8,7 +8,7 @@
  * a probe-gate number has a report behind it, the round cap, and what the
  * coordinator reports. A read-only opus auditor does that, after the reviewer
  * and verifier and before the merge, and posts one `[flow-audit]` comment: a
- * claims table (SUPPORTED / UNSUPPORTED / FALSE), a `HEAD: <sha>` line and
+ * claims table (SUPPORTED / CORRECTED / UNSUPPORTED / FALSE), a `HEAD: <sha>` line and
  * exactly one last line `VERDICT: clean` or `VERDICT: bullshit found`.
  *
  * This file builds the auditor's brief from the PR's own record (every push sha
@@ -28,7 +28,7 @@ export const REVIEW_ROUND_CAP = 15;
 export const FLOW_AUDIT_MARKER = "[flow-audit]";
 export const FLOW_AUDIT_CLEAN = "clean";
 export const FLOW_AUDIT_BAD = "bullshit found";
-export type ClaimStatus = "SUPPORTED" | "UNSUPPORTED" | "FALSE";
+export type ClaimStatus = "SUPPORTED" | "CORRECTED" | "UNSUPPORTED" | "FALSE";
 
 const lc = (s: string): string => s.toLowerCase();
 
@@ -54,7 +54,13 @@ const sameSha = (token: string, sha: string): boolean => token.length >= 7 && lc
 const statusWords = (cell: string): string => cell.replace(/[^A-Za-z]+/g, " ").trim().toUpperCase();
 
 /**
- * The status a table cell stands for. Strict on SUPPORTED (the whole cell, nothing else), loose on the two bad ones: a
+ * `CORRECTED by fix round <N>` or `CORRECTED by comment <id>`, the whole cell (markdown marks aside): a claim that was false when made, named
+ * and corrected by a later `[fix round N]` or PR comment, and true on the head. The correction must be named, so a bare `CORRECTED` is no status.
+ */
+const CORRECTED_CELL = /^CORRECTED by (?:fix round|comment) \d+$/;
+
+/**
+ * The status a table cell stands for. Strict on SUPPORTED and CORRECTED (the whole cell, nothing else), loose on the two bad ones: a
  * cell that has UNSUPPORTED or FALSE as a word anywhere is bad however it is dressed, so bolding or annotating a FALSE
  * cannot turn it into a pass. Anything else is `undefined`: not a status.
  */
@@ -62,6 +68,7 @@ const statusOf = (cell: string): ClaimStatus | undefined => {
   const words = statusWords(cell).split(" ");
   if (words.includes("UNSUPPORTED")) return "UNSUPPORTED";
   if (words.includes("FALSE")) return "FALSE";
+  if (CORRECTED_CELL.test(cell.replace(/[*_`]/g, "").trim())) return "CORRECTED";
   return words.length === 1 && words[0] === "SUPPORTED" ? "SUPPORTED" : undefined;
 };
 
@@ -98,7 +105,7 @@ export type ParsedAudit = { ok: true; verdict: typeof FLOW_AUDIT_CLEAN | typeof 
 /**
  * A `[flow-audit]` comment, strictly: it opens with the marker, carries exactly one `HEAD: <sha>` line and exactly one
  * line starting `VERDICT:`, that one is the last line and says `clean` or `bullshit found`. A `clean` with an
- * UNSUPPORTED or FALSE row in its table contradicts itself and is rejected. The caller still compares the sha with the head.
+ * UNSUPPORTED or FALSE row in its table contradicts itself and is rejected; a CORRECTED row (false when made, corrected on record, true on the head) stands. The caller still compares the sha with the head.
  */
 export const parseFlowAudit = (body: string): ParsedAudit => {
   const lines = body.split("\n").map((l) => l.trim());
@@ -119,8 +126,8 @@ export const parseFlowAudit = (body: string): ParsedAudit => {
   if (heads.length !== 1) return { ok: false, reason: `${heads.length} HEAD lines, exactly one \`HEAD: <sha>\` is needed` };
   const verdict = lc(m[1] as string) === FLOW_AUDIT_CLEAN ? FLOW_AUDIT_CLEAN : FLOW_AUDIT_BAD;
   const rows = claimRows(body);
-  if (rows.some((r) => r.status === undefined)) return { ok: false, reason: "a claims table row has no recognisable status (last cell must be SUPPORTED, UNSUPPORTED or FALSE)" };
-  if (verdict === FLOW_AUDIT_CLEAN && rows.some((r) => r.status !== "SUPPORTED")) return { ok: false, reason: "VERDICT: clean with an UNSUPPORTED or FALSE row in the claims table" };
+  if (rows.some((r) => r.status === undefined)) return { ok: false, reason: "a claims table row has no recognisable status (last cell must be SUPPORTED, `CORRECTED by fix round <N>`, `CORRECTED by comment <id>`, UNSUPPORTED or FALSE; a CORRECTED with no named correction is not a status)" };
+  if (verdict === FLOW_AUDIT_CLEAN && rows.some((r) => r.status !== "SUPPORTED" && r.status !== "CORRECTED")) return { ok: false, reason: "VERDICT: clean with an UNSUPPORTED or FALSE row in the claims table" };
   if (verdict === FLOW_AUDIT_CLEAN && rows.length === 0) return { ok: false, reason: "VERDICT: clean with no claims table: nothing was audited" };
   return { ok: true, verdict, sha: heads[0] as string };
 };
@@ -378,10 +385,10 @@ HEAD: <the full head sha above>
 |---|-------|-------------------|----------|--------|
 | 1 | <what was claimed, quoted short> | <comment id, review id or "coordinator"> | <the sha, run, diff line or timestamp that settles it> | SUPPORTED |
 
-<a few lines: every UNSUPPORTED or FALSE row and every computed gap you did not clear, with what would settle it>
+<a few lines: every CORRECTED, UNSUPPORTED or FALSE row and every computed gap you did not clear, with what would settle it>
 VERDICT: clean
 
-Status is exactly SUPPORTED (evidence found and it holds), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it). The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment is a VERDICT line, however it is numbered, bulleted or prefixed. \`clean\` only when every row is SUPPORTED and every computed gap is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a gap you cannot clear, is \`bullshit found\`. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
+Status is exactly SUPPORTED (evidence found and it holds), CORRECTED (see below), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it, and nothing on record corrected it). A claim that was false when made but a LATER \`[fix round N]\` or PR comment names and corrects on the record, and that is true on the head, is not FALSE: its Status cell is exactly \`CORRECTED by fix round <N>\` or \`CORRECTED by comment <id>\` (the correcting round or the comment id, nothing else in the cell; put what you checked in the Evidence column and do not write the capitals FALSE or UNSUPPORTED in that row). History alone never blocks the merge: judge each claim by what it says on the head and whether the record corrected it. A claim still false on the head, or one only retracted in words that do not name it, stays FALSE; a correction you cannot find on the record, or a bare CORRECTED, is not a status and the check rejects it. Rule for every auditor: if the correcting comment exists, names the claim and the head backs the corrected statement, mark CORRECTED, not FALSE and not SUPPORTED. The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment is a VERDICT line, however it is numbered, bulleted or prefixed. \`clean\` only when every row is SUPPORTED and every computed gap is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a gap you cannot clear, is \`bullshit found\`. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
 
 const table = (head: readonly string[], rows: readonly (readonly string[])[]): string =>
   rows.length === 0 ? "(none)" : [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`)].join("\n");
@@ -431,7 +438,7 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     "",
     gaps.length === 0 ? "(none computed. That does not mean none exist: the claims below still need checking)" : gaps.map((g) => `- ${g.id} [${g.kind}] ${g.detail}`).join("\n"),
     "",
-    "Every gap above is a row of your claims table: SUPPORTED only when the record you read clears it, else UNSUPPORTED or FALSE.",
+    "Every gap above is a row of your claims table: SUPPORTED only when the record you read clears it (CORRECTED when a later comment of the record corrected a false claim and the head is true), else UNSUPPORTED or FALSE.",
     "",
     "## Round diffs (what each fix round changed, by git)",
     "",
