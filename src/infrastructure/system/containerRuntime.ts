@@ -12,8 +12,8 @@
  *  - killing the `container run` client does not stop the VM: a turn is stopped by name (`killTurn`),
  *    and VMs left by a crashed bot are reaped at start (`reap`).
  */
-import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { CONTAINER_USER } from "../../domain/turnSandbox.ts";
 import { startBroker, type BrokerServer } from "./containerBroker.ts";
 
@@ -63,6 +63,7 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
   let broker: BrokerServer | undefined;
   let url: string | undefined;
   let pending: Promise<string> | undefined;
+  let reaped = false;
   let lastError = "the container sandbox has not started";
 
   const reap = async (): Promise<void> => {
@@ -111,7 +112,11 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
       broker?.stop();
       broker = serve({ hostname: parsed.gateway, port: config.brokerPort, dashboardPort: config.dashboardPort, subnet: parsed.subnet });
     }
-    await reap();
+    // once, at the first start of this process: later ensures run while turns are live, and those must not be reaped
+    if (!reaped) {
+      reaped = true;
+      await reap();
+    }
     mkdirSync(config.stateRoot, { recursive: true, mode: 0o700 });
     url = target;
     return target;
@@ -152,15 +157,26 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
 
 export type ContainerRuntime = ReturnType<typeof createContainerRuntime>;
 
-/** The git folders of a linked worktree at `cwd` (its `.git` is a file naming them), or undefined for a plain folder or checkout. */
-export const worktreeOf = (cwd: string): { commonDir: string; gitDir: string } | undefined => {
+/**
+ * The git folders of a linked worktree of the BOT'S OWN checkout, or undefined. Nothing here is trusted
+ * from files a turn can write: the turn's folder is mounted read-write, so its `.git` pointer (and a
+ * `commondir` file in it) may say anything. A mount is therefore derived only when `cwd` is a folder
+ * under `<checkout>/.claude/worktrees/` AND the pointer names exactly `<checkout>/.git/worktrees/<name>`;
+ * the repository's git folder is the checkout's own, never read from a pointer. Any other `.git` file
+ * (the shared scratch workspace, another repo, a planted pointer) gets no git mount at all.
+ */
+export const worktreeOf = (cwd: string, checkout: string): { commonDir: string; gitDir: string } | undefined => {
   try {
-    const dotGit = join(cwd, ".git");
+    const root = join(realpathSync(checkout), ".claude", "worktrees");
+    const real = realpathSync(cwd);
+    if (dirname(real) !== root) return undefined;
+    const dotGit = join(real, ".git");
     if (!statSync(dotGit).isFile()) return undefined;
-    const gitDir = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"))?.[1]?.trim();
-    if (!gitDir || !isAbsolute(gitDir)) return undefined;
-    const common = readFileSync(join(gitDir, "commondir"), "utf8").trim();
-    return { gitDir: resolve(gitDir), commonDir: resolve(gitDir, common) };
+    const pointed = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"))?.[1]?.trim();
+    const commonDir = join(realpathSync(checkout), ".git");
+    if (!pointed || !isAbsolute(pointed) || dirname(resolve(pointed)) !== join(commonDir, "worktrees")) return undefined;
+    const gitDir = realpathSync(pointed);
+    return dirname(gitDir) === join(realpathSync(commonDir), "worktrees") ? { commonDir: realpathSync(commonDir), gitDir } : undefined;
   } catch {
     return undefined;
   }

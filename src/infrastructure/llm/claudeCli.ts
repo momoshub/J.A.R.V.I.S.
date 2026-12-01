@@ -625,7 +625,7 @@ const spawnClaude = (
     const cwd = policy?.cwd ?? config.cwd;
     if (!brokerUrl) throw new Error("container sandbox unavailable: the broker is not up");
     if (!cwd) throw new Error("container sandbox: the turn has no working folder to mount");
-    const worktree = worktreeOf(cwd);
+    const worktree = worktreeOf(cwd, box.checkout);
     const key = safeStateKey(session?.id);
     containerName = `${TURN_NAME_PREFIX}${crypto.randomUUID()}`;
     const { env, inheritEnv } = containerTurnEnv({ host: turnEnvFull, brokerUrl, checkout: box.checkout, ...(worktree ? { worktree } : {}) });

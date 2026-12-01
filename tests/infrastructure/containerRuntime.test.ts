@@ -90,6 +90,17 @@ describe("createContainerRuntime", () => {
     expect(f.calls.slice(before).some((c) => c[0] === "run" || c.join(" ").startsWith("network create"))).toBe(false);
   });
 
+  test("a later ensure never reaps a live turn (only the first start removes leftovers)", async () => {
+    const f = fake({ network: NET_JSON(), keeper: "running", list: ["jarvis-turn-old"] });
+    const rt = createContainerRuntime(config(f.exec));
+    await rt.ensure();
+    expect(f.calls.some((c) => c[0] === "rm" && c.includes("jarvis-turn-old"))).toBe(true);
+    f.s.list = ["jarvis-turn-live-now"];
+    const before = f.calls.length;
+    await rt.ensure();
+    expect(f.calls.slice(before).some((c) => c[0] === "rm" || c[0] === "list")).toBe(false);
+  });
+
   test("a keeper that died is started again, and its VMs left by a crashed bot are removed (the keeper is not)", async () => {
     const f = fake({ network: NET_JSON(), keeper: "stopped", list: [KEEPER_NAME, "jarvis-turn-1111", "jarvis-turn-2222", "someone-elses-container"] });
     await createContainerRuntime(config(f.exec)).ensure();
@@ -137,20 +148,49 @@ describe("createContainerRuntime", () => {
 });
 
 describe("worktreeOf", () => {
-  test("a linked worktree gives its git folders; a plain folder or checkout gives none", () => {
+  /** A fake bot checkout with a real-looking worktree under .claude/worktrees. */
+  const setup = () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "wt-")));
-    const gitDir = join(base, "repo/.git/worktrees/w");
+    const checkout = join(base, "bot");
+    const gitDir = join(checkout, ".git/worktrees/w");
     mkdirSync(gitDir, { recursive: true });
-    writeFileSync(join(gitDir, "commondir"), "../..\n");
-    mkdirSync(join(base, "w"));
-    writeFileSync(join(base, "w/.git"), `gitdir: ${gitDir}\n`);
-    expect(worktreeOf(join(base, "w"))).toEqual({ gitDir, commonDir: join(base, "repo/.git") });
-    mkdirSync(join(base, "plain"));
-    expect(worktreeOf(join(base, "plain"))).toBeUndefined();
-    mkdirSync(join(base, "repo/.git"), { recursive: true });
-    expect(worktreeOf(join(base, "repo"))).toBeUndefined();
-    writeFileSync(join(base, "w/.git"), "gitdir: relative/path\n");
-    expect(worktreeOf(join(base, "w"))).toBeUndefined();
+    const wt = join(checkout, ".claude/worktrees/w");
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(join(wt, ".git"), `gitdir: ${gitDir}\n`);
+    return { base, checkout, gitDir, wt };
+  };
+
+  test("a worktree of the bot's own checkout gives its git folders", () => {
+    const { base, checkout, gitDir, wt } = setup();
+    expect(worktreeOf(wt, checkout)).toEqual({ gitDir, commonDir: join(checkout, ".git") });
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  test("a hostile pointer in a folder the turn can write gets no git mount: another repo, the scratch workspace, a commondir lie, a pointer outside worktrees/", () => {
+    const { base, checkout, wt } = setup();
+    const other = join(base, "other-repo/.git/worktrees/x");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "commondir"), "../..\n");
+    // pointer rewritten to another repository's worktree metadata
+    writeFileSync(join(wt, ".git"), `gitdir: ${other}\n`);
+    expect(worktreeOf(wt, checkout)).toBeUndefined();
+    // pointer at the home-ish folders a commondir lie would have exposed
+    for (const p of [join(base, "other-repo"), join(checkout, ".git"), join(checkout, ".git/worktrees/../.."), "relative/path"]) {
+      writeFileSync(join(wt, ".git"), `gitdir: ${p}\n`);
+      expect(worktreeOf(wt, checkout)).toBeUndefined();
+    }
+    // the shared scratch workspace with a planted .git file
+    const scratch = join(base, "bot-sandbox-workspace");
+    mkdirSync(scratch);
+    writeFileSync(join(scratch, ".git"), `gitdir: ${join(checkout, ".git/worktrees/w")}\n`);
+    expect(worktreeOf(scratch, checkout)).toBeUndefined();
+    // a symlink under worktrees/ that leads elsewhere
+    const { symlinkSync } = require("node:fs") as typeof import("node:fs");
+    symlinkSync(scratch, join(checkout, ".claude/worktrees/link"));
+    expect(worktreeOf(join(checkout, ".claude/worktrees/link"), checkout)).toBeUndefined();
+    // plain folders and a missing one
+    expect(worktreeOf(base, checkout)).toBeUndefined();
+    expect(worktreeOf(join(base, "nope"), checkout)).toBeUndefined();
     rmSync(base, { recursive: true, force: true });
   });
 });

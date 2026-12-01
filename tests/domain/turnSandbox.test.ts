@@ -158,9 +158,13 @@ describe("turn mounts and environment", () => {
     const wt = turnMounts({ ...base, worktree: { commonDir: "/r/.git", gitDir: "/r/.git/worktrees/w" } });
     expect(wt.slice(-2)).toEqual([
       { source: "/r/.git", target: "/r/.git", readonly: true },
-      { source: "/r/.git/worktrees/w", target: "/r/.git/worktrees/w", readonly: false },
+      { source: "/r/.git/worktrees/w", target: "/r/.git/worktrees/w", readonly: true },
     ]);
-    for (const x of wt) expect(mountRefusal(x, { ...ctx, checkout: ctx.checkout })).toBeUndefined();
+    const own = turnMounts({ ...base, worktree: { commonDir: `${ctx.checkout}/.git`, gitDir: `${ctx.checkout}/.git/worktrees/w` } });
+    for (const x of own.slice(-2)) expect(mountRefusal(x, ctx)).toBeUndefined();
+    expect(own.slice(-2).every((x) => x.readonly)).toBe(true);
+    // the checkout's git folder is never writable, however it is asked for
+    expect(mountRefusal({ source: `${ctx.checkout}/.git`, target: `${ctx.checkout}/.git`, readonly: false }, ctx)).toBeDefined();
   });
   test("every mount of a real turn passes the rules", () => {
     for (const x of turnMounts({ cwd: "/var/folders/a/T/bot-sandbox-workspace", checkout: ctx.checkout, stateDir: "/Users/bot/.jarvis/container-state/s1-12345678" })) expect(mountRefusal(x, ctx)).toBeUndefined();

@@ -296,17 +296,17 @@ describe("container sandbox (real VM)", () => {
     expect(r2.out).toContain("transcript"); // same session key in this test helper: resumed
   });
 
-  t("a worktree: its .git points at the host repo, mounted read-only; git reads work, commits, branch moves, hooks and config are refused", async () => {
-    const repo = join(base, "repo");
-    const wt = join(base, "wt");
+  t("a worktree of the bot's checkout: .git and its metadata are mounted read-only; git reads work, commits, index writes, branch moves, hooks and config are refused", async () => {
+    // the bot's own checkout is the repository: only a worktree of it under .claude/worktrees gets git mounts
+    const repo = checkout;
+    const wt = join(checkout, ".claude/worktrees/wt");
     const git = (cwd: string, ...a: string[]) => Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { cwd });
-    mkdirSync(repo, { recursive: true });
     git(repo, "init", "-q", "-b", "main");
     git(repo, "commit", "-q", "--allow-empty", "-m", "init");
     git(repo, "worktree", "add", "-q", wt, "-b", "feat/x");
     const gitDir = realpathSync(join(repo, ".git/worktrees/wt"));
     const commonDir = realpathSync(join(repo, ".git"));
-    expect(worktreeOf(wt)).toEqual({ gitDir, commonDir });
+    expect(worktreeOf(wt, checkout)).toEqual({ gitDir, commonDir });
     const beforeRef = Bun.spawnSync(["git", "rev-parse", "refs/heads/feat/x"], { cwd: repo }).stdout.toString().trim();
     const r = await inside(
       [

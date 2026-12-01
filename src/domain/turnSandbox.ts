@@ -119,10 +119,11 @@ export const mountRefusal = (m: ContainerMount, ctx: MountContext): string | und
   const src = m.source;
   const parts = src.split("/").filter(Boolean);
   if (parts.length < 2) return `${src} is too broad to mount`;
-  // the bot's own checkout: its .env and data are at the root, so only bot code and the worktrees cut under it
+  // the bot's own checkout: its .env and data are at the root, so only bot code, its git folder (read-only by construction) and the worktrees cut under it
   if (within(src, ctx.checkout)) {
     const rel = src.slice(ctx.checkout.length + 1);
-    const ok = rel === "bin" || rel.startsWith("bin/") || rel === "src/domain" || rel.startsWith("src/domain/") || /^\.claude\/worktrees\/[^/]+(\/|$)/.test(rel);
+    const ok = rel === ".git" || rel.startsWith(".git/") || rel === "bin" || rel.startsWith("bin/") || rel === "src/domain" || rel.startsWith("src/domain/") || /^\.claude\/worktrees\/[^/]+(\/|$)/.test(rel);
+    if (ok && (rel === ".git" || rel.startsWith(".git/")) && !m.readonly) return "the checkout's git folder is only ever mounted read-only";
     if (!ok) return `${src} is ${rel === "" ? "the bot's checkout root" : "inside the bot's checkout"}, which holds its .env and data`;
   } else {
     if (within(ctx.home, src) || within(ctx.checkout, src)) return `${src} holds the home or the bot's checkout`;
@@ -187,10 +188,10 @@ export const containerRunArgs = (spec: ContainerSpec, ctx: MountContext): string
  * The mounts of a turn. Deny by default: its own folder (read-write), the bot's bin/ read-only
  * (the helper scripts the prompt names and the gh/orca shims), `src/domain` read-only (the agent guard hook imports it; a file cannot be mounted alone),
  * and the session's own Claude state folder (read-write, nothing of the host's `~/.claude`).
- * A worktree adds the repository's git folder read-only at its host path (the worktree's `.git`
- * file points there) and the worktree's own metadata folder (index, HEAD) read-write inside it:
- * `git status|diff|log` work, while a commit (the shared object store is read-only), a branch move,
- * a hook or a config write are refused. Committing and pushing from inside needs a brokered git
+ * A worktree of the bot's own checkout adds the repository's git folder and the worktree's own
+ * metadata folder, BOTH read-only at their host paths (the worktree's `.git` file points there):
+ * `git status|diff|log` work, while a commit, an index write, a branch move, a hook or a config
+ * write are refused, so nothing the host's git runs later can be planted through them. Committing and pushing from inside needs a brokered git
  * transport (there is no route to github.com): follow-up, see SECURITY.md.
  */
 export const turnMounts = (a: {
@@ -207,7 +208,7 @@ export const turnMounts = (a: {
   ...(a.worktree
     ? [
         { source: a.worktree.commonDir, target: a.worktree.commonDir, readonly: true },
-        { source: a.worktree.gitDir, target: a.worktree.gitDir, readonly: false },
+        { source: a.worktree.gitDir, target: a.worktree.gitDir, readonly: true },
       ]
     : []),
 ];
