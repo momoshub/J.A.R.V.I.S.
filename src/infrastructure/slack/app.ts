@@ -9,6 +9,7 @@
  */
 // TODO(split): big file, deliberately not refactored in one go. Rule: split the part you
 //   touch into its own module; the markers below name where each section should go.
+import { createLabelPicker } from "../../domain/thinkingLabels.ts";
 import { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import { respond, type RespondDeps } from "../../application/respond.ts";
@@ -162,8 +163,8 @@ export type SlackAppConfig = {
   streamUpdates: boolean;
   /** Bot display name, for log lines. */
   botName: string;
-  /** Live label for the "thinking" step (read per message so edits apply). */
-  thinkingLabel: () => string;
+  /** Live list of labels for the status header and the thinking line (read on every pick so edits apply). */
+  thinkingLabels: () => readonly string[];
   /** Silence before a thinking line appears; defaults to THINKING_AFTER_MS. */
   thinkingAfterMs?: number;
   /** How long a clean turn's status message stays after the turn ends; defaults to STATUS_DELETE_DELAY_MS. Tests shorten it. */
@@ -533,6 +534,10 @@ export const createHandler =
     // True when the stream opened after this turn's run was already untracked,
     // so the registry never saw it and the finally below has to say so.
     let openedUntracked = false;
+    // One picker per turn: each status update shows a random label, never the one just shown.
+    const pickLabel = createLabelPicker(config.thinkingLabels);
+    // The thinking line's own title (shown only when no status message carries the placeholder): its pick is independent.
+    const pickThinking = createLabelPicker(config.thinkingLabels);
     // The turn's tool steps: one message of their own in the thread, apart from
     // the answer's stream. Posted when the first step is worth showing, deleted
     // (or collapsed to its failures) when the turn ends.
@@ -543,7 +548,7 @@ export const createHandler =
     const status: StatusMessage | undefined =
       config.streamUpdates && msg.client.chat.postMessage
         ? createStatusMessage({
-            label: config.thinkingLabel,
+            label: pickLabel,
             api: {
               post: async (view) => {
                 const res = (await msg.client.chat.postMessage?.({
@@ -618,7 +623,7 @@ export const createHandler =
     // running turn would otherwise open its reply above that turn's answer.
     const armThinking =
       stream && deps.llm.stream && !msg.following && commandLineOf(text, config.commandPrefix) === undefined
-        ? () => stream.showThinkingAfter(config.thinkingLabel(), config.thinkingAfterMs)
+        ? () => stream.showThinkingAfter(pickThinking(), config.thinkingAfterMs)
         : undefined;
 
     let turnTicket: string | undefined;
@@ -1044,9 +1049,10 @@ export const createKitListeners = (
   /**
    * Approve / Reject on a coordinator blocker. Decided HERE and never handed to the model
    * (`onKitAction` skips `isCoordinatorAction`, the current and the legacy ids): only the owner's press on the latest
-   * notice counts, checked in `decideCoordinatorPress`. An approval is stored; the coordinator's next tick acts on it.
+   * notice counts, checked in `decideCoordinatorPress`. An approval is stored and the coordinator's next tick acts on it; one about another person
+   * (an unblock) is acted on here, in THEIR thread.
    */
-  const onCoordinatorPress = async ({ ack, body, action, client }: KitActionArgs) => {
+  const onCoordinatorPress = async ({ ack, body, action, client, context }: KitActionArgs) => {
     await ack();
     const by = body.user?.id;
     const value = action.value;
@@ -1066,6 +1072,18 @@ export const createKitListeners = (
         await (client as KitClient).chat
           .postEphemeral?.({ channel, user: by, thread_ts: body.message?.thread_ts ?? body.message?.ts, text: notice })
           .catch(logAndIgnore("coordinator press notice"));
+      }
+      // A blocker about another person: carry on in THEIR thread, as the owner who pressed (an approve),
+      // or tell them no in one line (a reject, plain code, no turn).
+      if (outcome.kind === "approved" && outcome.unblock) {
+        const { channelId, threadTs, brief } = outcome.unblock;
+        // The brief carries text a non-owner session wrote (the need and the plan): the turn is no one's typed message, so it runs without the owner bit.
+        await kitTurn(client, context, by, { channelId, threadTs }, brief, true);
+      } else if (outcome.kind === "rejected" && outcome.unblock) {
+        const { channelId, threadTs, notice: text } = outcome.unblock;
+        await (client as KitClient).chat
+          .postMessage({ channel: channelId, thread_ts: threadTs, text })
+          .catch(logAndIgnore("coordinator unblock reject post"));
       }
     } catch (err) {
       log(`coordinator press failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -2119,6 +2137,11 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
                 ...(m.blocks ? { blocks: m.blocks } : {}),
               }),
           });
+        }
+        if (outcome.kind === "notice_skipped") {
+          await client.chat
+            .postEphemeral({ channel: e.item.channel, user: e.user, thread_ts: outcome.threadTs, text: outcome.notice })
+            .catch(logAndIgnore("format fix notice skipped"));
         }
         log(`message reaction ${e.reaction} on ${e.item.channel}/${e.item.ts}: ${outcome.kind}${outcome.kind === "ignored" ? ` (${outcome.why})` : ""}`);
       } catch (err) {

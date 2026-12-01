@@ -64,6 +64,12 @@ describe("how-to guides", () => {
     expect(prompt.length).toBeLessThan(inline.length / 2);
   });
 
+  test("a guided prompt still tells the model about unblock, in the credential-gap index line", () => {
+    const { prompt, guides } = buildSystemPromptParts({ ...full, guideDir: "/gd" });
+    expect(guides.some((g) => g.slug === "credential-gap")).toBe(true);
+    expect(prompt).toContain("run `unblock`, never tell them to ask the owner");
+  });
+
   test("the investigate line follows the configured source order", () => {
     const grafana = buildSystemPromptParts({ ...full, guideDir: "/gd" }).guides.find((g) => g.slug === "investigate");
     expect(grafana?.summary).toContain("grafana");

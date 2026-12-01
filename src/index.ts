@@ -55,7 +55,7 @@ import { createMuteRepo } from "./infrastructure/db/muteRepo.ts";
 import { createStatusMessageRepo } from "./infrastructure/db/statusMessageRepo.ts";
 import { sweepStatusMessages } from "./infrastructure/slack/statusMessage.ts";
 import { createKitViewRepo } from "./infrastructure/db/kitViewRepo.ts";
-import { createWatcher } from "./application/watcher.ts";
+import { CHECK_TIMEOUT_MS, createWatcher } from "./application/watcher.ts";
 import { createBackgroundWatch } from "./application/backgroundWatch.ts";
 import { createBackgroundJobRepo } from "./infrastructure/db/backgroundJobRepo.ts";
 import { createReviewGuard } from "./application/reviewGuard.ts";
@@ -84,7 +84,7 @@ import { createLoopRunner } from "./application/loops.ts";
 import { createTurnRunner } from "./application/turnRunner.ts";
 import { expirePendingLoops, type LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
-import { createShellCheck } from "./infrastructure/system/shellCheck.ts";
+import { createCheckValidator, createShellCheck } from "./infrastructure/system/shellCheck.ts";
 import { createOrcaCli, createOrcaTerminal } from "./infrastructure/system/orcaTerminal.ts";
 import { createOrcaProbe } from "./infrastructure/system/orcaProbe.ts";
 import { measureWorker, runDispatches } from "./infrastructure/system/workerTranscript.ts";
@@ -163,6 +163,7 @@ import { createWorkerTickets, revokeOnWorkerEnd } from "./application/workerTick
 import { createWriterClaims, releaseClaimsOnWorkerEnd } from "./application/writerClaims.ts";
 import { createWriterClaimRepo } from "./infrastructure/db/writerClaimRepo.ts";
 import { createWorkerTicketRepo } from "./infrastructure/db/workerTicketRepo.ts";
+import { createVerdictStampRepo } from "./infrastructure/db/verdictStampRepo.ts";
 import { createWorkerTicketFiles } from "./infrastructure/system/workerTicketFiles.ts";
 import { createActivityLog } from "./infrastructure/logger.ts";
 import type { CommandLogRepo } from "./infrastructure/db/commandLogRepo.ts";
@@ -173,6 +174,7 @@ import { recordedOwners, recordPrThread } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
 import { createStuckSweeper } from "./application/stuckSweeper.ts";
 import { createCoordinator, rearmWatch } from "./application/coordinator.ts";
+import { inQuietHours } from "./domain/coordinator.ts";
 import { createCoordinatorRepo } from "./infrastructure/db/coordinatorRepo.ts";
 import { createCoordinatorPrProbe } from "./infrastructure/system/coordinatorPrProbe.ts";
 import { createIdleReaper } from "./application/idleReaper.ts";
@@ -371,6 +373,7 @@ const main = async () => {
   // Host connector access: a turn the owner's own message started holds one, and nobody else's does.
   const ownerTickets = createOwnerTickets(() => Date.now());
   const selfPosts = createSelfPosts();
+  const isNotice = createNoticeLookup(db);
   const slackProxy = createSlackProxy({
     tickets: slackTickets,
     selfPosts,
@@ -378,7 +381,7 @@ const main = async () => {
     ownerSlackId: config.ownerSlackId,
     botToken: config.slackBotToken,
     // A turn may not rewrite an approval notice: its buttons decide things.
-    isNotice: createNoticeLookup(db),
+    isNotice,
     // The owner's extra methods (`slack-methods`), read per call; the built-in lists stay the floor.
     extraMethods: () => parseExtraMethods(settings.get(SETTING_KEYS.slackExtraMethods)),
     // An owner's chat.update outside the turn's channel is allowed only on a message this id wrote.
@@ -388,6 +391,7 @@ const main = async () => {
   // Scoped GitHub App tickets for Orca workers; revoked when `watch worker` sees the worker end.
   // Persisted by hash; the token itself is only ever in a 0600 file the brief names by path.
   const workerTicketRepo = createWorkerTicketRepo(db);
+  const verdictStamps = createVerdictStampRepo(db);
   const workerTickets = createWorkerTickets(() => Date.now(), {
     repo: workerTicketRepo,
     files: createWorkerTicketFiles(WORKER_TICKET_DIR, `http://127.0.0.1:${config.dashboardPort}`),
@@ -427,7 +431,7 @@ const main = async () => {
   const profile = () =>
     loadBotProfile(settings, {
       name: config.botName,
-      thinkingLabel: config.botThinkingLabel,
+      thinkingLabels: config.botThinkingLabels,
     });
 
   // Full-access cwd (owner/admin) is neutral (outside Jarvis's source); sandboxed
@@ -452,6 +456,21 @@ const main = async () => {
   // How `watch worker` asks whether an Orca worker finished, died or waits for
   // input. Run with this process's own bun: launchd's PATH may not have one.
   const orcaWorkerWait = [process.execPath, join(import.meta.dir, "..", "bin", "orca-worker-wait.ts")];
+  // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
+  // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
+  // Slack ticket for the length of the check.
+  const readOnlySlackEnv = () => {
+    const token = slackTickets.issue({});
+    return {
+      env: {
+        JARVIS_SLACK_TICKET: token,
+        JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
+      },
+      done: () => slackTickets.revoke(token),
+    };
+  };
+  const watchCheck = createShellCheck(fullCwd, readOnlySlackEnv);
+  const validateWatchCheck = createCheckValidator(watchCheck, CHECK_TIMEOUT_MS, fullCwd);
   // Drives any Mac app through the Accessibility API - no Automation needed.
   const macUiScript = join(import.meta.dir, "..", "bin", "mac-ui.js");
   // The second driver, for every app but Arc. launchd's PATH has no Homebrew,
@@ -781,9 +800,11 @@ const main = async () => {
     staleJourneyMs: config.coordinator.staleJourneyMs,
     repingMs: config.coordinator.prodRepingMs,
     prefix: config.commandPrefix,
+    scheduled: config.coordinator.intervalMs > 0,
     log: (msg) => console.error(`[coordinator] ${msg}`),
   });
   const deps: RespondDeps = {
+    isNotice,
     users,
     messages,
     llm,
@@ -827,7 +848,9 @@ const main = async () => {
     learningApproval,
     slackWaitScript,
     orcaWorkerWait,
+    validateCheck: validateWatchCheck,
     workerTickets,
+    roleTickets: config.githubApp?.mergeGate.roleTickets === true,
     workerUsage: {
       measure: (id) => measureWorker(id, { orca: createOrcaCli("orca", WORKER_USAGE_ORCA_TIMEOUT_MS) }),
       dispatchesOf: async (runId) =>
@@ -872,6 +895,7 @@ const main = async () => {
     // run at once, doing the same work twice - two branches, two PRs - and
     // resuming the same CLI session from two processes while they did it.
     threadQueue: createThreadQueue(),
+    ownerInterrupt: config.ownerInterrupt,
     // Handles on the turns in flight, so one can be stopped from a button or
     // `stop` instead of being waited out.
     runs,
@@ -1236,7 +1260,7 @@ const main = async () => {
       }),
       streamUpdates: config.slackStreamUpdates,
       botName: profile().name,
-      thinkingLabel: () => profile().thinkingLabel,
+      thinkingLabels: () => profile().thinkingLabels,
       commandPrefix: config.commandPrefix,
       slashCommand: config.slashCommand,
       acceptedBotIds: config.acceptedBotIds,
@@ -1299,19 +1323,6 @@ const main = async () => {
     console.log(`[ui] ${line}`);
   });
 
-  // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
-  // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
-  // Slack ticket for the length of the check.
-  const readOnlySlackEnv = () => {
-    const token = slackTickets.issue({});
-    return {
-      env: {
-        JARVIS_SLACK_TICKET: token,
-        JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
-      },
-      done: () => slackTickets.revoke(token),
-    };
-  };
   // TODO(split): move watcher, orca bridge and reminder sender wiring to src/application/watchWiring.ts
   // The thing that actually waits. It polls outside every turn and session, so
   // a thread waiting on a build is not a thread that has stopped working - and
@@ -1319,7 +1330,7 @@ const main = async () => {
   const watcher = createWatcher({
     watches,
     clock,
-    check: createShellCheck(fullCwd, readOnlySlackEnv),
+    check: watchCheck,
     runTurn: deps.runTurn!,
     gate: { step: ciGate.step, stop: ciGate.stop },
     // Human messages only: the bot's own English notes, and other apps' (CI, workers), must not outvote the thread's language.
@@ -1329,6 +1340,11 @@ const main = async () => {
     // The enforced allowlist: a switched-off role's shell watches stop with it.
     mayRun: (id) => id === config.ownerSlackId || !!users.get(id),
     log: (msg) => console.error(`[watch] ${msg}`),
+    // A critical watch whose turn failed or left no successor is armed again, and the owner told once (held through quiet hours).
+    rearm: (w, extra) => rearmWatch(watches, w, clock(), extra),
+    tellOwner: async (text) =>
+      !!(await slackAdmin.postDm(config.ownerSlackId, `<@${config.ownerSlackId}> ${text}`, SIGNATURES.watch)),
+    quiet: () => inQuietHours(clock(), config.coordinator.tzOffsetMin, config.coordinator.quietStartHour, config.coordinator.quietEndHour),
     // A `watch worker` that fired printed the worker's usage; keep it.
     onFired: (w, output) => {
       keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);
@@ -1529,6 +1545,8 @@ const main = async () => {
       allowedOwners: config.githubApp.allowedOwners,
       slug: config.githubApp.slug,
       mergeGate: config.githubApp.mergeGate,
+      roleTickets: config.githubApp.mergeGate.roleTickets,
+      stamps: verdictStamps,
     });
     // A ticket that ends (revoked, worker done, expired) takes its GitHub token with it.
     workerTickets.onEnd((id) => {

@@ -63,6 +63,12 @@ describe("planAction request shapes", () => {
     expect(ok({ action: "git-auth", repo })).toEqual([]);
     expect(err({ action: "git-auth", repo: "nope" })).toContain("owner/name");
   });
+  test("comment with a sha: a role ticket's declared head, full 40-hex only", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(ok({ action: "comment", repo, number: 5, body: "hi", sha })).toEqual([{ method: "POST", path: `repos/${repo}/issues/5/comments`, body: { body: "hi" } }]);
+    for (const bad of ["abc1234", "z".repeat(40), "", 5]) expect(planAction({ action: "comment", repo, number: 5, body: "hi", sha: bad })).toMatchObject({ ok: false, error: expect.stringContaining("40-hex") });
+  });
+
   test("comment", () => {
     expect(ok({ action: "comment", repo, number: 5, body: "hi" })).toEqual([
       { method: "POST", path: `repos/${repo}/issues/5/comments`, body: { body: "hi" } },

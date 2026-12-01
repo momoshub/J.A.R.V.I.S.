@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { expandHome } from "../domain/dbPath.ts";
 import { parseAllowedOwners } from "../domain/githubApp.ts";
+import { parseThinkingLabels } from "../domain/thinkingLabels.ts";
 import { DEFAULT_REQUIRED_CHECKS, parseGateList } from "../domain/mergeGate.ts";
 import {
   DEFAULT_MAX_NUDGES,
@@ -70,7 +71,8 @@ const schema = z
     // Bot identity defaults. These only bootstrap a fresh database; once set, the
     // dashboard-managed DB settings take precedence, so the code stays generic.
     BOT_NAME: z.string().default("Assistant"),
-    BOT_THINKING_LABEL: z.string().default("working on it..."),
+    // Labels for the status message header, separated by "|" (the dashboard list wins once saved). Unset: the built-in list.
+    BOT_THINKING_LABEL: z.string().optional(),
 
     // Command interfaces. COMMAND_PREFIX is the message trigger (e.g. "//bot" or
     // "X/jarvis"); SLASH_COMMAND is the Slack slash command registered in the app.
@@ -155,6 +157,7 @@ const schema = z
     // budget (ms). Past it the thread is told to hold on and the turn is cut,
     // then picked up again by the next process on the same session.
     RESTART_TURN_BUDGET_MS: z.coerce.number().int().positive().default(RESTART_TURN_BUDGET_MS),
+    OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
     // Not config of the bot: JARVIS_TEST_LOCK, JARVIS_TEST_LOCK_TIMEOUT_MS,
     // JARVIS_TEST_NICE and JARVIS_TEST_LOCK_DIR are read by the `bun test`
     // preload (tests/support/hostLock.ts) so full test runs queue per host.
@@ -189,7 +192,7 @@ const schema = z
     COORDINATOR_STALE_JOURNEY_MS: z.coerce.number().int().min(60_000).default(DEFAULT_STALE_JOURNEY_MS),
     // A prod blocker nobody decided is put to the owner again after this long (ms). Default 30 min.
     COORDINATOR_PROD_REPING_MS: z.coerce.number().int().min(60_000).default(DEFAULT_PROD_REPING_MS),
-    // Quiet hours (no pings, prod blockers excepted) as local hours, in the zone COORDINATOR_TZ_OFFSET_MIN
+    // Quiet hours (no pings, prod blockers excepted; a critical watch's "it stopped" DM waits them out) as local hours, in the zone COORDINATOR_TZ_OFFSET_MIN
     // names (minutes east of UTC; Asia/Ho_Chi_Minh is 420). Equal hours: never quiet. Default 22 -> 5.
     COORDINATOR_QUIET_START_HOUR: z.coerce.number().int().min(0).max(23).default(DEFAULT_QUIET_START_HOUR),
     COORDINATOR_QUIET_END_HOUR: z.coerce.number().int().min(0).max(23).default(DEFAULT_QUIET_END_HOUR),
@@ -260,14 +263,17 @@ const schema = z
     // from an attester, `HEAD:` = the head sha, last line `VERDICT: clean`
     // (`bun bin/flow-audit-brief.ts`). Off (the default): merging is unchanged.
     MERGE_GATE_FLOW_AUDIT: z.enum(["on", "off"]).default("off"),
-    // Verdicts (review, verify, flow-audit) count only from accounts GitHub types as
-    // a Bot, never a person's login, and the verifier and the flow auditor must be
-    // two accounts. Adds to the author/app exclusion, never replaces it. Refuses to
-    // start unless MERGE_GATE_ROLE_TICKETS=on: an app comment alone cannot tell the
-    // writer's from a reviewer's, so this stays off until per-role tickets exist.
+    // Verdicts (review, verify, flow-audit) count only as the app's role-stamped
+    // comments: the stamp (role, ticket id, dispatch, head sha) is written by the bot
+    // for a role ticket and must match the bot's own audit row, so a human login, an
+    // unstamped app comment or a writer's comment never counts, and the writer's own
+    // dispatch never judges its PR. Replaces the attester list for those three
+    // verdicts. Refuses to start unless MERGE_GATE_ROLE_TICKETS=on.
     MERGE_GATE_APP_VERDICTS: z.enum(["on", "off"]).default("off"),
-    // Set to `on` only once per-role tickets (reviewer|verifier|flow-auditor, minted
-    // apart from the writer's, each app comment stamped with role and ticket id) ship.
+    // Per-role tickets: `worker-ticket <repo> <dispatch|pending> role:reviewer|verifier|flow-auditor`
+    // mints a comment-only ticket (one dispatch, one role, never a writer's) whose comments
+    // the bot stamps and audits. Off (the default): no role can be minted or used. Turn it on
+    // before MERGE_GATE_APP_VERDICTS (the README says when).
     MERGE_GATE_ROLE_TICKETS: z.enum(["on", "off"]).default("off"),
 
     // Slack bot ids (comma separated) whose messages are answered as the person
@@ -357,7 +363,7 @@ export type AppConfig = {
   slackTransport: "socket" | "inbox";
   inboxDatabasePath: string;
   botName: string;
-  botThinkingLabel: string;
+  botThinkingLabels: readonly string[];
   commandPrefix: string;
   slashCommand: string;
   llmProvider: LlmProvider;
@@ -398,6 +404,8 @@ export type AppConfig = {
   drainNoticeChannel?: string;
   /** How long a turn started while a restart waits may run before it is cut. */
   restartTurnBudgetMs: number;
+  /** The owner's message ends the thread's running turn so it is read at once (`OWNER_INTERRUPT`, default on). */
+  ownerInterrupt: boolean;
   /** Idle-worker reaper: sweep interval (0 = off), idle threshold, log-only mode. */
   orcaReap: { intervalMs: number; idleMs: number; dryRun: boolean };
   /** The seatbelt (`SEATBELT=on`): every turn is started through `bin/sandboxed-claude.sh`, and the proxy checks sessions signed with `secretPath`. */
@@ -419,7 +427,7 @@ export type AppConfig = {
     slug: string;
     allowedOwners: string[];
     label: string;
-    mergeGate: { enabled: boolean; requiredChecks: string[]; attesters: string[]; flowAudit: boolean; appVerdicts: boolean };
+    mergeGate: { enabled: boolean; requiredChecks: string[]; attesters: string[]; flowAudit: boolean; appVerdicts: boolean; roleTickets: boolean };
   };
   /** Who opens the bot's own PRs and who reviews and merges them; unset is one account. */
   selfPrAccounts?: SelfPrAccounts;
@@ -469,7 +477,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     slackTransport: env.SLACK_TRANSPORT,
     inboxDatabasePath: env.INBOX_DATABASE_PATH,
     botName: env.BOT_NAME,
-    botThinkingLabel: env.BOT_THINKING_LABEL,
+    botThinkingLabels: parseThinkingLabels(env.BOT_THINKING_LABEL, /\|/),
     commandPrefix: env.COMMAND_PREFIX,
     slashCommand: env.SLASH_COMMAND,
     llmProvider: env.LLM_PROVIDER,
@@ -508,6 +516,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     releasesDir: env.JARVIS_RELEASES_DIR,
     ...(env.DRAIN_NOTICE_CHANNEL ? { drainNoticeChannel: env.DRAIN_NOTICE_CHANNEL } : {}),
     restartTurnBudgetMs: env.RESTART_TURN_BUDGET_MS,
+    ownerInterrupt: env.OWNER_INTERRUPT === "on",
     orcaReap: { intervalMs: env.ORCA_REAP_INTERVAL_MS, idleMs: env.ORCA_REAP_IDLE_MS, dryRun: env.ORCA_REAP_DRY_RUN },
     stalePromise: {
       intervalMs: env.STALE_PROMISE_INTERVAL_MS,
@@ -543,6 +552,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
         attesters: parseGateList(env.MERGE_GATE_ATTESTERS),
         flowAudit: env.MERGE_GATE_FLOW_AUDIT === "on",
         appVerdicts: env.MERGE_GATE_APP_VERDICTS === "on",
+        roleTickets: env.MERGE_GATE_ROLE_TICKETS === "on",
       },
     },
     ...((accounts) => (accounts ? { selfPrAccounts: accounts } : {}))(

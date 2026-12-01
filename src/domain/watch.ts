@@ -44,7 +44,7 @@ export const DEFAULT_DEADLINE_MS = 45 * 60_000;
  */
 export const WORKER_EVERY_MS = 30_000;
 export const WORKER_DEADLINE_MS = 3 * 60 * 60_000;
-/** Consecutive predicate errors before a watch gives up and says so. */
+/** Consecutive predicate errors (exit 2 and up, 127, a timeout) before a watch gives up and says so. Exit 1 is "not yet" and resets the streak. */
 export const MAX_CONSECUTIVE_ERRORS = 10;
 
 export type WatchState = "waiting" | "fired" | "expired" | "cancelled" | "failed";
@@ -141,8 +141,25 @@ export const watchesWorker = (check: string, dispatchId: string): boolean =>
 /** Single-quote for `sh -c`, so a url with an `&` cannot become two commands. */
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** The url check as watches armed before the exit contract stored it: bare curl, whose exit 7 or 28 is "not up yet". */
+const LEGACY_URL_CHECK = /^curl -sfS --max-time 20 -o \/dev\/null ('(?:[^']|'\\'')*')$/;
+
+/** The curl wrapper of the `url` kind for an already-quoted target. */
+const urlCheck = (quotedTarget: string): string =>
+  `curl -sfS --max-time 20 -o /dev/null ${quotedTarget} 2>/dev/null; c=$?; [ $c -eq 0 ] && exit 0; [ $c -eq 127 ] && exit 127; exit 1`;
+
 /**
- * The shell predicate behind a named kind. Exit 0 means ready.
+ * A stored check as it should run now. A `url` row armed before the exit contract holds bare curl, which would count a
+ * refused connection as broken and fail the watch after ten ticks; it runs wrapped instead, with no migration of the row.
+ */
+export const currentCheck = (check: string): string => {
+  const m = LEGACY_URL_CHECK.exec(check.trim());
+  return m?.[1] ? urlCheck(m[1]) : check;
+};
+
+/**
+ * The shell predicate behind a named kind. Exit 0 means ready, 1 not yet; 2 and up is a broken check (see `MAX_CONSECUTIVE_ERRORS`),
+ * so no kind may use it for a state that is only "not yet".
  *
  * `gh pr checks` exit codes are measured, not guessed: 0 when every check
  * passed, 8 while any is still running, 1 when one failed. Waiting for CI
@@ -179,7 +196,8 @@ export const builtinCheck = (
   }
   if (kind === "url") {
     if (!/^https?:\/\//i.test(target)) return { error: "`watch url` needs an http url" };
-    return { check: `curl -sfS --max-time 20 -o /dev/null ${shellQuote(target)}` };
+    // Only curl missing (127) is broken. Refused, reset, DNS, timeout and HTTP errors are a deploy that is not up yet: exit 1.
+    return { check: urlCheck(shellQuote(target)) };
   }
   // reply
   if (!opts.slackWaitScript) return { error: "I have no way to watch a Slack thread here" };
@@ -192,7 +210,7 @@ export const builtinCheck = (
 export type WatchArgs =
   | {
       readonly ok: true;
-      /** Shell predicate; exit 0 means ready. Empty means a plain timer. */
+      /** Shell predicate; exit 0 means ready, 1 not yet, anything else a broken check. Empty means a plain timer. */
       readonly check: string;
       readonly everyMs: number;
       readonly deadlineMs: number;
@@ -207,11 +225,17 @@ export type WatchArgs =
       readonly pastWait?: boolean;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
       readonly to?: readonly string[];
+      /** `--journey <id>`: the journey this watch belongs to, so it carries on in that journey's linked thread. */
+      readonly journey?: number;
+      /** `--critical`: the watch may not stop without a successor, and the owner is told once when it does. */
+      readonly critical?: boolean;
+      /** `--of <id>` with `--critical`: the fired critical watch this one is the successor of. */
+      readonly of?: number;
     }
   | { readonly ok: false; readonly error: string };
 
 /**
- * `watch [--every 1m] [--until 45m] [--to <thread-link|#channel>]... [-- <shell predicate>] <what to do next>`
+ * `watch [--every 1m] [--until 45m] [--journey <id>] [--to <thread-link|#channel>]... [-- <shell predicate>] <what to do next>`
  *
  * The predicate is separated by `--` because it is a whole command line, quotes
  * and pipes and all, and anything else would mangle it.
@@ -224,7 +248,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let head = rest.trim();
   // A leading `--` means the predicate was given and the follow-up was not,
   // which is a watch with nothing to do when it comes good.
-  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to)\b/i.test(head)) {
+  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|journey|critical|of)\b/i.test(head)) {
     return { ok: false, error: "say what to do once it is ready" };
   }
   const sep = head.indexOf(" -- ");
@@ -242,6 +266,9 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let from: string | undefined;
   let pastWait = false;
   const to: string[] = [];
+  let journey: number | undefined;
+  let critical = false;
+  let of: number | undefined;
   for (let i = 0; i < words.length; i++) {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
@@ -267,10 +294,26 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
       i++;
       continue;
     }
+    if (w === "--critical") {
+      critical = true;
+      continue;
+    }
+    if (w === "--of") {
+      const id = /^#?(\d{1,9})$/.exec(words[++i] ?? "")?.[1];
+      if (!id) return { ok: false, error: "`--of` needs the number of the critical watch that fired" };
+      of = Number(id);
+      continue;
+    }
     if (w === "--to") {
       const target = words[++i] ?? "";
       if (!target || target.startsWith("--")) return { ok: false, error: "`--to` needs a thread link or a channel (`#name`, `<#C123>` or its id)" };
       to.push(target);
+      continue;
+    }
+    if (w === "--journey") {
+      const id = /^#?(\d+)$/.exec(words[++i] ?? "");
+      if (!id) return { ok: false, error: "`--journey` needs a journey id (`journey list` prints them)" };
+      journey = Number(id[1]);
       continue;
     }
     if (w === "--every" || w === "--interval") {
@@ -314,6 +357,9 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(from ? { from } : {}),
     ...(pastWait ? { pastWait } : {}),
     ...(to.length ? { to } : {}),
+    ...(journey !== undefined ? { journey } : {}),
+    ...(critical ? { critical } : {}),
+    ...(critical && of ? { of } : {}),
   };
 };
 
@@ -623,3 +669,41 @@ export const capReachedMessage = (id: number, note: string, waited: number): str
 /** The line the thread gets when it never came good. */
 export const gaveUpMessage = (note: string, waited: number, why: string): string =>
   `I stopped waiting after ${humanDuration(waited)} - ${why}. What I was waiting to do: ${note}. Say what you want instead; I have not done it.`;
+
+// ---------------------------------------------------------------- critical watches
+
+/** A critical watch whose fired turn failed or ended without a successor is armed again no sooner than this. */
+export const CRITICAL_REARM_MIN_EVERY_MS = 5 * 60_000;
+/** ... and each further re-arm of the same chain doubles the wait, up to this: a check that fires at once (a dead network) must not spin turns. */
+export const CRITICAL_REARM_MAX_EVERY_MS = 60 * 60_000;
+
+/** Why the owner is told: the fired turn errored, it ended and left no critical watch behind (both re-armed), or the watch itself gave up (expired, hit the cap, check kept failing: not re-armed). */
+export type CriticalLapse = "turn-failed" | "no-successor" | "gave-up";
+
+/** How often the re-armed copy of a critical watch polls: slower than the one that just fired, never faster than the floor, never slower than the cap. */
+export const criticalRearmEveryMs = (everyMs: number): number =>
+  Math.min(CRITICAL_REARM_MAX_EVERY_MS, Math.max(CRITICAL_REARM_MIN_EVERY_MS, everyMs * 2));
+
+/** What the turn a critical watch fires is told on top of the hand-back: the rule it will be held to. */
+export const criticalNote = (id: number): string =>
+  `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`;
+
+/** The owner's one DM when a critical watch stopped without a successor (the tag is added by whoever sends it). */
+export const criticalAlertText = (w: { readonly id: number; readonly note: string }, lapse: CriticalLapse, rearmed: boolean): string => {
+  const what = w.note.replace(/\s+/g, " ").trim().slice(0, 140);
+  const why =
+    lapse === "turn-failed"
+      ? "the turn it fired could not finish (the host may be offline)"
+      : lapse === "gave-up"
+        ? "it gave up waiting (it ran out of time, or its check kept failing to run)"
+        : "the turn it fired ended without setting the next watch";
+  const after = rearmed ? "I armed it again and it checks more slowly." : lapse === "gave-up" ? "It is not armed again." : "I could not arm it again.";
+  return `Critical watch #${w.id} stopped: ${why}. ${after} Task: ${what}`;
+};
+
+/** What `watches.alert` holds while that DM waits for quiet hours to end, and what it is read back as. */
+export const heldAlert = (lapse: CriticalLapse, rearmed: boolean): string => `held:${lapse}${rearmed ? "" : ":bare"}`;
+export const readHeldAlert = (alert: string): { readonly lapse: CriticalLapse; readonly rearmed: boolean } | undefined => {
+  const m = /^held:(turn-failed|no-successor|gave-up)(:bare)?$/.exec(alert);
+  return m ? { lapse: m[1] as CriticalLapse, rearmed: !m[2] } : undefined;
+};

@@ -114,6 +114,7 @@ describe("messages", () => {
     expect(text).toContain("- flow audit (every PR");
     expect(text.indexOf("- flow audit")).toBeLessThan(text.indexOf("then merge it yourself"));
     expect(text).not.toContain("after 5 rounds");
+    expect(text).not.toContain("- - ");
     // and merges only through the CI gate
     expect(text).toContain("then merge it yourself with `bin/merge-when-green.sh <pr>`");
     expect(text).not.toContain("no CI");

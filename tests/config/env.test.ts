@@ -15,6 +15,11 @@ describe("loadConfig: the merge gate's flow audit and app-only verdicts", () => 
     const g = loadConfig(base).githubApp.mergeGate;
     expect([g.flowAudit, g.appVerdicts]).toEqual([false, false]);
   });
+  test("MERGE_GATE_ROLE_TICKETS is off by default and read when on", () => {
+    expect(loadConfig(base).githubApp.mergeGate.roleTickets).toBe(false);
+    expect(loadConfig({ ...base, MERGE_GATE_ROLE_TICKETS: "on" }).githubApp.mergeGate.roleTickets).toBe(true);
+    expect(() => loadConfig({ ...base, MERGE_GATE_ROLE_TICKETS: "yes" })).toThrow("MERGE_GATE_ROLE_TICKETS");
+  });
   test("MERGE_GATE_FLOW_AUDIT=on is read", () => {
     expect(loadConfig({ ...base, MERGE_GATE_FLOW_AUDIT: "on" }).githubApp.mergeGate.flowAudit).toBe(true);
   });

@@ -1,6 +1,7 @@
 /** Things that run later or on their own: follow, mute, watch, remind, loop, mindful. */
 
 import { type MessageRef, parseMessageLink, parsePostTarget } from "../../domain/slackLinks.ts";
+import { journeyHome } from "../../domain/journey.ts";
 import { builtinCheck, humanDuration, MAX_DEADLINE_MS, parseWatchArgs } from "../../domain/watch.ts";
 import { formatWhen, humanLead, parseRemindArgs } from "../../domain/reminder.ts";
 import {
@@ -137,8 +138,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
     // The confirmation is for the brain, not the thread: it already says what
     // it is waiting for in its own words, and a second notice is just noise.
     quiet: true,
-    usage: "pr|checks|reply|url|worker <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | cancel [<id>]",
-    summary: "wait for a PR, CI, a reply, a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow)",
+    usage: "pr|checks|reply|url|worker <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--critical [--of <id>]] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | cancel [<id>] | done <id>",
+    summary: "wait for a PR, CI, a reply, a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow); --critical (owner only) marks a watch that must never stop silently: if its fired turn fails or ends without setting the next one (`watch --critical --of <id> ...`) it is armed again (slower each time) and the owner is DMed once (held until quiet hours end); `watch done <id>` says a critical job is finished",
     run: async ({ can, roles, deps, actor, args, rest, prefix, threadTs, channelId, ownerTurn, watchGrant }) => {
       if (!deps.watches) return "I have nowhere to keep a watch right now.";
       const sub = (args[0] ?? "").toLowerCase();
@@ -153,9 +154,21 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         return waiting
           .map(
             (w) =>
-              `- #${w.id} <#${w.channelId}> ${w.check ? `\`${w.check.slice(0, 60)}\`` : "timer"} - every ${humanDuration(w.everyMs)}, ${humanDuration(Math.max(0, w.deadlineAt - now))} left, ${w.attempts} checks${w.writeTargets.length ? `, may write to ${w.writeTargets.length} other place${w.writeTargets.length === 1 ? "" : "s"}${w.parentWatchId ? `, re-armed from #${w.parentWatchId}` : ""}` : ""}`,
+              `- #${w.id} <#${w.channelId}> ${w.check ? `\`${w.check.slice(0, 60)}\`` : "timer"} - every ${humanDuration(w.everyMs)}, ${humanDuration(Math.max(0, w.deadlineAt - now))} left, ${w.attempts} checks${w.critical ? ", critical" : ""}${w.writeTargets.length ? `, may write to ${w.writeTargets.length} other place${w.writeTargets.length === 1 ? "" : "s"}${w.parentWatchId ? `, re-armed from #${w.parentWatchId}` : ""}` : ""}`,
           )
           .join("\n");
+      }
+
+      // `done <id>`: a critical job that is truly finished says so, so its fired turn is not re-armed for ending without a successor.
+      if (sub === "done") {
+        const idArg = (args[1] ?? "").replace(/^#/, "");
+        if (!/^\d{1,9}$/.test(idArg) || args.length > 2) return `\`${prefix} watch done <id>\` - the id is the #number the critical watch printed.`;
+        const w = deps.watches.get(Number(idArg));
+        if (!w) return `There is no watch #${idArg}.`;
+        if (actor.slackId !== deps.ownerSlackId) return `A critical watch is the owner's: only they end it.`;
+        if (!w.critical) return `Watch #${w.id} is not critical: nothing to end.`;
+        deps.watches.setCritical(w.id, false);
+        return `watch #${w.id} is finished: it will not be armed again.`;
       }
 
       if (sub === "cancel" || sub === "stop") {
@@ -177,16 +190,36 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         return n > 0 ? `stopped ${n} watch${n === 1 ? "" : "es"} here` : "nothing was being watched here.";
       }
 
-      if (!threadTs) {
+      const parsed = parseWatchArgs(rest);
+      // A watch of a journey carries on in the journey's linked thread, so a button pressed on a top-level message (whose turn is
+      // rooted at that message) does not make it post top-level. No journey: the thread it was run in, as before. Journeys are the
+      // owner's own record: anyone else only reaches one linked in the channel they are in (never a hop into another channel, whose
+      // thread would then get a turn carrying their text).
+      const journeyRows = !parsed.ok
+        ? []
+        : parsed.journey !== undefined
+          ? [deps.journeys?.get(parsed.journey)].filter((j) => j !== undefined)
+          : (deps.journeys?.list({ limit: 200 }) ?? []);
+      const reachable = actor.role === "owner" ? journeyRows : journeyRows.filter((j) => j.channelId === channelId);
+      const home = parsed.ok
+        ? journeyHome(reachable, { journeyId: parsed.journey, texts: [parsed.target ?? "", parsed.note], channelId, threadTs })
+        : undefined;
+      if (parsed.ok && parsed.journey !== undefined && reachable.length === 0) {
+        return `There is no journey #${parsed.journey} here. \`${prefix} journey list\``;
+      }
+      const watchChannel = home?.channelId ?? channelId;
+      const watchThread = home?.threadTs ?? threadTs;
+      if (!watchThread) {
         return "A watch belongs to a thread - run it in the one that should carry on.";
       }
-      const parsed = parseWatchArgs(rest);
       if (!parsed.ok) {
         return `${parsed.error}. \`${prefix} watch pr <url> <what to do>\`, or \`${prefix} watch <what to do> -- <shell check>\``;
       }
       if (parsed.check && !can(PERM.shellWatch)) {
         return `A shell check needs the *${PERM.shellWatch}* permission (held by ${roleNamesWith(roles, PERM.shellWatch)}). \`${prefix} watch pr|checks|reply|url|worker <target> <what to do>\` is open to you.`;
       }
+      // A critical watch DMs the owner when it stops: only the owner may set one (a fired turn re-arming one runs as its setter, the owner).
+      if (parsed.critical && actor.slackId !== deps.ownerSlackId) return "`--critical` is the owner's: it DMs them when the watch stops. Nothing was set.";
       const now = deps.clock();
       // A named wait builds its own predicate. The raw `-- <shell>` form still
       // wins if both were given: somebody who wrote a command meant it.
@@ -207,6 +240,12 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         });
         if ("error" in built) return built.error;
         check = built.check;
+      }
+      // A broken check (a syntax error, a missing file, a helper that cannot read its source) used to sit silent until its
+      // deadline, up to 30 days: refuse it now, with the reason, instead of arming it.
+      if (check && deps.validateCheck) {
+        const why = await deps.validateCheck(check);
+        if (why) return `Not set: this check is broken - ${why}. A check exits 0 when ready, 1 when not yet, and anything else counts as broken.`;
       }
       if (!check && !parsed.kind) {
         // A plain timer, which is allowed - but say so, because "watch" with
@@ -248,7 +287,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           createdBy = actor.slackId;
           // This channel already takes the turn's writes; only other places need a grant.
           writeTargets = normalizeTargets([...explicit, ...ownerTurn.named, ...targetsNamedIn([parsed.note, parsed.target ?? ""].join(" "))]).filter(
-            (t) => t.channel !== channelId,
+            (t) => t.channel !== watchChannel,
           );
         } else if (inherit) {
           // A re-armed watch is never wider than the one that fired: a `--to` the parent grant does not already cover is refused.
@@ -270,7 +309,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           createdBy = inherit.createdBy;
           parentWatchId = inherit.watchId;
           // Without `--to` the child keeps the whole parent grant; with it, only the named part of it.
-          writeTargets = (explicit.length ? normalizeTargets(explicit) : normalizeTargets(inherit.targets)).filter((t) => t.channel !== channelId);
+          writeTargets = (explicit.length ? normalizeTargets(explicit) : normalizeTargets(inherit.targets)).filter((t) => t.channel !== watchChannel);
           if (writeTargets.length === 0) createdBy = "";
         }
         if (writeTargets.length > MAX_WRITE_TARGETS) {
@@ -281,8 +320,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       }
       const w = deps.watches.add(
         {
-          channelId,
-          threadTs,
+          channelId: watchChannel,
+          threadTs: watchThread,
           slackUserId: actor.slackId,
           note: parsed.note,
           check,
@@ -292,6 +331,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           createdBy,
           writeTargets,
           parentWatchId,
+          ...(parsed.critical ? { critical: true, ...(parsed.of ? { successorOf: parsed.of } : {}) } : {}),
         },
         now,
       );
@@ -311,10 +351,10 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
                   ? `Orca worker \`${parsed.target}\` to finish, die${parsed.pastWait ? " or sit idle" : ", stop for input or sit idle"}`
                   : "";
       if (what) {
-        return `⏳ waiting for ${what}, checking every ${humanDuration(parsed.everyMs)} and giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on here by myself - you can still talk to me meanwhile. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;
+        return `⏳ waiting for ${what}, checking every ${humanDuration(parsed.everyMs)} and giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on ${home ? "in the journey's thread (`watch cancel` from there)" : "here"} by myself - you can still talk to me meanwhile. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;
       }
       return check
-        ? `⏳ watching: \`${check.slice(0, 80)}\`\nevery ${humanDuration(parsed.everyMs)}, giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on here by myself when it passes. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`
+        ? `⏳ watching: \`${check.slice(0, 80)}\`\nevery ${humanDuration(parsed.everyMs)}, giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on ${home ? "in the journey's thread (`watch cancel` from there)" : "here"} by myself when it passes. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`
         : `⏳ I will pick this up again in ${humanDuration(parsed.deadlineMs)}. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;
     },
   },

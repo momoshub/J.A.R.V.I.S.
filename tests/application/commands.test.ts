@@ -448,6 +448,39 @@ describe("dispatchCommand", () => {
     expect(w?.check).toContain("'U2'");
   });
 
+  test("a broken shell check is refused at creation with the reason, and no watch is set", async () => {
+    const watches = createWatchRepo(db);
+    const checked: string[] = [];
+    const deps = {
+      ...build(),
+      watches,
+      validateCheck: async (cmd: string) => (checked.push(cmd), cmd.includes("bad") ? "sh -n rejects it: syntax error" : undefined),
+    };
+    const before = watches.waiting().length;
+    const out = await dispatchCommand(deps, actor(), "C1", "watch promote it -- bad (", { threadTs: "9.9" });
+    expect(out).toContain("Not set");
+    expect(out).toContain("sh -n rejects it: syntax error");
+    expect(watches.waiting()).toHaveLength(before);
+    const ok = await dispatchCommand(deps, actor(), "C1", "watch promote it -- true", { threadTs: "9.9" });
+    expect(ok).toContain("watching");
+    expect(watches.waiting()).toHaveLength(before + 1);
+    expect(checked).toEqual(["bad (", "true"]);
+  });
+
+  test("a named wait is validated too, and a plain timer has nothing to validate", async () => {
+    const watches = createWatchRepo(db);
+    const checked: string[] = [];
+    const deps = { ...build(), watches, validateCheck: async (cmd: string) => (checked.push(cmd), "a dry run of it failed: exit 2: thread_not_found") };
+    const before = watches.waiting().length;
+    const out = await dispatchCommand(deps, actor(), "C1", "watch url https://x.test/ promote it", { threadTs: "9.9" });
+    expect(out).toContain("thread_not_found");
+    expect(checked).toHaveLength(1);
+    expect(watches.waiting()).toHaveLength(before);
+    await dispatchCommand(deps, actor(), "C1", "watch --until 5m look again", { threadTs: "9.9" });
+    expect(checked).toHaveLength(1);
+    expect(watches.waiting()).toHaveLength(before + 1);
+  });
+
   test("watch worker waits on an Orca dispatch, every 30s for 3h", async () => {
     const deps = build();
     const watches = createWatchRepo(db);

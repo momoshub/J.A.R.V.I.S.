@@ -238,10 +238,14 @@ export type HandleMessageDeps = {
   slackCallScript?: string;
   /** Absolute path of the "has anything new been said" helper, for `watch reply`. */
   slackWaitScript?: string;
+  /** Why a watch's shell check may not be armed (`sh -n` and one dry run), or `undefined` when it may; absent skips the check. */
+  validateCheck?: (cmd: string) => Promise<string | undefined>;
   /** The command that runs `bin/orca-worker-wait.ts` (bun + script), for `watch worker`. */
   orcaWorkerWait?: readonly string[];
   /** Scoped GitHub App tickets for Orca workers, for `worker-ticket`. */
   workerTickets?: WorkerTickets;
+  /** `MERGE_GATE_ROLE_TICKETS`: `worker-ticket` may mint a verdict role. Absent = off. */
+  roleTickets?: boolean;
   /** Measures what an Orca worker used, for `worker-cost`. */
   workerUsage?: WorkerUsagePort;
   /** Absolute path of the desktop driver (`bin/mac-ui.js`). */

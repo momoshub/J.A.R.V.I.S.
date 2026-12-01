@@ -47,6 +47,11 @@ export type TrackedRun = {
    */
   readonly background?: boolean;
   /**
+   * The owner typed the message that started it (`respond`). Only such a turn is ended by the owner's next
+   * message (`OWNER_INTERRUPT`): a member's turn and a bot-started one (tell, watch hand-back, loop, nudge) keep running.
+   */
+  readonly ownerTyped?: boolean;
+  /**
    * The gateway inbox row that started it, if any. A turn started while a
    * restart waits runs on a budget, and past it the row is cut: this is how
    * the row finds the turn to stop.
@@ -269,6 +274,9 @@ export type RunPressOutcome =
 
 /** Who a restart's cut is recorded as, in place of a Slack id. */
 export const RESTART_STOPPER = "restart";
+
+/** The `by` of a stop that an owner's message made, so it is told apart from a person pressing stop. */
+export const OWNER_INTERRUPT_STOPPER = "owner-interrupt";
 
 /**
  * Cut the turns an inbox row started, because it ran past its budget while a

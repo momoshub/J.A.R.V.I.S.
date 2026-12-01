@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_WORKER_ACTIONS,
   mayPush,
+  roleGrantProblem,
+  roleOf,
+  VERDICT_ROLES,
   endedWorkerOf,
   HOUR_MS,
   isWorkerToken,
@@ -28,22 +31,29 @@ describe("parseWorkerTicketArgs", () => {
 
   test("git and push are the git-auth action (a push-capable token), opt-in only; duplicates collapse", () => {
     const r = parseWorkerTicketArgs(["o/r", "ctx_abc", "git", "push", "pr-create"]);
-    expect(r.ok && r.req.actions).toEqual(["git-auth", "pr-create", "git-commit"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS, "git-auth"]);
     expect(r.ok && mayPush(r.req.actions)).toBe(true);
   });
 
-  test("the commit identity rides on every mint, even one that names other actions", () => {
+  test("named actions add to the defaults and never replace them (bug #36); the commit identity rides on every mint", () => {
     const r = parseWorkerTicketArgs(["o/r", "pending", "comment"]);
-    expect(r.ok && r.req.actions).toEqual(["comment", "git-commit"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS]);
     expect(r.ok && mayPush(r.req.actions)).toBe(false);
   });
 
   test("merge-gate is an explicit opt-in: never a default, grantable, and the raw merge stays out of reach", () => {
     expect(DEFAULT_WORKER_ACTIONS).not.toContain("merge-gate");
     const r = parseWorkerTicketArgs(["o/r", "pending", "merge-gate"]);
-    expect(r.ok && r.req.actions).toEqual(["merge-gate", "git-commit"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS, "merge-gate"]);
     expect(r.ok && mayPush(r.req.actions)).toBe(false);
     expect(parseWorkerTicketArgs(["o/r", "pending", "pr-merge"]).ok).toBe(false);
+  });
+
+  test("every opt-in lands on top of the defaults, once, in any order", () => {
+    const r = parseWorkerTicketArgs(["o/r", "pending", "labels-add", "merge-gate", "push", "git", "comment", "merge-gate", "reviewers-request"]);
+    expect(r.ok && r.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS, "labels-add", "merge-gate", "git-auth", "reviewers-request"]);
+    const none = parseWorkerTicketArgs(["o/r", "pending"]);
+    expect(none.ok && none.req.actions).toEqual([...DEFAULT_WORKER_ACTIONS]);
   });
 
   test("an action beyond the ceiling is refused, never dropped", () => {
@@ -103,5 +113,43 @@ describe("parseRenewArgs", () => {
 
   test("the absolute lifetime is longer than any one renewal", () => {
     expect(WORKER_LIFETIME_MAX_MS).toBeGreaterThan(WORKER_TTL_MAX_MS);
+  });
+});
+
+describe("role tickets", () => {
+  test("role:<r> is comment-only: exactly `comment` and the role, no commit identity, no default grants", () => {
+    for (const role of VERDICT_ROLES) {
+      const r = parseWorkerTicketArgs(["o/r", "ctx_abc", `role:${role}`]);
+      expect(r).toMatchObject({ ok: true, req: { repo: "o/r", dispatchId: "ctx_abc", actions: ["comment", `role:${role}`], role } });
+    }
+    expect(parseWorkerTicketArgs(["o/r", "pending", "role:reviewer", "--ttl", "90m"])).toMatchObject({ ok: true, req: { ttlMs: 90 * 60_000 } });
+  });
+
+  test("a writer's ticket can never carry a verdict role: any other action beside role:<r> is refused", () => {
+    for (const other of ["pr-create", "merge-gate", "push", "git", "pr-edit", "labels-add", "reviewers-request", "comment pr-create"]) {
+      const r = parseWorkerTicketArgs(["o/r", "ctx_abc", "role:reviewer", ...other.split(" ")]);
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining("comment-only") });
+    }
+  });
+
+  test("one role only, and only the three known ones", () => {
+    expect(parseWorkerTicketArgs(["o/r", "ctx_abc", "role:reviewer", "role:verifier"])).toMatchObject({ ok: false, error: expect.stringContaining("one role at most") });
+    expect(parseWorkerTicketArgs(["o/r", "ctx_abc", "role:writer"])).toMatchObject({ ok: false, error: expect.stringContaining("unknown role") });
+    expect(parseWorkerTicketArgs(["o/r", "ctx_abc", "role:"])).toMatchObject({ ok: false });
+  });
+
+  test("a plain mint has no role, and role grants are not in the ceiling", () => {
+    expect(parseWorkerTicketArgs(["o/r", "ctx_abc", "comment"])).toMatchObject({ ok: true });
+    expect("role" in (parseWorkerTicketArgs(["o/r", "ctx_abc", "comment"]) as { req: object }).req).toBe(false);
+  });
+
+  test("roleOf / roleGrantProblem read a stored grant list", () => {
+    expect(roleOf(["comment", "role:verifier"])).toBe("verifier");
+    expect(roleOf(["pr-create", "comment"])).toBeUndefined();
+    expect(roleGrantProblem(["comment", "role:flow-auditor"])).toBeUndefined();
+    expect(roleGrantProblem(["pr-create", "comment"])).toBeUndefined();
+    expect(roleGrantProblem(["comment", "role:reviewer", "merge-gate"])).toContain("comment-only");
+    expect(roleGrantProblem(["comment", "role:reviewer", "git-commit"])).toContain("comment-only");
+    expect(roleGrantProblem(["comment", "role:nope"])).toContain("unknown role");
   });
 });

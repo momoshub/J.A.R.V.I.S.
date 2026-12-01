@@ -170,3 +170,44 @@ export const helpText = (prefix: string): string =>
     '_`--now ""` (also `--next`, `--area`) clears a field._',
     "_Mine alone: only I run this, in my own turn; a typed line is refused. Run in a thread, `add` links that thread._",
   ].join("\n");
+
+/** Every GitHub pull request url in some text, trailing punctuation and Slack link wrapping dropped. */
+const prUrlsIn = (text: string): string[] =>
+  [...text.matchAll(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g)].map((m) => m[0]);
+
+/** The slice of a journey that decides where its watches post. */
+export type JourneyHomeRow = {
+  readonly id: number;
+  readonly status: JourneyStatus;
+  readonly channelId: string;
+  readonly threadTs: string;
+  readonly prs: readonly string[];
+};
+
+/**
+ * Where a watch that belongs to a journey carries on: the journey's linked thread.
+ *
+ * A button on a top-level message (a DM digest, a channel post) has no thread, so the turn it
+ * starts is rooted at the clicked message and a watch set there would post top-level. A watch
+ * belongs to a journey when `--journey <id>` names it, or else when a PR url in `texts` (its
+ * target and its note) is one of an open journey's PRs. Undefined when there is no such journey,
+ * it has no linked thread, or the current thread already is the journey's own - the caller then
+ * keeps the thread it was run in. Explicit `--journey` wins over a PR match.
+ */
+export const journeyHome = (
+  journeys: readonly JourneyHomeRow[],
+  opts: { readonly journeyId?: number; readonly texts: readonly string[]; readonly channelId: string; readonly threadTs?: string },
+): { readonly channelId: string; readonly threadTs: string } | undefined => {
+  const linked = (j: JourneyHomeRow | undefined) => (j && j.channelId && j.threadTs ? j : undefined);
+  let j: JourneyHomeRow | undefined;
+  if (opts.journeyId !== undefined) j = journeys.find((x) => x.id === opts.journeyId);
+  else {
+    const urls = new Set(opts.texts.flatMap(prUrlsIn));
+    if (urls.size === 0) return undefined;
+    j = journeys.find((x) => (x.status === "planned" || x.status === "doing" || x.status === "blocked") && x.prs.some((p) => urls.has(p)));
+  }
+  const home = linked(j);
+  if (!home) return undefined;
+  if (home.channelId === opts.channelId && home.threadTs === opts.threadTs) return undefined;
+  return { channelId: home.channelId, threadTs: home.threadTs };
+};

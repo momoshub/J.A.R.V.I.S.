@@ -38,6 +38,9 @@ import {
   normRepo,
   PENDING_TTL_MS,
   RENEW_ACTION,
+  roleGrantProblem,
+  roleOf,
+  type VerdictRole,
   WORKER_LIFETIME_MAX_MS,
   WORKER_TOKEN_PREFIX,
   WORKER_TTL_MAX_MS,
@@ -68,7 +71,7 @@ export type WorkerRefusal = "unknown" | "expired" | "revoked" | "pending" | "act
 
 /** What a redeem says; a refusal still names the ticket's owner when it is known, for the audit row. */
 export type WorkerRedeem =
-  | { readonly ok: true; readonly actor: string; readonly channel: string; readonly dispatchId: string; readonly id: string; readonly threadTs?: string; readonly push: boolean }
+  | { readonly ok: true; readonly actor: string; readonly channel: string; readonly dispatchId: string; readonly id: string; readonly threadTs?: string; readonly push: boolean; readonly role?: VerdictRole }
   | {
       readonly ok: false;
       readonly reason: WorkerRefusal;
@@ -262,6 +265,9 @@ export const createWorkerTickets = (
 
   return {
     issue: (grant) => {
+      // A role ticket is comment-only with exactly one role; the command parser never builds anything else, and a caller that does is refused here too.
+      const bad = roleGrantProblem(grant.actions);
+      if (bad) throw new Error(bad);
       const now = clock();
       sweep();
       const token = newToken();
@@ -290,6 +296,10 @@ export const createWorkerTickets = (
       if (!e) return { ok: false, error: "no live pending worker ticket with that id" };
       if (e.actor !== actor) return { ok: false, error: "that worker ticket was minted by someone else" };
       if (e.dispatchId) return { ok: false, error: "that worker ticket is already bound to a dispatch" };
+      // One dispatch, at most one role: a role ticket shares its dispatch with no other ticket (so a writer never holds a verdict role), and no ticket joins a dispatch that holds one.
+      const others = repo.liveOfDispatch(dispatchId).filter((t) => t.tokenHash !== e.tokenHash);
+      if (roleOf(e.actions) && others.length > 0) return { ok: false, error: `${dispatchId} already holds a worker ticket: a dispatch holds at most one role, and a role ticket shares it with no other ticket` };
+      if (!roleOf(e.actions) && others.some((t) => roleOf(t.actions))) return { ok: false, error: `${dispatchId} holds a verdict role ticket: a dispatch with a role holds no other ticket` };
       const now = clock();
       repo.bind(e.tokenHash, dispatchId, now, now + e.ttlMs);
       return { ok: true };
@@ -304,6 +314,10 @@ export const createWorkerTickets = (
       // Renewing one's own ticket is not a grant: every live ticket may, on its own repo.
       // `git-auth` is also what the commit identity is fetched with: allowed when either grant is held (`push` says which).
       const granted = call.action === "git-auth" ? e.actions.includes("git-auth") || e.actions.includes(COMMIT_IDENTITY) : e.actions.includes(call.action);
+      // A role ticket may only comment. `ticket-renew` still redeems (it is also the read probe of the exec proxy: "is this ticket live"), but `renewSelf` refuses it.
+      if (roleOf(e.actions) && call.action !== "comment" && call.action !== RENEW_ACTION) {
+        return { ok: false, reason: "action", message: `a role ticket may only post comments, not \`${call.action}\``, ...who };
+      }
       if (call.action !== RENEW_ACTION && !granted) {
         return {
           ok: false,
@@ -315,7 +329,7 @@ export const createWorkerTickets = (
       if (normRepo(call.repo) !== e.repo) {
         return { ok: false, reason: "repo", message: `a worker ticket is for ${e.repo} only, not ${call.repo}`, ...who };
       }
-      return { ok: true, actor: e.actor, channel: e.channel, dispatchId: e.dispatchId, id: e.id, push: mayPush(e.actions), ...(e.threadTs ? { threadTs: e.threadTs } : {}) };
+      return { ok: true, actor: e.actor, channel: e.channel, dispatchId: e.dispatchId, id: e.id, push: mayPush(e.actions), ...(roleOf(e.actions) ? { role: roleOf(e.actions) as VerdictRole } : {}), ...(e.threadTs ? { threadTs: e.threadTs } : {}) };
     },
 
     renew: (target, ttlMs) => {
@@ -334,6 +348,7 @@ export const createWorkerTickets = (
         const hint = out.reason === "expired" ? "; an expired ticket cannot renew itself" : "";
         return { ok: false, error: `${out.message}${hint}`, id: e.id, actor: e.actor, channel: e.channel, dispatchId: e.dispatchId };
       }
+      if (roleOf(e.actions)) return { ok: false, error: "a role ticket cannot renew itself: ask the coordinator to run `worker-ticket renew`", id: e.id, actor: e.actor, channel: e.channel, dispatchId: e.dispatchId };
       return extend(e, ttlMs);
     },
 

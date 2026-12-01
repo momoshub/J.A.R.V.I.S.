@@ -8,6 +8,7 @@ import type { ReviewGuard } from "./reviewGuard.ts";
 import { decideAccess } from "../domain/access.ts";
 import { disabledRoleReason } from "../domain/rolePolicy.ts";
 import { cleanInboundText } from "../domain/conversation.ts";
+import { hasContent } from "../domain/mentions.ts";
 import { bookOf, commandLineOf, dispatchCommand, mayRun, notifiesOwner } from "./commands.ts";
 import { runFrontTurn, runWorkflowTurn } from "./workflow.ts";
 import { afterFailedStep, afterWorkflowTurn, steerWorker } from "./workflowContinue.ts";
@@ -19,7 +20,7 @@ import { reviewRequestIn } from "../domain/reviewRequest.ts";
 import { nameOfRequest } from "../domain/runControl.ts";
 import { coalesceKind, queuedInput } from "../domain/queuedBatch.ts";
 import { sessionThreadKey } from "../domain/agentSession.ts";
-import { isRestartCut, RESTART_STOPPER, type RunRegistry } from "./runRegistry.ts";
+import { isRestartCut, OWNER_INTERRUPT_STOPPER, RESTART_STOPPER, type RunRegistry } from "./runRegistry.ts";
 import type { ThreadQueue } from "./threadQueue.ts";
 import type { PostedRef } from "./slackAdmin.ts";
 import type { TurnOutcome } from "../infrastructure/db/turnLogRepo.ts";
@@ -34,6 +35,16 @@ export type RespondDeps = HandleMessageDeps & Pick<FrontDeps, "workerCalls"> & {
    * merged into one turn when it ends (`coalesce`), not one turn each.
    */
   threadQueue?: ThreadQueue;
+  /**
+   * The owner's own message into a thread whose turn is running ends that turn
+   * (`OWNER_INTERRUPT`), so it is read at once instead of after the turn: a turn
+   * blocked on a long tool call left an order unread for minutes. Same stop as
+   * the button, so the queued message runs next on the resumed session. Only a turn the
+   * owner typed is ended: a member's or a bot-started turn keeps running and the message queues.
+   */
+  ownerInterrupt?: boolean;
+  /** Whether a message is a stored approval notice: the bug reaction leaves those alone (`messageReactions.ts`). */
+  isNotice?: (channel: string, ts: string) => boolean;
   /** In-flight turns, so one can be stopped from a button or a command. */
   runs?: RunRegistry;
   /** Background agents a thread's turns left running, so `stop` ends them too. */
@@ -58,6 +69,14 @@ type PendingTurn = {
 
 /** The footer's `trigger`, when the bot's own sender (not a person) named one on the inbound. */
 const triggerPart = (inbound: InboundMessage) => (inbound.trigger ? { trigger: inbound.trigger } : {});
+
+/**
+ * The owner TYPED this message: a person-kind message (`coalesceKind`) of the owner's that the Slack intake marked as
+ * typed (`humanMessages`, set only for a tag, a DM or a followed-thread message). A reaction's prompt (the bug 🐛 format-fix)
+ * carries the owner's id and no marker, so it neither ends a running turn nor is a turn that one may end.
+ */
+const ownerTypedBy = (inbound: InboundMessage, owner: string): boolean =>
+  coalesceKind(inbound) !== undefined && inbound.slackUserId === owner && !!inbound.humanMessages?.length;
 
 export const respond = async (
   deps: RespondDeps,
@@ -134,6 +153,7 @@ export const respond = async (
       messageTs: inbound.messageTs,
       startedAt: deps.clock(),
       ...(workflowThread ? { background: true } : {}),
+      ...(ownerTypedBy(inbound, deps.ownerSlackId) ? { ownerTyped: true } : {}),
       ...(inbound.inboxRowId !== undefined ? { inboxRowId: inbound.inboxRowId } : {}),
     });
     const own: PendingTurn = { inbound, sink, onTurnStart, onRunTicket, tracked, runId };
@@ -318,8 +338,17 @@ export const respond = async (
     if (!queue) return chatTurn(own, inbound);
     // A turn the bot started itself keeps its own turn (see `coalesceKind`).
     const kind = coalesceKind(inbound);
+    // Called right after the message is queued, never before: the turn ends and the
+    // chain moves on, so the message must already be waiting in it.
+    const interrupt = (): void => {
+      if (!deps.ownerInterrupt || !ownerTypedBy(inbound, deps.ownerSlackId)) return;
+      // A message `handleMessage` drops (empty or a bare mention) runs nothing after the stop.
+      if (!hasContent(inbound.text)) return;
+      const running = deps.runs?.current(key);
+      if (running?.ownerTyped && !running.background) deps.runs?.stopThread(key, OWNER_INTERRUPT_STOPPER);
+    };
     if (kind === undefined) return queue.run(key, () => chatTurn(own, inbound));
-    return queue.coalesce<PendingTurn, HandleResult>({
+    const queued = queue.coalesce<PendingTurn, HandleResult>({
       key,
       kind,
       item: own,
@@ -330,6 +359,8 @@ export const respond = async (
         return at < 0 ? items.length - 1 : at;
       },
     });
+    interrupt();
+    return queued;
   }
 
   const decision = decideAccess(inbound.slackUserId, deps.ownerSlackId, deps.users.get);
