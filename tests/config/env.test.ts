@@ -239,5 +239,6 @@ describe("loadConfig", () => {
   test("the dashboard secret lives under ~/.config/jarvis unless DASHBOARD_SECRET_PATH says otherwise, and ~ expands", () => {
     expect(loadConfig(base).dashboardSecretPath).toBe(join(homedir(), ".config", "jarvis", "dashboard-secret"));
     expect(loadConfig({ ...base, DASHBOARD_SECRET_PATH: "~/d" }).dashboardSecretPath).toBe(join(homedir(), "d"));
+    expect(() => loadConfig({ ...base, DASHBOARD_SECRET_PATH: "secret" })).toThrow("DASHBOARD_SECRET_PATH");
   });
 });

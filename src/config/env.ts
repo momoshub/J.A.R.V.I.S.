@@ -111,7 +111,11 @@ const schema = z
     // The bot makes the file (0600) on first boot; the restart helper and `bin/dashboard-open.sh`
     // read it on the host. Keep it under ~/.config/jarvis, which the seatbelt profile denies to a
     // sandboxed process (a path elsewhere is denied too, rendered from .env by bin/sandboxed.sh).
-    DASHBOARD_SECRET_PATH: z.string().default(join(homedir(), ".config", "jarvis", "dashboard-secret")),
+    // Absolute (or `~/`): a relative path would mean a different file to the bot, the sandbox wrapper and the helpers.
+    DASHBOARD_SECRET_PATH: z
+      .string()
+      .refine((v) => v.trim().startsWith("/") || v.trim().startsWith("~/"), "DASHBOARD_SECRET_PATH must be absolute or start with ~/")
+      .default(join(homedir(), ".config", "jarvis", "dashboard-secret")),
     // The live database. Keep it OUTSIDE the git checkout (`~/` works).
     DATABASE_PATH: z.string().default("data/bot.db"),
     // One-time move: when DATABASE_PATH does not exist yet and this file does,

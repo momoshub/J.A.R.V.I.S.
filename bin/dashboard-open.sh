@@ -8,6 +8,7 @@
 # fragment is never sent to the server and never logged by it; the page keeps it in this browser's local
 # storage and removes it from the address bar. A sandboxed process can neither read the file nor start
 # a browser (LaunchServices is denied), so only the owner's own shell gets here.
+# The address bar entry is in the browser's history until the page rewrites it (loopback only, useless elsewhere).
 # --print writes the URL instead of opening it (it holds the secret: do not paste it anywhere).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -26,4 +27,6 @@ secret=${cfg#header = \"Authorization: Bearer }
 secret=${secret%\"*}
 url="http://127.0.0.1:$port/#key=$secret"
 if [ "${1:-}" = "--print" ]; then printf '%s\n' "$url"; exit 0; fi
-open "$url"
+# The URL goes to osascript on stdin, never as an argument: a process argv is readable by any other process of
+# this user (a sandboxed turn polling `ps`), and this URL holds the secret.
+printf 'open location "%s"\n' "$url" | osascript -

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDashboard } from "../../src/infrastructure/dashboard/server.ts";
@@ -69,6 +69,25 @@ describe("bin/dashboard-auth.sh (the host reads the secret file)", () => {
   });
 });
 
+describe("bin/dashboard-open.sh opening the browser", () => {
+  test("the secret reaches osascript on stdin and is in no argv (a ps-polling sandboxed turn would read it)", async () => {
+    const home = tmp();
+    const shims = join(home, "shims");
+    mkdirSync(shims);
+    const file = join(home, "s");
+    writeFileSync(file, SECRET);
+    for (const tool of ["osascript", "open"]) {
+      writeFileSync(join(shims, tool), `#!/usr/bin/env bash\necho "$*" > "${home}/${tool}.args"\ncat > "${home}/${tool}.stdin"\n`);
+      chmodSync(join(shims, tool), 0o755);
+    }
+    const r = await run([OPEN_SH], { HOME: home, DASHBOARD_SECRET_PATH: file, DASHBOARD_PORT: "2999", PATH: `${shims}:${process.env.PATH ?? ""}` });
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(home, "osascript.stdin"), "utf8")).toContain(`http://127.0.0.1:2999/#key=${SECRET}`);
+    expect(readFileSync(join(home, "osascript.args"), "utf8")).not.toContain(SECRET);
+    expect(existsSync(join(home, "open.args"))).toBe(false);
+  });
+});
+
 describe("the helper path against a real dashboard server", () => {
   const boot = async (secretPath: string, restarted: string[]) => {
     const probe = Bun.serve({ port: 0, fetch: () => new Response("") });
@@ -134,6 +153,7 @@ describe("guard: nothing a turn or worker runs calls an admin route without the 
       ...readdirSync(join(ROOT, "bin", "sandbox-shims")).map((f) => `bin/sandbox-shims/${f}`),
       "src/domain/kitEvents.ts",
       "src/domain/personality.ts",
+      "src/index.ts",
     ];
     const bad: string[] = [];
     for (const f of files) {
