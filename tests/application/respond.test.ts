@@ -1038,8 +1038,8 @@ describe("a turn started by a watch can actually DO things", () => {
       { ...fired, threadTs: "9.0", messageTs: "9.9" },
     );
     expect(issued).toEqual(["9.9"]);
-    const redeemed = tickets.redeem("TICKET");
-    expect(redeemed.ok && redeemed.ctx.messageTs).toBe("9.9");
+    // the turn is over, so its ticket is too
+    expect(tickets.redeem("TICKET")).toMatchObject({ ok: false, reason: "revoked" });
   });
 
   test("the ticket says the owner started the turn only for their own typed message, and carries what it named", async () => {

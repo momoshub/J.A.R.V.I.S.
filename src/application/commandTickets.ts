@@ -9,7 +9,10 @@
  * when it comes back. The brain never names anyone.
  *
  * Tickets live in memory: they are worth nothing after the conversation has
- * moved on, and losing them on restart is the correct behaviour.
+ * moved on, and losing them on restart is the correct behaviour. A ticket also
+ * ends with its turn (`revoke`, called where the turn ends on success, error and
+ * abort alike), so a copy of it outlives the turn by nothing; the TTL is only the
+ * backstop for a turn that never ended.
  *
  * The use budget is a RUNAWAY GUARD, not a rate limit. It was five, which is
  * neither: asked to delete 26 messages the bot got through five, was told its
@@ -62,9 +65,9 @@ export type TicketContext = {
 /**
  * Why a ticket did not resolve. The distinction matters: "spent" is a budget
  * the turn can report honestly, "expired" and "unknown" mean the ticket is
- * simply gone and retrying is pointless.
+ * simply gone and retrying is pointless, and "revoked" means its turn has ended.
  */
-export type TicketRefusal = "unknown" | "expired" | "spent";
+export type TicketRefusal = "unknown" | "expired" | "spent" | "revoked";
 
 export type TicketResult =
   | { readonly ok: true; readonly ctx: TicketContext; readonly left: number }
@@ -80,6 +83,10 @@ export type CommandTickets = {
    * saying where a turn ran. Unknown and expired tickets refuse as `redeem` does.
    */
   peek: (token: string) => TicketResult;
+  /** End a ticket with its turn. Later redeems and peeks refuse as `revoked`. Revoking twice, or an unknown token, is a no-op. */
+  revoke: (token: string) => void;
+  /** Revoke every live ticket (shutdown). */
+  revokeAll: () => void;
 };
 
 type Entry = TicketContext & { expiresAt: number; used: number };
@@ -90,14 +97,17 @@ export const createCommandTickets = (
   uses: number = TICKET_USES,
 ): CommandTickets => {
   const live = new Map<string, Entry>();
+  // Tokens of ended turns, kept (with their expiry) so a late copy is told "revoked", not "never heard of it".
+  const revoked = new Map<string, number>();
 
   const sweep = (now: number): void => {
     for (const [token, e] of live) if (e.expiresAt <= now) live.delete(token);
+    for (const [token, until] of revoked) if (until <= now) revoked.delete(token);
   };
 
   const resolve = (token: string, spend: boolean): TicketResult => {
     const entry = live.get(token);
-    if (!entry) return { ok: false, reason: "unknown", limit: uses };
+    if (!entry) return { ok: false, reason: revoked.has(token) ? "revoked" : "unknown", limit: uses };
     const now = clock();
     if (entry.expiresAt <= now) {
       live.delete(token);
@@ -132,6 +142,16 @@ export const createCommandTickets = (
     },
     redeem: (token) => resolve(token, true),
     peek: (token) => resolve(token, false),
+    revoke: (token) => {
+      const entry = live.get(token);
+      if (!entry) return;
+      live.delete(token);
+      revoked.set(token, entry.expiresAt);
+    },
+    revokeAll: () => {
+      for (const [token, e] of live) revoked.set(token, e.expiresAt);
+      live.clear();
+    },
   };
 };
 
@@ -139,4 +159,6 @@ export const createCommandTickets = (
 export const refusalMessage = (reason: TicketRefusal, limit: number): string =>
   reason === "spent"
     ? `this turn has already run its ${limit} commands, which is the runaway guard. Do NOT work around it with raw API calls - finish up, say plainly what you did and what is left, and let them ask again.`
-    : "that ticket is not valid any more";
+    : reason === "revoked"
+      ? "that ticket belonged to a turn that has already ended"
+      : "that ticket is not valid any more";

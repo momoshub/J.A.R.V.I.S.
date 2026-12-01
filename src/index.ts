@@ -1018,6 +1018,7 @@ const main = async () => {
         runs.all().filter((r) => !r.background).length === 0 && (slackApp?.inFlight() ?? 0) === 0,
       exit: () => {
         console.log("Restarting on request ...");
+        commandTickets.revokeAll();
         process.exit(0);
       },
       schedule: (fn, ms) => {
@@ -1858,6 +1859,8 @@ const main = async () => {
     // seconds before the next process re-arms, and no notice for a shutdown.
     // `jarvis-restart.sh` exits without it, and the next process cancels the leftover.
     await offlineAlarm?.disarm();
+    // Every turn's run ticket ends with the process, so a copy cannot be used while the turns are being cut.
+    commandTickets.revokeAll();
     dashboard.stop();
     webhookServer?.stop();
     await slack.stop();
