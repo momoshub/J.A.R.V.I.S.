@@ -522,6 +522,22 @@ describe("sandbox profile (macOS)", () => {
       const r = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_SANDBOX_CLAUDE_CONFIG_DIR: outside });
       expect(r.code).toBe(78);
       expect(existsSync(outside)).toBe(false);
+      // a `..` (or `.`) segment must not get past the prefix check: it would seed outside the worker home
+      for (const sneaky of [`${join(home, ".jarvis/wh/sandbox-claude")}/../../../escaped-cfg`, `${join(home, ".jarvis/wh/sandbox-claude")}/./x`, `${join(home, ".jarvis/wh/sandbox-claude")}/x/..`]) {
+        const rr = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_SANDBOX_CLAUDE_CONFIG_DIR: sneaky });
+        expect(rr.code).toBe(78);
+      }
+      expect(existsSync(join(home, ".jarvis/escaped-cfg"))).toBe(false);
+      expect(existsSync(join(home, "escaped-cfg"))).toBe(false);
+      // a symlinked component inside sandbox-claude (planted by the caller in its own folder) is refused before anything is created through it
+      const mid = join(home, ".jarvis/wh/sandbox-claude/midlink");
+      const through = join(base, "through-dir");
+      mkdirSync(mid, { recursive: true });
+      mkdirSync(through, { recursive: true });
+      Bun.spawnSync({ cmd: ["ln", "-sfn", through, join(mid, "sub")] });
+      const r3 = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_SANDBOX_CLAUDE_CONFIG_DIR: join(mid, "sub/deep") });
+      expect(r3.code).toBe(78);
+      expect(existsSync(join(through, "deep"))).toBe(false);
       const repo3 = join(base, "repo-link");
       const real = join(base, "real-wh");
       mkdirSync(repo3, { recursive: true });

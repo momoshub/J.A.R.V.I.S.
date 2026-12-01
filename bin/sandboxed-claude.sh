@@ -68,10 +68,23 @@ case "$cfg" in /*) ;; *) echo "sandboxed-claude: the config dir must be absolute
 # in it) must never carry a seed write into the owner's files.
 # $cfg must be inside <worker home>/sandbox-claude: the same volume as the stage (a cross-volume mv is an unlink and a copy that opens the target),
 # and the folder the profile denies to every other caller.
+case "/$cfg/" in */../* | */./*) echo "sandboxed-claude: the config dir may not contain . or .. segments: $cfg" >&2; exit 78 ;; esac
 case "$cfg" in "$wh/sandbox-claude/"?*) ;; *) echo "sandboxed-claude: the config dir must be inside $wh/sandbox-claude: $cfg" >&2; exit 78 ;; esac
 [ ! -L "$wh" ] && [ ! -L "$wh/sandbox-claude" ] || { echo "sandboxed-claude: $wh/sandbox-claude is behind a symlink; refusing to seed" >&2; exit 78; }
 [ ! -L "$cfg" ] && [ ! -L "$(dirname "$cfg")" ] || { echo "sandboxed-claude: $cfg is behind a symlink; refusing to seed it" >&2; exit 78; }
-mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
+# Walk the path below the root one component at a time: a component that is a symlink (planted by the same caller inside its own folder) is
+# refused BEFORE anything is created through it, which `mkdir -p` would do.
+mkdir -p "$wh/sandbox-claude" || { echo "sandboxed-claude: cannot create $wh/sandbox-claude" >&2; exit 78; }
+[ ! -L "$wh/sandbox-claude" ] || { echo "sandboxed-claude: $wh/sandbox-claude is a symlink; refusing to seed" >&2; exit 78; }
+walk=$wh/sandbox-claude
+rel=${cfg#"$wh/sandbox-claude/"}
+IFS=/ read -r -a parts <<<"$rel"
+for c in ${parts[@]+"${parts[@]}"}; do
+  walk=$walk/$c
+  [ ! -L "$walk" ] || { echo "sandboxed-claude: $walk is a symlink; refusing to seed $cfg" >&2; exit 78; }
+  [ -e "$walk" ] || mkdir "$walk" || { echo "sandboxed-claude: cannot create $walk" >&2; exit 78; }
+done
+[ "$(cd -P "$cfg" && pwd -P)" = "$(cd -P "$wh/sandbox-claude" && pwd -P)/$rel" ] || { echo "sandboxed-claude: $cfg does not resolve inside $wh/sandbox-claude" >&2; exit 78; }
 [ ! -L "$cfg" ] || { echo "sandboxed-claude: $cfg is a symlink; refusing to seed it" >&2; exit 78; }
 rm -rf "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
 [ -L "$cfg/.claude.json" ] && rm -f "$cfg/.claude.json"
