@@ -118,6 +118,16 @@ describe("buildBrief", () => {
     history: [{ sha: "a".repeat(40), subject: "Merge pull request #9 from o/fix/ticket", files: ["src/application/commandTickets.ts", "tests/application/commandTickets.test.ts"] }],
   };
 
+  test("hands the verifier the checkout helper with the PR and the exact head, since it cannot run git on the repository", () => {
+    const helper = "/repo/bin/worker-checkout.sh";
+    const text = buildBrief({ ...base, pr: 12, checkoutHelper: helper });
+    expect(text).toContain(`${helper} add 12 ${"f".repeat(40)}`);
+    expect(text).toContain(`${helper} remove 12`);
+    expect(text).toContain("CHECKOUT=");
+    expect(buildBrief({ ...base, pr: 12 })).not.toContain("worker-checkout");
+    expect(buildBrief({ ...base, checkoutHelper: helper })).not.toContain("worker-checkout");
+  });
+
   test("is deterministic and carries boundaries, policy, history, contracts and the required ids", () => {
     const a = buildBrief({ ...base, pr: 12 });
     expect(buildBrief({ ...base, pr: 12 })).toBe(a);
