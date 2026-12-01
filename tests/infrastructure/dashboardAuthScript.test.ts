@@ -167,7 +167,10 @@ describe("guard: nothing a turn or worker runs calls an admin route without the 
     const src = read("bin/jarvis-restart.sh");
     expect(src).toContain("/api/restart");
     expect(src).toContain("dashboard-auth.sh");
-    expect(src).toMatch(/-K - .*\/api\/restart/);
+    // the secret rides on curl's stdin (`-K -`), never in argv; only an absent file may go unsigned (see jarvisRestart.test.ts)
+    expect(src).toContain("curl_auth=(-K -)");
+    expect(src).toContain("dashboard_curl_config");
+    expect(src).toMatch(/curl .*curl_auth.*\/api\/restart/);
   });
 
   test("the prompt snippets that post a learning or a modal send the turn's ticket", async () => {

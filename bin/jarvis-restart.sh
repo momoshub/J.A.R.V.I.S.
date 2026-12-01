@@ -99,9 +99,37 @@ echo "== asking the bot to restart ($reason)"
 # shellcheck source=dashboard-auth.sh
 . "$HERE/dashboard-auth.sh"
 export JARVIS_SOURCE_REPO="$REPO"
-auth_cfg=$(dashboard_curl_config) || { echo "checks passed, but the restart request cannot be signed: no dashboard secret" >&2; exit 1; }
-out=$(printf '%s\n' "$auth_cfg" | curl -s --max-time 10 -K - -X POST "http://127.0.0.1:${PORT}/api/restart" \
+# Bootstrap: a bot still running the build from before the dashboard secret never made the file (the new
+# code makes it on its first boot), so it cannot be signed for - and the new code is exactly what this
+# restart is meant to start. ONLY an absent file (ENOENT) falls back to an unsigned request: a pre-auth bot takes
+# it, a bot with the secret refuses it (401, or 503 without a secret), so nothing is weakened. A file that
+# exists but is unreadable or empty is a sandboxed or broken host, not a bootstrap, and stays an error.
+secret_file=$(dashboard_secret_path)
+curl_auth=(-K -)
+auth_cfg=""
+unsigned=""
+# `test -e` is false on ANY stat error (the seatbelt denies the lookup, a parent folder is unsearchable), so
+# "absent" is only what the lookup itself says: ENOENT. Anything else that stops the lookup stays an error.
+stat_err=$(LC_ALL=C ls -ld -- "$secret_file" 2>&1 >/dev/null) || true
+if [ -z "$stat_err" ]; then
+  auth_cfg=$(dashboard_curl_config) || { echo "checks passed, but the restart request cannot be signed: no dashboard secret" >&2; exit 1; }
+elif case $stat_err in *"No such file or directory"*) true ;; *) false ;; esac; then
+  unsigned=1
+  curl_auth=()
+  echo "WARNING: no dashboard secret yet ($secret_file does not exist), sending unsigned for a pre-auth bot" >&2
+else
+  echo "checks passed, but the restart request cannot be signed: $secret_file cannot be looked at ($stat_err)" >&2
+  exit 1
+fi
+# the status code rides after the body on its own line, so a refusal can be told from a dead port
+reply=$(printf '%s\n' "$auth_cfg" | curl -s --max-time 10 ${curl_auth[@]+"${curl_auth[@]}"} -w '\n%{http_code}' -X POST "http://127.0.0.1:${PORT}/api/restart" \
   -H 'content-type: application/json' -d "$payload")
+code=${reply##*$'\n'}
+out=${reply%$'\n'*}
+if [ -n "$unsigned" ] && { [ "$code" = 401 ] || [ "$code" = 503 ]; }; then
+  echo "checks passed, but the bot refused the unsigned restart request (HTTP $code): it is running the dashboard-secret build and the secret file $secret_file is missing here. Not retrying. Check DASHBOARD_SECRET_PATH, or restore the file (the bot's boot log says why it has none), then run this again" >&2
+  exit 1
+fi
 if printf '%s' "$out" | grep -q '"ok":true'; then
   echo "checks passed; restarting once idle (reply lands first, new messages queue, running turns get up to 15 min, then are cut and picked up again)"
   if [ -n "$release" ]; then
