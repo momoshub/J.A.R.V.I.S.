@@ -173,4 +173,57 @@ describe("commandTickets.peek", () => {
     t.now = TICKET_TTL_MS + 1;
     expect(tickets.peek(token)).toMatchObject({ ok: false, reason: "expired" });
   });
+
+  test("a revoked ticket refuses as revoked, distinct from expired, unknown and spent", () => {
+    const t = { now: 0 };
+    let n = 0;
+    const tickets = createCommandTickets(at(t), () => `tk${++n}`, 1);
+    const token = tickets.issue({ actor: "Upal", channel: "C1" });
+    tickets.revoke(token);
+    expect(tickets.redeem(token)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek(token)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek("nope")).toMatchObject({ ok: false, reason: "unknown" });
+    // a revoked ticket that was already spent still says revoked
+    const spent = tickets.issue({ actor: "Upal", channel: "C1" });
+    tickets.redeem(spent);
+    tickets.revoke(spent);
+    expect(tickets.redeem(spent)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(refusalMessage("revoked", 1)).toContain("already ended");
+    expect(refusalMessage("revoked", 1)).not.toBe(refusalMessage("expired", 1));
+    expect(refusalMessage("revoked", 1)).not.toBe(refusalMessage("spent", 1));
+  });
+
+  test("revoking one ticket leaves the others, and revoking twice or an unknown token is harmless", () => {
+    let n = 0;
+    const tickets = createCommandTickets(() => 0, () => `tk${++n}`);
+    const a = tickets.issue({ actor: "A", channel: "C1" });
+    const b = tickets.issue({ actor: "B", channel: "C1" });
+    tickets.revoke(a);
+    tickets.revoke(a);
+    tickets.revoke("nope");
+    expect(tickets.redeem(a)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.redeem(b)).toMatchObject({ ok: true });
+  });
+
+  test("revokeAll ends every live ticket; later ones still work", () => {
+    let n = 0;
+    const tickets = createCommandTickets(() => 0, () => `tk${++n}`);
+    const a = tickets.issue({ actor: "A", channel: "C1" });
+    const b = tickets.issue({ actor: "B", channel: "C1" });
+    tickets.revokeAll();
+    expect(tickets.peek(a)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek(b)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek(tickets.issue({ actor: "C", channel: "C1" }))).toMatchObject({ ok: true });
+  });
+
+  test("the record of a revoked token is dropped once its expiry passes", () => {
+    const t = { now: 0 };
+    let n = 0;
+    const tickets = createCommandTickets(at(t), () => `tk${++n}`);
+    const token = tickets.issue({ actor: "A", channel: "C1" });
+    tickets.revoke(token);
+    t.now = TICKET_TTL_MS + 1;
+    tickets.issue({ actor: "B", channel: "C1" }); // sweeps
+    expect(tickets.peek(token)).toMatchObject({ ok: false, reason: "unknown" });
+  });
 });

@@ -40,3 +40,6 @@ What it can reach: a host-only network with no internet and no DNS, and on it th
 
 Switch-on steps are in the README ("Container sandbox").
 
+## Turn tickets
+
+The command ticket a chat turn carries (`JARVIS_RUN_TICKET`) names the person the bot is talking to, so the turn never names an actor itself. It lives in memory only and ends with its turn (revoked on answer, error, abort, restart and shutdown); a late use is refused as "revoked", and the 3-hour expiry is only the backstop for a turn that never ended. Orca workers never hold it: they get their own scoped worker ticket.

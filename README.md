@@ -987,8 +987,8 @@ The ticket lives in the spawned CLI's **environment**, not its prompt. That is
 not a detail: a thread holds one long-lived session, so every system prompt it
 was ever handed is still in its context. A ticket printed there is one the model
 will eventually retype from memory - expired by then, since tickets have a TTL,
-a use count, and die with a restart. When that happens every command in the
-thread comes back `that ticket is not valid any more` and nothing said inside
+a use count, end with their turn, and die with a restart. When that happens every command in the
+thread comes back `that ticket is not valid any more` (or `that ticket belonged to a turn that has already ended`) and nothing said inside
 the conversation can fix it.
 
 It also closed a worse door. A remembered ticket belonged to whoever was
@@ -1400,8 +1400,8 @@ In the `acme` org, every PR is committed and opened as the app
 (`git` + `push` + `pr-create` above); review comments and the merge are done as
 `kai-at-acme`.
 
-**Orca workers** outlive the turn that started them, and a turn's ticket is
-gone after 3 hours, so a worker gets its own scoped one. In the turn (a role holding
+**Orca workers** outlive the turn that started them, and a turn's ticket ends
+with its turn (3 hours at most), so a worker gets its own scoped one. In the turn (a role holding
 `command:worker-ticket`, admin and owner as seeded, through the run helper; the command refuses anything that is not the
 brain's own run bridge, so a typed line, a schedule, an errand or the menu never
 mint one):

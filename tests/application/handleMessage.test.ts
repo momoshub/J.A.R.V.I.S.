@@ -14,6 +14,7 @@ import { syntheticTs } from "../../src/domain/slackLinks.ts";
 import { guideFile } from "../../src/domain/promptGuides.ts";
 import { RESTART_STOPPER } from "../../src/application/runRegistry.ts";
 import { createBackgroundWatch } from "../../src/application/backgroundWatch.ts";
+import { createCommandTickets, type CommandTickets } from "../../src/application/commandTickets.ts";
 import { createBackgroundJobRepo } from "../../src/infrastructure/db/backgroundJobRepo.ts";
 
 const slackMsg = (over: Partial<SlackMessage> & { ts: string; userId: string; text: string }): SlackMessage => ({
@@ -74,6 +75,55 @@ const build = (llm: LlmPort): HandleMessageDeps => {
     contextWindow: 10,
   };
 };
+
+describe("handleMessage run ticket", () => {
+  const ask = { channelId: "C1", slackUserId: OWNER, text: "<@EVBOT> status?", displayName: "Kai" };
+  const withTickets = (llm: (ticket: string | undefined, tickets: CommandTickets) => Promise<string>) => {
+    const tickets = createCommandTickets(() => 0);
+    const deps = { ...build({ complete: async (p) => llm(p.runTicket, tickets) }), commandTickets: tickets };
+    return { deps, tickets };
+  };
+
+  test("is live while the turn runs and revoked once it answered", async () => {
+    let during: unknown;
+    const { deps, tickets } = withTickets(async (ticket, t) => {
+      during = t.peek(ticket!);
+      return "done";
+    });
+    let seen: string | undefined;
+    await handleMessage(deps, ask, undefined, undefined, (tk) => (seen = tk));
+    expect(during).toMatchObject({ ok: true });
+    expect(seen).toBeDefined();
+    expect(tickets.redeem(seen!)).toMatchObject({ ok: false, reason: "revoked" });
+  });
+
+  test("is revoked when the turn throws", async () => {
+    const { deps, tickets } = withTickets(async () => {
+      throw new Error("boom");
+    });
+    let seen: string | undefined;
+    await expect(handleMessage(deps, ask, undefined, undefined, (tk) => (seen = tk))).rejects.toThrow("boom");
+    expect(tickets.redeem(seen!)).toMatchObject({ ok: false, reason: "revoked" });
+  });
+
+  test("is revoked when the turn is aborted", async () => {
+    const ac = new AbortController();
+    const { deps, tickets } = withTickets(async () => {
+      ac.abort();
+      throw new Error("stopped");
+    });
+    let seen: string | undefined;
+    await expect(handleMessage(deps, ask, undefined, ac.signal, (tk) => (seen = tk))).rejects.toThrow();
+    expect(tickets.redeem(seen!)).toMatchObject({ ok: false, reason: "revoked" });
+  });
+
+  test("a turn's end leaves another turn's ticket working", async () => {
+    const { deps, tickets } = withTickets(async () => "ok");
+    const other = tickets.issue({ actor: OWNER, channel: "C2" });
+    await handleMessage(deps, ask);
+    expect(tickets.redeem(other)).toMatchObject({ ok: true });
+  });
+});
 
 describe("handleMessage", () => {
   test("denies an unknown user and stores nothing", async () => {
