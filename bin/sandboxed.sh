@@ -47,7 +47,10 @@ if [ "${JARVIS_SANDBOXED:-}" = 1 ] && [ "$PRINT" = 0 ] && command -v sandbox-exe
 fi
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=sandbox-lib.sh
+. "$HERE/sandbox-lib.sh"
 REPO=${JARVIS_REPO:-$(cd "$HERE/.." && pwd -P)}
+REPO=$(canon "$REPO") || { echo "sandboxed.sh: the checkout must be an absolute path without a newline: $REPO" >&2; exit 78; }
 HOME_DIR=${JARVIS_SANDBOX_HOME:-$HOME}
 PROFILE_TEMPLATE=${JARVIS_SANDBOX_PROFILE:-$HERE/sandbox/jarvis.sb}
 
@@ -69,6 +72,13 @@ safe_path() {
   case "$1" in
     *\"* | *\\* | *$'\n'*) die "$2 has a quote, backslash or newline in it: $1" 78 ;;
   esac
+  # A rule built on a path the kernel never shows (`//`, `.`, `..`, a trailing `/`) matches nothing: fail closed. `canon` (sandbox-lib.sh) makes them.
+  case "$1/" in
+    *//?* | */./* | */../*) die "$2 is not a normalized path: $1" 78 ;;
+  esac
+  case "$1" in
+    ?*/) die "$2 is not a normalized path (trailing slash): $1" 78 ;;
+  esac
 }
 HOME_DIR=$(cd "$HOME_DIR" 2>/dev/null && pwd -P) || die "no such home: $HOME_DIR" 78
 safe_path "$HOME_DIR" "the home"
@@ -76,6 +86,7 @@ safe_path "$REPO" "the checkout"
 re_escape() { printf '%s' "$1" | sed -e 's/[][\.*^$+?(){}|]/\\&/g'; }
 
 SSH_SOCK=${SSH_AUTH_SOCK:-/nonexistent/no-ssh-agent}
+SSH_SOCK=$(canon "$SSH_SOCK") || die "SSH_AUTH_SOCK must be an absolute path: $SSH_SOCK" 78
 safe_path "$SSH_SOCK" "SSH_AUTH_SOCK"
 
 profile=$(sed \
@@ -98,17 +109,19 @@ abs_path() { # <value> <default>: ~ and relative paths the way src/config/env.ts
     /*) ;;
     *) v="$REPO/$v" ;;
   esac
-  printf '%s' "$v"
+  canon "$v" || die "not a usable absolute path (newline?): $v" 78
 }
 db_rules=";; --- the databases this deployment names in .env ---"
 # (the dashboard's admin secret is one of them: wherever DASHBOARD_SECRET_PATH puts it, the sandbox may not read or move it)
 for pair in DATABASE_PATH:data/bot.db TOKEN_DATABASE_PATH:data/tokens.db INBOX_DATABASE_PATH:data/inbox.db DASHBOARD_SECRET_PATH:$HOME_DIR/.config/jarvis/dashboard-secret; do
-  dbp=$(abs_path "$(env_value "${pair%%:*}")" "${pair#*:}")
+  dbp=$(abs_path "$(env_value "${pair%%:*}")" "${pair#*:}") || exit 78
   safe_path "$dbp" "${pair%%:*}"
   db_rules="$db_rules"$'\n'"(deny file-read* file-write* (regex #\"^$(re_escape "$dbp")\"))"
 done
-worker_home=$(abs_path "$(env_value WORKER_HOME_DIR)" "$HOME_DIR/.jarvis/worker-home")
+worker_home=$(abs_path "$(env_value WORKER_HOME_DIR)" "$HOME_DIR/.jarvis/worker-home") || exit 78
 safe_path "$worker_home" "WORKER_HOME_DIR"
+# A worker home that is itself a symlink would put every rule below on a path the kernel never shows.
+[ ! -L "$worker_home" ] || die "WORKER_HOME_DIR must not be a symlink: $worker_home" 78
 # The worker home and its per-role homes (`<home>-writer`, `-reviewer`...: worker-mcp-trim --role) are a worker's own working folders.
 wh_re="$(re_escape "$worker_home")(-[^/]*)?"
 profile="$profile"$'\n'";; the worker home (a worker's own working folder, and its per-role siblings) is writable again"$'\n'"(allow file-read* file-write* (subpath \"$worker_home\") (regex #\"^$wh_re(/|\$)\"))"$'\n'";; ... except what configures the next session started there (the MCP exclusion, hooks, instructions)"$'\n'"(deny file-write* (regex #\"^$wh_re/\\.claude(/|\$)\") (regex #\"^$wh_re/(\\.mcp\\.json|CLAUDE\\.md|AGENTS\\.md)\$\"))"

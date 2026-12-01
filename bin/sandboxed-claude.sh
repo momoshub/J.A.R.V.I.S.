@@ -17,11 +17,14 @@
 # session-env every unsandboxed session sources before its next Bash call, so a sandboxed session that could write
 # there would plant code the owner runs. Sandboxed Claude gets its own folder, one per caller (a role's worker home, or
 # "turn" for the bot's turns: sessions resume from it), `<worker home>/sandbox-claude/<caller>`, or
-# $JARVIS_SANDBOX_CLAUDE_CONFIG_DIR. It is seeded here, outside the sandbox, with COPIES of the owner's instructions and a
+# $JARVIS_SANDBOX_CLAUDE_CONFIG_DIR, which must be a normalized folder INSIDE <worker home>/sandbox-claude (anything else is refused, exit 78:
+# the profile closes only that folder to other callers). Every path here goes through `canon` (sandbox-lib.sh) first. It is seeded here, outside the sandbox, with COPIES of the owner's instructions and a
 # settings file cut down to permissions/model (no hooks, no statusLine, no apiKeyHelper, no env: those run code), and
 # links to the owner's skills, commands and agents (read-only to the sandbox).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=sandbox-lib.sh
+. "$HERE/sandbox-lib.sh"
 SELF=$(cd "$HERE" && pwd -P)/$(basename "$0")
 
 real=${JARVIS_CLAUDE_BIN:-}
@@ -52,6 +55,9 @@ cfg=${JARVIS_SANDBOX_CLAUDE_CONFIG_DIR:-}
 wh=$(sed -n 's/^WORKER_HOME_DIR=//p' "$repo/.env" 2>/dev/null | tail -1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' -e "s|^~/|$home/|")
 wh=${wh:-$home/.jarvis/worker-home}
 case "$wh" in /*) ;; *) wh="$repo/$wh" ;; esac # the same resolution as bin/sandboxed.sh's abs_path: relative to the checkout
+# ... and the same normalization (no `//`, `.`, `..` or trailing `/`): a profile rule on anything else matches nothing, and `[ -L "link/" ]` follows the link.
+wh=$(canon "$wh") || { echo "sandboxed-claude: the worker home must be an absolute path without a newline: $wh" >&2; exit 78; }
+[ ! -L "$wh" ] || { echo "sandboxed-claude: the worker home is a symlink; refusing: $wh" >&2; exit 78; }
 if [ -z "$cfg" ]; then
   # one folder per caller, and a caller reaches only its own (bin/sandboxed.sh): the bot's turns ("turn", it sets SEATBELT_NO_SESSION),
   # a role's worker home, any other Orca worker by the name of its folder (a writer's worktree).
@@ -59,7 +65,8 @@ if [ -z "$cfg" ]; then
   if [ "${SEATBELT_NO_SESSION:-}" = 1 ]; then caller=turn
   else
     # the hash of the full path keeps two worktrees of one name (in different repos) apart, and `worker-` keeps one from being a role home's name
-    case "$(pwd -P)" in "$wh"-*) caller=$here ;; *) caller=worker-$here-$(pwd -P | shasum | cut -c1-8) ;; esac
+    # only the role home ITSELF is a role's caller; a folder below it is a worker like any other (it must not land on the bot's "turn")
+    case "$(pwd -P)" in "$wh"-*/*) caller=worker-$here-$(pwd -P | shasum | cut -c1-8) ;; "$wh"-*) caller=$here ;; *) caller=worker-$here-$(pwd -P | shasum | cut -c1-8) ;; esac
   fi
   cfg="$wh/sandbox-claude/$caller"
 fi
@@ -68,8 +75,9 @@ case "$cfg" in /*) ;; *) echo "sandboxed-claude: the config dir must be absolute
 # in it) must never carry a seed write into the owner's files.
 # $cfg must be inside <worker home>/sandbox-claude: the same volume as the stage (a cross-volume mv is an unlink and a copy that opens the target),
 # and the folder the profile denies to every other caller.
-case "/$cfg/" in */../* | */./*) echo "sandboxed-claude: the config dir may not contain . or .. segments: $cfg" >&2; exit 78 ;; esac
 case "$cfg" in "$wh/sandbox-claude/"?*) ;; *) echo "sandboxed-claude: the config dir must be inside $wh/sandbox-claude: $cfg" >&2; exit 78 ;; esac
+# below the root: no `//`, `.`, `..` or trailing `/` (the worker home itself was normalized above, so a relative or odd one is not refused here)
+case "/${cfg#"$wh/sandbox-claude/"}/" in *//* | */./* | */../*) echo "sandboxed-claude: the config dir may not contain empty, . or .. segments: $cfg" >&2; exit 78 ;; esac
 [ ! -L "$wh" ] && [ ! -L "$wh/sandbox-claude" ] || { echo "sandboxed-claude: $wh/sandbox-claude is behind a symlink; refusing to seed" >&2; exit 78; }
 [ ! -L "$cfg" ] && [ ! -L "$(dirname "$cfg")" ] || { echo "sandboxed-claude: $cfg is behind a symlink; refusing to seed it" >&2; exit 78; }
 # Walk the path below the root one component at a time: a component that is a symlink (planted by the same caller inside its own folder) is
