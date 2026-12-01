@@ -21,7 +21,11 @@ CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION:-2.1.285}
 BUN_VERSION=${BUN_VERSION:-1.4.3}
 TAG="jarvis-turn:$IMAGE_VERSION"
 
-if [ "${1:-}" = --print ]; then echo "$TAG"; exit 0; fi
+case "${1:-}" in
+  --print) [ "$#" -eq 1 ] && { echo "$TAG"; exit 0; } ;;
+  "") [ "$#" -eq 0 ] ;;
+  *) false ;;
+esac || { echo "usage: bin/container-build.sh [--print]" >&2; exit 2; }
 command -v container >/dev/null 2>&1 || { echo "container-build: apple/container is not installed (brew install container)" >&2; exit 127; }
 container system status >/dev/null 2>&1 || { echo "container-build: the container service is not running (container system start)" >&2; exit 1; }
 
