@@ -12,6 +12,14 @@
 # With neither it stops, saying so: a worker with no login would only fail later and
 # look like a bug. The real claude is $JARVIS_CLAUDE_BIN, else the first `claude` on
 # PATH that is not this script.
+#
+# Claude's config folder (CLAUDE_CONFIG_DIR) is NOT the owner's ~/.claude: that one holds the shell snapshots and
+# session-env every unsandboxed session sources before its next Bash call, so a sandboxed session that could write
+# there would plant code the owner runs. Sandboxed Claude gets its own folder, one per caller (a role's worker home, or
+# "turn" for the bot's turns: sessions resume from it), `<worker home>/sandbox-claude/<caller>`, or
+# $JARVIS_SANDBOX_CLAUDE_CONFIG_DIR. It is seeded here, outside the sandbox, with COPIES of the owner's instructions and a
+# settings file cut down to permissions/model (no hooks, no statusLine, no apiKeyHelper, no env: those run code), and
+# links to the owner's skills, commands and agents (read-only to the sandbox).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF=$(cd "$HERE" && pwd -P)/$(basename "$0")
@@ -38,4 +46,31 @@ if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ "${JARVIS_SANDBOXED:-}" != 1 ]; th
   echo "  run \`claude setup-token\`, then: umask 077; pbpaste > ~/.config/jarvis/sandbox-claude-token" >&2
   exit 78
 fi
+home=${JARVIS_SANDBOX_HOME:-$HOME}
+repo=${JARVIS_REPO:-$(cd "$HERE/.." && pwd -P)}
+cfg=${JARVIS_SANDBOX_CLAUDE_CONFIG_DIR:-}
+if [ -z "$cfg" ]; then
+  wh=$(sed -n 's/^WORKER_HOME_DIR=//p' "$repo/.env" 2>/dev/null | tail -1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' -e "s|^~/|$home/|")
+  wh=${wh:-$home/.jarvis/worker-home}
+  caller=turn
+  case "$(pwd -P)" in "$wh"-*) caller=$(basename "$(pwd -P)" | sed 's/[^A-Za-z0-9._-]/_/g') ;; esac
+  cfg="$wh/sandbox-claude/$caller"
+fi
+case "$cfg" in /*) ;; *) echo "sandboxed-claude: the config dir must be absolute: $cfg" >&2; exit 78 ;; esac
+# Seeding runs OUTSIDE the sandbox in a folder the sandbox can write: a symlink it planted (the folder itself, its parent, or a file
+# in it) must never carry a seed write into the owner's files.
+mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
+[ ! -L "$cfg" ] && [ ! -L "$(dirname "$cfg")" ] || { echo "sandboxed-claude: $cfg is behind a symlink; refusing to seed it" >&2; exit 78; }
+rm -rf "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
+[ -L "$cfg/.claude.json" ] && rm -f "$cfg/.claude.json"
+src=$home/.claude
+[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$cfg/CLAUDE.md" 2>/dev/null
+for d in skills commands agents; do
+  [ -d "$src/$d" ] && ln -sfn "$src/$d" "$cfg/$d" 2>/dev/null
+done
+if [ -f "$src/settings.json" ] && command -v bun >/dev/null 2>&1; then
+  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$cfg/settings.json" 2>/dev/null
+fi
+[ -f "$cfg/.claude.json" ] || printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$cfg/.claude.json"
+export CLAUDE_CONFIG_DIR=$cfg
 exec "$HERE/sandboxed.sh" -- "$real" "$@"

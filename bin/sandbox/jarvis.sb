@@ -8,8 +8,10 @@
 ;; away every CREDENTIAL it knows of (the keychain, gh's login, the App key, the bot's .env and
 ;; databases, the Orca runtime token, the SSH agent) and every way it knows to start
 ;; something OUTSIDE the sandbox (launchd, LaunchServices, Apple Events, cron/at,
-;; files the host runs on login). KNOWN OPEN HOLES (see CLAUDE.md, "Seatbelt": do not switch it on yet): Claude's shell
-;; snapshots, other repos under ~/Workspaces, some home dot-files, package caches. The home folder is deny-by-default for reads and writes, with an
+;; files the host runs on login). Holes A-D of the final review are closed here and in the wrappers (see CLAUDE.md, "Seatbelt"):
+;; the owner's ~/.claude is not writable (sandboxed Claude gets its own CLAUDE_CONFIG_DIR from bin/sandboxed-claude.sh),
+;; ~/Workspaces is writable only in the caller's own worktree (bin/sandboxed.sh appends those rules), only the dot-files a worker
+;; needs are readable and `.env*` under ~/Workspaces is not, and package caches are per-worker folders (env set by bin/sandboxed.sh). The home folder is deny-by-default for reads and writes, with an
 ;; allowlist; outside the home, and outside the bot's checkout, it is still a denylist. What a sandboxed caller still needs from those
 ;; credentials goes through the bot's ticketed proxy (bin/sandbox-shims/*).
 ;; The file is covered by tests/infrastructure/sandboxProfile.test.ts.
@@ -50,13 +52,22 @@
 ;; and only what a worker really uses is allowed back. The specific denies further down
 ;; still win over these allows (last match wins).
 (deny file-read* (subpath "@HOME@"))
+;; Direct dot-files are NOT allowed wholesale (that exposed ~/.pgpass.*, ~/.clickhouse-cli.rc, ~/.clasprc.json ...):
+;; only the few a worker's tools read.
 (allow file-read*
   (literal "@HOME@")
-  (regex #"^@HOME_RE@/\.[^/]*$")
+  (regex #"^@HOME_RE@/\.(gitconfig|gitignore|gitignore_global|gitattributes|editorconfig|bunfig\.toml|tool-versions|hushlogin|inputrc)$")
+  (subpath "@HOME@/.terminfo")
   (subpath "@HOME@/Workspaces")
   (subpath "@HOME@/.jarvis/worker-home")
+  (regex #"^@HOME_RE@/\.jarvis/worker-home-[^/]*(/|$)")
   (subpath "@HOME@/.jarvis/briefs")
-  (subpath "@HOME@/.claude")
+  ;; the owner's Claude folder: only what a session may read back (instructions, skills, commands, agents); never its
+  ;; transcripts, history, shell snapshots or credentials. Sandboxed Claude runs with its own CLAUDE_CONFIG_DIR.
+  (literal "@HOME@/.claude/CLAUDE.md")
+  (subpath "@HOME@/.claude/skills")
+  (subpath "@HOME@/.claude/commands")
+  (subpath "@HOME@/.claude/agents")
   (subpath "@HOME@/.bun")
   (subpath "@HOME@/.cache")
   (subpath "@HOME@/.npm")
@@ -69,6 +80,11 @@
   (subpath "@HOME@/Library/Preferences")
   (subpath "@HOME@/Library/Logs")
   (subpath "@HOME@/Library/Fonts"))
+;; Other repos' env files hold their secrets (the example files do not).
+(deny file-read*
+  (regex #"^@HOME_RE@/Workspaces/(.*/)?\.env[^/]*$"))
+(allow file-read*
+  (regex #"^@HOME_RE@/Workspaces/(.*/)?\.env\.(example|sample|template)$"))
 ;; ... but not what those folders hold that is a secret: Claude's own config carries MCP credentials, and
 ;; shell rc and history files often hold exported tokens and typed passwords.
 (deny file-read*
@@ -80,14 +96,12 @@
   (regex #"^@HOME_RE@/\.(viminfo|lesshst|psql_history|mysql_history|node_repl_history|python_history|wget-hsts|boto|s3cfg|pgpass|my\.cnf|git-credentials)$")
   (subpath "@HOME@/.cache/gh")
   (subpath "@HOME@/.config/github-copilot"))
+;; Writes: nothing in the home but the logs. ~/Workspaces is NOT writable as a whole (another repo's .git/config, hooks and
+;; .claude/ would run in the owner's next session): bin/sandboxed.sh appends the caller's own worktree. The owner's ~/.claude is not
+;; writable (its shell snapshots are sourced by every unsandboxed session): sandboxed Claude has its own CLAUDE_CONFIG_DIR. The package
+;; caches (bun, npm, npx, playwright, corepack, uv) are per-worker folders named by env, never the owner's.
 (deny file-write* (subpath "@HOME@"))
 (allow file-write*
-  (subpath "@HOME@/Workspaces")
-  (subpath "@HOME@/.claude")
-  (subpath "@HOME@/.bun/install/cache")
-  (subpath "@HOME@/.cache")
-  (subpath "@HOME@/.npm")
-  (subpath "@HOME@/Library/Caches")
   (subpath "@HOME@/Library/Logs"))
 
 ;; --- secrets nobody in the sandbox may read ---------------------------------

@@ -27,7 +27,11 @@
 # SEATBELT_SESSION_HOURS (life of the proxy session token, default 12), SEATBELT_SECRET_PATH (the signing secret; else the
 # checkout's .env, else the default), ORCA_TERMINAL_HANDLE (an Orca worker's own terminal, signed into its session),
 # SEATBELT_NO_SESSION=1 (mint no session: what the bot sets for a turn),
-# DASHBOARD_PORT (where the bot's proxy listens; default read from the checkout's .env, else 2002).
+# DASHBOARD_PORT (where the bot's proxy listens; default read from the checkout's .env, else 2002),
+# JARVIS_SANDBOX_WRITE_REPOS (colon-separated absolute checkouts of OTHER repos a worker may cut worktrees in: the profile then lets it
+# write `<checkout>/.claude/worktrees` and git's object store there, nothing else; set by the owner, never read from inside the sandbox).
+# What a caller may write besides its scratch: its own linked worktree (found from the cwd), `<checkout>/.claude/worktrees`, and a
+# private cache folder per launch (BUN_INSTALL_CACHE_DIR, npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, COREPACK_HOME, XDG_CACHE_HOME, PIP_CACHE_DIR).
 set -uo pipefail
 
 PRINT=0
@@ -104,7 +108,45 @@ for pair in DATABASE_PATH:data/bot.db TOKEN_DATABASE_PATH:data/tokens.db INBOX_D
 done
 worker_home=$(abs_path "$(env_value WORKER_HOME_DIR)" "$HOME_DIR/.jarvis/worker-home")
 safe_path "$worker_home" "WORKER_HOME_DIR"
-profile="$profile"$'\n'"$db_rules"$'\n'";; the worker home (a worker's own working folder) is writable again"$'\n'"(allow file-read* file-write* (subpath \"$worker_home\"))"$'\n'";; ... except what configures the next session started there (the MCP exclusion, hooks, instructions)"$'\n'"(deny file-write* (subpath \"$worker_home/.claude\") (literal \"$worker_home/.mcp.json\") (literal \"$worker_home/CLAUDE.md\") (literal \"$worker_home/AGENTS.md\"))"
+# The worker home and its per-role homes (`<home>-writer`, `-reviewer`...: worker-mcp-trim --role) are a worker's own working folders.
+wh_re="$(re_escape "$worker_home")(-[^/]*)?"
+profile="$profile"$'\n'";; the worker home (a worker's own working folder, and its per-role siblings) is writable again"$'\n'"(allow file-read* file-write* (subpath \"$worker_home\") (regex #\"^$wh_re(/|\$)\"))"$'\n'";; ... except what configures the next session started there (the MCP exclusion, hooks, instructions)"$'\n'"(deny file-write* (regex #\"^$wh_re/\\.claude(/|\$)\") (regex #\"^$wh_re/(\\.mcp\\.json|CLAUDE\\.md|AGENTS\\.md)\$\"))"
+profile="$profile"$'\n'"$db_rules"
+
+# --- writes under ~/Workspaces: the caller's own worktree and nothing else ----------------------------------------------------------
+# Not git: a planted .git/config would run (core.fsmonitor) in whatever unsandboxed git touches it. The cwd's folder is walked up to a
+# `.git` FILE (a linked worktree; a `.git` directory is somebody's main checkout and is not opened), whose `gitdir:` line names
+# `<common>/worktrees/<name>`.
+git_store_rules() { # <common git dir>: what `git worktree add`, commit and push need, minus what git reads as code
+  local g=$1
+  safe_path "$g" "a git dir"
+  printf '%s\n' "(allow file-write* (subpath \"$g/objects\") (subpath \"$g/refs\") (subpath \"$g/logs\") (subpath \"$g/worktrees\") (regex #\"^$(re_escape "$g")/[^/]*\\.lock\$\") (literal \"$g/packed-refs\") (literal \"$g/FETCH_HEAD\") (literal \"$g/ORIG_HEAD\"))" \
+    "(deny file-write* (literal \"$g/refs/heads/main\") (literal \"$g/refs/heads/master\"))"
+}
+write_rules=";; --- the caller's own worktree, the bot's .claude/worktrees (above) and the repos the owner named ---"
+add_repo() { # <checkout root>: its .claude/worktrees and git store
+  local r
+  r=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+  safe_path "$r" "a workspace repo"
+  [ -d "$r/.git" ] || return 0
+  write_rules="$write_rules"$'\n'"(allow file-write* (subpath \"$r/.claude/worktrees\"))"$'\n'"$(git_store_rules "$r/.git")"
+}
+IFS=: read -r -a wrepos <<<"${JARVIS_SANDBOX_WRITE_REPOS:-}"
+for r in ${wrepos[@]+"${wrepos[@]}"}; do [ -n "$r" ] && add_repo "$r"; done
+top=$(pwd -P)
+while [ "$top" != "/" ] && [ ! -e "$top/.git" ]; do top=$(dirname "$top"); done
+if [ "$top" != "$REPO" ] && [ -f "$top/.git" ]; then
+  gd=$(sed -n 's/^gitdir: //p' "$top/.git" | head -1)
+  case "$gd" in /*) ;; *) gd="$top/$gd" ;; esac
+  gd=$(cd "$gd" 2>/dev/null && pwd -P) || gd=""
+  case "$gd" in
+    */.git/worktrees/*)
+      safe_path "$top" "the worktree"
+      write_rules="$write_rules"$'\n'"(allow file-write* (subpath \"$top\"))"$'\n'"$(git_store_rules "${gd%/worktrees/*}")"
+      ;;
+  esac
+fi
+profile="$profile"$'\n'"$write_rules"
 # Renaming a parent moves everything below it out from under its deny: no ancestor of the checkout or the home
 # (up to /) may be renamed or deleted.
 anc_rules=";; --- no renaming the folders above the checkout and the home ---"
@@ -148,7 +190,14 @@ fi
 # --- an empty gh config, so a stray `gh` finds no login ----------------------------
 gh_dir=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-gh.XXXXXX") || die "no temp dir" 78
 
+# --- package caches: a folder of this launch, never the owner's (a planted package would be installed by the owner later) -----------
+# Playwright's already-installed browsers stay usable: read-only links to them, so nothing is downloaded and nothing of the owner's is written.
+cache_dir=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-cache.XXXXXX") || die "no temp dir" 78
+mkdir -p "$cache_dir/bun" "$cache_dir/npm" "$cache_dir/xdg" "$cache_dir/corepack" "$cache_dir/pip" "$cache_dir/playwright"
+for b in "$HOME_DIR"/Library/Caches/ms-playwright/*; do [ -e "$b" ] && ln -s "$b" "$cache_dir/playwright/$(basename "$b")"; done
+
 export JARVIS_SANDBOXED=1
+export BUN_INSTALL_CACHE_DIR="$cache_dir/bun" npm_config_cache="$cache_dir/npm" XDG_CACHE_HOME="$cache_dir/xdg" COREPACK_HOME="$cache_dir/corepack" PIP_CACHE_DIR="$cache_dir/pip" PLAYWRIGHT_BROWSERS_PATH="$cache_dir/playwright"
 export JARVIS_PROXY_URL="http://127.0.0.1:$port"
 export JARVIS_PROXY_SESSION="$session"
 unset SEATBELT_NO_SESSION
