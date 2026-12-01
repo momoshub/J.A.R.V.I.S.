@@ -124,7 +124,7 @@ export const BOUNDARIES: readonly Boundary[] = [
     keywords: ["fingerprint", "probe gate", "prompt guide"],
     cases: [
       "the prompt-fingerprint test holds, and a rule change that reopens live threads is said out loud",
-      "check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule",
+      "check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule. Run it with `bun <repo>/bin/verify-prompt-run.ts --system-file <rendered rules> --message <text> --out <trace file>` (a raw `claude -p` is refused to a verifier): it keeps the trace of what the model asked for; quote the trace file and its tool_use lines in the `[verify]` comment, and `n/a prompt.2` only when no prompt text, guide or skill changed",
     ],
   },
   {

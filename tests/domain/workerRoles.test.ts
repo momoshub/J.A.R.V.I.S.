@@ -193,3 +193,41 @@ describe("applyRoleProfile", () => {
     expect(applyRoleProfile('{"permissions":[]}', "writer").ok).toBe(false);
   });
 });
+
+describe("prompt run helper", () => {
+  const paths = { home: "/h/worker-verifier", repo: "/r/jarvis" };
+  const verifier = () => {
+    const r = applyRoleProfile(undefined, "verifier", paths);
+    if (!r.ok) throw new Error(r.error);
+    return profileOf(r.text) as { allow: string[]; deny: string[] };
+  };
+
+  test("a verifier's home gets the helper pinned to its own checkouts and the repository, never to any path", () => {
+    const { allow } = verifier();
+    expect(allow).toContain("Bash(bun /h/worker-verifier/checkouts/pr-*/bin/verify-prompt-run.ts*)");
+    expect(allow).toContain("Bash(/h/worker-verifier/checkouts/pr-*/bin/verify-prompt-run.ts*)");
+    expect(allow).toContain("Bash(bun /r/jarvis/bin/verify-prompt-run.ts:*)");
+    expect(allow.filter((a) => a.includes("verify-prompt-run")).every((a) => /^Bash\((bun )?\/(h|r)\//.test(a))).toBe(true);
+    expect(allow.some((a) => a.startsWith("Bash(*/bin/verify-prompt-run") || a.startsWith("Bash(bun */bin/verify-prompt-run"))).toBe(false);
+  });
+
+  test("a path that climbs out with .. next to the helper's name is denied", () => {
+    expect(verifier().deny).toContain("Bash(*..*verify-prompt-run**)");
+  });
+
+  test("no static profile and no other role carries the helper", () => {
+    for (const r of WORKER_ROLES) expect(ROLE_PROFILES[r].allow.some((a) => a.includes("verify-prompt-run"))).toBe(false);
+    for (const r of ["writer", "reviewer", "investigator"] as const) {
+      const out = applyRoleProfile(undefined, r, paths);
+      expect(out.ok && out.text.includes("verify-prompt-run")).toBe(false);
+    }
+    expect(applyRoleProfile(undefined, "verifier").ok).toBe(true);
+  });
+
+  test("raw claude is denied to a verifier, also behind an assignment", () => {
+    expect(ROLE_PROFILES.verifier.deny).toContain("Bash(claude:*)");
+    expect(ROLE_PROFILES.verifier.deny).toContain("Bash(*=* claude*)");
+    for (const d of ["Bash(*/bin/claude*)", "Bash(env claude:*)", "Bash(command claude:*)", "Bash(exec claude:*)", "Bash(bunx claude:*)"]) expect(ROLE_PROFILES.verifier.deny).toContain(d);
+    expect(verifier().allow.some((a) => /^Bash\((\*=\* )?claude/.test(a))).toBe(false);
+  });
+});
