@@ -11,7 +11,7 @@
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { loadConfig, modelLabel, WORKER_TICKET_DIR, type AppConfig } from "./config/env.ts";
 import { isSilenceNote } from "./domain/silence.ts";
 import { openDatabase } from "./infrastructure/db/client.ts";
@@ -144,6 +144,7 @@ import { describeDashboardSecret, loadDashboardSecret } from "./infrastructure/d
 import { createDashboard } from "./infrastructure/dashboard/server.ts";
 import { createExecProxy } from "./application/execProxy.ts";
 import { createExecRunner } from "./infrastructure/system/execProxyRunner.ts";
+import { createContainerRuntime, type ContainerRuntime } from "./infrastructure/system/containerRuntime.ts";
 import { runForBrain } from "./application/brainRun.ts";
 import { dispatchCommand, isQuietCommand, listCommandInfo, startReview } from "./application/commands.ts";
 import type { ReviewApp } from "./application/commands/shared.ts";
@@ -196,6 +197,20 @@ const ensureDir = (path: string): string => {
   return path;
 };
 
+/** The one container runtime of this process (`TURN_SANDBOX=container`), made on first use. */
+let sharedContainerRuntime: ContainerRuntime | undefined;
+const containerRuntimeFor = (config: AppConfig): ContainerRuntime => {
+  sharedContainerRuntime ??= createContainerRuntime({
+    bin: config.turnSandbox.bin,
+    image: config.turnSandbox.image,
+    network: config.turnSandbox.network,
+    brokerPort: config.turnSandbox.brokerPort,
+    dashboardPort: config.dashboardPort,
+    stateRoot: config.turnSandbox.stateDir,
+  });
+  return sharedContainerRuntime;
+};
+
 // TODO(split): move buildLlm to src/infrastructure/llm/buildLlm.ts
 /** Pick the brain based on config: the local Claude Code CLI or the API. */
 const buildLlm = (
@@ -213,6 +228,22 @@ const buildLlm = (
         binPath: config.claudeBin,
         // SEATBELT=on: every turn, whatever its role, starts through the wrapper (docs: README "Seatbelt").
         ...(config.seatbelt.enabled ? { seatbelt: { wrapper: join(import.meta.dir, "..", "bin", "sandboxed-claude.sh") } } : {}),
+        // TURN_SANDBOX=container: non-owner turns run in their own Apple `container` VM (docs: SECURITY.md "Container sandbox").
+        ...(config.turnSandbox.mode === "container"
+          ? {
+              container: {
+                runtime: containerRuntimeFor(config),
+                bin: config.turnSandbox.bin,
+                image: config.turnSandbox.image,
+                network: config.turnSandbox.network,
+                cpus: config.turnSandbox.cpus,
+                memory: config.turnSandbox.memory,
+                checkout: join(import.meta.dir, ".."),
+                home: homedir(),
+                stateRoot: config.turnSandbox.stateDir,
+              },
+            }
+          : {}),
         model: config.claudeModel,
         skipPermissions: config.claudeSkipPermissions,
         cwd,
@@ -1040,7 +1071,8 @@ const main = async () => {
   // TODO(split): move dashboard wiring to src/application/dashboardWiring.ts
   // The exec proxy for sandboxed callers' `gh` and `orca` shims (SEATBELT=on). It needs no GitHub App:
   // it runs the real `gh` with the bot's own login, so it is built whenever the seatbelt is on.
-  const execProxy = config.seatbelt.enabled
+  // A container turn's `gh` and `orca` shims use the same proxy, through the broker.
+  const execProxy = config.seatbelt.enabled || config.turnSandbox.mode === "container"
     ? createExecProxy({
         clock,
         sessionSecret: () => {
@@ -1063,6 +1095,19 @@ const main = async () => {
       })
     : undefined;
   console.log(`[seatbelt] ${config.seatbelt.enabled ? "on: turns start through bin/sandboxed-claude.sh, the exec proxy serves gh and orca" : "off"}`);
+  if (config.turnSandbox.mode === "container") {
+    // Bring the host-only network, its keeper and the broker up now, and repair them while running (the keeper dies with the container service). A turn that finds it down fails closed.
+    const runtime = containerRuntimeFor(config);
+    const bringUp = () =>
+      runtime.ensure().then(
+        (url) => console.log(`[turn-sandbox] container: non-owner turns run in ${config.turnSandbox.image}, broker ${url}`),
+        (e: unknown) => console.error(`[turn-sandbox] container sandbox is DOWN, non-owner turns will fail until it is up: ${e instanceof Error ? e.message : String(e)}`),
+      );
+    void bringUp();
+    setInterval(() => void runtime.ensure().catch(() => undefined), 30_000).unref?.();
+  } else {
+    console.log(`[turn-sandbox] ${config.turnSandbox.mode}`);
+  }
   // Set once the GitHub App is wired below; the dashboard reaches it through this.
   let githubApp: GithubApp | undefined;
   let githubActions: GithubActions | undefined;

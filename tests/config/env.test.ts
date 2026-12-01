@@ -229,6 +229,34 @@ describe("loadConfig", () => {
     });
   });
 
+  test("TURN_SANDBOX is off by default (merging changes nothing), and container carries its own settings", () => {
+    const off = loadConfig(base);
+    expect(off.turnSandbox).toEqual({
+      mode: "off",
+      image: "jarvis-turn:1",
+      network: "jarvis-turn-net",
+      brokerPort: 2010,
+      cpus: 2,
+      memory: "2G",
+      stateDir: join(homedir(), ".jarvis", "container-state"),
+      bin: "/opt/homebrew/bin/container",
+    });
+    expect(off.seatbelt.enabled).toBe(false);
+    const on = loadConfig({ ...base, TURN_SANDBOX: "container", TURN_SANDBOX_IMAGE: "jarvis-turn:2", TURN_SANDBOX_BROKER_PORT: "2020", TURN_SANDBOX_CPUS: "4", TURN_SANDBOX_MEMORY: "4G", TURN_SANDBOX_STATE_DIR: "~/st" });
+    expect(on.turnSandbox).toMatchObject({ mode: "container", image: "jarvis-turn:2", brokerPort: 2020, cpus: 4, memory: "4G", stateDir: join(homedir(), "st") });
+    expect(on.seatbelt.enabled).toBe(false); // the container is not the seatbelt
+    expect(loadConfig({ ...base, TURN_SANDBOX: "container", SEATBELT: "on" }).seatbelt.enabled).toBe(true); // the owner's host-side layer stays its own switch
+  });
+
+  test("TURN_SANDBOX=seatbelt is the same switch as SEATBELT=on; anything else is refused", () => {
+    expect(loadConfig({ ...base, TURN_SANDBOX: "seatbelt" }).seatbelt.enabled).toBe(true);
+    expect(() => loadConfig({ ...base, TURN_SANDBOX: "docker" })).toThrow();
+    expect(() => loadConfig({ ...base, TURN_SANDBOX: "container", TURN_SANDBOX_BROKER_PORT: "80" })).toThrow();
+    expect(() => loadConfig({ ...base, TURN_SANDBOX: "container", TURN_SANDBOX_MEMORY: "lots" })).toThrow();
+    expect(() => loadConfig({ ...base, TURN_SANDBOX_IMAGE: "   " })).toThrow();
+    expect(() => loadConfig({ ...base, TURN_SANDBOX_NETWORK: "  " })).toThrow();
+  });
+
   test("SEATBELT is off unless switched on, and the secret path expands ~", () => {
     expect(loadConfig(base).seatbelt).toEqual({ enabled: false, secretPath: join(homedir(), ".config", "jarvis", "sandbox-secret") });
     expect(loadConfig({ ...base, SEATBELT: "on", SEATBELT_SECRET_PATH: "~/s" }).seatbelt).toEqual({ enabled: true, secretPath: join(homedir(), "s") });
