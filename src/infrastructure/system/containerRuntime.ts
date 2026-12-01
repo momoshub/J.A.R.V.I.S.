@@ -1,0 +1,167 @@
+/**
+ * Apple `container` as the turn sandbox: the host-only network, the keeper that holds it up, the
+ * broker on its gateway, and the per-turn VM (`TURN_SANDBOX=container`). Pure rules are in
+ * `domain/turnSandbox.ts`.
+ *
+ * Facts measured on apple/container 1.7.1 that shape this file (see SECURITY.md):
+ *  - `container network create --internal` makes a host-only network: no internet, no DNS. The host
+ *    reaches it only through a bridge whose gateway address exists only while a container runs on it,
+ *    so one tiny KEEPER container holds the network up and the broker binds that gateway address.
+ *  - a host service on loopback is NOT reachable from the VM, one on 0.0.0.0 IS (also through the LAN
+ *    address): the broker therefore binds the gateway address alone.
+ *  - killing the `container run` client does not stop the VM: a turn is stopped by name (`killTurn`),
+ *    and VMs left by a crashed bot are reaped at start (`reap`).
+ */
+import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { CONTAINER_USER } from "../../domain/turnSandbox.ts";
+import { startBroker, type BrokerServer } from "./containerBroker.ts";
+
+export type ExecResult = { code: number; stdout: string; stderr: string };
+export type Exec = (cmd: string[]) => Promise<ExecResult>;
+
+export const defaultExec: Exec = async (cmd) => {
+  const proc = Bun.spawn({ cmd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { code, stdout, stderr };
+};
+
+export type ContainerRuntimeConfig = {
+  bin: string;
+  image: string;
+  network: string;
+  brokerPort: number;
+  dashboardPort: number;
+  /** Per-session Claude state folders live here (`<stateRoot>/<session>`). */
+  stateRoot: string;
+  /** For tests. */
+  exec?: Exec;
+  startBroker?: typeof startBroker;
+};
+
+export const KEEPER_NAME = "jarvis-turn-keeper";
+export const TURN_NAME_PREFIX = "jarvis-turn-";
+
+type Gateway = { gateway: string; subnet: string };
+
+/** The network's gateway and subnet from `container network inspect`, or an error line. Refuses a network that is not host-only: a turn there would reach the internet. */
+export const parseNetwork = (stdout: string): Gateway | string => {
+  try {
+    const n = (JSON.parse(stdout) as Array<{ configuration?: { mode?: string }; status?: { ipv4Gateway?: string; ipv4Subnet?: string } }>)[0];
+    if (n?.configuration?.mode !== "hostOnly") return `the network is not host-only (mode ${n?.configuration?.mode ?? "unknown"}): a turn on it would reach the internet`;
+    const gateway = n.status?.ipv4Gateway;
+    const subnet = n.status?.ipv4Subnet;
+    return gateway && subnet ? { gateway, subnet } : "the network has no gateway yet";
+  } catch {
+    return "unreadable `container network inspect` output";
+  }
+};
+
+export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
+  const exec = config.exec ?? defaultExec;
+  const serve = config.startBroker ?? startBroker;
+  let broker: BrokerServer | undefined;
+  let url: string | undefined;
+  let pending: Promise<string> | undefined;
+  let lastError = "the container sandbox has not started";
+
+  const reap = async (): Promise<void> => {
+    const list = await exec([config.bin, "list", "--all", "--format", "json"]);
+    if (list.code !== 0) return;
+    try {
+      for (const c of JSON.parse(list.stdout) as Array<{ id?: string; configuration?: { id?: string }; status?: { state?: string } }>) {
+        const id = c.id ?? c.configuration?.id ?? "";
+        if (id.startsWith(TURN_NAME_PREFIX) && id !== KEEPER_NAME) await exec([config.bin, "rm", "--force", id]);
+      }
+    } catch {
+      // an unreadable list reaps nothing; the next start tries again
+    }
+  };
+
+  const keeperRunning = async (): Promise<boolean> => {
+    const r = await exec([config.bin, "inspect", KEEPER_NAME]);
+    if (r.code !== 0) return false;
+    try {
+      return (JSON.parse(r.stdout) as Array<{ status?: { state?: string } }>)[0]?.status?.state === "running";
+    } catch {
+      return false;
+    }
+  };
+
+  const setup = async (): Promise<string> => {
+    const status = await exec([config.bin, "system", "status"]);
+    if (status.code !== 0) throw new Error("the container service is not running (container system start)");
+    const image = await exec([config.bin, "image", "inspect", config.image]);
+    if (image.code !== 0) throw new Error(`the image ${config.image} is not built (bin/container-build.sh)`);
+    let net = await exec([config.bin, "network", "inspect", config.network]);
+    if (net.code !== 0) {
+      const made = await exec([config.bin, "network", "create", "--internal", config.network]);
+      if (made.code !== 0) throw new Error(`could not create the host-only network: ${made.stderr.trim().slice(0, 200)}`);
+    }
+    if (!(await keeperRunning())) {
+      await exec([config.bin, "rm", "--force", KEEPER_NAME]);
+      const k = await exec([config.bin, "run", "--detach", "--name", KEEPER_NAME, "--network", config.network, "--user", CONTAINER_USER, "--cap-drop", "ALL", "--read-only", "--cpus", "1", "--memory", "256M", "--progress", "none", config.image, "sleep", "infinity"]);
+      if (k.code !== 0) throw new Error(`could not start the network keeper: ${k.stderr.trim().slice(0, 200)}`);
+    }
+    net = await exec([config.bin, "network", "inspect", config.network]);
+    const parsed = parseNetwork(net.stdout);
+    if (typeof parsed === "string") throw new Error(parsed);
+    const target = `http://${parsed.gateway}:${config.brokerPort}`;
+    if (!broker || broker.hostname !== parsed.gateway) {
+      broker?.stop();
+      broker = serve({ hostname: parsed.gateway, port: config.brokerPort, dashboardPort: config.dashboardPort, subnet: parsed.subnet });
+    }
+    await reap();
+    mkdirSync(config.stateRoot, { recursive: true, mode: 0o700 });
+    url = target;
+    return target;
+  };
+
+  /** Bring the sandbox up (idempotent: also repairs a keeper or broker that went away). Rejects with the reason. */
+  const ensure = (): Promise<string> => {
+    pending ??= setup()
+      .catch((e: unknown) => {
+        url = undefined;
+        lastError = e instanceof Error ? e.message : String(e);
+        throw new Error(`container sandbox unavailable: ${lastError}`);
+      })
+      .finally(() => {
+        pending = undefined;
+      });
+    return pending;
+  };
+
+  return {
+    ensure,
+    /** The broker's URL once `ensure` has succeeded, else undefined (a turn then fails closed). */
+    brokerUrl: (): string | undefined => url,
+    lastError: (): string => lastError,
+    /** Stop one turn's VM by name (killing the client alone leaves it running). */
+    killTurn: async (name: string): Promise<void> => {
+      await exec([config.bin, "kill", name]).catch(() => undefined);
+      await exec([config.bin, "rm", "--force", name]).catch(() => undefined);
+    },
+    stateDirFor: (key: string): string => {
+      const dir = join(config.stateRoot, key);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      return dir;
+    },
+    stop: (): void => broker?.stop(),
+  };
+};
+
+export type ContainerRuntime = ReturnType<typeof createContainerRuntime>;
+
+/** The git folders of a linked worktree at `cwd` (its `.git` is a file naming them), or undefined for a plain folder or checkout. */
+export const worktreeOf = (cwd: string): { commonDir: string; gitDir: string } | undefined => {
+  try {
+    const dotGit = join(cwd, ".git");
+    if (!statSync(dotGit).isFile()) return undefined;
+    const gitDir = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"))?.[1]?.trim();
+    if (!gitDir || !isAbsolute(gitDir)) return undefined;
+    const common = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+    return { gitDir: resolve(gitDir), commonDir: resolve(gitDir, common) };
+  } catch {
+    return undefined;
+  }
+};
