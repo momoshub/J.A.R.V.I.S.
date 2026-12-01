@@ -400,3 +400,33 @@ describe("what others do on the PR", () => {
     expect(review.recover()).toBe(1);
   });
 });
+
+describe("the owner asked and has no token", () => {
+  beforeEach(() => {
+    links.set("github_login:owner-gh", OWNER);
+  });
+
+  test("runs at once on the bot's credential and asks nobody", async () => {
+    expect(await make().request(ask({ requester: "owner-gh" }))).toBe("started");
+    await settle();
+    expect(asks).toHaveLength(0);
+    expect(started).toHaveLength(1);
+    expect(started[0]?.actor.slackId).toBe(OWNER);
+    expect(started[0]?.botCredentialOk).toBe(true);
+    expect(runs.find("acme/web#7", "abcdef1234567", "app")?.state).toBe("done");
+  });
+
+  test("with a token of their own it runs on that token, not the bot's", async () => {
+    tokens.add(OWNER);
+    await make().request(ask({ requester: "owner-gh" }));
+    await settle();
+    expect(started[0]?.botCredentialOk).toBe(false);
+  });
+
+  test("anybody else with no token is still asked, and nothing runs", async () => {
+    tokens.delete("U1");
+    expect(await make().request(ask())).toBe("asked");
+    expect(asks).toHaveLength(1);
+    expect(started).toHaveLength(0);
+  });
+});

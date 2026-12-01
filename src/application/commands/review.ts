@@ -97,8 +97,9 @@ export type ReviewRunOptions = {
   identity?: ReviewIdentity;
   /**
    * Run on the asker's own Claude token when there is one and the bot's own
-   * credential when there is not, instead of asking for a token. Only set once
-   * the owner has said yes to exactly that.
+   * credential when there is not, instead of asking for a token. Set once the
+   * owner has said yes to exactly that, or by an auto review when the asker IS the
+   * owner (application/autoReview.ts: the bot's credential on the host is the owner's own).
    */
   botCredentialOk?: boolean;
   /**
