@@ -136,4 +136,12 @@ describe("worker-checkout.sh", () => {
     expect(existsSync(join(home, "checkouts", "pr-7"))).toBe(true);
     expect(existsSync(join(repo, "pr-7"))).toBe(false);
   });
+
+  test("add works again after the home was wiped and git still lists the old checkout", () => {
+    expect(run("add", "7").code).toBe(0);
+    rmSync(join(home, "checkouts"), { recursive: true, force: true });
+    const r = run("add", "7", headSha);
+    expect(r.code).toBe(0);
+    expect(existsSync(join(home, "checkouts", "pr-7", "a.txt"))).toBe(true);
+  });
 });

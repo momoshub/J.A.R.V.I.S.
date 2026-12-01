@@ -62,8 +62,9 @@ case "$action" in
     mkdir -p "$root"
     if [ -e "$dir" ]; then
       git -C "$repo" worktree remove --force "$dir" 2>/dev/null || rm -rf "$dir"
-      git -C "$repo" worktree prune
     fi
+    # A wiped home leaves a registered but missing worktree, which `worktree add` refuses (exit 128).
+    git -C "$repo" worktree prune
     git -C "$repo" worktree add --quiet --detach "$dir" "$head"
     (cd "$dir" && bun install --frozen-lockfile >&2) || (cd "$dir" && bun install >&2)
     echo "CHECKOUT=$dir"
