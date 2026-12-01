@@ -19,7 +19,7 @@ The writer's description says what the writer believes it fixed; a verifier that
 
 ## Setup
 
-- Verify the PR head, nothing else: `gh pr view <pr> --json headRefOid` and check it out in your own checkout with `<repo>/bin/worker-checkout.sh add <pr> <headRefOid>` (the brief names the absolute path; it fetches, cuts a detached checkout inside your own folder and runs `bun install`; `cd` into the `CHECKOUT=` folder it prints, `... remove <pr>` when done). A verifier's rules refuse `git fetch`, `git -C` and `git worktree add` on the repository and any `cd` out of its folder, so the script is the way in. Never check out or edit in the main checkout (the folder the bot runs from), never touch `data/*.db`.
+- Verify the PR head, nothing else: `gh pr view <pr> --json headRefOid` and check it out in your own worktree (`git fetch`, `git worktree add .claude/worktrees/<name> <headRefOid>`). Never check out or edit in the main checkout (the folder the bot runs from), never touch `data/*.db`.
 - Read the diff first (`gh pr diff <pr>`) and the PR body: what is the change supposed to do? Write that down as one sentence you can falsify.
 - `git diff --name-only origin/main`: `src/` changed with no `*.test.ts` and no doc is already a finding.
 
