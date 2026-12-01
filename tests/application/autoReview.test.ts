@@ -429,4 +429,13 @@ describe("the owner asked and has no token", () => {
     expect(asks).toHaveLength(1);
     expect(started).toHaveLength(0);
   });
+
+  test("a login matched to the owner by name only, not linked, is still asked", async () => {
+    links.clear();
+    tokens.clear();
+    const review = make({ identity: { settings: { get: (k) => links.get(k) }, users: { list: () => people }, githubName: async () => "Owner" } });
+    expect(await review.request(ask({ requester: "evil" }))).toBe("asked");
+    expect(started).toHaveLength(0);
+    expect(runs.find("acme/web#7", "abcdef1234567", "app")).toMatchObject({ askReason: "unlinked" });
+  });
 });

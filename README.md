@@ -1577,7 +1577,7 @@ for that one repository, limited to what a review needs and revoked when it ends
 - **Whose token**: the requester's own Claude token, for a GitHub login linked to
   them with `review-inbox link <login>` (a name match tags them in the thread but
   never bills them). The owner is the exception: the bot's own credential is theirs,
-  so a review the owner asked for runs at once, with no token and no question. If
+  so a review the owner asked for runs at once, with no token and no question (it is not followed for later rounds: ask again after a push). If
   anybody else has no token, or the login is not linked, nothing runs: the thread asks the owner, with
   Approve / Reject buttons. Only the owner's press counts. Approve runs it on the
   owner's token (the bot's own credential if the owner has none); Reject leaves a
@@ -1741,7 +1741,7 @@ that could not be read (a binary, a huge generated file) is named in one line,
 ## Review rounds
 
 A PR that had a quick review (asked in a Slack thread, or started by a request on
-GitHub) is followed. When a new head commit is pushed to it, the next round runs
+GitHub) is followed, except a run on the bot's own credential (the owner's tokenless ask, or one the owner approved). When a new head commit is pushed to it, the next round runs
 by itself:
 
 - **Same thread, same person, same identity**: the round is posted in the thread
