@@ -41,6 +41,8 @@ export type ChangedFile = {
   /** A mode change (`chmod +x`) with or without content changes. */
   readonly modeChanged?: boolean;
   readonly deleted?: boolean;
+  /** What changed could not be read (an unreadable file, a directory where a file was): it fails closed to `capability`. */
+  readonly unverifiable?: boolean;
 };
 
 export type FileRisk = {
@@ -170,6 +172,7 @@ const classifyFile = (file: ChangedFile): { risk: FileRisk; promptText: boolean 
   if (any(MANIFEST_RE)) push("capability", "permissions: slack app manifest changed");
   if (any(WORKFLOW_RE)) push("capability", "ci: workflow changed");
   if (any(GITHOOK_RE)) push("capability", "exec: git hook changed");
+  if (file.unverifiable === true) push("capability", "unverifiable: the change could not be read", true);
 
   // a code line can only RAISE the class: it names a capability, or it is prompt text that owes the probe gate. Tests mention tokens and spawn processes all day
   // (runtime, never scanned) and markdown prose mentions every capability word (the path already decided its class)

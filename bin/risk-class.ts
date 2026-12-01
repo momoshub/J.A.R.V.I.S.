@@ -9,7 +9,7 @@
 // worktree before the commit or after the push. Names come from
 // `git diff -z --name-status` and `ls-files -z`, never from a patch header: each
 // record's lines come from its own `git diff -- :(literal)<names>`, and untracked
-// files are read from disk. `--diff <file>` (or `-` for stdin) reads a unified
+// files are read from disk (one it cannot read, or a directory where a tracked file was, is `capability`: fail closed). `--diff <file>` (or `-` for stdin) reads a unified
 // diff instead, e.g. `gh pr diff <n>`.
 //
 // Prints the class (docs | runtime | capability) and what it owes:
@@ -55,13 +55,27 @@ const untrackedFiles = (): readonly ChangedFile[] =>
   git("ls-files", "-z", "--others", "--exclude-standard")
     .split("\0")
     .filter((f) => f !== "")
-    .map((f) => {
-      const st = lstatSync(f);
-      if (st.isSymbolicLink() || st.isDirectory()) return untrackedFile(f, { kind: "link" });
-      const executable = (st.mode & 0o111) !== 0;
-      const text = readFileSync(f, "utf8");
-      return text.includes("\0") ? untrackedFile(f, { kind: "binary", executable }) : untrackedFile(f, { kind: "text", executable, text });
+    .map((f): ChangedFile => {
+      try {
+        const st = lstatSync(f);
+        if (st.isSymbolicLink() || st.isDirectory()) return untrackedFile(f, { kind: "link" });
+        const executable = (st.mode & 0o111) !== 0;
+        const text = readFileSync(f, "utf8");
+        return text.includes("\0") ? untrackedFile(f, { kind: "binary", executable }) : untrackedFile(f, { kind: "text", executable, text });
+      } catch {
+        // a file that cannot be read is a change nobody can judge: the highest class, never a crash
+        return { path: f, patch: "", unverifiable: true };
+      }
     });
+
+// a tracked name that is a directory now (a file replaced by one): `:(literal)<name>` would also match the blocks of what is inside it, so none are taken
+const isDirectoryNow = (p: string): boolean => {
+  try {
+    return lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 const readFiles = (): readonly ChangedFile[] => {
   if (diffFile !== undefined) {
@@ -85,7 +99,7 @@ const readFiles = (): readonly ChangedFile[] => {
   const names = parseNameStatusZ(git("diff", "-z", "--name-status", ...opts));
   if (names === undefined) return fail("cannot read `git diff -z --name-status`");
   const literal = (p: string): string => `:(literal)${p}`;
-  const tracked = names.flatMap((n) => namedBlocks(parseUnifiedDiff(git("diff", ...opts, "--", ...(n.oldPath !== undefined ? [literal(n.oldPath)] : []), literal(n.path))), n));
+  const tracked = names.flatMap((n) => (isDirectoryNow(n.path) ? [{ path: n.path, patch: "", unverifiable: true }] : namedBlocks(parseUnifiedDiff(git("diff", ...opts, "--", ...(n.oldPath !== undefined ? [literal(n.oldPath)] : []), literal(n.path))), n)));
   return [...tracked, ...untrackedFiles()];
 };
 
