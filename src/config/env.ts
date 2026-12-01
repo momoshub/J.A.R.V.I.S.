@@ -107,6 +107,15 @@ const schema = z
     // for when you reach it through a proxy/tunnel/port-forward. Loopback origins
     // are always allowed.
     DASHBOARD_ALLOWED_ORIGINS: z.string().optional(),
+    // The shared secret every admin dashboard endpoint demands as `Authorization: Bearer <secret>`.
+    // The bot makes the file (0600) on first boot; the restart helper and `bin/dashboard-open.sh`
+    // read it on the host. Keep it under ~/.config/jarvis, which the seatbelt profile denies to a
+    // sandboxed process (a path elsewhere is denied too, rendered from .env by bin/sandboxed.sh).
+    // Absolute (or `~/`): a relative path would mean a different file to the bot, the sandbox wrapper and the helpers.
+    DASHBOARD_SECRET_PATH: z
+      .string()
+      .refine((v) => v.trim().startsWith("/") || v.trim().startsWith("~/"), "DASHBOARD_SECRET_PATH must be absolute or start with ~/")
+      .default(join(homedir(), ".config", "jarvis", "dashboard-secret")),
     // The live database. Keep it OUTSIDE the git checkout (`~/` works).
     DATABASE_PATH: z.string().default("data/bot.db"),
     // One-time move: when DATABASE_PATH does not exist yet and this file does,
@@ -381,6 +390,8 @@ export type AppConfig = {
   anthropicModel: string;
   ownerSlackId: string;
   dashboardPort: number;
+  /** The dashboard's admin secret file (`DASHBOARD_SECRET_PATH`), made on first boot. */
+  dashboardSecretPath: string;
   dashboardAllowedOrigins: string[];
   databasePath: string;
   /** Old location of the database, copied from once when `databasePath` is missing. */
@@ -495,6 +506,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     anthropicModel: env.ANTHROPIC_MODEL,
     ownerSlackId: env.OWNER_SLACK_ID,
     dashboardPort: env.DASHBOARD_PORT,
+    dashboardSecretPath: expandHome(env.DASHBOARD_SECRET_PATH.trim()),
     dashboardAllowedOrigins: (env.DASHBOARD_ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((o) => o.trim())
