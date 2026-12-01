@@ -277,6 +277,29 @@ describe("parsing a named wait", () => {
     expect(a.ok && a.note).toBe("tell me when the pr lands");
   });
 
+  test("a shell check makes it a condition watch: the text never yields a kind or target (bug #42)", () => {
+    const lead = parseWatchArgs("PR 163 merged, then run the smoke test -- gh pr view 163 --json state -q .state | grep -q MERGED");
+    expect(lead).toMatchObject({ ok: true, check: "gh pr view 163 --json state -q .state | grep -q MERGED", note: "PR 163 merged, then run the smoke test" });
+    expect(lead.ok && lead.kind).toBeUndefined();
+    expect(lead.ok && lead.target).toBeUndefined();
+
+    const withJourney = parseWatchArgs("--journey 163 pr 163 merged, then continue -- test -f /tmp/x");
+    expect(withJourney).toMatchObject({ ok: true, check: "test -f /tmp/x", journey: 163, note: "pr 163 merged, then continue" });
+    expect(withJourney.ok && withJourney.kind).toBeUndefined();
+    expect(withJourney.ok && withJourney.target).toBeUndefined();
+
+    const mid = parseWatchArgs("when it is ready, tell me PR 163 is fine -- true");
+    expect(mid.ok && mid.kind).toBeUndefined();
+    expect(mid.ok && mid.check).toBe("true");
+  });
+
+  test("without a shell check the first word still names a kind, after flags too", () => {
+    const a = parseWatchArgs("--journey 163 pr https://github.com/o/r/pull/163 report back");
+    expect(a.ok && a.kind).toBe("pr");
+    expect(a.ok && a.target).toBe("https://github.com/o/r/pull/163");
+    expect(a.ok && a.journey).toBe(163);
+  });
+
   test("flags still work alongside a named wait", () => {
     const a = parseWatchArgs("--every 2m --until 1h checks https://github.com/o/r/pull/9 report CI");
     expect(a.ok && a.kind).toBe("checks");

@@ -273,8 +273,10 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
     // Anywhere else it is just a word in the note - "watch the pr" should not
-    // quietly become a pull request watch.
-    if (kept.length === 0 && kind === undefined && asBuiltinKind(w) && words[i + 1]) {
+    // quietly become a pull request watch. And with a shell check given it is
+    // a condition watch whatever the text says: "PR 163 merged, then ... -- <check>"
+    // is a note, not `watch pr 163` (bug #42).
+    if (!check && kept.length === 0 && kind === undefined && asBuiltinKind(w) && words[i + 1]) {
       kind = asBuiltinKind(w);
       target = (words[++i] ?? "").replace(/^<|>$/g, "").split("|")[0];
       continue;
