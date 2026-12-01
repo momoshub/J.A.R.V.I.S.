@@ -24,7 +24,7 @@ let repo = "";
 let work = "";
 
 /** The fake checkout's .env: a secret, and databases and a worker home somewhere other than the defaults. */
-const envText = (): string => `SLACK_BOT_TOKEN=SECRET\nDATABASE_PATH=~/.jarvis/data/bot.db\nTOKEN_DATABASE_PATH=${join(base, "elsewhere", "tok.db")}\nWORKER_HOME_DIR=~/.jarvis/wh\n`;
+const envText = (): string => `SLACK_BOT_TOKEN=SECRET\nDATABASE_PATH=~/.jarvis/data/bot.db\nTOKEN_DATABASE_PATH=${join(base, "elsewhere", "tok.db")}\nWORKER_HOME_DIR=~/.jarvis/wh\nDASHBOARD_SECRET_PATH=${join(base, "elsewhere", "dash-secret")}\n`;
 
 const write = (p: string, s: string): void => {
   mkdirSync(join(p, ".."), { recursive: true });
@@ -41,6 +41,8 @@ beforeAll(() => {
   write(join(home, ".config/gh/hosts.yml"), "oauth_token: SECRET\n");
   write(join(home, ".config/jarvis/app-key.pem"), "KEY\n");
   write(join(home, ".config/jarvis/sandbox-secret"), "SECRET\n");
+  write(join(home, ".config/jarvis/dashboard-secret"), "DASH\n");
+  write(join(base, "elsewhere", "dash-secret"), "DASH\n");
   write(join(home, ".config/jarvis/worker-tickets/aaaaaaaa"), "jvwk_mine\n");
   write(join(home, ".config/jarvis/worker-tickets/bbbbbbbb"), "jvwk_other\n");
   write(join(home, ".ssh/id_ed25519"), "SSH\n");
@@ -132,6 +134,7 @@ describe("sandbox profile (macOS)", () => {
       ["gh login", ".config/gh/hosts.yml"],
       ["GitHub App key", ".config/jarvis/app-key.pem"],
       ["proxy signing secret", ".config/jarvis/sandbox-secret"],
+      ["dashboard admin secret", ".config/jarvis/dashboard-secret"],
       ["ssh key", ".ssh/id_ed25519"],
       ["aws credentials", ".aws/credentials"],
       ["keychain files", "Library/Keychains/login.keychain-db"],
@@ -140,6 +143,11 @@ describe("sandbox profile (macOS)", () => {
       t(what, () => closed(`cat "$HOME/${rel}" >/dev/null`));
     }
     t("the bot's .env", () => closed(`cat '${repo}/.env' >/dev/null`));
+    t("the dashboard secret wherever .env puts it, and it cannot be moved out from under its deny", () => {
+      closed(`cat '${base}/elsewhere/dash-secret' >/dev/null`);
+      closed(`mv '${base}/elsewhere/dash-secret' '${work}/d' && cat '${work}/d' >/dev/null`);
+      write(join(base, "elsewhere", "dash-secret"), "DASH\n");
+    });
     t("the bot's databases (and wal)", () => {
       closed(`cat '${repo}/data/jarvis.db' >/dev/null`);
       closed(`cat '${repo}/data/jarvis.db-wal' >/dev/null`);

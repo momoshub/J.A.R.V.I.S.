@@ -1,12 +1,26 @@
 /**
- * Tiny JSON API client. The dashboard is a local, loopback-only tool with no auth
- * token; requests just go to the same-origin `/api`.
+ * Tiny JSON API client. Requests go to the same-origin `/api` with the admin secret as a bearer
+ * (`dashboardKey.ts`: `bin/dashboard-open.sh` hands it over in the URL fragment).
  */
-const headers = (): HeadersInit => ({ "content-type": "application/json" });
+import { currentKey, forgetKey } from "./dashboardKey.ts";
+
+const headers = (): HeadersInit => {
+  const key = currentKey();
+  return { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) };
+};
+
+/** A 401 means the secret is missing or stale: drop a stale one and say how to sign in. */
+const failure = async (res: Response, what: string): Promise<Error> => {
+  if (res.status === 401) {
+    forgetKey();
+    return new Error("Not signed in: run bin/dashboard-open.sh on the machine that runs the bot to open the dashboard with its secret.");
+  }
+  return new Error((await res.json().catch(() => ({}))).error ?? what);
+};
 
 export const get = async <T>(path: string): Promise<T> => {
   const res = await fetch(`/api/${path}`, { headers: headers() });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `GET ${path} failed`);
+  if (!res.ok) throw await failure(res, `GET ${path} failed`);
   return res.json() as Promise<T>;
 };
 
@@ -16,9 +30,8 @@ export const post = async <T = { ok: true }>(path: string, body: unknown): Promi
     headers: headers(),
     body: JSON.stringify(body ?? {}),
   });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error ?? `POST ${path} failed`);
-  return json as T;
+  if (!res.ok) throw await failure(res, `POST ${path} failed`);
+  return (await res.json().catch(() => ({}))) as T;
 };
 
 export type Bootstrap = {

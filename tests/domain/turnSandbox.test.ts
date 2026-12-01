@@ -249,3 +249,15 @@ describe("the broker's routes", () => {
     expect(forwardHeaders(h, "anthropic")).toEqual({ "content-type": "application/json", authorization: "Bearer x", "x-api-key": "k", "anthropic-version": "2023-06-01", accept: "*/*", "accept-encoding": "identity" });
   });
 });
+
+describe("the broker and the dashboard's shared secret", () => {
+  test("every hook the broker forwards is one the dashboard authenticates by ticket, so a container never needs (or gets) the secret", async () => {
+    const { routeAuth } = await import("../../src/domain/dashboardAuth.ts");
+    for (const p of BROKER_DASHBOARD_PATHS) expect(routeAuth("POST", p)).toBe("ticket");
+    // and none of the routes that DO demand the secret is routed
+    for (const p of ["/api/restart", "/api/users/update", "/api/roles/save", "/api/slack/post"]) {
+      expect(routeAuth("POST", p)).not.toBe("ticket");
+      expect(BROKER_DASHBOARD_PATHS.has(p)).toBe(false);
+    }
+  });
+});

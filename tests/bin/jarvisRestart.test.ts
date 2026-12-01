@@ -14,12 +14,15 @@ let dir: string;
 let repo: string;
 let log: string;
 let shims: string;
+let secretFile: string;
+const SECRET = "t".repeat(40);
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "jarvis-restart-"));
   repo = join(dir, "repo");
   mkdirSync(join(repo, "web"), { recursive: true });
   log = join(dir, "calls.log");
   shims = join(dir, "shims");
+  secretFile = join(dir, "dashboard-secret");
   mkdirSync(shims);
   writeFileSync(
     join(shims, "bun"),
@@ -30,7 +33,9 @@ echo "bun $* @$(basename "$PWD")" >> "${log}"
 exit 0
 `,
   );
-  writeFileSync(join(shims, "curl"), `#!/usr/bin/env bash\necho "curl" >> "${log}"\necho '{"ok":true}'\n`);
+  // the curl shim keeps what it was given: its argv, and the config the secret header comes in on (`-K -`)
+  writeFileSync(join(shims, "curl"), `#!/usr/bin/env bash\necho "curl" >> "${log}"\necho "$*" > "${dir}/curl.args"\ncat > "${dir}/curl.stdin"\necho '{"ok":true}'\n`);
+  writeFileSync(secretFile, `${SECRET}\n`);
   chmodSync(join(shims, "bun"), 0o755);
   chmodSync(join(shims, "curl"), 0o755);
 });
@@ -44,6 +49,7 @@ const run = (args: string[], failOn = "", env: Record<string, string> = {}) =>
       HOME: process.env.HOME,
       JARVIS_REPO: repo,
       JARVIS_RELEASES_DIR: join(dir, "releases"),
+      DASHBOARD_SECRET_PATH: secretFile,
       FAIL_ON: failOn,
       ...env,
     },
@@ -56,6 +62,24 @@ describe("bin/jarvis-restart.sh", () => {
     const res = run([]);
     expect(res.exitCode).toBe(0);
     expect(calls()).toEqual(["bun run typecheck @repo", "bun test @repo", "bun run build:web @repo", "curl"]);
+  });
+
+  test("the restart request is signed with the dashboard secret, which rides on stdin and never in argv", () => {
+    const res = run([]);
+    expect(res.exitCode).toBe(0);
+    expect(readFileSync(join(dir, "curl.stdin"), "utf8")).toBe(`header = "Authorization: Bearer ${SECRET}"\n`);
+    const args = readFileSync(join(dir, "curl.args"), "utf8");
+    expect(args).toContain("/api/restart");
+    expect(args).toContain("-K -");
+    expect(args).not.toContain(SECRET);
+  });
+
+  test("no secret file means no restart request: the helper says so instead of sending an unsigned one", () => {
+    rmSync(secretFile);
+    const res = run([]);
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr.toString()).toContain("no dashboard secret");
+    expect(calls()).not.toContain("curl");
   });
 
   test("a failed dashboard build refuses the restart", () => {
