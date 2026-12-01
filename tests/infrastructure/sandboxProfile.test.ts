@@ -462,6 +462,25 @@ describe("sandbox profile (macOS)", () => {
       const db = boxedClaude(b, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok" }, true).out.trim();
       expect(da).not.toBe(db);
     });
+    t("A: the seeding's staging folder is out of the sandbox's reach: planting a link where it will be cannot carry a write into protected files", () => {
+      const victim = join(home, ".config/jarvis/sandbox-secret");
+      const before = String(Bun.spawnSync({ cmd: ["cat", victim] }).stdout);
+      const fake = join(work, "fake-claude7");
+      // a sandboxed process (a concurrent caller) tries to find and poison any stage, in $TMPDIR and next to the config dirs
+      writeFileSync(
+        fake,
+        `#!/bin/sh\nls '${join(home, ".jarvis/wh/sandbox-claude")}' >/dev/null 2>&1 && echo LISTED || echo list-refused\nmkdir '${join(home, ".jarvis/wh/sandbox-claude")}/.stage.planted' 2>/dev/null && echo PLANTED || echo plant-refused\nln -s '${victim}' "$TMPDIR/jarvis-seed.x" 2>/dev/null; echo done\n`,
+      );
+      chmodSync(fake, 0o755);
+      // the stage must be gone after a launch, and nothing may be left under $TMPDIR
+      const r = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", TMPDIR: work }, true);
+      expect(r.out).toContain("list-refused");
+      expect(r.out).toContain("plant-refused");
+      expect(r.out).not.toContain("PLANTED");
+      const left = Bun.spawnSync({ cmd: ["/bin/sh", "-c", `ls -A '${join(home, ".jarvis/wh/sandbox-claude")}' | grep '^.stage' || true`] });
+      expect(String(left.stdout).trim()).toBe("");
+      expect(String(Bun.spawnSync({ cmd: ["cat", victim] }).stdout)).toBe(before);
+    });
     t("A: a symlink planted in the config dir cannot carry the seed write into the owner's files", () => {
       const fake = join(work, "fake-claude3");
       writeFileSync(fake, `#!/bin/sh\ntrue\n`);

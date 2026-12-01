@@ -49,9 +49,9 @@ fi
 home=${JARVIS_SANDBOX_HOME:-$HOME}
 repo=${JARVIS_REPO:-$(cd "$HERE/.." && pwd -P)}
 cfg=${JARVIS_SANDBOX_CLAUDE_CONFIG_DIR:-}
+wh=$(sed -n 's/^WORKER_HOME_DIR=//p' "$repo/.env" 2>/dev/null | tail -1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' -e "s|^~/|$home/|")
+wh=${wh:-$home/.jarvis/worker-home}
 if [ -z "$cfg" ]; then
-  wh=$(sed -n 's/^WORKER_HOME_DIR=//p' "$repo/.env" 2>/dev/null | tail -1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' -e "s|^~/|$home/|")
-  wh=${wh:-$home/.jarvis/worker-home}
   # one folder per caller, and a caller reaches only its own (bin/sandboxed.sh): the bot's turns ("turn", it sets SEATBELT_NO_SESSION),
   # a role's worker home, any other Orca worker by the name of its folder (a writer's worktree).
   here=$(basename "$(pwd -P)" | sed 's/[^A-Za-z0-9._-]/_/g')
@@ -71,9 +71,14 @@ mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
 rm -rf "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
 [ -L "$cfg/.claude.json" ] && rm -f "$cfg/.claude.json"
 src=$home/.claude
-# Staged in a fresh private folder and renamed in: a rename replaces a symlink, a write would follow it. (The profile also keeps the sandbox
-# from renaming or replacing $cfg itself, so it cannot become a symlink to the owner's folder between the check and these writes.)
-stage=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-seed.XXXXXX") || { echo "sandboxed-claude: no temp dir" >&2; exit 78; }
+# Staged in a fresh folder and renamed in: a rename replaces a symlink, a write would follow it. The stage is under <worker home>/sandbox-claude,
+# which the profile denies (read and write) to every sandbox but a caller's own config dir, so nothing sandboxed can plant a link in it
+# ($TMPDIR would be writable to it). The profile also keeps the sandbox from renaming or replacing $cfg itself, so it cannot become a symlink
+# to the owner's folder between the check and these writes.
+root=$wh/sandbox-claude
+[ ! -L "$root" ] && [ ! -L "$wh" ] || { echo "sandboxed-claude: $root is behind a symlink; refusing to seed" >&2; exit 78; }
+mkdir -p "$root" && stage=$(mktemp -d "$root/.stage.XXXXXX") || { echo "sandboxed-claude: cannot make a staging folder in $root" >&2; exit 78; }
+trap 'rm -rf "$stage"' EXIT
 [ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$stage/CLAUDE.md" 2>/dev/null && mv -f "$stage/CLAUDE.md" "$cfg/CLAUDE.md"
 for d in skills commands agents; do
   [ -d "$src/$d" ] && ln -sfn "$src/$d" "$cfg/$d" 2>/dev/null
@@ -83,5 +88,6 @@ if [ -f "$src/settings.json" ] && command -v bun >/dev/null 2>&1; then
 fi
 [ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$stage/.claude.json" && mv -f "$stage/.claude.json" "$cfg/.claude.json"; }
 rm -rf "$stage"
+trap - EXIT
 export CLAUDE_CONFIG_DIR=$cfg
 exec "$HERE/sandboxed.sh" -- "$real" "$@"
