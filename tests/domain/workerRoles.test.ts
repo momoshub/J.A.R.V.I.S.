@@ -124,6 +124,26 @@ describe("rule syntax (checked against Claude Code 2.1.285)", () => {
   });
 });
 
+describe("checkout helper", () => {
+  test("a reviewer and a verifier may run bin/worker-checkout.sh add and remove, the others not", () => {
+    for (const r of ["reviewer", "verifier"] as const) {
+      expect(ROLE_PROFILES[r].allow).toContain("Bash(*/bin/worker-checkout.sh add*)");
+      expect(ROLE_PROFILES[r].allow).toContain("Bash(*/bin/worker-checkout.sh remove*)");
+    }
+    for (const r of ["writer", "investigator"] as const) {
+      expect(ROLE_PROFILES[r].allow.some((a) => a.includes("worker-checkout"))).toBe(false);
+    }
+  });
+
+  test("the helper is the only way in: no raw git worktree rule is allowed, and no commit, push or merge is", () => {
+    for (const r of ["reviewer", "verifier"] as const) {
+      expect(ROLE_PROFILES[r].allow.filter((a) => a.includes("worktree add"))).toEqual([]);
+      for (const w of ["git push", "git commit", "git merge", "git checkout"]) expect(ROLE_PROFILES[r].deny).toContain(`Bash(${w}:*)`);
+      expect(ROLE_PROFILES[r].deny).toContain("Bash(git -*)");
+    }
+  });
+});
+
 describe("roleHomeDir", () => {
   test("sits next to the shared home, never inside it", () => {
     expect(roleHomeDir("/h/worker-home", "reviewer")).toBe("/h/worker-home-reviewer");

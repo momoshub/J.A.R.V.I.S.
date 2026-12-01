@@ -92,6 +92,16 @@ const READ_GH = bash("gh pr view:*", "gh pr diff:*", "gh pr checks:*", "gh pr li
 const ORCA = bash("orca orchestration:*");
 const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun run:*");
 
+/**
+ * How a reviewer or verifier gets the PR head onto disk to run it. It cannot do it with `git`: it starts in
+ * its own home (not a repository), `git -C` is denied, and `cd <repo> && git ...` or any `cd` outside the
+ * home needs an approval no one gives (checked on 2.1.285: `git fetch` and `git worktree add` allow rules
+ * alone never helped). `bin/worker-checkout.sh add <pr> <sha>` does the fetch and the detached checkout
+ * itself, inside the home, where `cd`, `bun install`, `bun test` and `bun bin/...` all work. It commits,
+ * pushes and merges nothing.
+ */
+const CHECKOUT_HELPER = bash("*/bin/worker-checkout.sh add:*", "*/bin/worker-checkout.sh remove:*");
+
 /** An API call that changes anything but a review or a comment. */
 const GH_API_MUTATIONS = [
   "gh api*-X PUT", "gh api*-X DELETE", "gh api*-X PATCH", "gh api*-XPUT", "gh api*-XDELETE", "gh api*-XPATCH",
@@ -120,8 +130,8 @@ const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...de
 /**
  * The profiles. Read-only roles (reviewer, investigator) get no editing tool and no
  * way to push or merge; a reviewer may also post a review or comment and cut its own
- * `git worktree` to run the checks; the verifier runs the change in a checkout of its
- * own and comments its verdict; the writer does everything but merge by hand: its one
+ * checkout (`bin/worker-checkout.sh`) to run the checks; the verifier runs the change in a checkout of its
+ * own the same way and comments its verdict; the writer does everything but merge by hand: its one
  * way to land a PR is `bin/merge-when-green.sh`, a script whose own `gh` calls are not
  * subject to the writer's rules.
  */
@@ -134,7 +144,8 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   },
   reviewer: {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
-      ...bash("gh pr review:*", "gh pr comment:*", "gh api:*", "git worktree add:*", "git worktree remove:*", "git worktree prune"),
+      ...bash("gh pr review:*", "gh pr comment:*", "gh api:*"),
+      ...CHECKOUT_HELPER,
       ...githubApp("comment"),
     ]),
     deny: [
@@ -145,7 +156,8 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   },
   verifier: {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
-      ...bash("gh pr comment:*", "gh api:*", "git worktree add:*", "git worktree remove:*", "git worktree prune"),
+      ...bash("gh pr comment:*", "gh api:*"),
+      ...CHECKOUT_HELPER,
       ...githubApp("comment"),
     ]),
     deny: [
