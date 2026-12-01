@@ -85,7 +85,8 @@ Things to settle while building it:
   started it may be gone (`killTree` already works by pid)
 - the per-turn command ticket lives in memory today, so a turn that outlives
   the bot loses it. Tickets move to the database, with the same TTL and use
-  budget
+  budget, and the ticket row is revoked when the turn's row ends (an in-memory
+  `finally` cannot run in a later process)
 - the run registry and thread queue are rebuilt at boot from the `turns` table,
   so the stop button and one-turn-per-thread keep working across
   a restart
