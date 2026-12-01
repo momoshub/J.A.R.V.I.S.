@@ -60,6 +60,9 @@ describe("trimSettings", () => {
     expect(r.ok && JSON.parse(r.text)).toEqual({ model: "x", permissions: { deny: ["Bash(git push:*)"], ask: ["Bash(x:*)"] } });
     expect(r.ok && r.dropped).toEqual(["apiKeyHelper", "env", "hooks", "permissions.additionalDirectories", "permissions.allow", "permissions.defaultMode"]);
     expect(trimSettings(JSON.stringify({ permissions: [] })).ok).toBe(true);
+    const odd = trimSettings(JSON.stringify({ model: { x: 1 } }));
+    expect(odd.ok && JSON.parse(odd.text)).toEqual({});
+    expect(odd.ok && odd.dropped).toEqual(["model"]);
     expect(trimSettings("nope").ok).toBe(false);
     expect(trimSettings("[]").ok).toBe(false);
   });
@@ -75,6 +78,7 @@ describe("toolUses", () => {
       line({ type: "user", message: { content: [{ type: "tool_use", name: "Ghost", input: {} }] } }),
       line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/x" } }] } }),
     ].join("\n");
+    expect(toolUses(line({ type: "assistant", message: { content: [null, { type: "tool_use", name: "Read", input: {} }] } })).map((u) => u.name)).toEqual(["Read"]);
     const uses = toolUses(stream);
     expect(uses.map((u) => u.name)).toEqual(["Bash", "Read"]);
     expect(traceSummary(uses)).toBe('1. Bash {"command":"git push"}\n2. Read {"file_path":"/x"}');

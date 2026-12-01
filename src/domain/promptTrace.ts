@@ -3,12 +3,14 @@
  * skill change live (`prompt.2` of the verify brief): one headless `claude -p` under the rendered
  * rules, in a throwaway cwd, with the `tool_use` blocks it asked for kept as a trace file.
  *
- * Why a helper and not raw `claude`: the verifier's tool rules (`workerRoles.ts`) and the worker
- * sandbox refuse a nested `claude -p`, so prompt changes could never be proven by what the model DOES
- * and a PR that edited a skill got stuck at verify. The helper is the one narrow way through: it
- * takes the rules and the message as files or text, hands `claude` an environment of PATH, HOME and
- * locale (no GitHub token, no Slack token, no ticket file, no BOT_* or JARVIS_* variable), runs in a
- * throwaway cwd and removes it. It cannot narrow the network: `claude` itself reaches the model API.
+ * Why a helper and not a bare `claude`: a verifier's tool rules (`workerRoles.ts`) and the worker
+ * sandbox refuse a nested `claude -p`, so prompt changes could not be proven by what the model DOES
+ * and a PR that edited a skill got stuck at verify. The helper makes the run safe by what it does, wherever it
+ * is run from: an environment of PATH, HOME and locale (no GitHub token, no Slack token, no ticket file, no
+ * BOT_* or JARVIS_* variable), a throwaway cwd that it removes, and tools asked for and denied. THAT is the
+ * boundary. The verifier's role rules (an allow for the helper, a deny of raw `claude`) are a convenience, not
+ * a boundary: the role also allows `bun run:*` and workers run with prompts off, so any script can spawn claude.
+ * It cannot narrow the network: `claude` itself reaches the model API.
  *
  * What still loads: claude reads the real HOME, but the owner's CLAUDE.md files (CLAUDE_CODE_DISABLE_CLAUDE_MDS=1),
  * user settings and hooks (`--setting-sources local`), MCP servers (`--strict-mcp-config`), skills
@@ -123,8 +125,9 @@ export const trimSettings = (text: string): SettingsResult => {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, error: "the settings file is not a JSON object" };
   const record = parsed as Record<string, unknown>;
   const kept: Record<string, unknown> = {};
-  for (const key of TRACE_SETTINGS_KEEP) if (record[key] !== undefined) kept[key] = record[key];
+  for (const key of TRACE_SETTINGS_KEEP) if (typeof record[key] === "string") kept[key] = record[key];
   const dropped = Object.keys(record).filter((k) => k !== "permissions" && !(TRACE_SETTINGS_KEEP as readonly string[]).includes(k));
+  for (const key of TRACE_SETTINGS_KEEP) if (record[key] !== undefined && typeof record[key] !== "string") dropped.push(key);
   const perms = record.permissions;
   if (perms && typeof perms === "object" && !Array.isArray(perms)) {
     const p = perms as Record<string, unknown>;
@@ -155,7 +158,7 @@ export const toolUses = (stream: string): ToolUse[] => {
     const e = event as { type?: unknown; message?: { content?: unknown } };
     if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
     for (const block of e.message.content as unknown[]) {
-      const b = block as { type?: unknown; name?: unknown; input?: unknown };
+      const b = (block ?? {}) as { type?: unknown; name?: unknown; input?: unknown };
       if (b.type === "tool_use" && typeof b.name === "string") out.push({ name: b.name, input: b.input });
     }
   }

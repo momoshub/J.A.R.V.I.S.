@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const script = resolve(import.meta.dir, "..", "..", "bin", "verify-prompt-run.ts");
 
@@ -81,6 +81,28 @@ describe("bin/verify-prompt-run.ts", () => {
     writeFileSync(fake, "#!/usr/bin/env bash\necho '{\"type\":\"system\"}'\n");
     chmodSync(fake, 0o755);
     expect(run([]).code).toBe(1);
+  });
+
+  test("the guarantees hold wherever the helper runs from: a copy elsewhere still strips the env, denies nested tools and removes its folder", () => {
+    const root = join(dir, "elsewhere");
+    mkdirSync(join(root, "bin"), { recursive: true });
+    mkdirSync(join(root, "src", "domain"), { recursive: true });
+    copyFileSync(script, join(root, "bin", "verify-prompt-run.ts"));
+    copyFileSync(join(dirname(script), "..", "src", "domain", "promptTrace.ts"), join(root, "src", "domain", "promptTrace.ts"));
+    // a stray .claude/settings.local.json next to the copy is not read either: the run uses --setting-sources local in its own cwd
+    const before = tempFolders().length;
+    const res = Bun.spawnSync(
+      ["bun", join(root, "bin", "verify-prompt-run.ts"), "--system-file", join(dir, "rules.md"), "--settings-file", join(dir, "settings.json"), "--message", "go", "--out", join(dir, "copy.jsonl")],
+      { cwd: root, env: { ...process.env, JARVIS_CLAUDE_BIN: fake, GH_TOKEN: "secret-gh", GITHUB_TOKEN: "secret-gh2", SLACK_BOT_TOKEN: "secret-slack", JARVIS_RUN_TICKET_FILE: "/f", BOT_WORKER_HOME: "/w", CLAUDE_CODE_OAUTH_TOKEN: "tok" } },
+    );
+    expect(res.exitCode).toBe(0);
+    const seen = readFileSync(join(dir, "seen"), "utf8");
+    expect(seen).not.toMatch(/secret-|JARVIS_RUN_TICKET|BOT_WORKER|CLAUDE_CODE_OAUTH_TOKEN/);
+    expect(JSON.parse(readFileSync(join(dir, "seen.settings"), "utf8"))).toEqual({ permissions: { deny: ["Bash(git push:*)"] } });
+    const cwd = readFileSync(join(dir, "seen.cwd"), "utf8").trim();
+    expect(cwd).not.toContain("elsewhere");
+    expect(existsSync(cwd)).toBe(false);
+    expect(tempFolders().length).toBe(before);
   });
 
   test("usage errors exit 2, and an unreadable rules file exits 1", () => {

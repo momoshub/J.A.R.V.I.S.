@@ -103,17 +103,16 @@ const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun
 const CHECKOUT_HELPER = bash("*/bin/worker-checkout.sh add:*", "*/bin/worker-checkout.sh remove:*");
 
 /**
- * How a verifier runs a prompt, guide or skill change live (`prompt.2`). A raw `claude -p` is refused (the
- * verifier's rules and the worker sandbox), so the one way is `bin/verify-prompt-run.ts`: a throwaway cwd, an
- * environment of PATH, HOME and locale, the stream-json `tool_use` trace in a file. Only this helper is
- * allowed and raw `claude` is denied, so the allowance is one script, not a nested agent.
- *
- * The allow rule is pinned to real folders, never `*` + `/bin/...` (that matches any path, so a verifier
- * could write its own `/tmp/x/bin/verify-prompt-run.ts` that runs any nested claude): the checkouts
- * `bin/worker-checkout.sh` cuts in the role's own home (`<home>/checkouts/pr-<n>`) and the repository the
- * helper was run from. `..` next to the helper's name is denied, since a `*` in a rule also matches `/../`.
- * Like every rule here it is prefix matching, not a sandbox: a `bash -c` wrapper or a shell redirect is not
- * caught. The rules are written by `applyRoleProfile` because the folders are known only to its caller.
+ * How a verifier runs a prompt, guide or skill change live (`prompt.2`): `bin/verify-prompt-run.ts`, which runs
+ * one `claude -p` in a throwaway cwd with an environment of PATH, HOME and locale, nested tools denied, and the
+ * stream-json `tool_use` trace in a file. The boundary is what the helper does (see `domain/promptTrace.ts`),
+ * NOT these rules: they point a verifier at the helper and name the raw forms of `claude` to avoid, a convenience.
+ * The role also allows `bun run:*` and a worker runs with prompts off (the allow list is documentation there), so
+ * a script of its own that spawns claude is not stopped (a verifier showed it on cd50ca87) and nothing here
+ * claims otherwise. The allow rule still names real folders, never `*` + `/bin/...`: the checkouts
+ * `bin/worker-checkout.sh` cuts in the role's home (`<home>/checkouts/pr-<n>`) and the repository the trim ran
+ * from. The deny list (raw `claude` in its forms, `..` next to the helper's name) is enforced by the session but
+ * only catches those spellings: narrowing, not a sandbox.
  */
 export type PromptRunPaths = { readonly home: string; readonly repo?: string };
 export const promptRunRules = (paths: PromptRunPaths): { allow: string[]; deny: string[] } => {

@@ -5,7 +5,7 @@
 //
 //   verify-prompt-run.ts --system-file <rules> (--message <text> | --message-file <f>) --out <trace> [--settings-file <f>] [--model <m>]
 //
-// The verifier's rules allow this script and not raw `claude`. It makes a throwaway folder in the system temp
+// The verifier's rules point at this script (a convenience, not a boundary: see src/domain/promptTrace.ts). It makes a throwaway folder in the system temp
 // dir as cwd (the repository and the main folder are never the working directory), puts the rendered settings
 // there (model and the permissions deny/ask lists only: an `allow` would run a tool for real with the host's logins, so it
 // is dropped; passed with --settings, user settings are not read), starts claude with
