@@ -514,6 +514,24 @@ describe("sandbox profile (macOS)", () => {
         expect(String(Bun.spawnSync({ cmd: ["/bin/sh", "-c", `test -f '${cfg}/${f}' && ! test -L '${cfg}/${f}' && echo regular`] }).stdout).trim()).toBe("regular");
       }
     });
+    t("A: the config dir must sit inside <worker home>/sandbox-claude (same volume as the stage, the folder the profile closes to other callers), and a symlinked worker home is refused before anything is created", () => {
+      const fake = join(work, "fake-claude10");
+      writeFileSync(fake, "#!/bin/sh\ntrue\n");
+      chmodSync(fake, 0o755);
+      const outside = join(base, "elsewhere-cfg/x");
+      const r = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_SANDBOX_CLAUDE_CONFIG_DIR: outside });
+      expect(r.code).toBe(78);
+      expect(existsSync(outside)).toBe(false);
+      const repo3 = join(base, "repo-link");
+      const real = join(base, "real-wh");
+      mkdirSync(repo3, { recursive: true });
+      mkdirSync(real, { recursive: true });
+      Bun.spawnSync({ cmd: ["ln", "-sfn", real, join(base, "link-wh")] });
+      writeFileSync(join(repo3, ".env"), `WORKER_HOME_DIR=${join(base, "link-wh")}\n`);
+      const r2 = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_REPO: repo3 });
+      expect(r2.code).toBe(78);
+      expect(existsSync(join(real, "sandbox-claude"))).toBe(false);
+    });
     t("A: a relative WORKER_HOME_DIR in .env is resolved against the checkout, as bin/sandboxed.sh does (never against the cwd)", () => {
       const fake = join(work, "fake-claude9");
       writeFileSync(fake, `#!/bin/sh\necho "dir=$CLAUDE_CONFIG_DIR"\n`);

@@ -66,6 +66,10 @@ fi
 case "$cfg" in /*) ;; *) echo "sandboxed-claude: the config dir must be absolute: $cfg" >&2; exit 78 ;; esac
 # Seeding runs OUTSIDE the sandbox in a folder the sandbox can write: a symlink it planted (the folder itself, its parent, or a file
 # in it) must never carry a seed write into the owner's files.
+# $cfg must be inside <worker home>/sandbox-claude: the same volume as the stage (a cross-volume mv is an unlink and a copy that opens the target),
+# and the folder the profile denies to every other caller.
+case "$cfg" in "$wh/sandbox-claude/"?*) ;; *) echo "sandboxed-claude: the config dir must be inside $wh/sandbox-claude: $cfg" >&2; exit 78 ;; esac
+[ ! -L "$wh" ] && [ ! -L "$wh/sandbox-claude" ] || { echo "sandboxed-claude: $wh/sandbox-claude is behind a symlink; refusing to seed" >&2; exit 78; }
 [ ! -L "$cfg" ] && [ ! -L "$(dirname "$cfg")" ] || { echo "sandboxed-claude: $cfg is behind a symlink; refusing to seed it" >&2; exit 78; }
 mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
 [ ! -L "$cfg" ] || { echo "sandboxed-claude: $cfg is a symlink; refusing to seed it" >&2; exit 78; }
@@ -81,14 +85,14 @@ root=$wh/sandbox-claude
 [ ! -L "$root" ] && [ ! -L "$wh" ] || { echo "sandboxed-claude: $root is behind a symlink; refusing to seed" >&2; exit 78; }
 mkdir -p "$root" && stage=$(mktemp -d "$root/.stage.XXXXXX") || { echo "sandboxed-claude: cannot make a staging folder in $root" >&2; exit 78; }
 trap 'rm -rf "$stage"' EXIT
-[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$stage/CLAUDE.md" 2>/dev/null && mv -fh "$stage/CLAUDE.md" "$cfg/CLAUDE.md"
+[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$stage/CLAUDE.md" 2>/dev/null && /bin/mv -fh "$stage/CLAUDE.md" "$cfg/CLAUDE.md"
 for d in skills commands agents; do
   [ -d "$src/$d" ] && ln -sfn "$src/$d" "$cfg/$d" 2>/dev/null
 done
 if [ -f "$src/settings.json" ] && command -v bun >/dev/null 2>&1; then
-  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$stage/settings.json" 2>/dev/null && mv -fh "$stage/settings.json" "$cfg/settings.json"
+  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$stage/settings.json" 2>/dev/null && /bin/mv -fh "$stage/settings.json" "$cfg/settings.json"
 fi
-[ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$stage/.claude.json" && mv -fh "$stage/.claude.json" "$cfg/.claude.json"; }
+[ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$stage/.claude.json" && /bin/mv -fh "$stage/.claude.json" "$cfg/.claude.json"; }
 rm -rf "$stage"
 trap - EXIT
 export CLAUDE_CONFIG_DIR=$cfg
