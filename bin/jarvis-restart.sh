@@ -24,6 +24,7 @@
 # Without the supervisor (no launcher.pid) it checks the checkout in place, as before.
 set -uo pipefail
 
+HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${JARVIS_SOURCE_REPO:-${JARVIS_REPO:-$(cd "$(dirname "$0")/.." && pwd)}}
 PORT=${DASHBOARD_PORT:-2002}
 RELEASES=${JARVIS_RELEASES_DIR:-$HOME/.jarvis/releases}
@@ -93,7 +94,13 @@ fi
 payload=$(REASON="$reason" bun -e 'console.log(JSON.stringify({ reason: process.env.REASON }))')
 
 echo "== asking the bot to restart ($reason)"
-out=$(curl -s --max-time 10 -X POST "http://127.0.0.1:${PORT}/api/restart" \
+# /api/restart is an admin endpoint: it needs the dashboard secret, read here on the host (dashboard-auth.sh)
+# and handed to curl on stdin, so it is not in any argv.
+# shellcheck source=dashboard-auth.sh
+. "$HERE/dashboard-auth.sh"
+export JARVIS_SOURCE_REPO="$REPO"
+auth_cfg=$(dashboard_curl_config) || { echo "checks passed, but the restart request cannot be signed: no dashboard secret" >&2; exit 1; }
+out=$(printf '%s\n' "$auth_cfg" | curl -s --max-time 10 -K - -X POST "http://127.0.0.1:${PORT}/api/restart" \
   -H 'content-type: application/json' -d "$payload")
 if printf '%s' "$out" | grep -q '"ok":true'; then
   echo "checks passed; restarting once idle (reply lands first, new messages queue, running turns get up to 15 min, then are cut and picked up again)"

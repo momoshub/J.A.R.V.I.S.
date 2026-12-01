@@ -49,7 +49,7 @@ Before deploying beyond a trusted, sandboxed machine:
 
 - keep `owner` and any role you grant `tools:full-access` tiny and trusted (the owner cannot be removed); give everyone else a sandboxed role (`pal`/`executer`, or a custom one)
 - run in a container / low-privilege user with a scoped filesystem and limited network egress
-- keep the dashboard on loopback (default) and the token secret
+- keep the dashboard on loopback (default) and the token secret; its admin endpoints also need the dashboard secret (see [Dashboard](#dashboard)), so another local process, a sandboxed turn included, cannot call them
 - rotate any tokens that have appeared in logs or chat
 
 ## Stack
@@ -123,7 +123,8 @@ Required / notable env (see `.env.example`):
 | `WHISPER_BIN`, `WHISPER_MODEL_PATH`, `FFMPEG_BIN`, `WHISPER_TIMEOUT_MS` | voice messages are transcribed locally (ffmpeg, then whisper.cpp's `whisper-cli`, language auto-detected). Defaults: `/opt/homebrew/bin/whisper-cli`, `~/.local/share/whisper-models/ggml-large-v3-turbo-q5_0.bin`, `/opt/homebrew/bin/ffmpeg`, 120000 ms per step. A missing binary or model never drops the clip: the turn starts with a note that it could not be transcribed |
 | `WORKER_ROLE_MCP_DENY` | servers kept out of one role's Orca workers on top of `WORKER_MCP_DENY`, `role=names` pairs split by `;` (`reviewer=pg-prod,ch-ro;investigator=pg-prod`; roles `writer`, `reviewer`, `verifier`, `investigator`). Default empty. See "Tools by worker role" |
 | `WORKER_HOME_DIR` | the shared worker home; each role's workers start in `<it>-<role>` (`--worktree path:<it>-<role>`), made next to it; the MCP exclusion and the role's tool rules are written there and never into a folder you work in. Default `~/.jarvis/worker-home`, created at boot and registered with Orca (as a plain folder) the first time a worker is about to start. See "Keeping MCP servers out of workers" |
-| `DASHBOARD_PORT` | dashboard port (local, loopback-only, no auth) |
+| `DASHBOARD_PORT` | dashboard port (loopback-only; the admin endpoints need the secret below) |
+| `DASHBOARD_SECRET_PATH` | the dashboard's admin secret file (default `~/.config/jarvis/dashboard-secret`). The bot makes it, mode 0600, on first boot; if it cannot read or make it, every admin endpoint refuses (boot log: `REFUSING every admin endpoint`) while turns and `/health` keep working. Open the UI with `bin/dashboard-open.sh` |
 | `DASHBOARD_ALLOWED_ORIGINS` | extra browser origins allowed to POST (proxy/tunnel access) |
 | `DATABASE_PATH` | the live sqlite file (default `data/bot.db`). Put it **outside the git checkout**, `~/` works, e.g. `~/.jarvis/data/bot.db` - see [Where the database lives](#where-the-database-lives) |
 | `DATABASE_MIGRATE_FROM` | one-time move: when `DATABASE_PATH` does not exist and this file does, the first boot fills it with a consistent snapshot of this one (the old file is only read). Unset: nothing |
@@ -1067,14 +1068,14 @@ gets a read-only ticket for the length of each check.
 Reads are not channel-scoped, so a turn in a public channel can still read a
 private conversation the bot is in and write it into that channel (the token
 allowed the same before). A full-access turn is still the host user: it can read `.env` and the token files
-off disk, and the dashboard's loopback API has no authentication, so it can reach
-the console routes (`/api/slack/post`, ...) with `curl` and act as the bot in any
-channel. Closing those is a separate decision about what a full-access turn may
-read and call.
+off disk, and the dashboard secret with them (the admin routes such as `/api/slack/post`
+answer 401 without it, so a process that cannot read the file cannot act as the bot in
+any channel; one that can, can). What a full-access turn may read and call is a
+separate decision.
 
 ## Seatbelt
 
-> **Not ready to switch on.** The final review of this change confirmed holes that are still open (Claude's shell snapshots and other repos under `~/Workspaces` can be planted, some home dot-files and other repos' `.env` files can be read, package caches are writable, the dashboard's other endpoints have no authentication). Merging it is safe because it is off by default and changes nothing then. The list and the fixes are in `CLAUDE.md`, the "Seatbelt" entry.
+> **Not ready to switch on.** The final review of this change confirmed holes that are still open (Claude's shell snapshots and other repos under `~/Workspaces` can be planted, some home dot-files and other repos' `.env` files can be read, package caches are writable) - the dashboard's other endpoints are no longer one of them: they need a secret the sandbox cannot read (see [Dashboard](#dashboard)). Merging it is safe because it is off by default and changes nothing then. The list and the fixes are in `CLAUDE.md`, the "Seatbelt" entry.
 
 Every turn, every Orca worker and the bot are one macOS user, so a worker's shell could read the GitHub App key and run `gh auth token`. The seatbelt takes those credentials out of reach of anything the bot or Orca *starts*, with no second user and no sudo. It is **off by default**: until you switch it on, nothing changes.
 
@@ -1886,6 +1887,10 @@ Some tools are **denied to every role, full access included** - `--disallowedToo
 **Reacting** is granted to every role, including sandboxed ones, via `bin/slack-react.sh` - a helper that can only reach `reactions.add`. Sandboxed roles deliberately do *not* get a general `curl`: the bot's token is in the CLI's environment, so an arbitrary outbound request would be a way to send it somewhere.
 
 ## Dashboard
+
+**Signing in.** The dashboard listens on `127.0.0.1`, but loopback proves nothing about who is calling (a sandboxed turn can reach the port too), so every `/api` route is closed by default. The admin routes (every read, every edit: users, roles, Slack console, restart...) need the dashboard secret as `Authorization: Bearer <secret>`. The secret is a random token in `~/.config/jarvis/dashboard-secret` (`DASHBOARD_SECRET_PATH`), made with mode 0600 on the bot's first boot, compared in constant time, and denied to a sandboxed process by the seatbelt profile. Open the UI with `bin/dashboard-open.sh`: it reads the file on the host and opens `http://127.0.0.1:<port>/#key=<secret>`; the page keeps the secret in this browser's local storage and removes it from the address bar (a fragment is never sent to a server). A page that shows "Not signed in" needs that helper run again (`--print` prints the URL; it holds the secret, so do not paste it anywhere). The restart helper (`bin/jarvis-restart.sh`) reads the same file. If the file cannot be read or made, every admin endpoint answers 503 and the boot log says `REFUSING every admin endpoint`; turns and `/health` keep working. To rotate: delete the file and restart, then run the helper again.
+
+The routes a turn or a worker calls with its own ticket (`/api/commands/run`, `/api/slack/proxy`, `/api/slack/file`, `/api/owner-ticket`, `/api/github-app/*`, `/api/proxy/exec`) do **not** take the secret (a turn never holds it) and keep only their ticket check; `/api/learnings` and `/api/kit/views` take a live turn ticket or the secret. `/health` and the static page are open.
 
 A **React 19 + Vite + React Router 7** single-page app (in `web/`, library-mode `react-router` package) served by the bot and backed by a JSON API under `/api`. It wears a Claude-style theme (ivory paper, clay accent, serif headings) in `web/src/styles.css`, light or dark. The theme button beside the sidebar toggle cycles system -> light -> dark (remembered per browser); "system" follows the OS live. Every colour is a CSS variable, so pages never hard-code one. Open `http://localhost:2001/` - it is loopback-only with no auth token (mutations still keep an automatic same-origin CSRF check). Tabs:
 
