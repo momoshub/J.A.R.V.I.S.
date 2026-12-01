@@ -51,6 +51,7 @@ repo=${JARVIS_REPO:-$(cd "$HERE/.." && pwd -P)}
 cfg=${JARVIS_SANDBOX_CLAUDE_CONFIG_DIR:-}
 wh=$(sed -n 's/^WORKER_HOME_DIR=//p' "$repo/.env" 2>/dev/null | tail -1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' -e "s|^~/|$home/|")
 wh=${wh:-$home/.jarvis/worker-home}
+case "$wh" in /*) ;; *) wh="$repo/$wh" ;; esac # the same resolution as bin/sandboxed.sh's abs_path: relative to the checkout
 if [ -z "$cfg" ]; then
   # one folder per caller, and a caller reaches only its own (bin/sandboxed.sh): the bot's turns ("turn", it sets SEATBELT_NO_SESSION),
   # a role's worker home, any other Orca worker by the name of its folder (a writer's worktree).
@@ -71,7 +72,8 @@ mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
 rm -rf "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
 [ -L "$cfg/.claude.json" ] && rm -f "$cfg/.claude.json"
 src=$home/.claude
-# Staged in a fresh folder and renamed in: a rename replaces a symlink, a write would follow it. The stage is under <worker home>/sandbox-claude,
+# Staged in a fresh folder and renamed in with `mv -fh`: a rename replaces a symlink, a write would follow it, and plain `mv -f` onto a symlink to a
+# directory (planted by a concurrent session of the same caller) would move the file INTO that directory (the owner's ~/.claude). The stage is under <worker home>/sandbox-claude,
 # which the profile denies (read and write) to every sandbox but a caller's own config dir, so nothing sandboxed can plant a link in it
 # ($TMPDIR would be writable to it). The profile also keeps the sandbox from renaming or replacing $cfg itself, so it cannot become a symlink
 # to the owner's folder between the check and these writes.
@@ -79,14 +81,14 @@ root=$wh/sandbox-claude
 [ ! -L "$root" ] && [ ! -L "$wh" ] || { echo "sandboxed-claude: $root is behind a symlink; refusing to seed" >&2; exit 78; }
 mkdir -p "$root" && stage=$(mktemp -d "$root/.stage.XXXXXX") || { echo "sandboxed-claude: cannot make a staging folder in $root" >&2; exit 78; }
 trap 'rm -rf "$stage"' EXIT
-[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$stage/CLAUDE.md" 2>/dev/null && mv -f "$stage/CLAUDE.md" "$cfg/CLAUDE.md"
+[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$stage/CLAUDE.md" 2>/dev/null && mv -fh "$stage/CLAUDE.md" "$cfg/CLAUDE.md"
 for d in skills commands agents; do
   [ -d "$src/$d" ] && ln -sfn "$src/$d" "$cfg/$d" 2>/dev/null
 done
 if [ -f "$src/settings.json" ] && command -v bun >/dev/null 2>&1; then
-  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$stage/settings.json" 2>/dev/null && mv -f "$stage/settings.json" "$cfg/settings.json"
+  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$stage/settings.json" 2>/dev/null && mv -fh "$stage/settings.json" "$cfg/settings.json"
 fi
-[ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$stage/.claude.json" && mv -f "$stage/.claude.json" "$cfg/.claude.json"; }
+[ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$stage/.claude.json" && mv -fh "$stage/.claude.json" "$cfg/.claude.json"; }
 rm -rf "$stage"
 trap - EXIT
 export CLAUDE_CONFIG_DIR=$cfg

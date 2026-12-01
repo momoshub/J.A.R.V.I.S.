@@ -489,6 +489,41 @@ describe("sandbox profile (macOS)", () => {
       expect(String(left.stdout).trim()).toBe("");
       expect(String(Bun.spawnSync({ cmd: ["cat", victim] }).stdout)).toBe(before);
     });
+    t("A: a link to a directory planted at settings.json or CLAUDE.md while the seeding runs does not receive the staged file (mv -fh, not mv -f)", () => {
+      write(join(home, ".claude/settings.json"), JSON.stringify({ model: "opus" }));
+      write(join(home, ".claude/CLAUDE.md"), "owner instructions\n");
+      const fake = join(work, "fake-claude8");
+      writeFileSync(fake, "#!/bin/sh\ntrue\n");
+      chmodSync(fake, 0o755);
+      const victim = join(base, "victim-dir");
+      const victim2 = join(base, "victim-dir2");
+      mkdirSync(victim, { recursive: true });
+      mkdirSync(victim2, { recursive: true });
+      const cfg = join(home, ".jarvis/wh/sandbox-claude/mvtest");
+      // fake cp and bun that, like a concurrent session of the same caller, plant the link in the window between the rm and the mv
+      const fakeBin = join(base, "fakebin");
+      mkdirSync(fakeBin, { recursive: true });
+      writeFileSync(join(fakeBin, "cp"), `#!/bin/sh\nln -sfn '${victim2}' '${cfg}/CLAUDE.md'\nexec /bin/cp "$@"\n`);
+      writeFileSync(join(fakeBin, "bun"), `#!/bin/sh\nln -sfn '${victim}' '${cfg}/settings.json'\necho "{}" > "$4"\n`);
+      chmodSync(join(fakeBin, "cp"), 0o755);
+      chmodSync(join(fakeBin, "bun"), 0o755);
+      boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_SANDBOX_CLAUDE_CONFIG_DIR: cfg, PATH: `${fakeBin}:/usr/bin:/bin:/usr/sbin:/sbin` });
+      expect(existsSync(join(victim, "settings.json"))).toBe(false);
+      expect(existsSync(join(victim2, "CLAUDE.md"))).toBe(false);
+      for (const f of ["settings.json", "CLAUDE.md"]) {
+        expect(String(Bun.spawnSync({ cmd: ["/bin/sh", "-c", `test -f '${cfg}/${f}' && ! test -L '${cfg}/${f}' && echo regular`] }).stdout).trim()).toBe("regular");
+      }
+    });
+    t("A: a relative WORKER_HOME_DIR in .env is resolved against the checkout, as bin/sandboxed.sh does (never against the cwd)", () => {
+      const fake = join(work, "fake-claude9");
+      writeFileSync(fake, `#!/bin/sh\necho "dir=$CLAUDE_CONFIG_DIR"\n`);
+      chmodSync(fake, 0o755);
+      const repo2 = join(base, "repo-rel");
+      mkdirSync(repo2, { recursive: true });
+      writeFileSync(join(repo2, ".env"), "WORKER_HOME_DIR=relwh\n");
+      const r = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_REPO: repo2 });
+      expect(r.out).toContain(`dir=${join(repo2, "relwh/sandbox-claude/turn")}`);
+    });
     t("A: a symlink planted in the config dir cannot carry the seed write into the owner's files", () => {
       const fake = join(work, "fake-claude3");
       writeFileSync(fake, `#!/bin/sh\ntrue\n`);
