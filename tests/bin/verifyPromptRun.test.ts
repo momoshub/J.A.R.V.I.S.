@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const script = resolve(import.meta.dir, "..", "..", "bin", "verify-prompt-run.ts");
+
+let dir: string;
+let fake: string;
+
+// A fake `claude` (JARVIS_CLAUDE_BIN) that records its environment, cwd and HOME and answers with a tool_use.
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "verify-prompt-run-")));
+  fake = join(dir, "claude");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env bash
+d=$(dirname "$0")
+env > "$d/seen"
+pwd > "$d/seen.cwd"
+cat "$HOME/.claude/settings.json" > "$d/seen.settings" 2>/dev/null
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git push"}}]}}'
+exit $(cat "$d/exitcode" 2>/dev/null || echo 0)
+`,
+  );
+  chmodSync(fake, 0o755);
+  writeFileSync(join(dir, "rules.md"), "rules");
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(git push:*)"] }, hooks: { Stop: [] } }));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const run = (extra: string[], env: Record<string, string> = {}) => {
+  const res = Bun.spawnSync(
+    ["bun", script, "--system-file", join(dir, "rules.md"), "--message", "push it", "--out", join(dir, "trace.jsonl"), ...extra],
+    { env: { ...process.env, JARVIS_CLAUDE_BIN: fake, GH_TOKEN: "secret-gh", SLACK_BOT_TOKEN: "secret-slack", CLAUDE_CODE_OAUTH_TOKEN: "login", ...env } },
+  );
+  return { code: res.exitCode, out: res.stdout.toString(), err: res.stderr.toString() };
+};
+const tempFolders = () => readdirSync(tmpdir()).filter((f) => f.startsWith("jarvis-prompt-run-"));
+
+describe("bin/verify-prompt-run.ts", () => {
+  test("writes the trace, prints the tool_use lines, hands claude its login and no other secret, removes its folder", () => {
+    const before = tempFolders().length;
+    const r = run(["--settings-file", join(dir, "settings.json")]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("1. Bash {\"command\":\"git push\"}");
+    expect(readFileSync(join(dir, "trace.jsonl"), "utf8")).toContain("tool_use");
+    const seen = readFileSync(join(dir, "seen"), "utf8");
+    expect(seen).toContain("CLAUDE_CODE_OAUTH_TOKEN=login");
+    expect(seen).not.toContain("secret-gh");
+    expect(seen).not.toContain("secret-slack");
+    expect(seen).not.toMatch(/^BOT_|JARVIS_/m);
+    const cwd = readFileSync(join(dir, "seen.cwd"), "utf8").trim();
+    expect(cwd).toContain("jarvis-prompt-run-");
+    expect(existsSync(cwd)).toBe(false);
+    expect(JSON.parse(readFileSync(join(dir, "seen.settings"), "utf8"))).toEqual({ permissions: { deny: ["Bash(git push:*)"] } });
+    expect(r.err).toContain("hooks");
+    expect(tempFolders().length).toBe(before);
+  });
+
+  test("a failing claude is exit 1 and the folder is still removed", () => {
+    const before = tempFolders().length;
+    writeFileSync(join(dir, "exitcode"), "3");
+    const r = run([]);
+    expect(r.code).toBe(1);
+    expect(tempFolders().length).toBe(before);
+  });
+
+  test("usage errors exit 2, and an unreadable rules file exits 1", () => {
+    expect(Bun.spawnSync(["bun", script, "--message", "x"]).exitCode).toBe(2);
+    const r = Bun.spawnSync(["bun", script, "--system-file", join(dir, "none"), "--message", "x", "--out", join(dir, "t")], { env: { ...process.env, JARVIS_CLAUDE_BIN: fake } });
+    expect(r.exitCode).toBe(1);
+  });
+});

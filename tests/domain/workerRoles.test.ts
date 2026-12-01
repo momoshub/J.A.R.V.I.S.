@@ -193,3 +193,16 @@ describe("applyRoleProfile", () => {
     expect(applyRoleProfile('{"permissions":[]}', "writer").ok).toBe(false);
   });
 });
+
+describe("prompt run helper", () => {
+  test("only a verifier may run bin/verify-prompt-run.ts among the read-only roles, and a verifier may not run raw claude", () => {
+    expect(ROLE_PROFILES.verifier.allow).toContain("Bash(bun */bin/verify-prompt-run.ts*)");
+    expect(ROLE_PROFILES.verifier.allow).toContain("Bash(*/bin/verify-prompt-run.ts*)");
+    for (const r of ["reviewer", "investigator"] as const) {
+      expect(ROLE_PROFILES[r].allow.some((a) => a.includes("verify-prompt-run"))).toBe(false);
+    }
+    expect(ROLE_PROFILES.verifier.deny).toContain("Bash(claude:*)");
+    expect(ROLE_PROFILES.verifier.deny).toContain("Bash(*=* claude*)");
+    expect(ROLE_PROFILES.verifier.allow.some((a) => /^Bash\((\*=\* )?claude/.test(a))).toBe(false);
+  });
+});

@@ -102,6 +102,15 @@ const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun
  */
 const CHECKOUT_HELPER = bash("*/bin/worker-checkout.sh add:*", "*/bin/worker-checkout.sh remove:*");
 
+/**
+ * How a verifier runs a prompt, guide or skill change live (`prompt.2`). A raw `claude -p` is refused (the
+ * verifier's rules and the worker sandbox), so the one way is `bin/verify-prompt-run.ts`: a throwaway HOME,
+ * an environment of claude's login only, the stream-json `tool_use` trace in a file. Only this helper is
+ * allowed and raw `claude` is denied, so the allowance is one script, not a nested agent.
+ */
+const PROMPT_RUN_HELPER = bash("bun */bin/verify-prompt-run.ts:*", "*/bin/verify-prompt-run.ts:*");
+const NO_RAW_CLAUDE = denyBash("claude:*", "bunx claude:*", "npx claude:*");
+
 /** An API call that changes anything but a review or a comment. */
 const GH_API_MUTATIONS = [
   "gh api*-X PUT", "gh api*-X DELETE", "gh api*-X PATCH", "gh api*-XPUT", "gh api*-XDELETE", "gh api*-XPATCH",
@@ -131,7 +140,7 @@ const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...de
  * The profiles. Read-only roles (reviewer, investigator) get no editing tool and no
  * way to push or merge; a reviewer may also post a review or comment and cut its own
  * checkout (`bin/worker-checkout.sh`) to run the checks; the verifier runs the change in a checkout of its
- * own the same way and comments its verdict; the writer does everything but merge by hand: its one
+ * own the same way (and a prompt change through `bin/verify-prompt-run.ts`) and comments its verdict; the writer does everything but merge by hand: its one
  * way to land a PR is `bin/merge-when-green.sh`, a script whose own `gh` calls are not
  * subject to the writer's rules.
  */
@@ -158,10 +167,11 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
       ...bash("gh pr comment:*", "gh api:*"),
       ...CHECKOUT_HELPER,
+      ...PROMPT_RUN_HELPER,
       ...githubApp("comment"),
     ]),
     deny: [
-      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
+      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES), ...NO_RAW_CLAUDE,
       ...denyBash("gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr review:*", "gh issue create:*", "gh issue edit:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],

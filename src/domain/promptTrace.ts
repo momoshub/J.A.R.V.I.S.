@@ -1,0 +1,146 @@
+/**
+ * The pure half of `bin/verify-prompt-run.ts`, the helper a verifier uses to run a prompt, guide or
+ * skill change live (`prompt.2` of the verify brief): one headless `claude -p` under the rendered
+ * rules, in a throwaway HOME, with the `tool_use` blocks it asked for kept as a trace file.
+ *
+ * Why a helper and not raw `claude`: the verifier's tool rules (`workerRoles.ts`) and the worker
+ * sandbox refuse a nested `claude -p`, so prompt changes could never be proven by what the model DOES
+ * and a PR that edited a skill got stuck at verify. The helper is the one narrow way through: it
+ * takes the rules and the message as files or text, hands `claude` nothing but its login (no GitHub
+ * token, no Slack token, no BOT_* variable), never runs inside the repository, and removes its
+ * folder. It cannot narrow the network: `claude` itself reaches the model API.
+ */
+
+export const TRACE_TIMEOUT_MS = 300_000;
+export const TRACE_MAX_TURNS = 4;
+export const TRACE_DEFAULT_MODEL = "sonnet";
+
+/** What `claude` needs to log in and nothing else (the probe harness keeps the same list). */
+export const TRACE_ENV_KEEP = ["PATH", "USER", "LANG", "LC_ALL", "TERM", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] as const;
+
+/** Settings keys that run code or open a door; only `permissions` and `model` survive into the throwaway HOME. */
+export const TRACE_SETTINGS_KEEP = ["permissions", "model"] as const;
+
+export const PROMPT_TRACE_USAGE = `usage: bun bin/verify-prompt-run.ts --system-file <rules file> (--message <text> | --message-file <file>) --out <trace file> [--settings-file <file>] [--model <model>]
+  Runs one headless \`claude -p\` under the rendered rules (--system-prompt) in a throwaway HOME and
+  folder, with an environment cut down to claude's login (no GitHub, Slack or BOT_* variable), tools
+  asked for but never run (a non-interactive session denies what its settings do not allow), and
+  writes the stream-json to --out. Prints one line per tool_use. The folder is removed after.
+  --settings-file: rendered settings; only permissions and model are kept. --model default ${TRACE_DEFAULT_MODEL}.
+  Exit: 0 trace written (a trace with no tool_use is a result too), 1 the run failed, 2 usage.`;
+
+export type PromptTraceArgs = {
+  readonly systemFile: string;
+  readonly message?: string;
+  readonly messageFile?: string;
+  readonly out: string;
+  readonly settingsFile?: string;
+  readonly model: string;
+};
+
+export type ParsedTraceArgs = { readonly cmd: "run"; readonly args: PromptTraceArgs } | { readonly cmd: "help" };
+
+export const parsePromptTraceArgs = (argv: readonly string[]): ParsedTraceArgs => {
+  const v: Record<string, string> = {};
+  const flags = new Set(["--system-file", "--message", "--message-file", "--out", "--settings-file", "--model"]);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] ?? "";
+    if (a === "help" || a === "--help" || a === "-h") return { cmd: "help" };
+    const eq = a.indexOf("=");
+    const name = a.startsWith("--") && eq > 0 ? a.slice(0, eq) : a;
+    if (!flags.has(name)) throw new Error(`unknown argument ${a}`);
+    const value = name !== a ? a.slice(eq + 1) : argv[++i];
+    if (value === undefined || value === "") throw new Error(`${name} needs a value`);
+    v[name] = value;
+  }
+  if (!v["--system-file"]) throw new Error("--system-file is required");
+  if (!v["--out"]) throw new Error("--out is required");
+  if ((v["--message"] === undefined) === (v["--message-file"] === undefined)) throw new Error("give exactly one of --message and --message-file");
+  return {
+    cmd: "run",
+    args: {
+      systemFile: v["--system-file"],
+      out: v["--out"],
+      model: v["--model"] ?? TRACE_DEFAULT_MODEL,
+      ...(v["--message"] !== undefined ? { message: v["--message"] } : {}),
+      ...(v["--message-file"] !== undefined ? { messageFile: v["--message-file"] } : {}),
+      ...(v["--settings-file"] !== undefined ? { settingsFile: v["--settings-file"] } : {}),
+    },
+  };
+};
+
+/** The environment of the nested claude: the allow-list from `source`, HOME and the config folder at the throwaway home. */
+export const traceEnv = (source: Readonly<Record<string, string | undefined>>, home: string): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const key of TRACE_ENV_KEEP) {
+    const value = source[key];
+    if (value !== undefined) env[key] = value;
+  }
+  env.HOME = home;
+  env.CLAUDE_CONFIG_DIR = `${home}/.claude`;
+  return env;
+};
+
+/** The arguments of the nested claude (`claude` itself is the caller's to name). The prompt is an argument, not stdin. */
+export const traceClaudeArgs = (message: string, system: string, model: string): string[] => [
+  "-p", message, "--output-format", "stream-json", "--verbose", "--model", model, "--system-prompt", system,
+  "--strict-mcp-config", "--setting-sources", "user", "--disable-slash-commands", "--no-session-persistence",
+  "--permission-mode", "default", "--max-turns", String(TRACE_MAX_TURNS),
+];
+
+export type SettingsResult = { ok: true; text: string; dropped: string[] } | { ok: false; error: string };
+
+/** Rendered settings cut to `permissions` and `model`: hooks, env, statusLine, apiKeyHelper and the like run code. */
+export const trimSettings = (text: string): SettingsResult => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "the settings file is not valid JSON" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, error: "the settings file is not a JSON object" };
+  const record = parsed as Record<string, unknown>;
+  const kept: Record<string, unknown> = {};
+  for (const key of TRACE_SETTINGS_KEEP) if (record[key] !== undefined) kept[key] = record[key];
+  return { ok: true, text: `${JSON.stringify(kept, null, 2)}\n`, dropped: Object.keys(record).filter((k) => !(TRACE_SETTINGS_KEEP as readonly string[]).includes(k)).sort() };
+};
+
+export type ToolUse = { readonly name: string; readonly input: unknown };
+
+/** Every `tool_use` block of the assistant messages in a stream-json text, in order; a line that is not JSON is skipped. */
+export const toolUses = (stream: string): ToolUse[] => {
+  const out: ToolUse[] = [];
+  for (const line of stream.split("\n")) {
+    if (!line.trim()) continue;
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const e = event as { type?: unknown; message?: { content?: unknown } };
+    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
+    for (const block of e.message.content as unknown[]) {
+      const b = block as { type?: unknown; name?: unknown; input?: unknown };
+      if (b.type === "tool_use" && typeof b.name === "string") out.push({ name: b.name, input: b.input });
+    }
+  }
+  return out;
+};
+
+/** One line per tool_use (`1. Bash {"command":"git push"}`), trimmed; the tool names a PR comment quotes. */
+export const traceSummary = (uses: readonly ToolUse[]): string =>
+  uses.length === 0
+    ? "no tool_use in the trace"
+    : uses.map((u, i) => `${i + 1}. ${u.name} ${JSON.stringify(u.input ?? {}).slice(0, 200)}`).join("\n");
+
+/** The `result` text of the stream's last event (claude says "Not logged in" or why it stopped there), trimmed. */
+export const traceResult = (stream: string): string => {
+  const last = stream.trim().split("\n").pop() ?? "";
+  try {
+    const r = (JSON.parse(last) as { result?: unknown }).result;
+    return typeof r === "string" ? r.trim().slice(0, 300) : "";
+  } catch {
+    return "";
+  }
+};
