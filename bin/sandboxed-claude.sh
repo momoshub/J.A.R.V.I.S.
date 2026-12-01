@@ -57,7 +57,8 @@ if [ -z "$cfg" ]; then
   here=$(basename "$(pwd -P)" | sed 's/[^A-Za-z0-9._-]/_/g')
   if [ "${SEATBELT_NO_SESSION:-}" = 1 ]; then caller=turn
   else
-    case "$(pwd -P)" in "$wh"-*) caller=$here ;; *) caller=worker-$here ;; esac
+    # the hash of the full path keeps two worktrees of one name (in different repos) apart, and `worker-` keeps one from being a role home's name
+    case "$(pwd -P)" in "$wh"-*) caller=$here ;; *) caller=worker-$here-$(pwd -P | shasum | cut -c1-8) ;; esac
   fi
   cfg="$wh/sandbox-claude/$caller"
 fi
@@ -67,16 +68,20 @@ case "$cfg" in /*) ;; *) echo "sandboxed-claude: the config dir must be absolute
 [ ! -L "$cfg" ] && [ ! -L "$(dirname "$cfg")" ] || { echo "sandboxed-claude: $cfg is behind a symlink; refusing to seed it" >&2; exit 78; }
 mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
 [ ! -L "$cfg" ] || { echo "sandboxed-claude: $cfg is a symlink; refusing to seed it" >&2; exit 78; }
-rm -rf "$cfg/.seed.$$" "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
+rm -rf "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
 [ -L "$cfg/.claude.json" ] && rm -f "$cfg/.claude.json"
 src=$home/.claude
-[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$cfg/.seed.$$" 2>/dev/null && mv -f "$cfg/.seed.$$" "$cfg/CLAUDE.md"
+# Staged in a fresh private folder and renamed in: a rename replaces a symlink, a write would follow it. (The profile also keeps the sandbox
+# from renaming or replacing $cfg itself, so it cannot become a symlink to the owner's folder between the check and these writes.)
+stage=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-seed.XXXXXX") || { echo "sandboxed-claude: no temp dir" >&2; exit 78; }
+[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$stage/CLAUDE.md" 2>/dev/null && mv -f "$stage/CLAUDE.md" "$cfg/CLAUDE.md"
 for d in skills commands agents; do
   [ -d "$src/$d" ] && ln -sfn "$src/$d" "$cfg/$d" 2>/dev/null
 done
 if [ -f "$src/settings.json" ] && command -v bun >/dev/null 2>&1; then
-  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$cfg/.seed.$$" 2>/dev/null && mv -f "$cfg/.seed.$$" "$cfg/settings.json"
+  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$stage/settings.json" 2>/dev/null && mv -f "$stage/settings.json" "$cfg/settings.json"
 fi
-[ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$cfg/.seed.$$" && mv -f "$cfg/.seed.$$" "$cfg/.claude.json"; }
+[ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$stage/.claude.json" && mv -f "$stage/.claude.json" "$cfg/.claude.json"; }
+rm -rf "$stage"
 export CLAUDE_CONFIG_DIR=$cfg
 exec "$HERE/sandboxed.sh" -- "$real" "$@"

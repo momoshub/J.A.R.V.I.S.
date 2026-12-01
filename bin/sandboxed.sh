@@ -121,7 +121,9 @@ profile="$profile"$'\n'"(deny file-read* file-write* (subpath \"$cfg_root\"))"
 if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   safe_path "$CLAUDE_CONFIG_DIR" "CLAUDE_CONFIG_DIR"
   case "$CLAUDE_CONFIG_DIR" in "$HOME_DIR/.claude" | "$HOME_DIR/.claude/"*) die "CLAUDE_CONFIG_DIR may not be the owner's ~/.claude" 78 ;; esac
-  profile="$profile"$'\n'"(allow file-read* file-write* (subpath \"$CLAUDE_CONFIG_DIR\"))"
+  # ... and the folder itself can be neither renamed nor replaced (a symlink put in its place would carry the unsandboxed seeding of the
+  # next launch into the owner's ~/.claude).
+  profile="$profile"$'\n'"(allow file-read* file-write* (subpath \"$CLAUDE_CONFIG_DIR\"))"$'\n'"(deny file-write-unlink (literal \"$CLAUDE_CONFIG_DIR\"))"
 fi
 
 # --- writes under ~/Workspaces: the caller's own worktree and nothing else ----------------------------------------------------------
@@ -147,8 +149,10 @@ add_repo() { # <checkout root>: its .claude/worktrees and git store
 }
 IFS=: read -r -a wrepos <<<"${JARVIS_SANDBOX_WRITE_REPOS:-}"
 for r in ${wrepos[@]+"${wrepos[@]}"}; do [ -n "$r" ] && add_repo "$r"; done
+gd=""
 top=$(pwd -P)
 while [ "$top" != "/" ] && [ ! -e "$top/.git" ]; do top=$(dirname "$top"); done
+if [ -f "$top/.git" ] && [ "$top" = "$REPO" ]; then top=""; fi
 if [ "$top" != "$REPO" ] && [ -f "$top/.git" ]; then
   gd=$(sed -n 's/^gitdir: //p' "$top/.git" | head -1)
   case "$gd" in /*) ;; *) gd="$top/$gd" ;; esac
@@ -160,6 +164,32 @@ if [ "$top" != "$REPO" ] && [ -f "$top/.git" ]; then
       ;;
   esac
 fi
+# A caller may write its OWN worktree, never a sibling's: another worktree's `.git` file or `.git/worktrees/<name>` metadata (a repointed
+# gitdir/commondir loads a planted config: core.fsmonitor, filters, pager run in the next unsandboxed git there) and its working tree
+# (`.claude/settings.local.json`, `.envrc`: run in the next session opened there). The siblings that exist now are denied; one cut after this
+# launch (by another caller) is not (limit 12).
+deny_siblings() { # <checkout root> <common git dir>
+  local r=$1 g=$2 d p
+  for d in "$r"/.claude/worktrees/*/; do
+    [ -d "$d" ] || continue
+    p=$(cd "$d" && pwd -P) || continue
+    [ "$p" = "${top:-}" ] && continue
+    safe_path "$p" "a worktree"
+    write_rules="$write_rules"$'\n'"(deny file-write* (subpath \"$p\"))"
+  done
+  for d in "$g"/worktrees/*/; do
+    [ -d "$d" ] || continue
+    p=$(cd "$d" && pwd -P) || continue
+    [ "$p" = "${gd:-}" ] && continue
+    safe_path "$p" "a worktree's git dir"
+    write_rules="$write_rules"$'\n'"(deny file-write* (subpath \"$p\"))"
+  done
+}
+deny_siblings "$REPO" "$REPO/.git"
+for r in ${wrepos[@]+"${wrepos[@]}"}; do
+  [ -n "$r" ] && [ -d "$r/.git" ] && deny_siblings "$(cd "$r" && pwd -P)" "$(cd "$r" && pwd -P)/.git"
+done
+if [ -n "${gd:-}" ] && [ "${gd%/worktrees/*}" != "$REPO/.git" ]; then deny_siblings "${gd%/.git/worktrees/*}" "${gd%/worktrees/*}"; fi
 profile="$profile"$'\n'"$write_rules"
 # Renaming a parent moves everything below it out from under its deny: no ancestor of the checkout or the home
 # (up to /) may be renamed or deleted.

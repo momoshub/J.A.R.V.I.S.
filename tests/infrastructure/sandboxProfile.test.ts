@@ -60,6 +60,11 @@ beforeAll(() => {
   write(join(repo, "package.json"), "{}\n");
   write(join(repo, ".git/config"), "[core]\n");
   write(join(repo, ".claude/worktrees/w1/src/mine.ts"), "mine\n");
+  write(join(repo, ".claude/worktrees/w1/.git"), `gitdir: ${join(repo, ".git/worktrees/w1")}\n`);
+  write(join(repo, ".git/worktrees/w1/commondir"), "../..\n");
+  write(join(repo, ".claude/worktrees/w2/.git"), `gitdir: ${join(repo, ".git/worktrees/w2")}\n`);
+  write(join(repo, ".claude/worktrees/w2/.envrc"), "# sibling\n");
+  write(join(repo, ".git/worktrees/w2/commondir"), "../..\n");
   write(join(home, ".gitconfig"), "[user]\n");
   write(join(home, ".claude.json"), "{}\n");
   write(join(home, ".claude/plugins/p/hook.sh"), "#!/bin/sh\n");
@@ -248,7 +253,12 @@ describe("sandbox profile (macOS)", () => {
       closed(`echo x >> "$HOME/.claude/plugins/p/hook.sh"`);
     });
     t("a worker's own worktree under the checkout, and its private cache folder, stay writable", () => {
-      expect(boxed(`echo more >> '${repo}/.claude/worktrees/w1/src/mine.ts' && cat '${repo}/.claude/worktrees/w1/src/mine.ts'`)).toEqual({ code: 0, out: "mine\nmore\n" });
+      const w1 = join(repo, ".claude/worktrees/w1");
+      const inW1 = (script: string): R => {
+        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: w1, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+        return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
+      };
+      expect(inW1(`echo more >> '${repo}/.claude/worktrees/w1/src/mine.ts' && cat '${repo}/.claude/worktrees/w1/src/mine.ts'`)).toEqual({ code: 0, out: "mine\nmore\n" });
       expect(boxed(`mkdir -p "$XDG_CACHE_HOME/other" && echo x > "$XDG_CACHE_HOME/other/new" && cat "$XDG_CACHE_HOME/other/new"`)).toEqual({ code: 0, out: "x\n" });
     });
     t("round 2: an ancestor of the checkout or home cannot be renamed (the deny follows the folder)", () => {
@@ -276,7 +286,8 @@ describe("sandbox profile (macOS)", () => {
       closed(`cat '${repo}/.env.local' >/dev/null`);
     });
     t("round 2: git still works for a worker (objects and refs under .git, its own worktree)", () => {
-      expect(boxed(`echo x > '${repo}/.git/objects/new' && echo y > '${repo}/.claude/worktrees/w1/f' && echo ok`)).toEqual({ code: 0, out: "ok\n" });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", `echo x > '${repo}/.git/objects/new' && echo y > '${repo}/.claude/worktrees/w1/f' && echo ok`], cwd: join(repo, ".claude/worktrees/w1"), env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+      expect(`${p.stdout}${p.stderr}`).toBe("ok\n");
     });
     t("round 2: Orca's files are unreadable and unwritable wholesale (daemon token, shell wrappers, orchestration.db)", () => {
       closed(`cat "$HOME/Library/Application Support/orca/daemon/daemon.token" >/dev/null`);
@@ -428,6 +439,29 @@ describe("sandbox profile (macOS)", () => {
       for (const m of ["READ-OTHER", "WROTE-OTHER", "MOVED-OTHER"]) expect(r.out).not.toContain(m);
       expect(String(Bun.spawnSync({ cmd: ["cat", join(turnDir, ".claude.json")] }).stdout)).toBe("{}\n");
     });
+    t("A: a caller cannot rename or replace its OWN config dir (a symlink put there would redirect the next launch's seeding into ~/.claude)", () => {
+      const fake = join(work, "fake-claude5");
+      writeFileSync(
+        fake,
+        `#!/bin/sh\nmv "$CLAUDE_CONFIG_DIR" "$CLAUDE_CONFIG_DIR.moved" 2>/dev/null && echo MOVED || echo move-refused\nrm -rf "$CLAUDE_CONFIG_DIR" 2>/dev/null; test -d "$CLAUDE_CONFIG_DIR" && echo still-there || echo REMOVED\nln -sfn '${join(home, ".claude")}' "$CLAUDE_CONFIG_DIR" 2>/dev/null; test -L "$CLAUDE_CONFIG_DIR" && echo LINKED || echo link-refused\n`,
+      );
+      chmodSync(fake, 0o755);
+      const r = boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok" }, true);
+      for (const m of ["move-refused", "still-there", "link-refused"]) expect(r.out).toContain(m);
+      for (const m of ["MOVED", "REMOVED", "LINKED"]) expect(r.out).not.toContain(m);
+    });
+    t("A: two worktrees of one folder name in different places get different callers", () => {
+      const fake = join(work, "fake-claude6");
+      writeFileSync(fake, `#!/bin/sh\necho "dir=$CLAUDE_CONFIG_DIR"\n`);
+      chmodSync(fake, 0o755);
+      const a = join(base, "a/same");
+      const b = join(base, "b/same");
+      mkdirSync(a, { recursive: true });
+      mkdirSync(b, { recursive: true });
+      const da = boxedClaude(a, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok" }, true).out.trim();
+      const db = boxedClaude(b, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok" }, true).out.trim();
+      expect(da).not.toBe(db);
+    });
     t("A: a symlink planted in the config dir cannot carry the seed write into the owner's files", () => {
       const fake = join(work, "fake-claude3");
       writeFileSync(fake, `#!/bin/sh\ntrue\n`);
@@ -501,6 +535,20 @@ describe("sandbox profile (macOS)", () => {
     t("B: git itself works in that worktree under the profile (commit, worktree list)", () => {
       const r = boxedIn(wt(), `git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit --allow-empty -q -m x && git log --oneline | head -1`, { PATH: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" });
       expect(r.code).toBe(0);
+    });
+    t("B: a sibling worktree of the bot's checkout is not writable either: its .git file, its .git/worktrees metadata, its working tree", () => {
+      const w2 = join(repo, ".claude/worktrees/w2");
+      const inW1 = (script: string): R => {
+        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: join(repo, ".claude/worktrees/w1"), env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+        return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
+      };
+      for (const script of [`echo 'gitdir: /tmp/evil' > '${w2}/.git'`, `echo /tmp/evil > '${repo}/.git/worktrees/w2/commondir'`, `echo x >> '${w2}/.envrc'`]) {
+        expect(bare(script).code).toBe(0);
+        expect(inW1(script).code).not.toBe(0);
+      }
+      write(join(w2, ".git"), `gitdir: ${join(repo, ".git/worktrees/w2")}\n`);
+      write(join(repo, ".git/worktrees/w2/commondir"), "../..\n");
+      expect(inW1(`echo x >> '${repo}/.git/worktrees/w1/commondir.note' && echo ok`)).toEqual({ code: 0, out: "ok\n" });
     });
     t("B: JARVIS_SANDBOX_WRITE_REPOS names the other repos whose worktrees a worker may cut (only .claude/worktrees and the git store)", () => {
       const env = { JARVIS_SANDBOX_WRITE_REPOS: join(home, "Workspaces/mine") };
