@@ -140,6 +140,7 @@ import { readLegacyPolicies } from "./infrastructure/db/rolePolicyRepo.ts";
 import { commandPerm } from "./domain/permissions.ts";
 import { can as roleCan } from "./domain/roles.ts";
 import { logSourceOrder } from "./domain/investigation.ts";
+import { describeDashboardSecret, loadDashboardSecret } from "./infrastructure/dashboard/secret.ts";
 import { createDashboard } from "./infrastructure/dashboard/server.ts";
 import { createExecProxy } from "./application/execProxy.ts";
 import { createExecRunner } from "./infrastructure/system/execProxyRunner.ts";
@@ -1066,8 +1067,12 @@ const main = async () => {
   // Set once the GitHub App is wired below; the dashboard reaches it through this.
   let githubApp: GithubApp | undefined;
   let githubActions: GithubActions | undefined;
+  // Every admin endpoint stands on this file; without it they refuse (fail closed) and the boot log says why.
+  const dashboardSecret = loadDashboardSecret(config.dashboardSecretPath);
+  console.log(describeDashboardSecret(dashboardSecret, config.dashboardSecretPath));
   const dashboard = createDashboard(
     {
+      ...(dashboardSecret.ok ? { secret: dashboardSecret.secret } : {}),
       port: config.dashboardPort,
       ownerSlackId: config.ownerSlackId,
       model: modelLabel(config),
