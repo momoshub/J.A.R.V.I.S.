@@ -1091,6 +1091,21 @@ What runs under it is cut off from the keychain, `~/.config/gh`, `~/.config/jarv
 
 Inside, the home folder is closed by default (reads and writes) with an allowlist; `ps` cannot run; ssh remotes and `gh auth token` do not work, so push over https with a `push` ticket. Before you rely on it, run `bin/sandboxed-claude.sh -p hi` once with the token file in place: a turn through the OAuth token was not exercised end to end here. Limits, honestly: outside the checkout and the home's dot-entries the profile is a denylist, so another repo's `.git/config` is still writable; gh writes through the proxy are authored by the host's gh login (use `bin/github-app.sh` for the app's name); git metadata of a worker's own worktree stays writable (run unsandboxed git there with `-c core.fsmonitor=false -c core.hooksPath=/dev/null`); a wrapped worker's agent-hook status reports no longer reach Orca; the dashboard's other endpoints have no authentication and loopback stays reachable (the proxy needs it), so a sandboxed process can still call them until a separate decision closes that; a push-grant ticket's token is held inside; `git push -u` cannot write the shared `.git/config` (push with an explicit branch); a process outside the sandbox (your own terminal, the host's `gh` login) still holds the credentials;  owner turns lose the claude.ai connectors and desktop control while it is on. The real fix is a separate macOS user for the keys (not built here).
 
+## Container sandbox
+
+A turn is a model driven by untrusted text, and its shell runs as the same macOS user as the bot. With `TURN_SANDBOX=container` every turn that is **not the owner's** runs in its own lightweight VM instead ([Apple `container`](https://github.com/apple/container), macOS 26, each container is its own VM, about a second to start): it sees only what is mounted, holds only the bot's Claude login and two tickets, has no internet, and reaches the bot only through a small broker. **Off by default**: until you switch it on nothing changes, and the owner's turns never change (they keep full access on the host). The seatbelt above stays the host-side layer for workers that need macOS.
+
+**Switch it on** (owner, once):
+
+1. `brew install container`, then `container system start`.
+2. `bin/container-build.sh` builds and pins the image `jarvis-turn:1` (claude CLI, bun, git, ripgrep, jq, python3; no credential; about a minute, internet only while building). It does not use `container build` (that needs Rosetta); it sets up a base container and commits it.
+3. The turn's Claude login must work as `CLAUDE_CODE_OAUTH_TOKEN` (the same login the bot already uses for non-owner turns, see "Your own Claude token"): the keychain login cannot go into a VM.
+4. **Precondition**: no other host service may listen on all interfaces, because a VM can reach those (loopback ones are safe). Check `lsof -nP -iTCP -sTCP:LISTEN | grep '\*:'`: on a Mac with Orca running it lists Orca's own listener, so bind it to loopback, add a `pf` rule on the bridge, or do not switch this on. Also: non-owner sessions that started on the host cannot `--resume` inside the container.
+5. In `.env`: `TURN_SANDBOX=container` (settings in `.env.example`). Restart the bot. The log says `[turn-sandbox] container: ... broker http://<gateway>:2010`; if the container service is down the log says so and non-owner turns fail (they never run on the host instead).
+6. Run `bin/container-selftest.sh` (macOS, with the image): it starts real VMs and prints, from inside, that the home, other repos, `.env`, keychain and ssh are absent, that the internet is unreachable, that the broker serves its hooks (a ticketed `gh` and Slack call reach the bot) and refuses the admin endpoints, and the start time.
+
+What changes for a non-owner turn: it works in its own folder (and a git worktree of the bot's own checkout, with its `.git` and metadata mounted read-only), reaches GitHub and Orca through the `gh` and `orca` shims and Slack through the Slack helpers, all via the broker with its ticket. What it loses: MCP servers, `WebFetch` of arbitrary URLs, Slack file upload, `git push`/`fetch` and in-container commits, the host browser and desktop control. The dashboard's admin endpoints and its shared secret never reach it. Limits, measured and listed in [SECURITY.md](SECURITY.md): a host service bound to all interfaces is reachable from the VM (loopback ones are not), there is no per-destination egress filter, and anything that escapes the VM is back on the host. Switch off: `TURN_SANDBOX=off`.
+
 ## Stopping a turn
 
 A chat turn can run for the better part of an hour, so there is a way to end one
@@ -1576,7 +1591,9 @@ for that one repository, limited to what a review needs and revoked when it ends
   comment, a change request, an approval - goes into it, and the review runs in it.
 - **Whose token**: the requester's own Claude token, for a GitHub login linked to
   them with `review-inbox link <login>` (a name match tags them in the thread but
-  never bills them). If that person has no token, or the login is not linked, nothing runs: the thread asks the owner, with
+  never bills them). The owner is the exception: the bot's own credential is theirs,
+  so a review the owner asked for runs at once, with no token and no question (it is not followed for later rounds: ask again after a push). If
+  anybody else has no token, or the login is not linked, nothing runs: the thread asks the owner, with
   Approve / Reject buttons. Only the owner's press counts. Approve runs it on the
   owner's token (the bot's own credential if the owner has none); Reject leaves a
   short note and nothing runs.
@@ -1654,7 +1671,8 @@ later review with still no token gets a single line pointing back at the box
 rather than the whole thing again. Adding (or removing) a token resets that, so
 someone who clears theirs gets a proper ask next time.
 
-There is **no fallback to the bot's own credential** for a review. No token, no
+There is **no fallback to the bot's own credential** for a review - except for the
+owner, whose credential it is. For everybody else no token, no
 review - and when a caller's token is in play it *replaces* the bot's in the
 child process rather than being added alongside it, so the bot's token is not in
 that environment at all, including for anything the run spawns in turn.
@@ -1738,7 +1756,7 @@ that could not be read (a binary, a huge generated file) is named in one line,
 ## Review rounds
 
 A PR that had a quick review (asked in a Slack thread, or started by a request on
-GitHub) is followed. When a new head commit is pushed to it, the next round runs
+GitHub) is followed, except a run on the bot's own credential (the owner's tokenless ask, or one the owner approved). When a new head commit is pushed to it, the next round runs
 by itself:
 
 - **Same thread, same person, same identity**: the round is posted in the thread
