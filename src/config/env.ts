@@ -256,11 +256,12 @@ const schema = z
     //             host-only network. Needs macOS 26, apple/container and `bin/container-build.sh`.
     TURN_SANDBOX: z.enum(["off", "seatbelt", "container"]).default("off"),
     // The image `bin/container-build.sh` built and pinned.
-    TURN_SANDBOX_IMAGE: z.string().min(1).default("jarvis-turn:1"),
+    TURN_SANDBOX_IMAGE: z.string().trim().min(1).default("jarvis-turn:1"),
     // The host-only (`--internal`) network the turn VMs join; created on first use.
-    TURN_SANDBOX_NETWORK: z.string().min(1).default("jarvis-turn-net"),
+    TURN_SANDBOX_NETWORK: z.string().trim().min(1).default("jarvis-turn-net"),
     // The broker's port on that network's gateway address (not on loopback, not on the LAN).
     TURN_SANDBOX_BROKER_PORT: z.coerce.number().int().min(1024).max(65535).default(2010),
+    // CPUs and memory of each turn VM, and where its per-session state lives (the container CLI path is CONTAINER_BIN).
     TURN_SANDBOX_CPUS: z.coerce.number().int().min(1).max(16).default(2),
     TURN_SANDBOX_MEMORY: z.string().regex(/^\d+[KMGkmg]?$/).default("2G"),
     // Per-session Claude state of container turns (never the host's ~/.claude).

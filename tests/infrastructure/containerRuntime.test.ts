@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KEEPER_NAME, createContainerRuntime, parseNetwork, worktreeOf, type Exec } from "../../src/infrastructure/system/containerRuntime.ts";
 
+const U1 = "jarvis-turn-11111111-2222-4333-8444-555555555555";
+const U2 = "jarvis-turn-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const NET_JSON = (mode = "hostOnly") => JSON.stringify([{ configuration: { mode, name: "n" }, status: { ipv4Gateway: "192.168.128.1", ipv4Subnet: "192.168.128.0/24" } }]);
 
 /** A fake `container` CLI: records every call and answers from a small state. */
@@ -91,23 +93,36 @@ describe("createContainerRuntime", () => {
   });
 
   test("a later ensure never reaps a live turn (only the first start removes leftovers)", async () => {
-    const f = fake({ network: NET_JSON(), keeper: "running", list: ["jarvis-turn-old"] });
+    const f = fake({ network: NET_JSON(), keeper: "running", list: [U1] });
     const rt = createContainerRuntime(config(f.exec));
     await rt.ensure();
-    expect(f.calls.some((c) => c[0] === "rm" && c.includes("jarvis-turn-old"))).toBe(true);
-    f.s.list = ["jarvis-turn-live-now"];
+    expect(f.calls.some((c) => c[0] === "rm" && c.includes(U1))).toBe(true);
+    f.s.list = [U2];
     const before = f.calls.length;
     await rt.ensure();
     expect(f.calls.slice(before).some((c) => c[0] === "rm" || c[0] === "list")).toBe(false);
   });
 
+  test("a failed first list is retried by the next ensure", async () => {
+    const f = fake({ network: NET_JSON(), keeper: "running", list: [U1] });
+    let fail = true;
+    const exec: Exec = async (cmd) => (cmd[1] === "list" && fail ? { code: 1, stdout: "", stderr: "x" } : f.exec(cmd));
+    const rt = createContainerRuntime(config(exec));
+    await rt.ensure();
+    expect(f.calls.some((c) => c[0] === "rm" && c.includes(U1))).toBe(false);
+    fail = false;
+    await rt.ensure();
+    expect(f.calls.some((c) => c[0] === "rm" && c.includes(U1))).toBe(true);
+  });
+
   test("a keeper that died is started again, and its VMs left by a crashed bot are removed (the keeper is not)", async () => {
-    const f = fake({ network: NET_JSON(), keeper: "stopped", list: [KEEPER_NAME, "jarvis-turn-1111", "jarvis-turn-2222", "someone-elses-container"] });
+    const f = fake({ network: NET_JSON(), keeper: "stopped", list: [KEEPER_NAME, "jarvis-turn-build-4242", U1, U2, "someone-elses-container"] });
     await createContainerRuntime(config(f.exec)).ensure();
     expect(f.calls.some((c) => c[0] === "run" && c.includes(KEEPER_NAME))).toBe(true);
     const removed = f.calls.filter((c) => c[0] === "rm" && c.includes("--force")).map((c) => c[c.length - 1]);
-    expect(removed).toContain("jarvis-turn-1111");
-    expect(removed).toContain("jarvis-turn-2222");
+    expect(removed).toContain(U1);
+    expect(removed).toContain(U2);
+    expect(removed).not.toContain("jarvis-turn-build-4242"); // a concurrent image build is not a turn
     expect(removed).not.toContain("someone-elses-container");
     expect(f.calls.filter((c) => c[0] === "rm" && c[c.length - 1] === KEEPER_NAME)).toHaveLength(1); // only the stale keeper before its restart
   });
@@ -191,6 +206,8 @@ describe("worktreeOf", () => {
     // plain folders and a missing one
     expect(worktreeOf(base, checkout)).toBeUndefined();
     expect(worktreeOf(join(base, "nope"), checkout)).toBeUndefined();
+    // relative or empty input is never resolved against the process folder
+    for (const rel of ["", ".", "relative/x"]) expect(worktreeOf(rel, checkout)).toBeUndefined();
     rmSync(base, { recursive: true, force: true });
   });
 });

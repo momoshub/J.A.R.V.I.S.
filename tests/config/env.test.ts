@@ -253,6 +253,8 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...base, TURN_SANDBOX: "docker" })).toThrow();
     expect(() => loadConfig({ ...base, TURN_SANDBOX: "container", TURN_SANDBOX_BROKER_PORT: "80" })).toThrow();
     expect(() => loadConfig({ ...base, TURN_SANDBOX: "container", TURN_SANDBOX_MEMORY: "lots" })).toThrow();
+    expect(() => loadConfig({ ...base, TURN_SANDBOX_IMAGE: "   " })).toThrow();
+    expect(() => loadConfig({ ...base, TURN_SANDBOX_NETWORK: "  " })).toThrow();
   });
 
   test("SEATBELT is off unless switched on, and the secret path expands ~", () => {

@@ -41,6 +41,8 @@ export type ContainerRuntimeConfig = {
 
 export const KEEPER_NAME = "jarvis-turn-keeper";
 export const TURN_NAME_PREFIX = "jarvis-turn-";
+/** A turn's VM name: prefix and a UUID. Not the keeper, not an image build (`jarvis-turn-build-<pid>`), not anything else. */
+const TURN_NAME = /^jarvis-turn-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Gateway = { gateway: string; subnet: string };
 
@@ -66,17 +68,20 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
   let reaped = false;
   let lastError = "the container sandbox has not started";
 
-  const reap = async (): Promise<void> => {
+  /** True once the list was read (leftovers, if any, removed). */
+  const reap = async (): Promise<boolean> => {
     const list = await exec([config.bin, "list", "--all", "--format", "json"]);
-    if (list.code !== 0) return;
+    if (list.code !== 0) return false;
     try {
       for (const c of JSON.parse(list.stdout) as Array<{ id?: string; configuration?: { id?: string }; status?: { state?: string } }>) {
         const id = c.id ?? c.configuration?.id ?? "";
-        if (id.startsWith(TURN_NAME_PREFIX) && id !== KEEPER_NAME) await exec([config.bin, "rm", "--force", id]);
+        if (TURN_NAME.test(id)) await exec([config.bin, "rm", "--force", id]);
       }
     } catch {
-      // an unreadable list reaps nothing; the next start tries again
+      // an unreadable list reaps nothing; the next ensure tries again
+      return false;
     }
+    return true;
   };
 
   const keeperRunning = async (): Promise<boolean> => {
@@ -113,10 +118,7 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
       broker = serve({ hostname: parsed.gateway, port: config.brokerPort, dashboardPort: config.dashboardPort, subnet: parsed.subnet });
     }
     // once, at the first start of this process: later ensures run while turns are live, and those must not be reaped
-    if (!reaped) {
-      reaped = true;
-      await reap();
-    }
+    if (!reaped) reaped = await reap();
     mkdirSync(config.stateRoot, { recursive: true, mode: 0o700 });
     url = target;
     return target;
@@ -166,6 +168,7 @@ export type ContainerRuntime = ReturnType<typeof createContainerRuntime>;
  * (the shared scratch workspace, another repo, a planted pointer) gets no git mount at all.
  */
 export const worktreeOf = (cwd: string, checkout: string): { commonDir: string; gitDir: string } | undefined => {
+  if (!isAbsolute(cwd) || !isAbsolute(checkout)) return undefined;
   try {
     const root = join(realpathSync(checkout), ".claude", "worktrees");
     const real = realpathSync(cwd);
