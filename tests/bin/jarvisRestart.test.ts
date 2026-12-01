@@ -128,6 +128,24 @@ describe("bin/jarvis-restart.sh", () => {
     }
   });
 
+  test("a secret file that cannot even be looked up (closed parent folder) is an error, not an absent file", () => {
+    // root and a 0000 folder still stat fine: only assert where the mode really denies it
+    if (process.getuid?.() === 0) return;
+    const closed = join(dir, "closed");
+    mkdirSync(closed);
+    writeFileSync(join(closed, "secret"), `${SECRET}\n`);
+    chmodSync(closed, 0o000);
+    try {
+      const res = run([], "", { DASHBOARD_SECRET_PATH: join(closed, "secret") });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain("cannot be looked at");
+      expect(res.stderr.toString()).not.toContain("sending unsigned");
+      expect(calls()).not.toContain("curl");
+    } finally {
+      chmodSync(closed, 0o700);
+    }
+  });
+
   test("a signed request refused by the bot is reported as a failed request", () => {
     const res = run([], "", { CURL_CODE: "401", CURL_BODY: '{"error":"unauthorized"}' });
     expect(res.exitCode).toBe(1);
