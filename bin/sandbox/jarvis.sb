@@ -112,6 +112,9 @@
   (regex #"^@REPO_RE@/\.env")
   (subpath "@HOME@/.config/gh")
   (subpath "@HOME@/.config/jarvis")
+  ;; the dashboard's admin secret, named on its own too: a sandboxed process that read it could call every admin endpoint
+  ;; (a DASHBOARD_SECRET_PATH somewhere else is denied by the wrapper, rendered from .env)
+  (literal "@HOME@/.config/jarvis/dashboard-secret")
   (subpath "@HOME@/.config/op")
   (subpath "@HOME@/.ssh")
   (subpath "@HOME@/.aws")

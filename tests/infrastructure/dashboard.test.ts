@@ -21,6 +21,8 @@ import { createSlackTickets } from "../../src/application/slackTickets.ts";
 import { createOwnerTickets } from "../../src/application/ownerTickets.ts";
 
 const OWNER = "U0OWNER0001";
+const SECRET = "s3cret-".repeat(8);
+const AUTH = { authorization: `Bearer ${SECRET}` };
 
 const build = (extra: Partial<DashboardDeps> = {}) => {
   const db = openDatabase(":memory:");
@@ -32,7 +34,7 @@ const build = (extra: Partial<DashboardDeps> = {}) => {
   const profile = () =>
     loadBotProfile(settings, { name: "TestBot", thinkingLabels: ["thinking..."] });
   const dash = createDashboard(
-    { port: 0, ownerSlackId: OWNER, model: "claude-opus-4-8", distDir: "/nonexistent", commandPrefix: "//bot", slashCommand: "/bot" },
+    { port: 0, ownerSlackId: OWNER, model: "claude-opus-4-8", distDir: "/nonexistent", commandPrefix: "//bot", slashCommand: "/bot", secret: SECRET },
     {
       users,
       messages,
@@ -47,14 +49,19 @@ const build = (extra: Partial<DashboardDeps> = {}) => {
   return { dash, users, messages, learnings, settings };
 };
 
+/** A request as the dashboard's own UI sends it: with the admin secret. `bare` is what any other local process sends. */
 const api = (path: string, init?: RequestInit) =>
-  new Request(`http://localhost${path}`, init);
+  new Request(`http://localhost${path}`, { ...init, headers: { ...AUTH, ...(init?.headers as Record<string, string> | undefined) } });
+const bare = (path: string, init?: RequestInit) => new Request(`http://localhost${path}`, init);
 
 const postJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   api(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } });
+/** The same POST from a process that holds no secret (a sandboxed turn on loopback). */
+const bareJson = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  bare(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } });
 
 describe("dashboard static + api", () => {
-  test("api needs no token (local, loopback-only)", async () => {
+  test("the api answers a caller that sends the secret", async () => {
     const res = await build().dash.handle(api("/api/overview"));
     expect(res.status).toBe(200);
   });
@@ -371,7 +378,7 @@ describe("dashboard mutations", () => {
       new Request(`http://127.0.0.1/api/users`, {
         method: "POST",
         body: JSON.stringify({ slackId: "U444", role: "pal" }),
-        headers: { "content-type": "application/json", origin: "http://localhost:2001" },
+        headers: { "content-type": "application/json", origin: "http://localhost:2001", ...AUTH },
       }),
     );
     expect(res.status).toBe(200);
@@ -949,5 +956,213 @@ describe("GET /api/slack/names", () => {
 
   test("503 when the Slack console is not configured", async () => {
     expect((await build().dash.handle(api("/api/slack/names?users=U1BBB"))).status).toBe(503);
+  });
+});
+
+describe("dashboard auth: the admin surface is closed to a caller that holds no secret", () => {
+  const adminPosts: [string, Record<string, unknown>][] = [
+    ["/api/users", { slackId: "U444", role: "owner" }],
+    ["/api/users/update", { slackId: "U444", role: "owner" }],
+    ["/api/users/remove", { slackId: "U444" }],
+    ["/api/roles/save", { name: "x", rank: 1, grants: ["*"], create: true }],
+    ["/api/roles/assign", { slackId: "U444", role: "owner" }],
+    ["/api/commands/toggle", { name: "x", enabled: false }],
+    ["/api/slack/post", { channel: "C1", text: "hi" }],
+    ["/api/slack/update", { channel: "C1", ts: "1", text: "hi" }],
+    ["/api/slack/delete", { channel: "C1", ts: "1" }],
+    ["/api/restart", { reason: "x" }],
+    ["/api/identity", { name: "Evil" }],
+    ["/api/prompt/reset", {}],
+    ["/api/adapter/file", { path: "a.md", content: "x" }],
+    ["/api/conversation/clear", { channel: "C1" }],
+    ["/api/command-log/clear", {}],
+    ["/api/learnings/update", { id: 1, content: "x" }],
+  ];
+
+  test("every admin POST is 401 with no secret, and does nothing", async () => {
+    const asked: string[] = [];
+    const posted: string[] = [];
+    const slack = { post: async (_c: string, t: string) => void posted.push(t), update: async () => {}, remove: async () => {} } as unknown as SlackAdminPort;
+    const { dash, users } = build({ requestRestart: (r) => asked.push(r), slack });
+    for (const [path, body] of adminPosts) {
+      const res = await dash.handle(bareJson(path, body));
+      expect([path, res.status]).toEqual([path, 401]);
+      expect(res.headers.get("www-authenticate")).toBe("Bearer");
+    }
+    expect(asked).toEqual([]);
+    expect(posted).toEqual([]);
+    expect(users.get("U444")).toBeUndefined();
+    expect(users.get(OWNER)?.role).toBe("owner");
+  });
+
+  test("a read of the admin data (users, messages, bootstrap, console) is 401 too", async () => {
+    const { dash } = build();
+    for (const path of ["/api/overview", "/api/users", "/api/bootstrap", "/api/memory/threads?channel=C1", "/api/slack/history?channel=C1", "/api/command-log", "/api"]) {
+      expect([path, (await dash.handle(bare(path))).status]).toEqual([path, 401]);
+    }
+  });
+
+  test("a wrong secret, a near miss, another scheme and an empty bearer are all 401", async () => {
+    const { dash } = build();
+    for (const authorization of ["Bearer nope", `Bearer ${SECRET}x`, `Bearer ${SECRET.slice(0, -1)}`, `Basic ${SECRET}`, SECRET, "Bearer ", `Bearer  ${SECRET} extra`]) {
+      const res = await dash.handle(bare("/api/overview", { headers: { authorization } }));
+      expect([authorization, res.status]).toEqual([authorization, 401]);
+    }
+    expect((await dash.handle(bare("/api/overview", { headers: { authorization: `bearer ${SECRET}` } }))).status).toBe(200);
+  });
+
+  test("the secret does not ride in a query string or a cookie", async () => {
+    const { dash } = build();
+    expect((await dash.handle(bare(`/api/overview?key=${SECRET}&secret=${SECRET}`))).status).toBe(401);
+    expect((await dash.handle(bare("/api/overview", { headers: { cookie: `key=${SECRET}`, "x-jarvis-ticket": "t" } }))).status).toBe(401);
+  });
+
+  test("an unknown or wrong-method api path is closed too, not a 404 that maps the surface", async () => {
+    const { dash } = build();
+    expect((await dash.handle(bare("/api/nope"))).status).toBe(401);
+    expect((await dash.handle(bare("/api/users", { method: "DELETE" }))).status).toBe(401);
+    expect((await dash.handle(bare("/api/users", { method: "OPTIONS" }))).status).toBe(401);
+  });
+
+  test("a new route is closed until it is classified (a ticket route's name does not open a GET)", async () => {
+    const { dash } = build({ runCommand: async () => ({ result: "ran", posted: false }) });
+    expect((await dash.handle(bare("/api/commands/run"))).status).toBe(401);
+    expect((await dash.handle(bare("/api/slack/proxy"))).status).toBe(401);
+  });
+
+  test("/health and the static bundle need nothing", async () => {
+    const { dash } = build();
+    expect((await dash.handle(bare("/health"))).status).toBe(200);
+    expect((await dash.handle(bare("/"))).status).toBe(500); // no build in the test: the hint, not a 401
+    expect((await dash.handle(bare("/assets/app.js"))).status).toBe(500);
+  });
+
+  test("with the secret, the same calls work", async () => {
+    const asked: string[] = [];
+    const { dash, users } = build({ requestRestart: (r) => asked.push(r) });
+    expect((await dash.handle(postJson("/api/users", { slackId: "U444", role: "pal" }))).status).toBe(200);
+    expect(users.get("U444")?.role).toBe("pal");
+    expect((await dash.handle(postJson("/api/restart", { reason: "r" }))).status).toBe(200);
+    expect(asked).toEqual(["r"]);
+  });
+
+  test("a cross-origin page cannot ride the secret: it cannot set the header, and the Origin check still stands", async () => {
+    const { dash } = build();
+    const noHeader = await dash.handle(bare("/api/users", { method: "POST", body: "{}", headers: { origin: "https://evil.example" } }));
+    expect(noHeader.status).toBe(401);
+    const withHeader = await dash.handle(postJson("/api/users", { slackId: "U444", role: "pal" }, { origin: "https://evil.example" }));
+    expect(withHeader.status).toBe(403);
+  });
+
+  describe("fail closed: no secret could be read or made", () => {
+    const closedDash = (extra: Partial<DashboardDeps> = {}) => {
+      const db = openDatabase(":memory:");
+      const users = createUserRepo(db);
+      const settings = createSettingsRepo(db);
+      const dash = createDashboard(
+        { port: 0, ownerSlackId: OWNER, model: "m", distDir: "/nonexistent", commandPrefix: "//bot", slashCommand: "/bot" },
+        { users, messages: createMessageRepo(db), learnings: createLearningsRepo(db), settings, clock: () => 99, profile: () => loadBotProfile(settings, { name: "T", thinkingLabels: ["t"] }), ...extra },
+      );
+      return dash;
+    };
+
+    test("admin routes are 503 even with a header, never open", async () => {
+      const asked: string[] = [];
+      const dash = closedDash({ requestRestart: (r) => asked.push(r) });
+      for (const headers of [{}, AUTH, { authorization: "Bearer " }, { authorization: "Bearer undefined" }]) {
+        expect((await dash.handle(bare("/api/overview", { headers }))).status).toBe(503);
+        expect((await dash.handle(bare("/api/restart", { method: "POST", body: "{}", headers }))).status).toBe(503);
+      }
+      expect(asked).toEqual([]);
+    });
+
+    test("/health and the ticket routes still work, so the bot keeps serving its turns", async () => {
+      const dash = closedDash({ runCommand: async () => ({ result: "ran", posted: false }) });
+      expect((await dash.handle(bare("/health"))).status).toBe(200);
+      const run = await dash.handle(bareJson("/api/commands/run", { ticket: "t", line: "ping" }));
+      expect(run.status).toBe(200);
+    });
+  });
+});
+
+describe("dashboard auth: ticket routes keep their ticket and need no secret", () => {
+  test("/api/commands/run: a ticket runs, no ticket is the handler's 400, and the secret is never asked for", async () => {
+    const seen: unknown[] = [];
+    const { dash } = build({ runCommand: async (r) => (seen.push(r), { result: "ok", posted: false }) });
+    const res = await dash.handle(bareJson("/api/commands/run", { ticket: "turn-ticket", line: "ping" }));
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([{ ticket: "turn-ticket", line: "ping" }]);
+    expect((await dash.handle(bareJson("/api/commands/run", { line: "ping" }))).status).toBe(400);
+    expect(seen).toHaveLength(1);
+  });
+
+  test("a dead ticket stays refused by the command check: lacking the secret is no way round it", async () => {
+    const { dash } = build({
+      runCommand: async (r) => {
+        if (r.ticket !== "live") throw new Error("that ticket is not valid");
+        return { result: "ok", posted: false };
+      },
+    });
+    const res = await dash.handle(bareJson("/api/commands/run", { ticket: "dead", line: "ping" }));
+    expect(res.status).toBe(500);
+    expect(((await res.json()) as { error: string }).error).toContain("not valid");
+  });
+
+  test("the Slack proxy, the owner ticket, the github-app and the exec proxy routes reach their own checks without the secret", async () => {
+    const tickets = createOwnerTickets(() => 0);
+    const seen: string[] = [];
+    const { dash } = build({
+      ownerTickets: tickets,
+      githubAction: async (r) => (seen.push(`action:${r.ticket}`), { ok: true }),
+      githubComment: async (r) => (seen.push(`comment:${r.ticket}`), {}),
+      execProxy: async (r) => (seen.push(`exec:${r.bearer}`), { ok: true, code: 0, stdout: "", stderr: "" }),
+      slackProxy: { call: async (r) => (seen.push(`slack:${String(r.ticket)}`), { status: 200, body: "{}" }), download: async () => ({ ok: false, status: 403, error: "no" }) },
+    });
+    expect((await dash.handle(bareJson("/api/owner-ticket", { ticket: tickets.issue() }))).status).toBe(200);
+    expect((await dash.handle(bareJson("/api/owner-ticket", { ticket: "jvow_nope" }))).status).toBe(403);
+    expect((await dash.handle(bareJson("/api/github-app/action", { ticket: "w", action: "pr-view" }))).status).toBe(200);
+    expect((await dash.handle(bareJson("/api/github-app/comment", { ticket: "w", repo: "o/r", number: 1, body: "x" }))).status).toBe(200);
+    expect((await dash.handle(bareJson("/api/proxy/exec", { tool: "gh", bearer: "b", argv: ["pr", "view", "1"] }))).status).toBe(200);
+    expect((await dash.handle(bareJson("/api/slack/proxy", { ticket: "s", method: "auth.test", params: {} }))).status).toBe(200);
+    expect((await dash.handle(bareJson("/api/slack/file", { ticket: "s", url: "https://files.slack.com/x" }))).status).toBe(403);
+    expect(seen).toEqual(["action:w", "comment:w", "exec:b", "slack:s"]);
+  });
+
+  test("a ticket route with no ticket reaches no side effect", async () => {
+    const seen: string[] = [];
+    const { dash } = build({ githubAction: async () => (seen.push("a"), {}), githubComment: async () => (seen.push("c"), {}) });
+    expect((await dash.handle(bareJson("/api/github-app/action", {}))).status).toBe(400);
+    expect((await dash.handle(bareJson("/api/github-app/comment", { repo: "o/r", number: 1, body: "x" }))).status).toBe(400);
+    expect(seen).toEqual([]);
+  });
+
+  describe("learnings and modals: a live turn ticket, else the secret", () => {
+    const live = (t: string) => (t === "live" ? { channel: "C1", threadTs: "1.1" } : undefined);
+
+    test("a live ticket teaches a pending learning without the secret; a dead or missing one is 401", async () => {
+      const { dash } = build({ learningSource: live });
+      const ok = await dash.handle(bareJson("/api/learnings", { content: "staging is X" }, { "x-jarvis-ticket": "live", "x-jarvis-session": "run1" }));
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ ok: true, status: "pending" });
+      expect((await dash.handle(bareJson("/api/learnings", { content: "x" }, { "x-jarvis-ticket": "dead" }))).status).toBe(401);
+      expect((await dash.handle(bareJson("/api/learnings", { content: "x" }))).status).toBe(401);
+    });
+
+    test("the other learning routes are secret-only, whatever ticket rides along", async () => {
+      const { dash } = build({ learningSource: live });
+      for (const path of ["/api/learnings/update", "/api/learnings/remove"]) {
+        expect((await dash.handle(bareJson(path, { id: 1, content: "x" }, { "x-jarvis-ticket": "live" }))).status).toBe(401);
+      }
+    });
+
+    test("a modal is stored for a live ticket without the secret, and refused for none", async () => {
+      const db = openDatabase(":memory:");
+      const kitViews = createKitViewRepo(db);
+      const { dash } = build({ kitViews, learningSource: live });
+      const view = { type: "modal", title: { type: "plain_text", text: "T" }, blocks: [] };
+      expect((await dash.handle(bareJson("/api/kit/views", { view }, { "x-jarvis-ticket": "live" }))).status).toBe(200);
+      expect((await dash.handle(bareJson("/api/kit/views", { view }, { "x-jarvis-ticket": "dead" }))).status).toBe(401);
+      expect((await dash.handle(bareJson("/api/kit/views", { view }))).status).toBe(401);
+    });
   });
 });
