@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -209,5 +209,30 @@ describe("bin/risk-class.ts", () => {
     report = JSON.parse(r.out);
     expect(report.routing.probe).toBe(true);
     expect([...new Set(report.files.map((f) => f.path))].sort()).toEqual(["AGENTS.md", 'a"b.md', "notes b/\u00e9/t.md", 'plan b/q"x/CLAUDE.md']);
+  });
+
+  test("a file replaced by a same-named directory takes no blocks from the directory: the class fails closed (round 23)", () => {
+    writeFileSync(join(dir, "notes"), "a note\n");
+    sh("git", "add", ".");
+    sh("git", "commit", "-q", "-m", "notes");
+    sh("git", "branch", "-f", "base");
+    rmSync(join(dir, "notes"));
+    mkdirSync(join(dir, "notes"));
+    writeFileSync(join(dir, "notes", "a.md"), "a doc\n");
+    sh("git", "add", "-A");
+    const r = run("--base", "base", "--json");
+    expect([r.code, r.err]).toEqual([0, ""]);
+    const report = JSON.parse(r.out) as { class: string; routing: { reviewer: boolean } };
+    expect(report.class).toBe("capability");
+    expect(report.routing.reviewer).toBe(true);
+  });
+
+  test("an unreadable untracked file fails closed to the highest class, never a crash (round 23)", () => {
+    writeFileSync(join(dir, "secret.md"), "a doc\n");
+    chmodSync(join(dir, "secret.md"), 0o000);
+    const r = run("--base", "base", "--json");
+    chmodSync(join(dir, "secret.md"), 0o644);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect((JSON.parse(r.out) as { class: string }).class).toBe("capability");
   });
 });
