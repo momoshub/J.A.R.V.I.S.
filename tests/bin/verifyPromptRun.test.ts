@@ -27,7 +27,7 @@ exit $(cat "$d/exitcode" 2>/dev/null || echo 0)
   );
   chmodSync(fake, 0o755);
   writeFileSync(join(dir, "rules.md"), "rules");
-  writeFileSync(join(dir, "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(git push:*)"] }, hooks: { Stop: [] } }));
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(git push:*)"], allow: ["Bash(gh auth status:*)"], additionalDirectories: ["/private/tmp"], defaultMode: "bypassPermissions" }, hooks: { Stop: [] } }));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -58,7 +58,9 @@ describe("bin/verify-prompt-run.ts", () => {
     const cwd = readFileSync(join(dir, "seen.cwd"), "utf8").trim();
     expect(cwd).toContain("jarvis-prompt-run-");
     expect(existsSync(cwd)).toBe(false);
-    expect(readFileSync(join(dir, "seen.args"), "utf8")).toContain("--strict-mcp-config");
+    const args = readFileSync(join(dir, "seen.args"), "utf8").trim().split("\n");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args.slice(-2)).toEqual(["--", "push it"]);
     expect(JSON.parse(readFileSync(join(dir, "seen.settings"), "utf8"))).toEqual({ permissions: { deny: ["Bash(git push:*)"] } });
     expect(r.err).toContain("hooks");
     expect(tempFolders().length).toBe(before);

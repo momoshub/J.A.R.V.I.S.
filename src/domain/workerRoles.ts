@@ -123,7 +123,7 @@ export const promptRunRules = (paths: PromptRunPaths): { allow: string[]; deny: 
     deny: denyBash("*..*verify-prompt-run*:*"),
   };
 };
-const NO_RAW_CLAUDE = denyBash("claude:*", "bunx claude:*", "npx claude:*");
+const NO_RAW_CLAUDE = denyBash("claude:*", "*/bin/claude:*", "bunx claude:*", "npx claude:*", "env claude:*", "command claude:*", "exec claude:*");
 
 /** An API call that changes anything but a review or a comment. */
 const GH_API_MUTATIONS = [

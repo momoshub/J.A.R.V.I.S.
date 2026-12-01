@@ -227,6 +227,7 @@ describe("prompt run helper", () => {
   test("raw claude is denied to a verifier, also behind an assignment", () => {
     expect(ROLE_PROFILES.verifier.deny).toContain("Bash(claude:*)");
     expect(ROLE_PROFILES.verifier.deny).toContain("Bash(*=* claude*)");
+    for (const d of ["Bash(*/bin/claude*)", "Bash(env claude:*)", "Bash(command claude:*)", "Bash(exec claude:*)", "Bash(bunx claude:*)"]) expect(ROLE_PROFILES.verifier.deny).toContain(d);
     expect(verifier().allow.some((a) => /^Bash\((\*=\* )?claude/.test(a))).toBe(false);
   });
 });

@@ -45,14 +45,21 @@ describe("traceClaudeArgs", () => {
     expect(a[a.indexOf("--settings") + 1]).toBe("/t/settings.json");
     expect(a[a.indexOf("--setting-sources") + 1]).toBe("local");
     expect(a).not.toContain("--bare");
+    // the message is last, after `--`: a dash-leading message is not a flag
+    expect(traceClaudeArgs("--version", "r", "m", "/s").slice(-2)).toEqual(["--", "--version"]);
+    expect(a.indexOf("-p")).toBeLessThan(a.indexOf("--"));
   });
 });
 
 describe("trimSettings", () => {
-  test("keeps permissions and model, drops what runs code", () => {
-    const r = trimSettings(JSON.stringify({ permissions: { deny: ["Bash(git push:*)"] }, model: "x", hooks: { Stop: [] }, env: { A: "1" }, apiKeyHelper: "x" }));
-    expect(r.ok && JSON.parse(r.text)).toEqual({ permissions: { deny: ["Bash(git push:*)"] }, model: "x" });
-    expect(r.ok && r.dropped).toEqual(["apiKeyHelper", "env", "hooks"]);
+  test("keeps model and permissions deny/ask, drops what runs code or grants a tool", () => {
+    const r = trimSettings(JSON.stringify({
+      permissions: { deny: ["Bash(git push:*)"], ask: ["Bash(x:*)"], allow: ["Bash(gh auth status:*)"], additionalDirectories: ["/private/tmp"], defaultMode: "bypassPermissions" },
+      model: "x", hooks: { Stop: [] }, env: { A: "1" }, apiKeyHelper: "x",
+    }));
+    expect(r.ok && JSON.parse(r.text)).toEqual({ model: "x", permissions: { deny: ["Bash(git push:*)"], ask: ["Bash(x:*)"] } });
+    expect(r.ok && r.dropped).toEqual(["apiKeyHelper", "env", "hooks", "permissions.additionalDirectories", "permissions.allow", "permissions.defaultMode"]);
+    expect(trimSettings(JSON.stringify({ permissions: [] })).ok).toBe(true);
     expect(trimSettings("nope").ok).toBe(false);
     expect(trimSettings("[]").ok).toBe(false);
   });
