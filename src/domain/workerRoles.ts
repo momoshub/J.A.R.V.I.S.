@@ -104,11 +104,25 @@ const CHECKOUT_HELPER = bash("*/bin/worker-checkout.sh add:*", "*/bin/worker-che
 
 /**
  * How a verifier runs a prompt, guide or skill change live (`prompt.2`). A raw `claude -p` is refused (the
- * verifier's rules and the worker sandbox), so the one way is `bin/verify-prompt-run.ts`: a throwaway HOME,
- * an environment of claude's login only, the stream-json `tool_use` trace in a file. Only this helper is
+ * verifier's rules and the worker sandbox), so the one way is `bin/verify-prompt-run.ts`: a throwaway cwd, an
+ * environment of PATH, HOME and locale, the stream-json `tool_use` trace in a file. Only this helper is
  * allowed and raw `claude` is denied, so the allowance is one script, not a nested agent.
+ *
+ * The allow rule is pinned to real folders, never `*` + `/bin/...` (that matches any path, so a verifier
+ * could write its own `/tmp/x/bin/verify-prompt-run.ts` that runs any nested claude): the checkouts
+ * `bin/worker-checkout.sh` cuts in the role's own home (`<home>/checkouts/pr-<n>`) and the repository the
+ * helper was run from. `..` next to the helper's name is denied, since a `*` in a rule also matches `/../`.
+ * Like every rule here it is prefix matching, not a sandbox: a `bash -c` wrapper or a shell redirect is not
+ * caught. The rules are written by `applyRoleProfile` because the folders are known only to its caller.
  */
-const PROMPT_RUN_HELPER = bash("bun */bin/verify-prompt-run.ts:*", "*/bin/verify-prompt-run.ts:*");
+export type PromptRunPaths = { readonly home: string; readonly repo?: string };
+export const promptRunRules = (paths: PromptRunPaths): { allow: string[]; deny: string[] } => {
+  const roots = [`${paths.home.replace(/\/+$/, "")}/checkouts/pr-*`, ...(paths.repo ? [paths.repo.replace(/\/+$/, "")] : [])];
+  return {
+    allow: roots.flatMap((r) => bash(`bun ${r}/bin/verify-prompt-run.ts:*`, `${r}/bin/verify-prompt-run.ts:*`)),
+    deny: denyBash("*..*verify-prompt-run*:*"),
+  };
+};
 const NO_RAW_CLAUDE = denyBash("claude:*", "bunx claude:*", "npx claude:*");
 
 /** An API call that changes anything but a review or a comment. */
@@ -140,7 +154,7 @@ const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...de
  * The profiles. Read-only roles (reviewer, investigator) get no editing tool and no
  * way to push or merge; a reviewer may also post a review or comment and cut its own
  * checkout (`bin/worker-checkout.sh`) to run the checks; the verifier runs the change in a checkout of its
- * own the same way (and a prompt change through `bin/verify-prompt-run.ts`) and comments its verdict; the writer does everything but merge by hand: its one
+ * own the same way (and a prompt change through `bin/verify-prompt-run.ts`, `promptRunRules`) and comments its verdict; the writer does everything but merge by hand: its one
  * way to land a PR is `bin/merge-when-green.sh`, a script whose own `gh` calls are not
  * subject to the writer's rules.
  */
@@ -167,7 +181,6 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
       ...bash("gh pr comment:*", "gh api:*"),
       ...CHECKOUT_HELPER,
-      ...PROMPT_RUN_HELPER,
       ...githubApp("comment"),
     ]),
     deny: [
@@ -223,7 +236,7 @@ export type ProfileResult = { ok: true; text: string; changed: boolean } | { ok:
  * are replaced, not merged: a profile that lost a rule loses it in the folder too.
  * Everything else in the file stays; a file that is not a settings object is refused.
  */
-export const applyRoleProfile = (existing: string | undefined, role: WorkerRole): ProfileResult => {
+export const applyRoleProfile = (existing: string | undefined, role: WorkerRole, paths?: PromptRunPaths): ProfileResult => {
   let settings: Record<string, unknown> = {};
   if (existing !== undefined && existing.trim() !== "") {
     let parsed: unknown;
@@ -241,7 +254,8 @@ export const applyRoleProfile = (existing: string | undefined, role: WorkerRole)
     return { ok: false, error: "`permissions` in the settings file is not an object; fix it by hand" };
   }
   const profile = ROLE_PROFILES[role];
-  const next = { ...settings, permissions: { ...asRecord(permissions), allow: [...profile.allow], deny: [...profile.deny] } };
+  const run = role === "verifier" && paths ? promptRunRules(paths) : { allow: [], deny: [] };
+  const next = { ...settings, permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] } };
   const text = `${JSON.stringify(next, null, 2)}\n`;
   return { ok: true, text, changed: text !== existing };
 };

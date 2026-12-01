@@ -18,8 +18,10 @@ beforeEach(() => {
 d=$(dirname "$0")
 env > "$d/seen"
 pwd > "$d/seen.cwd"
-cat "$HOME/.claude/settings.json" > "$d/seen.settings" 2>/dev/null
+printf '%s\\n' "$@" > "$d/seen.args"
+for a in "$@"; do [ "$prev" = "--settings" ] && cat "$a" > "$d/seen.settings"; prev=$a; done
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git push"}}]}}'
+echo '{"type":"result","is_error":'"$(cat "$d/iserror" 2>/dev/null || echo false)"',"result":"done"}'
 exit $(cat "$d/exitcode" 2>/dev/null || echo 0)
 `,
   );
@@ -39,20 +41,24 @@ const run = (extra: string[], env: Record<string, string> = {}) => {
 const tempFolders = () => readdirSync(tmpdir()).filter((f) => f.startsWith("jarvis-prompt-run-"));
 
 describe("bin/verify-prompt-run.ts", () => {
-  test("writes the trace, prints the tool_use lines, hands claude its login and no other secret, removes its folder", () => {
+  test("writes the trace, prints the tool_use lines, hands claude the real HOME and no token or ticket, removes its folder", () => {
     const before = tempFolders().length;
     const r = run(["--settings-file", join(dir, "settings.json")]);
     expect(r.code).toBe(0);
     expect(r.out).toContain("1. Bash {\"command\":\"git push\"}");
     expect(readFileSync(join(dir, "trace.jsonl"), "utf8")).toContain("tool_use");
     const seen = readFileSync(join(dir, "seen"), "utf8");
-    expect(seen).toContain("CLAUDE_CODE_OAUTH_TOKEN=login");
+    expect(seen).toContain(`HOME=${process.env.HOME}`);
+    expect(seen).toContain("CLAUDE_CODE_DISABLE_AUTO_MEMORY=1");
+    expect(seen).toContain("CLAUDE_CODE_DISABLE_CLAUDE_MDS=1");
+    expect(seen).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR|JARVIS_RUN_TICKET/);
     expect(seen).not.toContain("secret-gh");
     expect(seen).not.toContain("secret-slack");
     expect(seen).not.toMatch(/^BOT_|JARVIS_/m);
     const cwd = readFileSync(join(dir, "seen.cwd"), "utf8").trim();
     expect(cwd).toContain("jarvis-prompt-run-");
     expect(existsSync(cwd)).toBe(false);
+    expect(readFileSync(join(dir, "seen.args"), "utf8")).toContain("--strict-mcp-config");
     expect(JSON.parse(readFileSync(join(dir, "seen.settings"), "utf8"))).toEqual({ permissions: { deny: ["Bash(git push:*)"] } });
     expect(r.err).toContain("hooks");
     expect(tempFolders().length).toBe(before);
@@ -64,6 +70,15 @@ describe("bin/verify-prompt-run.ts", () => {
     const r = run([]);
     expect(r.code).toBe(1);
     expect(tempFolders().length).toBe(before);
+  });
+
+  test("claude exiting 0 on an error result (not logged in) or with no result is exit 1", () => {
+    writeFileSync(join(dir, "iserror"), "true");
+    expect(run([]).code).toBe(1);
+    rmSync(join(dir, "iserror"));
+    writeFileSync(fake, "#!/usr/bin/env bash\necho '{\"type\":\"system\"}'\n");
+    chmodSync(fake, 0o755);
+    expect(run([]).code).toBe(1);
   });
 
   test("usage errors exit 2, and an unreadable rules file exits 1", () => {

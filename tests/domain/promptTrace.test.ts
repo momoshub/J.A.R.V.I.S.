@@ -5,7 +5,7 @@ import {
   toolUses,
   traceClaudeArgs,
   traceEnv,
-  traceResult,
+  traceOutcome,
   traceSummary,
   trimSettings,
 } from "../../src/domain/promptTrace.ts";
@@ -23,25 +23,28 @@ describe("parsePromptTraceArgs", () => {
 });
 
 describe("traceEnv", () => {
-  test("keeps the login and nothing else, and points HOME at the throwaway folder", () => {
-    const env = traceEnv(
-      { PATH: "/bin", HOME: "/Users/x", CLAUDE_CODE_OAUTH_TOKEN: "t", GH_TOKEN: "g", GITHUB_TOKEN: "g", SLACK_BOT_TOKEN: "s", JARVIS_RUN_TICKET_FILE: "/f", BOT_WORKER_HOME: "/w" },
-      "/tmp/h",
-    );
-    expect(env).toEqual({ PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "t", HOME: "/tmp/h", CLAUDE_CONFIG_DIR: "/tmp/h/.claude" });
-    expect(TRACE_ENV_KEEP.some((k) => /GH|GITHUB|SLACK|BOT_|TICKET/.test(k))).toBe(false);
+  test("keeps PATH, the real HOME and locale only: no token of any kind, no ticket, auto-memory off", () => {
+    const env = traceEnv({
+      PATH: "/bin", HOME: "/Users/x", LANG: "C", CLAUDE_CODE_OAUTH_TOKEN: "t", ANTHROPIC_API_KEY: "k", GH_TOKEN: "g", GITHUB_TOKEN: "g",
+      SLACK_BOT_TOKEN: "s", JARVIS_RUN_TICKET_FILE: "/f", BOT_WORKER_HOME: "/w", CLAUDE_CONFIG_DIR: "/c",
+    });
+    expect(env).toEqual({ PATH: "/bin", HOME: "/Users/x", LANG: "C", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" });
+    expect(TRACE_ENV_KEEP.some((k) => /GH|GITHUB|SLACK|BOT_|TICKET|TOKEN|KEY|CONFIG/.test(k))).toBe(false);
   });
 });
 
 describe("traceClaudeArgs", () => {
   test("stream-json, no MCP, no skills, no saved session, bounded turns, tools not auto-approved", () => {
-    const a = traceClaudeArgs("msg", "rules", "sonnet");
+    const a = traceClaudeArgs("msg", "rules", "sonnet", "/t/settings.json");
     expect(a).toContain("stream-json");
     expect(a).toContain("--strict-mcp-config");
     expect(a).toContain("--no-session-persistence");
     expect(a.slice(a.indexOf("--permission-mode"), a.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "default"]);
     expect(a).not.toContain("--dangerously-skip-permissions");
     expect(a[a.indexOf("--system-prompt") + 1]).toBe("rules");
+    expect(a[a.indexOf("--settings") + 1]).toBe("/t/settings.json");
+    expect(a[a.indexOf("--setting-sources") + 1]).toBe("local");
+    expect(a).not.toContain("--bare");
   });
 });
 
@@ -72,9 +75,12 @@ describe("toolUses", () => {
   });
 });
 
-describe("traceResult", () => {
-  test("reads the result of the last event, empty when there is none", () => {
-    expect(traceResult('{"type":"system"}\n{"type":"result","result":" Not logged in "}\n')).toBe("Not logged in");
-    expect(traceResult("garbage")).toBe("");
+describe("traceOutcome", () => {
+  test("ok only when the stream ends in a result that is not an error", () => {
+    expect(traceOutcome('{"type":"system"}\n{"type":"result","is_error":false,"result":"hi"}\n')).toEqual({ ok: true, why: "" });
+    expect(traceOutcome('{"type":"result","is_error":true,"result":" Not logged in "}')).toEqual({ ok: false, why: "Not logged in" });
+    expect(traceOutcome('{"type":"system"}').ok).toBe(false);
+    expect(traceOutcome("").ok).toBe(false);
+    expect(traceOutcome("garbage").ok).toBe(false);
   });
 });

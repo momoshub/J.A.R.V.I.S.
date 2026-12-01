@@ -121,7 +121,7 @@ const trimFolder = (dir: string, names: readonly string[], role?: WorkerRole): n
     console.error(`worker-mcp-trim: ${file}: ${merged.error}`);
     return 1;
   }
-  const profiled = role ? applyRoleProfile(merged.text, role) : undefined;
+  const profiled = role ? applyRoleProfile(merged.text, role, { home: canonical(dir), repo: canonical(resolve(import.meta.dir, "..")) }) : undefined;
   if (profiled && !profiled.ok) {
     console.error(`worker-mcp-trim: ${file}: ${profiled.error}`);
     return 1;

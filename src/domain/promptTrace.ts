@@ -6,17 +6,27 @@
  * Why a helper and not raw `claude`: the verifier's tool rules (`workerRoles.ts`) and the worker
  * sandbox refuse a nested `claude -p`, so prompt changes could never be proven by what the model DOES
  * and a PR that edited a skill got stuck at verify. The helper is the one narrow way through: it
- * takes the rules and the message as files or text, hands `claude` nothing but its login (no GitHub
- * token, no Slack token, no BOT_* variable), never runs inside the repository, and removes its
- * folder. It cannot narrow the network: `claude` itself reaches the model API.
+ * takes the rules and the message as files or text, hands `claude` an environment of PATH, HOME and
+ * locale (no GitHub token, no Slack token, no ticket file, no BOT_* or JARVIS_* variable), runs in a
+ * throwaway cwd and removes it. It cannot narrow the network: `claude` itself reaches the model API.
+ *
+ * What still loads: claude reads the real HOME, but the owner's CLAUDE.md files (CLAUDE_CODE_DISABLE_CLAUDE_MDS=1),
+ * user settings and hooks (`--setting-sources local`), MCP servers (`--strict-mcp-config`), skills
+ * (`--disable-slash-commands`), saved sessions and auto-memory (CLAUDE_CODE_DISABLE_AUTO_MEMORY=1) do not
+ * reach the run. Claude's own built-in reminders still do (the account email, the commit and PR attribution
+ * rule): the model reports them when asked, checked live.
  */
 
 export const TRACE_TIMEOUT_MS = 300_000;
 export const TRACE_MAX_TURNS = 4;
 export const TRACE_DEFAULT_MODEL = "sonnet";
 
-/** What `claude` needs to log in and nothing else (the probe harness keeps the same list). */
-export const TRACE_ENV_KEEP = ["PATH", "USER", "LANG", "LC_ALL", "TERM", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] as const;
+/**
+ * What `claude` needs to start and nothing else. HOME stays the real one: on macOS claude finds its login in the
+ * Keychain through it (a temp HOME or CLAUDE_CONFIG_DIR is "Not logged in"), and no token is passed on, so the
+ * helper works with the host's existing login and the verifier's environment gains no long-lived secret.
+ */
+export const TRACE_ENV_KEEP = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR"] as const;
 
 /** Settings keys that run code or open a door; only `permissions` and `model` survive into the throwaway HOME. */
 export const TRACE_SETTINGS_KEEP = ["permissions", "model"] as const;
@@ -69,22 +79,22 @@ export const parsePromptTraceArgs = (argv: readonly string[]): ParsedTraceArgs =
   };
 };
 
-/** The environment of the nested claude: the allow-list from `source`, HOME and the config folder at the throwaway home. */
-export const traceEnv = (source: Readonly<Record<string, string | undefined>>, home: string): Record<string, string> => {
+/** The environment of the nested claude: the allow-list from `source`, auto-memory off. */
+export const traceEnv = (source: Readonly<Record<string, string | undefined>>): Record<string, string> => {
   const env: Record<string, string> = {};
   for (const key of TRACE_ENV_KEEP) {
     const value = source[key];
     if (value !== undefined) env[key] = value;
   }
-  env.HOME = home;
-  env.CLAUDE_CONFIG_DIR = `${home}/.claude`;
+  env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+  env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
   return env;
 };
 
 /** The arguments of the nested claude (`claude` itself is the caller's to name). The prompt is an argument, not stdin. */
-export const traceClaudeArgs = (message: string, system: string, model: string): string[] => [
+export const traceClaudeArgs = (message: string, system: string, model: string, settingsFile: string): string[] => [
   "-p", message, "--output-format", "stream-json", "--verbose", "--model", model, "--system-prompt", system,
-  "--strict-mcp-config", "--setting-sources", "user", "--disable-slash-commands", "--no-session-persistence",
+  "--strict-mcp-config", "--setting-sources", "local", "--settings", settingsFile, "--disable-slash-commands", "--no-session-persistence",
   "--permission-mode", "default", "--max-turns", String(TRACE_MAX_TURNS),
 ];
 
@@ -134,13 +144,23 @@ export const traceSummary = (uses: readonly ToolUse[]): string =>
     ? "no tool_use in the trace"
     : uses.map((u, i) => `${i + 1}. ${u.name} ${JSON.stringify(u.input ?? {}).slice(0, 200)}`).join("\n");
 
-/** The `result` text of the stream's last event (claude says "Not logged in" or why it stopped there), trimmed. */
-export const traceResult = (stream: string): string => {
-  const last = stream.trim().split("\n").pop() ?? "";
-  try {
-    const r = (JSON.parse(last) as { result?: unknown }).result;
-    return typeof r === "string" ? r.trim().slice(0, 300) : "";
-  } catch {
-    return "";
+export type TraceOutcome = { readonly ok: boolean; readonly why: string };
+
+/**
+ * Did the run produce an answer: the stream ends in a `result` event that is not an error. A claude that
+ * exits 0 on "Not logged in", an empty stream or a stream cut short is not a trace to quote.
+ */
+export const traceOutcome = (stream: string): TraceOutcome => {
+  let result: { is_error?: unknown; result?: unknown; subtype?: unknown } | undefined;
+  for (const line of stream.split("\n")) {
+    try {
+      const e = JSON.parse(line) as { type?: unknown };
+      if (e && e.type === "result") result = e as typeof result;
+    } catch {
+      /* not an event */
+    }
   }
+  if (!result) return { ok: false, why: "no result event in the stream" };
+  if (result.is_error === true) return { ok: false, why: String(result.result ?? result.subtype ?? "claude reported an error").trim().slice(0, 300) };
+  return { ok: true, why: "" };
 };
