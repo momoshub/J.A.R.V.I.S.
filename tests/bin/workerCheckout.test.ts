@@ -112,4 +112,28 @@ describe("worker-checkout.sh", () => {
     expect(existsSync(join(home, "checkouts", "pr-7", "checkouts"))).toBe(false);
     expect(run("remove", "7").code).toBe(1);
   });
+
+  test("run from the main repository or one of its worktrees it refuses, creates nothing and removes nothing", () => {
+    const wt = join(dir, "other-wt");
+    git(repo, "worktree", "add", "--quiet", "--detach", wt, "HEAD");
+    for (const cwd of [repo, wt]) {
+      for (const action of ["add", "remove"]) {
+        const r = runIn(cwd, action, "7");
+        expect(r.code).toBe(2);
+        expect(r.err).toContain("inside");
+      }
+      expect(existsSync(join(cwd, "checkouts"))).toBe(false);
+    }
+    // a stray folder at the would-be path is left alone
+    mkdirSync(join(repo, "checkouts", "pr-7"), { recursive: true });
+    expect(runIn(repo, "remove", "7").code).toBe(2);
+    expect(existsSync(join(repo, "checkouts", "pr-7"))).toBe(true);
+  });
+
+  test("CHECKOUT_ROOT is not an override any more", () => {
+    env = { ...env, CHECKOUT_ROOT: repo };
+    expect(run("add", "7").code).toBe(0);
+    expect(existsSync(join(home, "checkouts", "pr-7"))).toBe(true);
+    expect(existsSync(join(repo, "pr-7"))).toBe(false);
+  });
 });

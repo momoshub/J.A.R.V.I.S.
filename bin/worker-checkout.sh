@@ -13,8 +13,9 @@
 # `bun test` and `bun bin/...` in. It never commits, pushes or merges and touches no branch: the
 # checkout is detached at the PR head.
 #
-#   folder   <cwd>/checkouts/pr-<pr>   (CHECKOUT_ROOT overrides <cwd>/checkouts; run from inside a checkout, <cwd>
-#            is the folder above its `checkouts`)
+#   folder   <cwd>/checkouts/pr-<pr>   (run from inside a checkout, <cwd> is the folder above its `checkouts`).
+#            Refused (exit 2) when that is inside the main repository or any of its worktrees: the main
+#            checkout is what the bot runs from, and nothing is created or deleted there.
 #   sha      the full 40-hex head the worker judges; refused when the PR head moved on
 #
 # Prints `CHECKOUT=<folder>` and `HEAD=<sha>`. Exit: 0 done, 1 failed, 2 usage.
@@ -35,9 +36,14 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
 repo=$(dirname "$common")
 # The worker usually `cd`s into a checkout and runs `remove` from there: the root is still the home's.
-base=$PWD
+base=$(pwd -P)
 case "$base" in */checkouts/pr-*) base=${base%%/checkouts/pr-*} ;; esac
-root=${CHECKOUT_ROOT:-$base/checkouts}
+root=$base/checkouts
+# Never inside the main repository or one of its worktrees (the repo itself is the first line of the list).
+while IFS= read -r wt; do
+  wt=${wt#worktree }
+  case "$root/" in "$wt"/*) echo "worker-checkout: $root is inside $wt: run it from your own worker home" >&2; exit 2 ;; esac
+done < <(git -C "$repo" worktree list --porcelain | grep '^worktree ')
 dir=$root/pr-$pr
 
 case "$action" in
