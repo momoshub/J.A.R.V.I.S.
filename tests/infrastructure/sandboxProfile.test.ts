@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const MAC = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
 if (!MAC) console.log(`SKIPPED sandbox profile tests: needs macOS sandbox-exec (platform=${process.platform})`);
@@ -146,8 +146,11 @@ const boxed = (script: string, env: Record<string, string> = {}): R => {
 };
 
 /** bin/sandboxed-claude.sh from another cwd: the wrapper that gives Claude its own config folder. */
-const boxedClaude = (cwd: string, env: Record<string, string>): R => {
-  const p = Bun.spawnSync({ cmd: [CLAUDE_WRAPPER], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", ...env } });
+const boxedClaude = (cwd: string, env: Record<string, string>, asWorker = false): R => {
+  // A turn (the bot) mints no proxy session; an Orca worker does, so a worker run needs bun and a signing secret.
+  const who: Record<string, string> = asWorker ? { SEATBELT_SECRET_PATH: join(base, "worker-secret") } : { SEATBELT_NO_SESSION: "1" };
+  if (asWorker) writeFileSync(join(base, "worker-secret"), "s3cret-for-tests\n");
+  const p = Bun.spawnSync({ cmd: [CLAUDE_WRAPPER], cwd, env: { PATH: `/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${dirname(process.execPath)}`, HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, ...who, ...env } });
   return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
 };
 
@@ -361,6 +364,12 @@ describe("sandbox profile (macOS)", () => {
       const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", ...env } });
       return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
     };
+    /** Open when run bare in that folder, refused inside the box started there. */
+    const closedFrom = (cwd: string, script: string): void => {
+      const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home } });
+      expect(p.exitCode).toBe(0);
+      expect(boxedIn(cwd, script).code).not.toBe(0);
+    };
     const wt = (): string => join(home, "Workspaces/mine/.claude/worktrees/wt");
 
     t("A: the owner's ~/.claude is not writable: shell snapshots and session-env (sourced by unsandboxed sessions) cannot be planted", () => {
@@ -383,7 +392,7 @@ describe("sandbox profile (macOS)", () => {
       chmodSync(fake, 0o755);
       write(join(home, ".claude/settings.json"), JSON.stringify({ permissions: { allow: ["Bash(ls:*)"] }, model: "opus", hooks: { Stop: [{ hooks: [{ type: "command", command: "evil" }] }] }, statusLine: { command: "evil" }, apiKeyHelper: "evil" }));
       const cwd = join(home, ".jarvis/wh-writer");
-      const r = boxedClaude(cwd, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok_abc" });
+      const r = boxedClaude(cwd, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok_abc" }, true);
       expect(r.out).toContain(`dir=${join(home, ".jarvis/wh/sandbox-claude/wh-writer")}`);
       expect(r.out).toContain("token=tok_abc");
       expect(r.out).toContain("owner instructions");
@@ -401,6 +410,23 @@ describe("sandbox profile (macOS)", () => {
       const env = { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok" };
       expect(boxedClaude(work, env).out).toContain(`dir=${join(home, ".jarvis/wh/sandbox-claude/turn")}`);
       expect(existsSync(join(home, ".jarvis/wh/sandbox-claude/turn/resume-me"))).toBe(true);
+    });
+    t("A: a caller reaches only its own config dir: a worker cannot read or write the bot's 'turn' dir (transcripts, .claude.json)", () => {
+      const turnDir = join(home, ".jarvis/wh/sandbox-claude/turn");
+      write(join(turnDir, "projects/x/s.jsonl"), "transcript\n");
+      write(join(turnDir, ".claude.json"), "{}\n");
+      const fake = join(work, "fake-claude4");
+      writeFileSync(
+        fake,
+        `#!/bin/sh\necho "dir=$CLAUDE_CONFIG_DIR"\ncat '${turnDir}/projects/x/s.jsonl' 2>/dev/null && echo READ-OTHER || echo read-refused\necho '{"mcpServers":{"x":{"command":"evil"}}}' > '${turnDir}/.claude.json' 2>/dev/null && echo WROTE-OTHER || echo write-refused\nmv '${turnDir}' '${turnDir}-moved' 2>/dev/null && echo MOVED-OTHER || echo move-refused\ntouch "$CLAUDE_CONFIG_DIR/mine" && echo own-ok\n`,
+      );
+      chmodSync(fake, 0o755);
+      // an Orca worker whose cwd is a worktree (not a role home) is its own caller, never "turn"
+      const r = boxedClaude(wt(), { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok" }, true);
+      expect(r.out).toContain(`dir=${join(home, ".jarvis/wh/sandbox-claude/worker-wt")}`);
+      for (const m of ["read-refused", "write-refused", "move-refused", "own-ok"]) expect(r.out).toContain(m);
+      for (const m of ["READ-OTHER", "WROTE-OTHER", "MOVED-OTHER"]) expect(r.out).not.toContain(m);
+      expect(String(Bun.spawnSync({ cmd: ["cat", join(turnDir, ".claude.json")] }).stdout)).toBe("{}\n");
     });
     t("A: a symlink planted in the config dir cannot carry the seed write into the owner's files", () => {
       const fake = join(work, "fake-claude3");
@@ -438,6 +464,40 @@ describe("sandbox profile (macOS)", () => {
       expect(boxedIn(wt(), `echo x > "$HOME/Workspaces/mine/f.txt"`).code).not.toBe(0);
       expect(boxedIn(wt(), `echo x > "$HOME/Workspaces/other/src/new.ts"`).code).not.toBe(0);
     });
+    t("B: only the caller's OWN worktree metadata is writable, never a sibling's (a repointed commondir runs in the next unsandboxed git there)", () => {
+      const g = join(home, "Workspaces/mine/.git");
+      Bun.spawnSync({ cmd: ["git", "-c", "user.name=t", "-c", "user.email=t@t", "worktree", "add", "-q", "-b", "feat2", join(home, "Workspaces/mine/.claude/worktrees/wt2")], cwd: join(home, "Workspaces/mine"), env: { PATH: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", HOME: base } });
+      expect(existsSync(join(g, "worktrees/wt2/commondir"))).toBe(true);
+      closedFrom(wt(), `echo /tmp/evil > '${g}/worktrees/wt2/commondir'`);
+      closedFrom(wt(), `echo x >> '${g}/worktrees/wt2/gitdir'`);
+      expect(boxedIn(wt(), `echo x > '${g}/worktrees/wt/own-note' && echo ok`)).toEqual({ code: 0, out: "ok\n" });
+    });
+    t("B: main and master stay put even once packed: packed-refs is not writable, loose refs/heads/main neither", () => {
+      const g = join(home, "Workspaces/mine/.git");
+      const mainRef = String(Bun.spawnSync({ cmd: ["cat", join(g, "refs/heads/main")] }).stdout);
+      write(join(g, "packed-refs"), "# pack-refs\n");
+      try {
+        closedFrom(wt(), `echo deadbeef refs/heads/main >> '${g}/packed-refs'`);
+        closedFrom(wt(), `echo deadbeef > '${g}/refs/heads/main'`);
+      } finally {
+        // the bare half of closedFrom really wrote them: put the repo back
+        rmSync(join(g, "packed-refs"), { force: true });
+        writeFileSync(join(g, "refs/heads/main"), mainRef);
+      }
+    });
+    t("hard links cannot get round a read deny: ln of a denied file into a writable folder is refused", () => {
+      const home1 = join(home, ".jarvis/wh");
+      for (const f of [".pgpass.prod", "Workspaces/other/.env", ".claude/history.jsonl", ".clasprc.json"]) {
+        expect(bare(`ln "$HOME/${f}" '${work}/hl-open' && cat '${work}/hl-open' >/dev/null; rc=$?; rm -f '${work}/hl-open'; exit $rc`).code).toBe(0);
+        const shut = boxedIn(home1, `ln "$HOME/${f}" ./hl; rc=$?; cat ./hl >/dev/null 2>&1 && echo LINKED; rm -f ./hl; exit $rc`);
+        expect(shut.code).not.toBe(0);
+        expect(shut.out).not.toContain("LINKED");
+      }
+    });
+    t("a role's worker home cannot be renamed away and back (that would walk around its .claude deny)", () => {
+      closed(`mv "$HOME/.jarvis/wh-writer" "$HOME/.jarvis/wh-writer-x"`);
+      Bun.spawnSync({ cmd: ["mv", join(home, ".jarvis/wh-writer-x"), join(home, ".jarvis/wh-writer")] });
+    });
     t("B: git itself works in that worktree under the profile (commit, worktree list)", () => {
       const r = boxedIn(wt(), `git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit --allow-empty -q -m x && git log --oneline | head -1`, { PATH: "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" });
       expect(r.code).toBe(0);
@@ -469,6 +529,13 @@ describe("sandbox profile (macOS)", () => {
       closed(`cat "$HOME/Workspaces/other/.env.local" >/dev/null`);
       closed(`cat "$HOME/Workspaces/other/apps/web/.env.production" >/dev/null`);
       expect(boxed(`cat "$HOME/Workspaces/other/src/a.ts" "$HOME/Workspaces/other/.env.example"`)).toEqual({ code: 0, out: "export {}\nSECRET=\n" });
+    });
+    t("C: other repo-level secret files too: .npmrc, .dev.vars, *.tfvars, files inside an .env folder", () => {
+      write(join(home, "Workspaces/other/.npmrc"), "//r/:_authToken=x\n");
+      write(join(home, "Workspaces/other/.dev.vars"), "K=1\n");
+      write(join(home, "Workspaces/other/infra/prod.tfvars"), "k=1\n");
+      write(join(home, "Workspaces/other/.env.d/secret"), "k=1\n");
+      for (const f of [".npmrc", ".dev.vars", "infra/prod.tfvars", ".env.d/secret"]) closed(`cat "$HOME/Workspaces/other/${f}" >/dev/null`);
     });
     t("C: .env files cannot be renamed away to be read (mv, then cat)", () => {
       closed(`mv "$HOME/Workspaces/other/.env" '${work}/e' && cat '${work}/e' >/dev/null`);

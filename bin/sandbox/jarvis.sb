@@ -82,7 +82,8 @@
   (subpath "@HOME@/Library/Fonts"))
 ;; Other repos' env files hold their secrets (the example files do not).
 (deny file-read*
-  (regex #"^@HOME_RE@/Workspaces/(.*/)?\.env[^/]*$"))
+  (regex #"^@HOME_RE@/Workspaces/(.*/)?\.env[^/]*(/.*)?$")
+  (regex #"^@HOME_RE@/Workspaces/(.*/)?(\.npmrc|\.dev\.vars[^/]*|[^/]*\.tfvars(\.json)?)$"))
 (allow file-read*
   (regex #"^@HOME_RE@/Workspaces/(.*/)?\.env\.(example|sample|template)$"))
 ;; ... but not what those folders hold that is a secret: Claude's own config carries MCP credentials, and
@@ -230,6 +231,7 @@
   (literal "@REPO@/.git/HEAD")
   (literal "@REPO@/.git/refs/heads/main")
   (literal "@REPO@/.git/refs/heads/master")
+  (literal "@REPO@/.git/packed-refs")
   (literal "@REPO@/.git/gitdir")
   (subpath "@REPO@/.git/info")
   (subpath "@REPO@/.git/hooks")

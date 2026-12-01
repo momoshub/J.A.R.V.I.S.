@@ -112,16 +112,30 @@ safe_path "$worker_home" "WORKER_HOME_DIR"
 wh_re="$(re_escape "$worker_home")(-[^/]*)?"
 profile="$profile"$'\n'";; the worker home (a worker's own working folder, and its per-role siblings) is writable again"$'\n'"(allow file-read* file-write* (subpath \"$worker_home\") (regex #\"^$wh_re(/|\$)\"))"$'\n'";; ... except what configures the next session started there (the MCP exclusion, hooks, instructions)"$'\n'"(deny file-write* (regex #\"^$wh_re/\\.claude(/|\$)\") (regex #\"^$wh_re/(\\.mcp\\.json|CLAUDE\\.md|AGENTS\\.md)\$\"))"
 profile="$profile"$'\n'"$db_rules"
+# A home itself cannot be renamed away and back (that would walk around the .claude deny above).
+profile="$profile"$'\n'"(deny file-write-unlink (regex #\"^$wh_re\$\"))"
+# Claude's config folders (bin/sandboxed-claude.sh sets CLAUDE_CONFIG_DIR): one per caller, and a caller reaches only its own. Another caller's
+# folder holds its transcripts and its .claude.json (MCP servers: code), and the bot's turns resume from theirs.
+cfg_root="$worker_home/sandbox-claude"
+profile="$profile"$'\n'"(deny file-read* file-write* (subpath \"$cfg_root\"))"
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+  safe_path "$CLAUDE_CONFIG_DIR" "CLAUDE_CONFIG_DIR"
+  case "$CLAUDE_CONFIG_DIR" in "$HOME_DIR/.claude" | "$HOME_DIR/.claude/"*) die "CLAUDE_CONFIG_DIR may not be the owner's ~/.claude" 78 ;; esac
+  profile="$profile"$'\n'"(allow file-read* file-write* (subpath \"$CLAUDE_CONFIG_DIR\"))"
+fi
 
 # --- writes under ~/Workspaces: the caller's own worktree and nothing else ----------------------------------------------------------
 # Not git: a planted .git/config would run (core.fsmonitor) in whatever unsandboxed git touches it. The cwd's folder is walked up to a
 # `.git` FILE (a linked worktree; a `.git` directory is somebody's main checkout and is not opened), whose `gitdir:` line names
 # `<common>/worktrees/<name>`.
-git_store_rules() { # <common git dir>: what `git worktree add`, commit and push need, minus what git reads as code
-  local g=$1
+git_store_rules() { # <common git dir> [<worktree name>]: what commit and push need (and `git worktree add`, without a name), minus what git reads as code
+  local g=$1 wtn=${2:-} wt="(subpath \"$1/worktrees\")"
   safe_path "$g" "a git dir"
-  printf '%s\n' "(allow file-write* (subpath \"$g/objects\") (subpath \"$g/refs\") (subpath \"$g/logs\") (subpath \"$g/worktrees\") (regex #\"^$(re_escape "$g")/[^/]*\\.lock\$\") (literal \"$g/packed-refs\") (literal \"$g/FETCH_HEAD\") (literal \"$g/ORIG_HEAD\"))" \
-    "(deny file-write* (literal \"$g/refs/heads/main\") (literal \"$g/refs/heads/master\"))"
+  # With a name: only that worktree's own metadata, never a sibling's (a repointed commondir/config runs in the next unsandboxed git there).
+  [ -n "$wtn" ] && wt="(subpath \"$g/worktrees/$wtn\")"
+  # packed-refs is denied: once `main` is packed, rewriting it would move main past the literal deny on refs/heads/main.
+  printf '%s\n' "(allow file-write* (subpath \"$g/objects\") (subpath \"$g/refs\") (subpath \"$g/logs\") $wt (regex #\"^$(re_escape "$g")/[^/]*\\.lock\$\") (literal \"$g/FETCH_HEAD\") (literal \"$g/ORIG_HEAD\"))" \
+    "(deny file-write* (literal \"$g/refs/heads/main\") (literal \"$g/refs/heads/master\") (literal \"$g/packed-refs\"))"
 }
 write_rules=";; --- the caller's own worktree, the bot's .claude/worktrees (above) and the repos the owner named ---"
 add_repo() { # <checkout root>: its .claude/worktrees and git store
@@ -142,7 +156,7 @@ if [ "$top" != "$REPO" ] && [ -f "$top/.git" ]; then
   case "$gd" in
     */.git/worktrees/*)
       safe_path "$top" "the worktree"
-      write_rules="$write_rules"$'\n'"(allow file-write* (subpath \"$top\"))"$'\n'"$(git_store_rules "${gd%/worktrees/*}")"
+      write_rules="$write_rules"$'\n'"(allow file-write* (subpath \"$top\"))"$'\n'"$(git_store_rules "${gd%/worktrees/*}" "$(basename "$gd")")"
       ;;
   esac
 fi
@@ -192,6 +206,8 @@ gh_dir=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-gh.XXXXXX") || die "no temp dir" 78
 
 # --- package caches: a folder of this launch, never the owner's (a planted package would be installed by the owner later) -----------
 # Playwright's already-installed browsers stay usable: read-only links to them, so nothing is downloaded and nothing of the owner's is written.
+# Old ones from earlier launches are removed first (a bun and npm cache per launch adds up).
+find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'jarvis-cache.*' -user "$(id -u)" -mtime +3 -exec rm -rf {} + 2>/dev/null
 cache_dir=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-cache.XXXXXX") || die "no temp dir" 78
 mkdir -p "$cache_dir/bun" "$cache_dir/npm" "$cache_dir/xdg" "$cache_dir/corepack" "$cache_dir/pip" "$cache_dir/playwright"
 for b in "$HOME_DIR"/Library/Caches/ms-playwright/*; do [ -e "$b" ] && ln -s "$b" "$cache_dir/playwright/$(basename "$b")"; done

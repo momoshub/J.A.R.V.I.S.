@@ -52,25 +52,31 @@ cfg=${JARVIS_SANDBOX_CLAUDE_CONFIG_DIR:-}
 if [ -z "$cfg" ]; then
   wh=$(sed -n 's/^WORKER_HOME_DIR=//p' "$repo/.env" 2>/dev/null | tail -1 | sed -e 's/^["'"'"']//' -e 's/["'"'"']$//' -e "s|^~/|$home/|")
   wh=${wh:-$home/.jarvis/worker-home}
-  caller=turn
-  case "$(pwd -P)" in "$wh"-*) caller=$(basename "$(pwd -P)" | sed 's/[^A-Za-z0-9._-]/_/g') ;; esac
+  # one folder per caller, and a caller reaches only its own (bin/sandboxed.sh): the bot's turns ("turn", it sets SEATBELT_NO_SESSION),
+  # a role's worker home, any other Orca worker by the name of its folder (a writer's worktree).
+  here=$(basename "$(pwd -P)" | sed 's/[^A-Za-z0-9._-]/_/g')
+  if [ "${SEATBELT_NO_SESSION:-}" = 1 ]; then caller=turn
+  else
+    case "$(pwd -P)" in "$wh"-*) caller=$here ;; *) caller=worker-$here ;; esac
+  fi
   cfg="$wh/sandbox-claude/$caller"
 fi
 case "$cfg" in /*) ;; *) echo "sandboxed-claude: the config dir must be absolute: $cfg" >&2; exit 78 ;; esac
 # Seeding runs OUTSIDE the sandbox in a folder the sandbox can write: a symlink it planted (the folder itself, its parent, or a file
 # in it) must never carry a seed write into the owner's files.
-mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
 [ ! -L "$cfg" ] && [ ! -L "$(dirname "$cfg")" ] || { echo "sandboxed-claude: $cfg is behind a symlink; refusing to seed it" >&2; exit 78; }
-rm -rf "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
+mkdir -p "$cfg" || { echo "sandboxed-claude: cannot create $cfg" >&2; exit 78; }
+[ ! -L "$cfg" ] || { echo "sandboxed-claude: $cfg is a symlink; refusing to seed it" >&2; exit 78; }
+rm -rf "$cfg/.seed.$$" "$cfg/CLAUDE.md" "$cfg/settings.json" "$cfg/skills" "$cfg/commands" "$cfg/agents"
 [ -L "$cfg/.claude.json" ] && rm -f "$cfg/.claude.json"
 src=$home/.claude
-[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$cfg/CLAUDE.md" 2>/dev/null
+[ -f "$src/CLAUDE.md" ] && cp "$src/CLAUDE.md" "$cfg/.seed.$$" 2>/dev/null && mv -f "$cfg/.seed.$$" "$cfg/CLAUDE.md"
 for d in skills commands agents; do
   [ -d "$src/$d" ] && ln -sfn "$src/$d" "$cfg/$d" 2>/dev/null
 done
 if [ -f "$src/settings.json" ] && command -v bun >/dev/null 2>&1; then
-  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$cfg/settings.json" 2>/dev/null
+  bun -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const o={};for(const k of ["permissions","model","effortLevel","attribution","includeCoAuthoredBy","alwaysThinkingEnabled","outputStyle"])if(k in s)o[k]=s[k];require("fs").writeFileSync(process.argv[2],JSON.stringify(o,null,2))}catch{}' "$src/settings.json" "$cfg/.seed.$$" 2>/dev/null && mv -f "$cfg/.seed.$$" "$cfg/settings.json"
 fi
-[ -f "$cfg/.claude.json" ] || printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$cfg/.claude.json"
+[ -e "$cfg/.claude.json" ] || { printf '%s\n' '{"hasCompletedOnboarding":true,"numStartups":1}' > "$cfg/.seed.$$" && mv -f "$cfg/.seed.$$" "$cfg/.claude.json"; }
 export CLAUDE_CONFIG_DIR=$cfg
 exec "$HERE/sandboxed.sh" -- "$real" "$@"
