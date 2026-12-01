@@ -3,6 +3,7 @@ import {
   MAX_WRITE_TARGETS,
   grantAllows,
   grantNote,
+  needsThreadLookup,
   normalizeTargets,
   parseTargets,
   serializeTargets,
@@ -99,9 +100,24 @@ describe("grantAllows", () => {
     expect(grantAllows(thread, "chat.postMessage", "C0TEAM00001", { thread_ts: TS, reply_broadcast: "true" })).toBe(false);
   });
 
-  test("a thread target lets a reaction land only on the thread's root", () => {
+  test("a thread target lets a reaction land on the thread's root, or on a reply Slack showed to be in that thread", () => {
     expect(grantAllows(thread, "reactions.add", "C0TEAM00001", { timestamp: TS })).toBe(true);
     expect(grantAllows(thread, "reactions.add", "C0TEAM00001", { timestamp: "1700000000.000100" })).toBe(false);
+    expect(grantAllows(thread, "reactions.add", "C0TEAM00001", { timestamp: "1700000000.000100" }, TS)).toBe(true);
+    expect(grantAllows(thread, "reactions.add", "C0TEAM00001", { timestamp: "1700000000.000100" }, "1700000000.000200")).toBe(false);
+  });
+
+  test("a reply's thread only widens a reaction, never a post", () => {
+    expect(grantAllows(thread, "chat.postMessage", "C0TEAM00001", {}, TS)).toBe(false);
+  });
+
+  test("only a reaction on a message that is not a granted thread's root needs a lookup", () => {
+    expect(needsThreadLookup(thread, "reactions.add", "C0TEAM00001", { timestamp: "1700000000.000100" })).toBe(true);
+    expect(needsThreadLookup(thread, "reactions.add", "C0TEAM00001", { timestamp: TS })).toBe(false);
+    expect(needsThreadLookup(thread, "reactions.add", "C0TEAM00001", {})).toBe(false);
+    expect(needsThreadLookup(thread, "chat.postMessage", "C0TEAM00001", { timestamp: "1.1" })).toBe(false);
+    expect(needsThreadLookup(thread, "reactions.add", "C0OTHER0001", { timestamp: "1.1" })).toBe(false);
+    expect(needsThreadLookup(wide, "reactions.add", "C0TEAM00002", { timestamp: "9.9" })).toBe(false);
   });
 
   test("a channel target takes a top-level post and any thread in it", () => {
@@ -117,4 +133,5 @@ test("the note a fired turn is handed names every target and the limits", () => 
   expect(note).toContain(TS);
   expect(note).toContain("<#C0TEAM00002>");
   expect(note).toContain("no edits");
+  expect(note).toContain("reply in that thread");
 });

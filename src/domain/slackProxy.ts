@@ -23,7 +23,7 @@
  *
  * One narrower exception: a turn a WATCH fired (the owner set it in their own turn, which named its targets) carries a grant
  * (`writeTargets.ts`) instead of the owner bit. It opens `chat.postMessage`, `reactions.add` and `files.completeUploadExternal`
- * into exactly the targets the watch names (a thread target holds the write to that thread), marked `crossChannel` with the watch
+ * into exactly the targets the watch names (a thread target holds the write to that thread; a reaction on a reply is let through only when the proxy has read that reply's thread from Slack), marked `crossChannel` with the watch
  * id so the proxy logs it; `chat.update`, added methods and every other channel stay refused as in any non-owner turn.
  *
  * The built-in lists below are the floor: settings cannot remove from them. The owner may add more
@@ -153,6 +153,8 @@ export type SlackScope = {
   readonly owner?: boolean;
   /** A fired watch's grant: cross-channel writes into its named targets only, never the owner bit. Ignored when `owner` is set. */
   readonly grant?: WatchGrant;
+  /** The `thread_ts` Slack showed for the message a grant's `reactions.add` names (see `needsThreadLookup`); absent when not looked up, failed or none. */
+  readonly reactedThreadTs?: string;
 };
 
 /**
@@ -265,7 +267,7 @@ export const checkSlackCall = (
     // against Slack by the proxy); every other channel-scoped write (a post, an upload completion, a reaction, an extra) goes through.
     const asOwner = !!scope.owner && !!target && isChannelId(target) && !(method === "chat.update" && !params.ts);
     // A fired watch's grant: only the three grant methods, only into a target the watch named, never as the owner.
-    const asWatch = !scope.owner && !!scope.grant && !!target && isChannelId(target) && grantAllows(scope.grant.targets, method, target, params);
+    const asWatch = !scope.owner && !!scope.grant && !!target && isChannelId(target) && grantAllows(scope.grant.targets, method, target, params, scope.reactedThreadTs);
     if (!asOwner && !asWatch) {
       return refuse(403, `channel_not_allowed: ${method} may only act in the channel this turn runs in (${scope.channel})${scope.grant && !scope.owner ? `, or a target watch #${scope.grant.watchId} was set with` : ""}`);
     }
