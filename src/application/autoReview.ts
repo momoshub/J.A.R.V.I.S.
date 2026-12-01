@@ -18,10 +18,12 @@
  *   re-request on the same head never runs twice. A push AFTER a review needs no
  *   new request: the finished review leaves the PR in the rounds table and the
  *   next round starts by itself (application/reviewRounds.ts);
- * - the requester's own Claude token pays. Nobody known, or no token on file:
- *   nothing runs, and the thread asks the owner - in code, only the owner's
- *   press counts (application/reviewRunApproval.ts) - whether to run it on the
- *   owner's or the bot's credential.
+ * - the requester's own Claude token pays. The owner is the exception: the bot's
+ *   credential on the host is the owner's own, so an owner who asked and has no
+ *   token runs on it without being asked. Anybody else, unknown, or with no token
+ *   on file: nothing runs, and the thread asks the owner - in code, only the
+ *   owner's press counts (application/reviewRunApproval.ts) - whether to run it
+ *   on the owner's or the bot's credential.
  */
 import { isAllowedOwner } from "../domain/githubApp.ts";
 import {
@@ -233,10 +235,12 @@ export const createAutoReview = (deps: AutoReviewDeps): AutoReview => {
     }
 
     const actor = linked ? deps.users.get(linked) : undefined;
-    if (actor && deps.hasToken(actor.slackId)) {
+    // The owner asked and has no token: the bot's credential is theirs, so there is nobody to ask.
+    const ownerAsked = !!actor && !!deps.ownerSlackId && actor.slackId === deps.ownerSlackId;
+    if (actor && (deps.hasToken(actor.slackId) || ownerAsked)) {
       if (!deps.runs.move(run.id, ["claimed"], "running", deps.clock())) return "duplicate";
       // Not awaited: a review takes minutes and the next request should not wait on it.
-      void execute({ ...run, state: "running", requesterSlack: slackId ?? "" }, actor, false);
+      void execute({ ...run, state: "running", requesterSlack: slackId ?? "" }, actor, !deps.hasToken(actor.slackId));
       return "started";
     }
 
