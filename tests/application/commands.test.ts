@@ -448,6 +448,26 @@ describe("dispatchCommand", () => {
     expect(w?.check).toContain("'U2'");
   });
 
+  test("watch reply names its thread for the Slack event, skips the bot's own post and carries the last fired ts", async () => {
+    const deps = { ...build(), slackWaitScript: "/x/slack-wait.sh", botUserId: async () => "UBOT" };
+    const watches = createWatchRepo(db);
+    const link = "https://x.slack.com/archives/C7/p1793700990971739";
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch reply ${link} use what they say`, { threadTs: "9.9" });
+    const [first] = watches.waiting();
+    expect([first?.replyChannel, first?.replyRoot, first?.replyFrom]).toEqual(["C7", "1793700990.971739", ""]);
+    expect(first?.check).toMatch(/slack-wait.sh 'C7' '1793700990.971739' '\d+\.\d+' '' 'UBOT'$/);
+    expect(first?.replyAfter).not.toBe("");
+    // it fires on a reply; the watch the fired turn sets next starts after THAT message, not at the moment it was set
+    watches.claim(first!.id, Date.now(), "1793701000.000500");
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch reply ${link} use what they say`, { threadTs: "9.9" });
+    const [next] = watches.waiting();
+    expect(next?.replyAfter).toBe("1793701000.000500");
+    expect(next?.check).toContain("'C7' '1793700990.971739' '1793701000.000500' '' 'UBOT'");
+    // a link to a reply in a thread names the thread, not the reply
+    await dispatchCommand({ ...deps, watches }, actor(), "C1", `watch reply ${link}?thread_ts=1793700000.000100&cid=C7 do it`, { threadTs: "9.9" });
+    expect(watches.waitingReply("C7", "1793700000.000100")).toHaveLength(1);
+  });
+
   test("a broken shell check is refused at creation with the reason, and no watch is set", async () => {
     const watches = createWatchRepo(db);
     const checked: string[] = [];

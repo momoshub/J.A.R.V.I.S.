@@ -2,7 +2,7 @@
 
 import { type MessageRef, parseMessageLink, parsePostTarget } from "../../domain/slackLinks.ts";
 import { journeyHome } from "../../domain/journey.ts";
-import { builtinCheck, humanDuration, MAX_DEADLINE_MS, parseWatchArgs } from "../../domain/watch.ts";
+import { REPLY_CARRY_MS, builtinCheck, humanDuration, MAX_DEADLINE_MS, parseWatchArgs } from "../../domain/watch.ts";
 import { formatWhen, humanLead, parseRemindArgs } from "../../domain/reminder.ts";
 import {
   mindfulReport,
@@ -139,7 +139,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
     // it is waiting for in its own words, and a second notice is just noise.
     quiet: true,
     usage: "pr|checks|reply|url|worker <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--critical [--of <id>]] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | cancel [<id>] | done <id>",
-    summary: "wait for a PR, CI, a reply, a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow); --critical (owner only) marks a watch that must never stop silently: if its fired turn fails or ends without setting the next one (`watch --critical --of <id> ...`) it is armed again (slower each time) and the owner is DMed once (held until quiet hours end); `watch done <id>` says a critical job is finished",
+    summary: "wait for a PR, CI, a reply (fires the moment it is posted, never on my own post; the poll is a 5 minute fallback), a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow); --critical (owner only) marks a watch that must never stop silently: if its fired turn fails or ends without setting the next one (`watch --critical --of <id> ...`) it is armed again (slower each time) and the owner is DMed once (held until quiet hours end); `watch done <id>` says a critical job is finished",
     run: async ({ can, roles, deps, actor, args, rest, prefix, threadTs, channelId, ownerTurn, watchGrant }) => {
       if (!deps.watches) return "I have nowhere to keep a watch right now.";
       const sub = (args[0] ?? "").toLowerCase();
@@ -224,15 +224,25 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       // A named wait builds its own predicate. The raw `-- <shell>` form still
       // wins if both were given: somebody who wrote a command meant it.
       let check = parsed.check;
+      // A reply watch also names its thread, so the Slack event can fire it the moment the reply lands (the check is the fallback).
+      let reply: { channel: string; root: string; from: string; after: string } | undefined;
       if (!check && parsed.kind) {
         const ref = parsed.kind === "reply" ? parseMessageLink(parsed.target ?? "") : undefined;
+        // A link to a reply names its thread in `thread_ts`; without it the linked message is taken to be the root.
+        const root = ref ? (/[?&]thread_ts=(\d+\.\d+)/.exec(parsed.target ?? "")?.[1] ?? ref.ts) : undefined;
+        // Only what is said after the last thing a watch on this thread already handed over counts: a re-armed watch starts
+        // after the message that fired the one before it, never at the moment it was set, or whatever landed in between is lost.
+        // With nothing to carry, only what is said from NOW counts: the thread's existing replies are not an answer to a question asked after them.
+        const carried = ref && root ? deps.watches.lastReplyAfter(ref.channel, root, parsed.from ?? "", now - REPLY_CARRY_MS) : undefined;
+        const afterTs = carried ?? (now / 1000).toFixed(6);
+        const botUserId = ref ? await deps.botUserId?.().catch(() => undefined) : undefined;
+        if (ref && root) reply = { channel: ref.channel, root, from: parsed.from ?? "", after: afterTs };
         const built = builtinCheck(parsed.kind, parsed.target ?? "", {
           slackWaitScript: deps.slackWaitScript,
           channel: ref?.channel,
           threadTs: ref?.ts,
-          // Only what is said from NOW counts; the thread's existing replies
-          // are not an answer to a question asked after them.
-          afterTs: (now / 1000).toFixed(6),
+          afterTs,
+          botUserId,
           from: parsed.from,
           orcaWorkerWait: deps.orcaWorkerWait,
           pastWait: parsed.pastWait,
@@ -328,6 +338,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           everyMs: parsed.everyMs,
           deadlineAt: Math.min(now + parsed.deadlineMs, chainEnd),
           createdAt: now,
+          ...(reply ? { replyChannel: reply.channel, replyRoot: reply.root, replyFrom: reply.from, replyAfter: reply.after } : {}),
           createdBy,
           writeTargets,
           parentWatchId,

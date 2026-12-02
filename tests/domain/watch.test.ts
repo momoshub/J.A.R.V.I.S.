@@ -199,6 +199,14 @@ describe("named waits", () => {
     expect("check" in r && r.check).toBe("/x/slack-wait.sh 'C1' '9.9' '1793783000.000000' 'U2'");
   });
 
+  test("an answer owed by somebody else never counts the bot's own post", () => {
+    const base = { slackWaitScript: "/x/slack-wait.sh", channel: "C1", threadTs: "9.9", afterTs: "1.5", botUserId: "UBOT" };
+    const anyone = builtinCheck("reply", "", base);
+    expect("check" in anyone && anyone.check).toBe("/x/slack-wait.sh 'C1' '9.9' '1.5' '' 'UBOT'");
+    const named = builtinCheck("reply", "", { ...base, from: "U2" });
+    expect("check" in named && named.check).toBe("/x/slack-wait.sh 'C1' '9.9' '1.5' 'U2' 'UBOT'");
+  });
+
   test("a deployment, once there is something to curl", () => {
     const r = builtinCheck("url", "https://api.test/health");
     expect("check" in r && r.check).toContain("curl -sfS");

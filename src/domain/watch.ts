@@ -32,6 +32,13 @@ const DAY_MS = 24 * 3_600_000;
  */
 export const MAX_DEADLINE_MS = 30 * DAY_MS;
 export const DEFAULT_EVERY_MS = 60_000;
+/**
+ * How often a `watch reply` polls unless told: it is only the fallback now. The Slack event fires the watch the moment the
+ * reply lands (`replyEventHit`); the poll exists for an event Slack never delivered or one missed during a restart.
+ */
+/** A reply watch set on a thread starts after the message that fired the last one there, when that was within this long. */
+export const REPLY_CARRY_MS = 2 * 3_600_000;
+export const REPLY_EVERY_MS = 5 * 60_000;
 export const DEFAULT_DEADLINE_MS = 45 * 60_000;
 /**
  * `watch worker` waits on an Orca worker, which runs for tens of minutes to
@@ -109,6 +116,8 @@ export type BuiltinOptions = {
   readonly afterTs?: string;
   /** `reply` only: wait for this person (or bot) specifically. */
   readonly from?: string;
+  /** `reply` only: the bot's own user id, so the helper never counts the bot's own post as the answer. */
+  readonly botUserId?: string;
   /** Absolute path of the Slack wait helper, for `reply`. */
   readonly slackWaitScript?: string;
   /** `worker` only: the command that runs `bin/orca-worker-wait.ts` (bun + script path). */
@@ -203,9 +212,58 @@ export const builtinCheck = (
   if (!opts.slackWaitScript) return { error: "I have no way to watch a Slack thread here" };
   if (!opts.channel || !opts.threadTs) return { error: "`watch reply` needs a link to the thread" };
   const args = [opts.channel, opts.threadTs, opts.afterTs ?? "0"];
-  if (opts.from) args.push(opts.from);
+  if (opts.from || opts.botUserId) args.push(opts.from ?? "");
+  if (opts.botUserId) args.push(opts.botUserId);
   return { check: `${opts.slackWaitScript} ${args.map(shellQuote).join(" ")}` };
 };
+
+/**
+ * A reply watch's check with its after-ts (the third argument, as `builtinCheck` wrote it) replaced, so a watch armed again
+ * starts after the message that fired the last one instead of at the moment it was set. Anything that is not such a check is
+ * returned as it was.
+ */
+export const withAfterTs = (check: string, afterTs: string): string => {
+  const quoted = [...check.matchAll(/'(?:[^']|'\\'')*'/g)];
+  const third = quoted[2];
+  if (!afterTs || !/^\d+(\.\d+)?$/.test(afterTs) || third?.index === undefined) return check;
+  return `${check.slice(0, third.index)}${shellQuote(afterTs)}${check.slice(third.index + third[0].length)}`;
+};
+
+/** What Slack's `message` event carries that decides a reply watch. */
+export type ReplyEvent = {
+  readonly user?: string;
+  readonly bot_id?: string;
+  readonly subtype?: string;
+  readonly ts: string;
+  readonly thread_ts?: string;
+  readonly text?: string;
+};
+
+/**
+ * Whether a message event is the answer a waiting reply watch is owed: a reply in its thread (never the root), newer than what it
+ * has already seen, said by the person or bot it asked for (anyone when it named none) and never by the bot itself - its own
+ * post in the thread it waits on is not an answer (27 of 82 fires were exactly that). An edit, a join or any other
+ * subtype is nobody talking.
+ */
+export const replyEventHit = (
+  w: { readonly replyRoot: string; readonly replyFrom: string; readonly replyAfter: string },
+  m: ReplyEvent,
+  botUserId: string | undefined,
+): boolean => {
+  if (m.subtype && m.subtype !== "file_share" && m.subtype !== "bot_message" && m.subtype !== "thread_broadcast") return false;
+  if (!m.thread_ts || m.thread_ts !== w.replyRoot || m.ts === w.replyRoot) return false;
+  if (!(Number(m.ts) > Number(w.replyAfter || 0))) return false;
+  if (botUserId && m.user === botUserId) return false;
+  if (w.replyFrom && m.user !== w.replyFrom && m.bot_id !== w.replyFrom) return false;
+  return true;
+};
+
+/** The first line a fired reply watch prints, in the one shape the poll and the event share: the ts of the message, then what it said. */
+export const replyFiredOutput = (m: Pick<ReplyEvent, "ts" | "text">): string =>
+  `ts=${m.ts} ${(m.text ?? "").slice(0, 300).replace(/\n/g, " ")}`;
+
+/** The ts a fired reply watch printed (`replyFiredOutput`), or undefined for any other output. */
+export const firedReplyTs = (output: string): string | undefined => /^ts=(\d+\.\d+)(?: |$)/.exec(output.trim())?.[1];
 
 export type WatchArgs =
   | {
@@ -336,7 +394,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   // Defaults depend on what is watched, so they land after every word is read.
   deadlineMs ??= kind === "worker" ? WORKER_DEADLINE_MS : DEFAULT_DEADLINE_MS;
   // A short `--until` with no `--every` means "look once at the end", not an error.
-  everyMs ??= Math.min(kind === "worker" ? WORKER_EVERY_MS : DEFAULT_EVERY_MS, deadlineMs);
+  everyMs ??= Math.min(kind === "worker" ? WORKER_EVERY_MS : kind === "reply" ? REPLY_EVERY_MS : DEFAULT_EVERY_MS, deadlineMs);
   if (everyMs < MIN_EVERY_MS) {
     return { ok: false, error: `the fastest I will poll is every ${humanDuration(MIN_EVERY_MS)}` };
   }

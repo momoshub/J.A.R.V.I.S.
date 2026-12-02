@@ -56,6 +56,7 @@ import { createStatusMessageRepo } from "./infrastructure/db/statusMessageRepo.t
 import { sweepStatusMessages } from "./infrastructure/slack/statusMessage.ts";
 import { createKitViewRepo } from "./infrastructure/db/kitViewRepo.ts";
 import { CHECK_TIMEOUT_MS, createWatcher } from "./application/watcher.ts";
+import { createReplyWatchEvent } from "./application/replyWatch.ts";
 import { createBackgroundWatch } from "./application/backgroundWatch.ts";
 import { createBackgroundJobRepo } from "./infrastructure/db/backgroundJobRepo.ts";
 import { createReviewGuard } from "./application/reviewGuard.ts";
@@ -879,6 +880,7 @@ const main = async () => {
     loopApproval,
     learningApproval,
     slackWaitScript,
+    botUserId: () => slackAdmin.botUserId(),
     orcaWorkerWait,
     validateCheck: validateWatchCheck,
     workerTickets,
@@ -1318,6 +1320,14 @@ const main = async () => {
     },
     {
       ...deps,
+      // A reply in a thread a `watch reply` waits on fires it at once; the poll is only the fallback. `watcher` is built below, and
+      // no event arrives before the app starts.
+      onMessage: createReplyWatchEvent({
+        watches,
+        fire: (w, output) => watcher.fireNow(w, output),
+        botUserId: () => slackAdmin.botUserId(),
+        log: (msg) => console.error(`[watch] ${msg}`),
+      }),
       statusMessages,
       kitViews,
       log: activity.line,
