@@ -20,6 +20,8 @@ export type ReplyWatchDeps = {
   fire: (w: Watch, output: string) => boolean;
   /** The bot's own user id; unknown means the event path stays out of it (the poll still fires) rather than risk firing on the bot's own post. */
   botUserId: () => Promise<string | undefined>;
+  /** The bot's own `bot_id`, so a post carrying no `user` is still recognised as its own. */
+  botId?: () => Promise<string | undefined>;
   log?: (msg: string) => void;
 };
 
@@ -32,9 +34,10 @@ export const createReplyWatchEvent = (deps: ReplyWatchDeps) => async (m: ReplyEv
     if (waiting.length === 0) return 0;
     const me = await deps.botUserId().catch(logAndIgnore("bot user id lookup"));
     if (!me) return 0;
+    const botId = await deps.botId?.().catch(logAndIgnore("bot id lookup"));
     let fired = 0;
     for (const w of waiting) {
-      if (!replyEventHit(w, m, me)) continue;
+      if (!replyEventHit(w, m, [me, botId])) continue;
       if (deps.fire(w, replyFiredOutput(m))) {
         fired++;
         deps.log?.(`watch ${w.id} fired by the reply event in ${m.channel} thread ${m.thread_ts}`);

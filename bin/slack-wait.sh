@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Has anything new been said in this thread?
 #
-#   slack-wait.sh <channel> <thread-ts> <after-ts> [from-user-id] [bot-user-id]
+#   slack-wait.sh <channel> <thread-ts> <after-ts> [from-user-id] [own-ids]
 #
 # Exits 0 as soon as a reply newer than <after-ts> exists (optionally only one
 # from a given person) and prints "ts=<its ts> <what it said>" - the ts is what
-# the next watch on this thread starts after. A post by <bot-user-id> (the bot
-# itself) never counts: its own message in the thread is not the answer. 1 while there is nothing new, and 2 if the thread could
+# the next watch on this thread starts after. A post by <own-ids> (the bot's user id
+# and bot id, comma separated: the bot itself) never counts: its own message in the thread is not the answer. 1 while there is nothing new, and 2 if the thread could
 # not be read for good (channel_not_found, thread_not_found, invalid_auth,
 # missing_scope, not_in_channel on a private channel, an unreadable answer): a watch counts exit 2 as a BROKEN check
 # and gives up after ten in a row, with the reason from stderr. A read that
@@ -102,7 +102,7 @@ for m in d.get("messages", []):
     if ts <= after:
         continue
     # Its own post is never the answer the bot waits for.
-    if me and m.get("user") == me:
+    if me and (m.get("user") in me.split(",") or m.get("bot_id") in me.split(",")):
         continue
     if who and m.get("user") != who and m.get("bot_id") != who:
         continue

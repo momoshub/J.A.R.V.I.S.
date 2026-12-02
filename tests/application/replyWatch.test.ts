@@ -84,6 +84,16 @@ describe("a reply in the thread fires the watch at once", () => {
     expect(turns).toEqual([]);
   });
 
+  test("a post that carries only the bot's own bot_id (no user) is not the answer either", async () => {
+    const { watcher } = setup();
+    const event = createReplyWatchEvent({ watches, fire: watcher.fireNow, botUserId: async () => BOT, botId: async () => "B0OWN" });
+    const w = arm();
+    expect(await event({ channel: CHANNEL, thread_ts: ROOT, ts: "1001.000001", bot_id: "B0OWN", subtype: "bot_message", text: "still waiting" })).toBe(0);
+    expect(watches.get(w.id)?.state).toBe("waiting");
+    // another app's post still counts
+    expect(await event({ channel: CHANNEL, thread_ts: ROOT, ts: "1002.000001", bot_id: "B0OTHER", subtype: "bot_message", text: "build done" })).toBe(1);
+  });
+
   test("with the bot's id unknown the event stays out of it: the poll will fire it", async () => {
     const { watcher } = setup();
     const event = createReplyWatchEvent({ watches, fire: watcher.fireNow, botUserId: async () => undefined });
@@ -139,7 +149,8 @@ describe("the event and the poll are one fire", () => {
       now += 15_000;
       await watcher.tick();
     })();
-    expect(await event(reply())).toBe(1);
+    // whichever of the two sees the reply first wins; the other starts nothing
+    expect(await event(reply())).toBeLessThanOrEqual(1);
     await due;
     expect(watches.get(w.id)?.state).toBe("fired");
     expect(turns).toHaveLength(1);

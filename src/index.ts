@@ -880,7 +880,11 @@ const main = async () => {
     loopApproval,
     learningApproval,
     slackWaitScript,
-    botUserId: () => slackAdmin.botUserId(),
+    // the bot's user id and bot id, comma separated: either one marks a post as its own
+    botUserId: async () => {
+      const ids = [await slackAdmin.botUserId(), await slackAdmin.botId?.()].filter(Boolean);
+      return ids.length ? ids.join(",") : undefined;
+    },
     orcaWorkerWait,
     validateCheck: validateWatchCheck,
     workerTickets,
@@ -1326,6 +1330,7 @@ const main = async () => {
         watches,
         fire: (w, output) => watcher.fireNow(w, output),
         botUserId: () => slackAdmin.botUserId(),
+        botId: async () => slackAdmin.botId?.(),
         log: (msg) => console.error(`[watch] ${msg}`),
       }),
       statusMessages,

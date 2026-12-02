@@ -246,12 +246,13 @@ export type ReplyEvent = {
 export const replyEventHit = (
   w: { readonly replyRoot: string; readonly replyFrom: string; readonly replyAfter: string },
   m: ReplyEvent,
-  botUserId: string | undefined,
+  /** The bot's own ids: its user id and, when known, its `bot_id`. */
+  own: readonly (string | undefined)[],
 ): boolean => {
   if (m.subtype && m.subtype !== "file_share" && m.subtype !== "bot_message" && m.subtype !== "thread_broadcast") return false;
   if (!m.thread_ts || m.thread_ts !== w.replyRoot || m.ts === w.replyRoot) return false;
   if (!(Number(m.ts) > Number(w.replyAfter || 0))) return false;
-  if (botUserId && m.user === botUserId) return false;
+  if (own.some((id) => id && (m.user === id || m.bot_id === id))) return false;
   if (w.replyFrom && m.user !== w.replyFrom && m.bot_id !== w.replyFrom) return false;
   return true;
 };
