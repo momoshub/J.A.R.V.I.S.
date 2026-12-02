@@ -121,6 +121,10 @@ export const PLAYGROUND_ACTOR_SUFFIX = ":playground";
  */
 export const playgroundActorId = (slackId: string): string => `${slackId}${PLAYGROUND_ACTOR_SUFFIX}`;
 
+/** Is this actor id the playground's own (what a contained turn's bridged commands run as, see `playgroundActorId`)? */
+export const isPlaygroundActor = (ownerSlackId: string | undefined, slackId: string): boolean =>
+  !!ownerSlackId && slackId === playgroundActorId(ownerSlackId);
+
 /** One line for the turn's context block, so the model does not claim host abilities it does not have. */
 export const playgroundContextLine = (role: UserRole): string =>
   `This thread is the owner's playground: this turn runs in the container sandbox as the ${role} role, with no MCP server, no host tool and no host access, so do not claim abilities outside it.`;

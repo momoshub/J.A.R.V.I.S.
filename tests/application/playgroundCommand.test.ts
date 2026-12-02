@@ -3,6 +3,7 @@ import { dispatchCommand, type CommandDeps } from "../../src/application/command
 import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo.ts";
 import { OWNER, actor, build, db } from "./commandsFixture.ts";
+import { SETTING_KEYS, createSettingsRepo } from "../../src/infrastructure/db/settingsRepo.ts";
 import { toolPolicyFor } from "../../src/domain/toolPolicy.ts";
 import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts";
 import { playgroundWorkflowRefusal, runFrontTurn, runWorkflowTurn, type WorkflowDeps } from "../../src/application/workflow.ts";
@@ -230,5 +231,61 @@ describe("a workflow never runs in the owner's playground thread", () => {
     expect(await runFrontTurn(deps, wf, who, "hi", "digest")).toMatchObject({ steers: [], text: expect.stringContaining("Nothing ran") });
     expect(calls).toEqual([]);
     expect(playgroundWorkflowRefusal(deps, "C7", "5.5", actor({ slackId: "U0OTHER" }))).toBeUndefined();
+  });
+});
+
+describe("a contained turn's own bridged commands are contained too (the playground actor)", () => {
+  const NOW = 1_000_000;
+  const policyOpts = { fullCwd: "/work", sandboxCwd: "/scratch" };
+  const configured = (deps: CommandDeps): CommandDeps => {
+    const settings = createSettingsRepo(db);
+    // `ticket` needs a tracker and `investigate` a log source before they start a model at all
+    settings.set(SETTING_KEYS.ticketTracker, "https://tracker.example/board");
+    settings.set(SETTING_KEYS.logSources, "grafana");
+    return { ...deps, settings };
+  };
+  const bridged = (role = "pal") => bridgeUser({ slackId: OWNER, role: "owner", displayName: "Kai" }, { role }) as ReturnType<typeof actor>;
+  const setup = (live: boolean) => {
+    const calls: LlmCompleteParams[] = [];
+    const repo = createPlaygroundRepo(openDatabase(":memory:"));
+    if (live) repo.start({ channelId: "C7", threadTs: "5.5", role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
+    const deps: CommandDeps & WorkflowDeps = {
+      ...build(),
+      clock: () => NOW,
+      playground: { ...repo, ready: async () => undefined },
+      toolPolicy: (role) => toolPolicyFor(role, policyOpts),
+      workflows: createWorkflowRepo(db),
+      llm: { complete: async (p) => (calls.push(p), "ok") },
+    };
+    return { deps, calls };
+  };
+
+  test("`ticket` and `investigate` through the bridge never get the owner's policy: reduced, container-required", async () => {
+    for (const [line, role] of [["ticket the thing is broken", "pal"], ["investigate why it is slow", "executer"]] as const) {
+      const { deps: bare, calls } = setup(true);
+      const deps = configured(bare);
+      await dispatchCommand(deps, bridged(role), "C7", line, { fromBrainRun: true, threadTs: "5.5" });
+      expect(calls.length).toBeGreaterThan(0); // the command did start a model, so the checks below are about it
+      for (const c of calls) {
+        expect(c.policy?.skipPermissions).toBe(false);
+        expect(c.policy?.requireContainer).toBe(true);
+      }
+    }
+  });
+
+  test("it holds after the playground expired or was switched off: the turn's ticket outlives it, its role is the ticket's", async () => {
+    const { deps: bare, calls } = setup(false);
+    const deps = configured(bare);
+    await dispatchCommand(deps, bridged("executer"), "C7", "investigate why it is slow", { fromBrainRun: true, threadTs: "5.5" });
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c.policy).toMatchObject({ skipPermissions: false, requireContainer: true });
+  });
+
+  test("a bridged `workflow` is refused", async () => {
+    const { deps, calls } = setup(true);
+    const out = await dispatchCommand(deps, bridged("executer"), "C7", "workflow fix it", { fromBrainRun: true, threadTs: "5.5" });
+    expect(out).toContain("Nothing ran");
+    expect(calls).toEqual([]);
+    expect(deps.workflows!.activeFor("C7", "5.5")).toBeUndefined();
   });
 });

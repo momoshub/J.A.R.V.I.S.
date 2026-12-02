@@ -8,7 +8,7 @@
  * playground's reduced, container-required policy, whatever the command asks for. A command that needs the host login (`useHostLogin`)
  * is refused by the spawn itself (`requireContainer`), never run on the host.
  */
-import { playgroundRoleRefusal } from "../domain/playground.ts";
+import { isPlaygroundActor, playgroundRoleRefusal } from "../domain/playground.ts";
 import { seededBook } from "../domain/roleSeed.ts";
 import type { RoleBook } from "../domain/roles.ts";
 import type { ToolPolicy } from "../domain/toolPolicy.ts";
@@ -26,9 +26,19 @@ type Guarded = {
 };
 
 /** The same deps, or a copy whose model calls are the playground's (when this actor is the owner and the thread is a live playground). */
-export const containedDeps = <D extends Guarded>(deps: D, actor: { slackId: string }, channelId: string, threadTs: string | undefined): D => {
-  if (!threadTs || !deps.ownerSlackId || actor.slackId !== deps.ownerSlackId) return deps;
-  const entry = deps.playground?.active(channelId, threadTs, deps.clock());
+export const containedDeps = <D extends Guarded>(deps: D, actor: { slackId: string; role: UserRole }, channelId: string, threadTs: string | undefined): D => {
+  if (!deps.ownerSlackId) return deps;
+  // Two ways in: the owner typing in a live playground thread (its role is the playground's), and the playground's own bridged actor, a
+  // contained turn running a command through the broker (`ticket`, `investigate`, ... build the OWNER's policy whoever asks). The second
+  // is contained whether or not the playground is still live: its turn's ticket may outlive the expiry, and its role is the ticket's.
+  const entry =
+    actor.slackId === deps.ownerSlackId
+      ? threadTs
+        ? deps.playground?.active(channelId, threadTs, deps.clock())
+        : undefined
+      : isPlaygroundActor(deps.ownerSlackId, actor.slackId)
+        ? { role: actor.role }
+        : undefined;
   if (!entry) return deps;
   const why = playgroundRoleRefusal(deps.roles ?? seededBook(), entry.role);
   const policyOf = (channel?: string): ToolPolicy => {

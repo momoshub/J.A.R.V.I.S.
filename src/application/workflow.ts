@@ -8,6 +8,7 @@
  *
  * The session id lives in the database, so a bot restart does not lose it.
  */
+import { isPlaygroundActor } from "../domain/playground.ts";
 import type { PlaygroundRepo } from "../infrastructure/db/playgroundRepo.ts";
 import { frontPrompt, workflowPrompt } from "../domain/workflowPrompt.ts";
 import { createMarkerFilter, parseContinue } from "../domain/workflowContinue.ts";
@@ -49,7 +50,9 @@ export type WorkflowDeps = {
  * owner's workflow stays out of it (the owner's `playground off`, or another thread, first).
  */
 export const playgroundWorkflowRefusal = (deps: Pick<WorkflowDeps, "playground" | "ownerSlackId" | "clock">, channelId: string, threadTs: string, actor: AllowedUser): string | undefined =>
-  !!deps.ownerSlackId && actor.slackId === deps.ownerSlackId && deps.playground?.active(channelId, threadTs, deps.clock())
+  !!deps.ownerSlackId &&
+  // the owner in a live playground thread, or a contained turn's own bridged actor (a workflow it starts would run on the host too)
+  ((actor.slackId === deps.ownerSlackId && deps.playground?.active(channelId, threadTs, deps.clock())) || isPlaygroundActor(deps.ownerSlackId, actor.slackId))
     ? "🧪 This thread is a playground: a workflow's worker would run on the host as you, outside the container, so none runs here. Nothing ran. `playground off` first, or start the workflow in another thread."
     : undefined;
 
