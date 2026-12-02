@@ -55,6 +55,8 @@ export const stampLine = (m: StampMarker): string => `<!-- jarvis-verdict role=$
 /** The body as posted: the worker's text, a blank line, the marker as the last line. */
 export const stampBody = (text: string, m: StampMarker): string => `${text.trimEnd()}\n\n${stampLine(m)}`;
 
+const ABOVE_LAST_LINE = "the marker appears above the last line";
+
 export type ParsedStamp = { ok: true; marker: StampMarker; text: string } | { ok: false; reason: string };
 
 /**
@@ -67,10 +69,20 @@ export const parseStamp = (body: string): ParsedStamp => {
   while (last >= 0 && (lines[last] ?? "").trim() === "") last--;
   const tail = (lines[last] ?? "").trim();
   const rest = lines.slice(0, Math.max(last, 0)).join("\n");
-  if (MARKER_WORD.test(rest)) return { ok: false, reason: "the marker appears above the last line" };
+  if (MARKER_WORD.test(rest)) return { ok: false, reason: ABOVE_LAST_LINE };
   const m = tail.match(MARKER);
   if (!m) return { ok: false, reason: MARKER_WORD.test(tail) ? "the marker is malformed" : "no marker" };
   return { ok: true, marker: { role: m[1] as VerdictRole, ticketId: m[2] as string, dispatchId: m[3] as string, sha: m[4] as string }, text: rest.trimEnd() };
+};
+
+/**
+ * The worker's text of a body for a parser that reads its verdict line: a valid trailing marker is cut off, a body with no marker or a
+ * malformed trailing one comes back untouched (it fails its own parser as before), and a marker above the last line is a `problem`.
+ */
+export const unstamped = (body: string): { text: string; problem?: string } => {
+  const p = parseStamp(body);
+  if (p.ok) return { text: p.text };
+  return p.reason === ABOVE_LAST_LINE ? { text: body, problem: p.reason } : { text: body };
 };
 
 /** What kind of verdict a body opens as (the words the gate keys on). */
