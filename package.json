@@ -13,7 +13,7 @@
     "test:e2e": "JARVIS_E2E=1 bun test ./e2e/slackBlockKit.e2e.ts ./e2e/slackStream.e2e.ts ./e2e/slackUpload.e2e.ts ./e2e/slackWatch.e2e.ts",
     "db:seed": "bun run src/infrastructure/db/seed.ts",
     "web:install": "cd web && bun install",
-    "postinstall": "bun run web:install",
+    "postinstall": "cd web && bun install --frozen-lockfile",
     "web:dev": "cd web && bun run dev",
     "build:web": "cd web && bun install && bun run build",
     "hooks": "git config core.hooksPath .githooks",

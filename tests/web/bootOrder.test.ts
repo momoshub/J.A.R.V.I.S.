@@ -49,7 +49,8 @@ describe("the dashboard boots with the key in the address (bug: the router fired
 
   test("every root `bun install` also installs the dashboard's deps, because the root suite boots the real router", () => {
     const pkg = JSON.parse(readFileSync(resolve(import.meta.dir, "..", "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
-    expect(pkg.scripts.postinstall).toBe("bun run web:install");
+    // frozen: a web/bun.lock that drifted from web/package.json must fail the root install, as the CI web install used to
+    expect(pkg.scripts.postinstall).toBe("cd web && bun install --frozen-lockfile");
     expect(pkg.scripts["web:install"]).toBe("cd web && bun install");
   });
 });
