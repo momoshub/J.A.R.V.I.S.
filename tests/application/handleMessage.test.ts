@@ -16,6 +16,10 @@ import { RESTART_STOPPER } from "../../src/application/runRegistry.ts";
 import { createBackgroundWatch } from "../../src/application/backgroundWatch.ts";
 import { createCommandTickets, type CommandTickets } from "../../src/application/commandTickets.ts";
 import { createBackgroundJobRepo } from "../../src/infrastructure/db/backgroundJobRepo.ts";
+import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo.ts";
+import { toolPolicyFor } from "../../src/domain/toolPolicy.ts";
+import { turnSandboxFor } from "../../src/domain/turnSandbox.ts";
+import { playgroundContextLine } from "../../src/domain/playground.ts";
 
 const slackMsg = (over: Partial<SlackMessage> & { ts: string; userId: string; text: string }): SlackMessage => ({
   userName: "",
@@ -1157,5 +1161,148 @@ describe("typedByActor", () => {
     for (const flag of [{ trigger: "watch" as const }, { unprompted: true }, { autoContinue: true }, { composed: true }]) {
       expect(typedByActor({ ...followed, ...flag, humanMessages: said(OWNER_ID) }, OWNER_ID)).toBe(false);
     }
+  });
+});
+
+describe("handleMessage: the owner's playground", () => {
+  const PAL = "U0PAL000001";
+  const NOW = 1_000_000;
+  const policyOpts = { fullCwd: "/work", sandboxCwd: "/scratch" };
+  const ask = { channelId: "C1", threadTs: "9.9", slackUserId: OWNER, text: "<@EVBOT> what can you do here?", displayName: "Kai" };
+
+  type Seen = { policy?: LlmCompleteParams["policy"]; ticket?: string; bill?: LlmCompleteParams["bill"]; raw: string; system: string };
+  const setup = (opts: { on?: boolean; expiresAt?: number; role?: string; thread?: string; toolPolicy?: boolean } = {}) => {
+    const seen: Seen = { raw: "", system: "" };
+    const tickets = createCommandTickets(() => NOW);
+    const deps: HandleMessageDeps = {
+      ...build({
+        complete: async (p) => {
+          seen.policy = p.policy;
+          seen.ticket = p.runTicket;
+          seen.bill = p.bill;
+          seen.raw = p.messages.map((m) => m.content).join("\n");
+          seen.system = p.system;
+          return "ok";
+        },
+      }),
+      clock: () => NOW,
+      commandTickets: tickets,
+      ...(opts.toolPolicy === false ? {} : { toolPolicy: (role: string) => toolPolicyFor(role, policyOpts) }),
+    };
+    deps.users.upsert?.({ slackId: PAL, role: "pal", displayName: "Pal", addedBy: "system", createdAt: 0 });
+    const repo = createPlaygroundRepo(db);
+    if (opts.on !== false) repo.start({ channelId: "C1", threadTs: opts.thread ?? "9.9", role: opts.role ?? "pal", startedBy: OWNER, startedAt: NOW - 1000, expiresAt: opts.expiresAt ?? NOW + 3_600_000 });
+    return { deps: { ...deps, playground: { ...repo, ready: async () => undefined } }, seen, tickets, repo };
+  };
+  const ticketOf = async (deps: HandleMessageDeps, inbound = ask) => {
+    let minted: string | undefined;
+    let during: ReturnType<CommandTickets["peek"]> | undefined;
+    const real = deps.llm;
+    const wrapped: HandleMessageDeps = { ...deps, llm: { complete: async (p) => { during = deps.commandTickets!.peek(p.runTicket!); return real.complete(p); } } };
+    const res = await handleMessage(wrapped, inbound, undefined, undefined, (t) => (minted = t));
+    return { res, minted, during };
+  };
+
+  test("the owner's turn in a playground thread runs under the reduced role's policy, which puts it in the container", async () => {
+    const { deps, seen } = setup();
+    const res = await handleMessage(deps, ask);
+    expect(res.kind).toBe("reply");
+    expect(seen.policy?.skipPermissions).toBe(false);
+    expect(seen.policy?.cwd).toBe("/scratch");
+    expect(seen.policy?.requireContainer).toBe(true);
+    // what the CLI adapter feeds `turnSandboxFor`: not full access, so under TURN_SANDBOX=container it is contained
+    expect(turnSandboxFor({ mode: "container", seatbelt: false, fullAccess: seen.policy!.skipPermissions, hostLogin: false })).toBe("container");
+  });
+
+  test("its run ticket carries the reduced role and no owner bit, so the broker never sees the owner's power", async () => {
+    const { deps } = setup();
+    const { minted, during } = await ticketOf(deps);
+    expect(minted).toBeDefined();
+    expect(during).toMatchObject({ ok: true, ctx: { actor: OWNER, role: "pal" } });
+    expect(during?.ok && "owner" in during.ctx).toBe(false);
+  });
+
+  test("--as picks the role the ticket and the policy use", async () => {
+    const { deps, seen } = setup({ role: "executer" });
+    const { during } = await ticketOf(deps);
+    expect(during?.ok && during.ctx.role).toBe("executer");
+    expect(seen.policy?.skipPermissions).toBe(false);
+    expect(seen.policy?.allowedTools).toEqual(toolPolicyFor("executer", policyOpts).allowedTools);
+  });
+
+  test("it is not billed as the owner's own message (the Slack ticket's owner bit) nor carries a watch grant", async () => {
+    const { deps, seen } = setup();
+    await handleMessage(deps, { ...ask, watchGrant: { createdBy: OWNER, targets: [{ kind: "channel", channel: "C9" }] } as never });
+    expect(seen.bill?.ownMessage).toBeUndefined();
+    expect(seen.bill?.watchGrant).toBeUndefined();
+    const plain = setup({ on: false });
+    await handleMessage(plain.deps, ask);
+    expect(plain.seen.bill?.ownMessage).toBe(true);
+  });
+
+  test("the turn's context block says it is a playground, once, and the stable system prompt is untouched", async () => {
+    const on = setup();
+    await handleMessage(on.deps, ask);
+    const line = playgroundContextLine("pal");
+    expect(on.seen.raw).toContain(line);
+    expect(on.seen.raw.split(line)).toHaveLength(2);
+    expect(on.seen.system).not.toContain(line);
+    const off = setup({ on: false });
+    await handleMessage(off.deps, ask);
+    expect(off.seen.raw).not.toContain("playground");
+  });
+
+  test("without a playground the owner's turn is exactly as before: full access, owner ticket", async () => {
+    const { deps, seen } = setup({ on: false });
+    const { during } = await ticketOf(deps);
+    expect(seen.policy?.skipPermissions).toBe(true);
+    expect(seen.policy?.requireContainer).toBeUndefined();
+    expect(during).toMatchObject({ ok: true, ctx: { actor: OWNER, owner: true } });
+    expect(during?.ok && "role" in during.ctx).toBe(false);
+  });
+
+  test("another thread, another channel and an expired playground are the owner's turn again", async () => {
+    for (const s of [setup({ thread: "1.1" }), setup({ expiresAt: NOW }), setup({ expiresAt: NOW - 5 })]) {
+      await handleMessage(s.deps, ask);
+      expect(s.seen.policy?.skipPermissions).toBe(true);
+    }
+    const other = setup();
+    await handleMessage(other.deps, { ...ask, channelId: "C2" });
+    expect(other.seen.policy?.skipPermissions).toBe(true);
+  });
+
+  test("it ends with `off`: the next turn is the owner's", async () => {
+    const { deps, seen, repo } = setup();
+    await handleMessage(deps, ask);
+    expect(seen.policy?.skipPermissions).toBe(false);
+    repo.stop("C1", "9.9", NOW);
+    await handleMessage(deps, ask);
+    expect(seen.policy?.skipPermissions).toBe(true);
+  });
+
+  test("someone else in the playground thread is judged as themselves, never as the playground", async () => {
+    const { deps, seen } = setup();
+    await handleMessage(deps, { ...ask, slackUserId: PAL });
+    expect(seen.policy?.requireContainer).toBeUndefined();
+    expect(seen.policy?.skipPermissions).toBe(false);
+  });
+
+  test("a turn the owner's identity starts in that thread (a watch, a hand-back) is contained too", async () => {
+    const { deps, seen } = setup();
+    await handleMessage(deps, { ...ask, trigger: "watch" as never });
+    expect(seen.policy?.requireContainer).toBe(true);
+  });
+
+  test("fail closed: a role that no longer qualifies, or no way to build its policy, denies the turn instead of running it", async () => {
+    const lost = setup({ role: "admin" });
+    const res = await handleMessage(lost.deps, ask);
+    expect(res).toMatchObject({ kind: "denied" });
+    expect(res.kind === "denied" && res.text).toContain("no longer qualifies");
+    expect(lost.seen.policy).toBeUndefined();
+    const gone = setup({ role: "deleted-role" });
+    expect((await handleMessage(gone.deps, ask)).kind).toBe("denied");
+    const noPolicy = setup({ toolPolicy: false });
+    expect((await handleMessage(noPolicy.deps, ask)).kind).toBe("denied");
+    expect(noPolicy.seen.policy).toBeUndefined();
   });
 });

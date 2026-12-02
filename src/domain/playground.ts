@@ -1,0 +1,150 @@
+/**
+ * The owner's playground: the pure rules (`playground on|off|status|help`).
+ *
+ * With `TURN_SANDBOX=container` the owner's own turns stay on the host (full access), so the owner never sees what a contained
+ * turn sees. `playground on` marks ONE thread, for a limited time, as a place where the owner's turns run exactly as a non-owner's
+ * would: the same container, mounts, environment, broker, no MCP server and no host tool.
+ *
+ * Why the turn acts as a reduced role (never owner, admin or anything with full access): the run ticket a turn holds is what the
+ * broker honours for `gh`, `orca` and the command bridge. A contained turn that held the OWNER's ticket would still drive owner
+ * commands through the broker (roles, restart, workers, the GitHub App), which defeats the point of containing it and hands a
+ * prompt injection read inside the playground the owner's whole power. So the ticket carries a role (`role` of `TicketContext`)
+ * and the turn's tool policy is that role's, which is also what puts it in the container (`turnSandboxFor`: no full access).
+ *
+ * This file builds nothing and starts nothing: the repo (`infrastructure/db/playgroundRepo.ts`) stores it, the command
+ * (`application/commands/playground.ts`) runs it, `handleMessage` applies it to a turn.
+ */
+import { PERM } from "./permissions.ts";
+import { OWNER_ROLE, can, lowestRole, type RoleBook } from "./roles.ts";
+import type { UserRole } from "./types.ts";
+
+export const PLAYGROUND_DEFAULT_TTL_MS = 2 * 3_600_000;
+/** The longest a playground may be switched on for: an owner who forgets it is back on the host after this. */
+export const PLAYGROUND_MAX_TTL_MS = 8 * 3_600_000;
+export const PLAYGROUND_MIN_TTL_MS = 60_000;
+
+/** A thread marked as a playground. Live while `expiresAt` is in the future. */
+export type PlaygroundEntry = {
+  readonly channelId: string;
+  readonly threadTs: string;
+  /** The reduced role the turn's run ticket and tool policy use: never the owner's. */
+  readonly role: UserRole;
+  readonly startedBy: string;
+  readonly startedAt: number;
+  readonly expiresAt: number;
+};
+
+export const playgroundLive = (entry: Pick<PlaygroundEntry, "expiresAt">, now: number): boolean => entry.expiresAt > now;
+
+export type PlaygroundRequest =
+  | { readonly kind: "on"; readonly ttlMs: number; readonly role?: string }
+  | { readonly kind: "off" }
+  | { readonly kind: "status" }
+  | { readonly kind: "help" }
+  | { readonly kind: "error"; readonly message: string };
+
+/** `90m`, `2h`, `1.5h` or a bare number of hours. Undefined when it is not a duration. */
+export const parsePlaygroundTtl = (token: string): number | undefined => {
+  const m = token.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([mh])?$/);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.round(n * (m[2] === "m" ? 60_000 : 3_600_000));
+};
+
+const fmtMs = (ms: number): string => {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const h = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${h}h` : `${h}h${rest}m`;
+};
+
+/** Read the arguments after `playground`. Anything unclear is an error with its reason, never a guess. */
+export const parsePlayground = (args: readonly string[]): PlaygroundRequest => {
+  const sub = (args[0] ?? "status").toLowerCase();
+  const rest = args.slice(1);
+  if (sub === "help" || sub === "?") return { kind: "help" };
+  if (sub === "status" || sub === "show") return rest.length === 0 ? { kind: "status" } : { kind: "error", message: "`playground status` takes no arguments." };
+  if (sub === "off" || sub === "stop") return rest.length === 0 ? { kind: "off" } : { kind: "error", message: "`playground off` takes no arguments." };
+  if (sub !== "on" && sub !== "start") return { kind: "error", message: `Unknown form \`${sub}\`. Use \`on [--ttl 2h] [--as <role>]\`, \`off\`, \`status\` or \`help\`.` };
+
+  let ttlMs = PLAYGROUND_DEFAULT_TTL_MS;
+  let role: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i] ?? "";
+    const eq = a.indexOf("=");
+    const flag = (eq > 0 ? a.slice(0, eq) : a).toLowerCase();
+    if (flag !== "--ttl" && flag !== "--as") return { kind: "error", message: `Unknown option \`${a}\`. \`playground on\` takes \`--ttl <2h|90m>\` and \`--as <role>\`.` };
+    const value = eq > 0 ? a.slice(eq + 1) : (rest[++i] ?? "");
+    if (!value) return { kind: "error", message: `\`${flag}\` needs a value.` };
+    if (flag === "--ttl") {
+      const parsed = parsePlaygroundTtl(value);
+      if (parsed === undefined) return { kind: "error", message: `\`${value}\` is not a duration. Use \`90m\` or \`2h\`.` };
+      if (parsed < PLAYGROUND_MIN_TTL_MS) return { kind: "error", message: `The shortest playground is ${fmtMs(PLAYGROUND_MIN_TTL_MS)}.` };
+      if (parsed > PLAYGROUND_MAX_TTL_MS) return { kind: "error", message: `The longest playground is ${fmtMs(PLAYGROUND_MAX_TTL_MS)}; \`${value}\` is more. Nothing was switched on.` };
+      ttlMs = parsed;
+    } else {
+      role = value.trim().toLowerCase();
+    }
+  }
+  return { kind: "on", ttlMs, ...(role ? { role } : {}) };
+};
+
+/**
+ * Why this role may not be the playground's, or undefined when it may. The playground exists to see what a CONTAINED turn
+ * sees, so a role that would not be contained (full access) or that can reach outside the container (Orca workers run on the
+ * host) is refused, and so is the owner and the admin role: their power through the broker is the thing being kept out.
+ */
+export const playgroundRoleRefusal = (book: RoleBook, name: string): string | undefined => {
+  if (name === OWNER_ROLE) return "`owner` is never a playground role: the point is a turn without the owner's power.";
+  const role = book.get(name);
+  if (!role) return `There is no role named \`${name}\`.`;
+  if (!role.enabled) return `The \`${name}\` role is switched off.`;
+  if (role.seed === "admin") return "`admin` is not a playground role: its configuration commands would run through the broker.";
+  if (can(book, name, PERM.fullAccess)) return `\`${name}\` holds full access, so its turns are not contained.`;
+  if (can(book, name, PERM.orca)) return `\`${name}\` can start Orca workers, which run on the host outside the container.`;
+  return undefined;
+};
+
+/** The role used when `--as` is not given: the ordinary member, the lowest-ranked one. */
+export const defaultPlaygroundRole = (book: RoleBook): string | undefined => lowestRole(book)?.name;
+
+export const PLAYGROUND_ACTOR_SUFFIX = ":playground";
+
+/**
+ * The actor id a playground turn's commands run under. Some commands compare the actor's id with the owner's (force-release a
+ * claim, a critical watch, the coordinator, unblock): with the real id a contained turn would pass them whatever its role is.
+ * The suffix makes every such comparison fail closed; it is also what the command log shows, so a playground call is recognisable.
+ */
+export const playgroundActorId = (slackId: string): string => `${slackId}${PLAYGROUND_ACTOR_SUFFIX}`;
+
+/** One line for the turn's context block, so the model does not claim host abilities it does not have. */
+export const playgroundContextLine = (role: UserRole): string =>
+  `This thread is the owner's playground: this turn runs in the container sandbox as the ${role} role, with no MCP server, no host tool and no host access, so do not claim abilities outside it.`;
+
+export const playgroundOnText = (entry: PlaygroundEntry, prefix: string, now: number): string =>
+  `🧪 Playground ON for this thread: your turns here run in the container sandbox as *${entry.role}* until ${stamp(entry.expiresAt)} (${fmtMs(entry.expiresAt - now)} left). \`${prefix} playground off\` ends it.`;
+
+export const playgroundOffText = (): string => "🧪 Playground OFF for this thread: your turns here are the owner's again (host, full access).";
+
+export const playgroundStatusText = (entry: PlaygroundEntry | undefined, here: boolean, now: number, others: readonly PlaygroundEntry[]): string => {
+  const lines: string[] = [];
+  if (entry) lines.push(`🧪 Playground ON here: thread \`${entry.threadTs}\`, role *${entry.role}*, expires ${stamp(entry.expiresAt)} (${fmtMs(entry.expiresAt - now)} left).`);
+  else lines.push(here ? "Playground is OFF for this thread." : "Run `playground status` inside a thread to see that thread's playground.");
+  const elsewhere = others.filter((o) => o.channelId !== entry?.channelId || o.threadTs !== entry?.threadTs);
+  for (const o of elsewhere) lines.push(`- <#${o.channelId}> thread \`${o.threadTs}\`: role *${o.role}*, ${fmtMs(o.expiresAt - now)} left`);
+  return lines.join("\n");
+};
+
+const stamp = (ms: number): string => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+
+export const playgroundHelpText = (prefix: string): string =>
+  [
+    "*playground* - the owner's try-out of the container sandbox (owner only)",
+    `- \`${prefix} playground on [--ttl 2h] [--as <role>]\` - mark THIS thread as a playground (default 2h, at most 8h). Your turns here then run in the container exactly as a non-owner's would: same mounts, environment and broker, no MCP server, no host tool.`,
+    `- \`${prefix} playground off\` - end it now. It also ends by itself when the time is up, and survives a restart until then.`,
+    `- \`${prefix} playground status\` - this thread's playground: role and expiry, and any other live ones.`,
+    "A contained turn acts as a reduced role (default the lowest-ranked one, `--as` picks another; never the owner, admin, a full-access role or one that can start Orca workers): its ticket must not carry the owner's power through the broker, or it could still drive owner commands from inside the box.",
+    "Needs `TURN_SANDBOX=container` and the container service up; otherwise `on` refuses and a turn never runs on the host as if it were contained.",
+  ].join("\n");

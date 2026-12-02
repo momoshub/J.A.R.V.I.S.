@@ -53,6 +53,12 @@ export type TicketContext = {
   owner?: true;
   /** With `owner`: the channels and threads the owner's own message named (links, mentions, ids). */
   named?: readonly WriteTarget[];
+  /**
+   * The turn is the owner's playground (`playground on`): it acts as THIS reduced role, never the actor's own, wherever the ticket is
+   * redeemed (command bridge, `gh` / `orca` shims, GitHub App actions) and its commands run under `playgroundActorId`. Set by the bot
+   * from its own record, never by the brain. Absent: the actor's own role.
+   */
+  role?: string;
   /** A watch started this turn (`trigger: "watch"`, set by the bot's own watcher): the run bridge refuses owner-only commands in it. */
   watch?: true;
   /**
@@ -125,6 +131,7 @@ export const createCommandTickets = (
         channel: entry.channel,
         threadTs: entry.threadTs,
         messageTs: entry.messageTs,
+        ...(entry.role ? { role: entry.role } : {}),
         ...(entry.owner ? { owner: true as const, named: entry.named ?? [] } : {}),
         ...(entry.watch ? { watch: true as const, ...(entry.watchGrant ? { watchGrant: entry.watchGrant } : {}) } : {}),
       },
@@ -154,6 +161,13 @@ export const createCommandTickets = (
     },
   };
 };
+
+/**
+ * The standing a ticket's turn acts with: the actor's record, as the ticket's role when it carries one (the owner's playground).
+ * Every place that turns a redeemed ticket into a user goes through here, so a reduced ticket is reduced everywhere.
+ */
+export const ticketUser = <U extends { readonly role: string }>(user: U | undefined, role: string | undefined): U | undefined =>
+  user && role ? { ...user, role } : user;
 
 /** What the brain is told when a ticket will not resolve. */
 export const refusalMessage = (reason: TicketRefusal, limit: number): string =>

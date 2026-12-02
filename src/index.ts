@@ -154,6 +154,8 @@ import { createReviewRoundRepo } from "./infrastructure/db/reviewRoundRepo.ts";
 import { createReviewRounds, type ReviewRounds } from "./application/reviewRounds.ts";
 import { DEFAULT_ROUND_LIMITS } from "./domain/reviewRounds.ts";
 import { createCommandTickets, refusalMessage } from "./application/commandTickets.ts";
+import { playgroundActorId } from "./domain/playground.ts";
+import { createPlaygroundRepo } from "./infrastructure/db/playgroundRepo.ts";
 import { createSlackTickets, slackTicketContext } from "./application/slackTickets.ts";
 import { createOwnerTickets, ownerTicketWanted } from "./application/ownerTickets.ts";
 import { createNoticeLookup } from "./infrastructure/db/noticeLookup.ts";
@@ -317,6 +319,7 @@ const main = async () => {
   const loops = createLoopRepo(db);
   const follows = createFollowRepo(db);
   const mutes = createMuteRepo(db);
+  const playgroundRepo = createPlaygroundRepo(db);
   const statusMessages = createStatusMessageRepo(db);
   const kitViews = createKitViewRepo(db);
   const adapterDeps = () => ({
@@ -856,6 +859,19 @@ const main = async () => {
     watches,
     follows,
     mutes,
+    // The owner's playground threads: `playground` writes them, a turn in one runs contained as a reduced role.
+    playground: {
+      ...playgroundRepo,
+      ready: async () => {
+        if (config.turnSandbox.mode !== "container") return `TURN_SANDBOX is \`${config.turnSandbox.mode}\`, not \`container\`: there is no container sandbox to play in.`;
+        try {
+          await containerRuntimeFor(config).ensure();
+          return undefined;
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      },
+    },
     reminders,
     journeys,
     bugReports,
@@ -1085,7 +1101,7 @@ const main = async () => {
         },
         peekTurn: (token) => {
           const r = commandTickets.peek(token);
-          return r.ok ? { actor: r.ctx.actor, channel: r.ctx.channel } : undefined;
+          return r.ok ? { actor: r.ctx.actor, channel: r.ctx.channel, ...(r.ctx.role ? { role: r.ctx.role } : {}) } : undefined;
         },
         redeemWorker: workerTickets.redeem,
         users,
@@ -1193,8 +1209,11 @@ const main = async () => {
         const resolved = commandTickets.redeem(ticket);
         if (!resolved.ok) throw new Error(refusalMessage(resolved.reason, resolved.limit));
         const ctx = resolved.ctx;
-        const user = users.get(ctx.actor);
-        if (!user) throw new Error("whoever asked is not on the access list");
+        const stored = users.get(ctx.actor);
+        if (!stored) throw new Error("whoever asked is not on the access list");
+        // The owner's playground: the turn acts as its reduced role AND under an id no owner comparison matches (`playgroundActorId`),
+        // so a command that checks "is this the owner's id" fails closed too.
+        const user = ctx.role ? { ...stored, role: ctx.role, slackId: playgroundActorId(stored.slackId) } : stored;
 
         // `fromBrainRun` is what lets `worker-ticket` mint: it exists only on this path, after a turn ticket redeemed.
         const opts = {
@@ -1583,7 +1602,7 @@ const main = async () => {
       resolve: (ticket) => {
         const resolved = commandTickets.redeem(ticket);
         if (!resolved.ok) throw new Error(refusalMessage(resolved.reason, resolved.limit));
-        return { actor: resolved.ctx.actor, channel: resolved.ctx.channel, ...(resolved.ctx.threadTs ? { threadTs: resolved.ctx.threadTs } : {}) };
+        return { actor: resolved.ctx.actor, channel: resolved.ctx.channel, ...(resolved.ctx.threadTs ? { threadTs: resolved.ctx.threadTs } : {}), ...(resolved.ctx.role ? { role: resolved.ctx.role } : {}) };
       },
       resolveWorker: workerTickets.redeem,
       renewWorker: workerTickets.renewSelf,

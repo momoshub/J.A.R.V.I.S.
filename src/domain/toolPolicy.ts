@@ -32,6 +32,11 @@ export type ToolPolicy = {
   timeoutMs?: number;
   /** Model for this call, overriding the adapter default. */
   model?: string;
+  /**
+   * The turn must run in the container sandbox or not at all (the owner's playground): if it would land anywhere else
+   * (`TURN_SANDBOX` is not `container`, a host-login spawn) the spawn is refused, never run on the host as if contained.
+   */
+  requireContainer?: boolean;
 };
 
 /**

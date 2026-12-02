@@ -38,6 +38,8 @@ What it can reach: a host-only network with no internet and no DNS, and on it th
 - Anything on the host listening on all interfaces is reachable, so it is a precondition for switching on (README); the keeper VM stays running when the bot stops; enabling it breaks `--resume` of sessions started on the host.
 - Session state folders under `~/.jarvis/container-state` are not pruned yet.
 
+**The owner's playground (`playground on`).** The owner's turns are not contained, so one thread can be marked (owner only, default 2h, at most 8h, stored in the database) to run the owner's turns there in the container. They act as a reduced role, never the owner: a contained turn holding an owner ticket could still drive owner commands through the broker (roles, restart, Orca workers, GitHub App writes), so the run ticket carries a role (the lowest-ranked one, or `--as <role>`; never the owner, the admin role, a full-access role or one with `tools:orca`) that the exec proxy, the command bridge and the GitHub App actions all apply, the Slack ticket gets no owner bit and no watch grant, and the turn's commands run under an actor id that no owner comparison matches. `on` refuses unless `TURN_SANDBOX=container` and the service is up; the turn's policy requires the container, so a spawn that would run on the host (mode switched off later, a host-login spawn) is refused, never run uncontained. A role that stops qualifying (deleted, switched off, granted full access) denies the playground's turns. Same limits as any contained turn, listed above.
+
 Switch-on steps are in the README ("Container sandbox").
 
 ## Turn tickets

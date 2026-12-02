@@ -4,6 +4,7 @@ import {
   refusalMessage,
   TICKET_TTL_MS,
   TICKET_USES,
+  ticketUser,
 } from "../../src/application/commandTickets.ts";
 
 const at = (t: { now: number }) => () => t.now;
@@ -225,5 +226,28 @@ describe("commandTickets.peek", () => {
     t.now = TICKET_TTL_MS + 1;
     tickets.issue({ actor: "B", channel: "C1" }); // sweeps
     expect(tickets.peek(token)).toMatchObject({ ok: false, reason: "unknown" });
+  });
+});
+
+describe("a ticket that acts as a reduced role (the owner's playground)", () => {
+  test("the role comes back from redeem and peek, and a plain ticket carries none", () => {
+    const tickets = createCommandTickets(at({ now: 1000 }), () => "tk");
+    const plain = tickets.issue({ actor: "Uowner", channel: "C1" });
+    expect(tickets.peek(plain).ok && tickets.peek(plain)).toMatchObject({ ctx: { actor: "Uowner" } });
+    const p = tickets.peek(plain);
+    expect(p.ok && "role" in p.ctx).toBe(false);
+    const reduced = createCommandTickets(at({ now: 1000 }), () => "tk2");
+    const token = reduced.issue({ actor: "Uowner", channel: "C1", role: "pal" });
+    const r = reduced.redeem(token);
+    expect(r.ok && r.ctx.role).toBe("pal");
+    const q = reduced.peek(token);
+    expect(q.ok && q.ctx.role).toBe("pal");
+  });
+
+  test("ticketUser applies the ticket's role to the stored user and never widens it", () => {
+    const owner = { slackId: "Uowner", role: "owner", displayName: "Kai" };
+    expect(ticketUser(owner, "pal")).toEqual({ ...owner, role: "pal" });
+    expect(ticketUser(owner, undefined)).toBe(owner);
+    expect(ticketUser(undefined, "pal")).toBeUndefined();
   });
 });

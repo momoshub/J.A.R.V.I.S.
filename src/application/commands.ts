@@ -58,6 +58,7 @@ import { MCP_TOOLS_COMMANDS } from "./commands/mcpTools.ts";
 import { SLACK_METHODS_COMMANDS } from "./commands/slackMethods.ts";
 import { CLOUDWATCH_COMMANDS } from "./commands/cloudwatch.ts";
 import { ROLE_COMMANDS } from "./commands/roles.ts";
+import { PLAYGROUND_COMMANDS } from "./commands/playground.ts";
 export {
   DEFAULT_COMMAND_PREFIX,
   DEFAULT_SLASH_COMMAND,
@@ -123,6 +124,7 @@ export const COMMANDS: readonly CommandDef[] = [
   ...SCHEDULE_COMMANDS,
   ...PEOPLE_COMMANDS,
   ...ROLE_COMMANDS,
+  ...PLAYGROUND_COMMANDS,
   ...ADAPTER_COMMANDS,
   ...LEARNINGS_COMMANDS,
   ...JOURNEY_COMMANDS,
