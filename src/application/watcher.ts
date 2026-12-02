@@ -462,6 +462,8 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
 
   return {
     fireNow: (w, output) => {
+      // The poll stops a watch whose setter is no longer allowed; the event must not hand it a turn either (the poll settles it).
+      if (deps.mayRun && !deps.mayRun(w.slackUserId)) return false;
       if (!settleFired(w, output)) return false;
       handBack(w, readyMessage(w.note, deps.clock() - w.createdAt, output), onTurnEnd(w));
       return true;

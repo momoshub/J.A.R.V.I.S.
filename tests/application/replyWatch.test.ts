@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
+import { migrate } from "../../src/infrastructure/db/schema.ts";
 import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createWatchRepo, type Watch, type WatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
 import { createMuteRepo } from "../../src/infrastructure/db/muteRepo.ts";
@@ -171,15 +173,12 @@ describe("the event and the poll are one fire", () => {
 });
 
 describe("the next watch starts after the message that fired the last", () => {
-  test("the fired row keeps the ts, and a watch set on that thread later starts there", async () => {
+  test("the fired row keeps the ts of the message that fired it, and the hand-back names it for `--after`", async () => {
     const { event } = setup();
-    arm();
+    const w = arm();
     await event(reply({ ts: "1001.250000" }));
-    now += 60_000;
-    expect(watches.lastReplyAfter(CHANNEL, ROOT, "", now - 3_600_000)).toBe("1001.250000");
-    // another person's watch on the same thread, or one that fired long ago, is not this chain
-    expect(watches.lastReplyAfter(CHANNEL, ROOT, "UOTHER", now - 3_600_000)).toBeUndefined();
-    expect(watches.lastReplyAfter(CHANNEL, ROOT, "", now + 1)).toBeUndefined();
+    expect(watches.get(w.id)?.replyAfter).toBe("1001.250000");
+    expect(turns[0]).toContain("--after 1001.250000");
   });
 
   test("a watch armed again by the coordinator carries it into the row and the poll's check", async () => {
@@ -201,6 +200,29 @@ describe("the helpers", () => {
     expect(withAfterTs(CHECK, "1005.5")).toBe(`/x/slack-wait.sh '${CHANNEL}' '${ROOT}' '1005.5' '' '${BOT}'`);
     expect(withAfterTs("gh pr view 'x'", "1005.5")).toBe("gh pr view 'x'");
     expect(withAfterTs(CHECK, "not a ts")).toBe(CHECK);
+  });
+
+  test("--after is a ts, only for a reply watch, and nothing is guessed without it", () => {
+    const a = parseWatchArgs("reply https://x.slack.com/archives/C1/p1 --after 1793701000.000500 use what they say");
+    expect(a.ok && a.after).toBe("1793701000.000500");
+    expect(parseWatchArgs("reply https://x.slack.com/archives/C1/p1 --after soon do it").ok).toBe(false);
+    const b = parseWatchArgs("reply https://x.slack.com/archives/C1/p1 use what they say");
+    expect(b.ok && b.after).toBeUndefined();
+  });
+
+  test("migration v60 adds the thread columns to a watches table that already has rows", () => {
+    const old = new Database(":memory:");
+    migrate(old);
+    // back to v59: no thread columns, no index, one waiting watch already stored
+    old.exec("DROP INDEX idx_watches_reply");
+    for (const c of ["reply_channel", "reply_root", "reply_from", "reply_after"]) old.exec(`ALTER TABLE watches DROP COLUMN ${c}`);
+    old.exec("PRAGMA user_version = 59");
+    old.exec("INSERT INTO watches (channel_id, thread_ts, slack_user_id, note, check_cmd, every_ms, deadline_at, next_at, state, attempts, errors, last_error, created_at, updated_at) VALUES ('C1','1.1','U1','n','c',1,1,1,'waiting',0,0,'',1,1)");
+    migrate(old);
+    const row = old.query<{ reply_channel: string; reply_after: string }, []>("SELECT * FROM watches").get();
+    expect([row?.reply_channel, row?.reply_after]).toEqual(["", ""]);
+    expect(old.query("PRAGMA index_list(watches)").all().map((i) => (i as { name: string }).name)).toContain("idx_watches_reply");
+    migrate(old);
   });
 
   test("a reply watch polls only as a fallback, every five minutes unless told", () => {

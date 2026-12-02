@@ -36,8 +36,6 @@ export const DEFAULT_EVERY_MS = 60_000;
  * How often a `watch reply` polls unless told: it is only the fallback now. The Slack event fires the watch the moment the
  * reply lands (`replyEventHit`); the poll exists for an event Slack never delivered or one missed during a restart.
  */
-/** A reply watch set on a thread starts after the message that fired the last one there, when that was within this long. */
-export const REPLY_CARRY_MS = 2 * 3_600_000;
 export const REPLY_EVERY_MS = 5 * 60_000;
 export const DEFAULT_DEADLINE_MS = 45 * 60_000;
 /**
@@ -279,6 +277,8 @@ export type WatchArgs =
       readonly target?: string;
       /** `reply` only: the person or bot whose answer is being waited for. */
       readonly from?: string;
+      /** `reply` only: `--after <ts>`, the ts of the message that fired the watch this one follows; only newer replies count. */
+      readonly after?: string;
       /** `worker` only: a worker already known to wait on a person; only its end counts. */
       readonly pastWait?: boolean;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
@@ -306,7 +306,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let head = rest.trim();
   // A leading `--` means the predicate was given and the follow-up was not,
   // which is a watch with nothing to do when it comes good.
-  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|journey|critical|of)\b/i.test(head)) {
+  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|journey|critical|of|after)\b/i.test(head)) {
     return { ok: false, error: "say what to do once it is ready" };
   }
   const sep = head.indexOf(" -- ");
@@ -323,6 +323,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let target: string | undefined;
   let from: string | undefined;
   let pastWait = false;
+  let after: string | undefined;
   const to: string[] = [];
   let journey: number | undefined;
   let critical = false;
@@ -352,6 +353,12 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     if (kind === "reply" && from === undefined && kept.length === 0 && w === "from" && mention) {
       from = mention[1];
       i++;
+      continue;
+    }
+    if (kind === "reply" && w === "--after") {
+      const ts = /^(\d{9,11}\.\d{1,6})$/.exec(words[++i] ?? "")?.[1];
+      if (!ts) return { ok: false, error: "`--after` needs the ts a fired reply watch printed (`ts=1234567890.123456`)" };
+      after = ts;
       continue;
     }
     if (w === "--critical") {
@@ -415,6 +422,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(kind ? { kind } : {}),
     ...(target ? { target } : {}),
     ...(from ? { from } : {}),
+    ...(after ? { after } : {}),
     ...(pastWait ? { pastWait } : {}),
     ...(to.length ? { to } : {}),
     ...(journey !== undefined ? { journey } : {}),
@@ -704,6 +712,9 @@ export const readyMessage = (note: string, waited: number, output?: string): str
       : "",
     usage
       ? `\nThe worker used ${usageSummary(usage)} (Claude session ${usage.sessionId}). Leave this out of your reply unless someone asked what it cost; \`worker-cost\` has it stored.`
+      : "",
+    firedReplyTs(output ?? "")
+      ? `\nIf you wait for the next reply in this thread, set \`watch reply <link> --after ${firedReplyTs(output ?? "")} ...\`, so nothing said after this message is missed.`
       : "",
     tail ? `\nWhat the check last printed:\n${tail}` : "",
   ]

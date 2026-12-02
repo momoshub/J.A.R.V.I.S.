@@ -155,8 +155,6 @@ export type WatchRepo = {
    * that thread starts after it.
    */
   claim: (id: number, at: number, seenTs?: string) => boolean;
-  /** The newest message ts a reply watch on this thread fired on since `since` (ms), for the next watch to start after; undefined when none. */
-  lastReplyAfter: (channelId: string, rootTs: string, from: string, since: number) => string | undefined;
 };
 
 export const createWatchRepo = (db: DbClient): WatchRepo => {
@@ -209,9 +207,6 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   const claimStmt = db.query(
     "UPDATE watches SET state = 'fired', updated_at = $at, reply_after = CASE WHEN $seen = '' THEN reply_after ELSE $seen END WHERE id = $id AND state = 'waiting'",
   );
-  const lastReplyStmt = db.query<{ reply_after: string }, [string, string, string, number]>(
-    "SELECT reply_after FROM watches WHERE reply_channel = ? AND reply_root = ? AND reply_from = ? AND state = 'fired' AND updated_at >= ? AND reply_after != '' ORDER BY CAST(reply_after AS REAL) DESC LIMIT 1",
-  );
 
   const successorStmt = db.query<{ n: number }, [number]>(
     "SELECT COUNT(*) AS n FROM watches WHERE successor_of = ? AND critical = 1 AND state != 'cancelled'",
@@ -223,7 +218,6 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   return {
     waitingReply: (channelId, rootTs) => (channelId && rootTs ? waitingReplyStmt.all(channelId, rootTs).map(toWatch) : []),
     claim: (id, at, seenTs = "") => claimStmt.run({ $id: id, $at: at, $seen: seenTs }).changes > 0,
-    lastReplyAfter: (channelId, rootTs, from, since) => lastReplyStmt.get(channelId, rootTs, from, since)?.reply_after,
     hasCriticalSuccessor: (id) => (successorStmt.get(id)?.n ?? 0) > 0,
     setCritical: (id, critical) => setCriticalStmt.run({ $id: id, $critical: critical ? 1 : 0 }).changes > 0,
     setAlert: (id, alert) => void setAlertStmt.run({ $id: id, $alert: alert.slice(0, 40) }),
