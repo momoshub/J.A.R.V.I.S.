@@ -101,7 +101,9 @@ export const playgroundRoleRefusal = (book: RoleBook, name: string): string | un
   const role = book.get(name);
   if (!role) return `There is no role named \`${name}\`.`;
   if (!role.enabled) return `The \`${name}\` role is switched off.`;
-  if (role.seed === "admin") return "`admin` is not a playground role: its configuration commands would run through the broker.";
+  // by rank, not only by seed: a role that outranks or equals the admin seed holds its configuration commands, which would run through the broker
+  const adminRank = book.list().find((r) => r.seed === "admin")?.rank;
+  if (role.seed === "admin" || (adminRank !== undefined && role.rank >= adminRank)) return `\`${name}\` is not a playground role: it ranks at or above admin, and its configuration commands would run through the broker.`;
   if (can(book, name, PERM.fullAccess)) return `\`${name}\` holds full access, so its turns are not contained.`;
   if (can(book, name, PERM.orca)) return `\`${name}\` can start Orca workers, which run on the host outside the container.`;
   return undefined;
@@ -133,7 +135,7 @@ export const playgroundStatusText = (entry: PlaygroundEntry | undefined, here: b
   if (entry) lines.push(`🧪 Playground ON here: thread \`${entry.threadTs}\`, role *${entry.role}*, expires ${stamp(entry.expiresAt)} (${fmtMs(entry.expiresAt - now)} left).`);
   else lines.push(here ? "Playground is OFF for this thread." : "Run `playground status` inside a thread to see that thread's playground.");
   const elsewhere = others.filter((o) => o.channelId !== entry?.channelId || o.threadTs !== entry?.threadTs);
-  for (const o of elsewhere) lines.push(`- <#${o.channelId}> thread \`${o.threadTs}\`: role *${o.role}*, ${fmtMs(o.expiresAt - now)} left`);
+  for (const o of elsewhere) lines.push(`- <#${o.channelId}> thread \`${o.threadTs}\`: role *${o.role}*, ${fmtMs(o.expiresAt - now)} left (\`playground off\` in that thread ends it)`);
   return lines.join("\n");
 };
 
@@ -146,5 +148,6 @@ export const playgroundHelpText = (prefix: string): string =>
     `- \`${prefix} playground off\` - end it now. It also ends by itself when the time is up, and survives a restart until then.`,
     `- \`${prefix} playground status\` - this thread's playground: role and expiry, and any other live ones.`,
     "A contained turn acts as a reduced role (default the lowest-ranked one, `--as` picks another; never the owner, admin, a full-access role or one that can start Orca workers): its ticket must not carry the owner's power through the broker, or it could still drive owner commands from inside the box.",
+    "Only your turns change: a command you type in the thread (`ask`, `btw`, ...) still runs as you on the host, as before. Work a playground turn leaves behind (a watch, a hand-back) that fires after it ended runs as you on the host.",
     "Needs `TURN_SANDBOX=container` and the container service up; otherwise `on` refuses and a turn never runs on the host as if it were contained.",
   ].join("\n");

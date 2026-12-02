@@ -5,6 +5,9 @@ import {
   TICKET_TTL_MS,
   TICKET_USES,
   ticketUser,
+  bridgeUser,
+  peekStanding,
+  redeemStanding,
 } from "../../src/application/commandTickets.ts";
 
 const at = (t: { now: number }) => () => t.now;
@@ -249,5 +252,35 @@ describe("a ticket that acts as a reduced role (the owner's playground)", () => 
     expect(ticketUser(owner, "pal")).toEqual({ ...owner, role: "pal" });
     expect(ticketUser(owner, undefined)).toBe(owner);
     expect(ticketUser(undefined, "pal")).toBeUndefined();
+  });
+});
+
+describe("what the bridges read from a playground ticket (the wiring of index.ts)", () => {
+  const issue = (role?: string) => {
+    const tickets = createCommandTickets(at({ now: 1000 }), () => "tk");
+    return { tickets, token: tickets.issue({ actor: "Uowner", channel: "C1", threadTs: "9.9", ...(role ? { role } : {}) }) };
+  };
+
+  test("the exec proxy's standing carries the ticket's role, and none for a plain ticket", () => {
+    const reduced = issue("pal");
+    expect(peekStanding(reduced.tickets)(reduced.token)).toEqual({ actor: "Uowner", channel: "C1", role: "pal" });
+    const plain = issue();
+    expect(peekStanding(plain.tickets)(plain.token)).toEqual({ actor: "Uowner", channel: "C1" });
+    expect(peekStanding(plain.tickets)("nope")).toBeUndefined();
+  });
+
+  test("the GitHub App actions' standing carries the role and the thread; a refused ticket throws its reason", () => {
+    const reduced = issue("pal");
+    expect(redeemStanding(reduced.tickets)(reduced.token)).toEqual({ actor: "Uowner", channel: "C1", threadTs: "9.9", role: "pal" });
+    expect(() => redeemStanding(reduced.tickets)("nope")).toThrow("not valid any more");
+  });
+
+  test("a command from a playground turn runs as the reduced role under an id that is not the owner's; a plain ticket is untouched", () => {
+    const owner = { slackId: "U0OWNER", role: "owner", displayName: "Kai" };
+    const reduced = bridgeUser(owner, { role: "pal" });
+    expect(reduced.role).toBe("pal");
+    expect(reduced.slackId).not.toBe("U0OWNER");
+    expect(reduced.displayName).toBe("Kai");
+    expect(bridgeUser(owner, {})).toBe(owner);
   });
 });

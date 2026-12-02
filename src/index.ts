@@ -153,8 +153,7 @@ import { createReviewRunRepo } from "./infrastructure/db/reviewRunRepo.ts";
 import { createReviewRoundRepo } from "./infrastructure/db/reviewRoundRepo.ts";
 import { createReviewRounds, type ReviewRounds } from "./application/reviewRounds.ts";
 import { DEFAULT_ROUND_LIMITS } from "./domain/reviewRounds.ts";
-import { createCommandTickets, refusalMessage } from "./application/commandTickets.ts";
-import { playgroundActorId } from "./domain/playground.ts";
+import { bridgeUser, createCommandTickets, peekStanding, redeemStanding, refusalMessage } from "./application/commandTickets.ts";
 import { createPlaygroundRepo } from "./infrastructure/db/playgroundRepo.ts";
 import { createSlackTickets, slackTicketContext } from "./application/slackTickets.ts";
 import { createOwnerTickets, ownerTicketWanted } from "./application/ownerTickets.ts";
@@ -1099,10 +1098,7 @@ const main = async () => {
             return undefined;
           }
         },
-        peekTurn: (token) => {
-          const r = commandTickets.peek(token);
-          return r.ok ? { actor: r.ctx.actor, channel: r.ctx.channel, ...(r.ctx.role ? { role: r.ctx.role } : {}) } : undefined;
-        },
+        peekTurn: peekStanding(commandTickets),
         redeemWorker: workerTickets.redeem,
         users,
         roles,
@@ -1211,9 +1207,8 @@ const main = async () => {
         const ctx = resolved.ctx;
         const stored = users.get(ctx.actor);
         if (!stored) throw new Error("whoever asked is not on the access list");
-        // The owner's playground: the turn acts as its reduced role AND under an id no owner comparison matches (`playgroundActorId`),
-        // so a command that checks "is this the owner's id" fails closed too.
-        const user = ctx.role ? { ...stored, role: ctx.role, slackId: playgroundActorId(stored.slackId) } : stored;
+        // The owner's playground: the reduced role and an id no owner comparison matches (`bridgeUser`).
+        const user = bridgeUser(stored, ctx);
 
         // `fromBrainRun` is what lets `worker-ticket` mint: it exists only on this path, after a turn ticket redeemed.
         const opts = {
@@ -1599,11 +1594,7 @@ const main = async () => {
     githubApp = app;
     githubActions = createGithubActions({
       clock,
-      resolve: (ticket) => {
-        const resolved = commandTickets.redeem(ticket);
-        if (!resolved.ok) throw new Error(refusalMessage(resolved.reason, resolved.limit));
-        return { actor: resolved.ctx.actor, channel: resolved.ctx.channel, ...(resolved.ctx.threadTs ? { threadTs: resolved.ctx.threadTs } : {}), ...(resolved.ctx.role ? { role: resolved.ctx.role } : {}) };
-      },
+      resolve: redeemStanding(commandTickets),
       resolveWorker: workerTickets.redeem,
       renewWorker: workerTickets.renewSelf,
       onPrCreated: ({ url, channelId, threadTs }) =>

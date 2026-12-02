@@ -79,6 +79,11 @@ describe("playground: which role the turn may act as", () => {
     // an admin-seeded role stays refused even renamed
     const renamed = { ...book.get("admin")!, name: "lead" };
     expect(playgroundRoleRefusal(withRole(renamed), "lead")).toContain("admin");
+    // a custom role that ranks at or above admin is refused by rank even with other grants
+    const above = { ...pal, name: "deputy", seed: undefined, rank: book.get("admin")!.rank + 1 };
+    expect(playgroundRoleRefusal(withRole(above), "deputy")).toContain("ranks at or above admin");
+    const below = { ...pal, name: "intern", seed: undefined, rank: 0 };
+    expect(playgroundRoleRefusal(withRole(below), "intern")).toBeUndefined();
   });
 });
 

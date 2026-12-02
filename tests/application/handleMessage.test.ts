@@ -1194,7 +1194,7 @@ describe("handleMessage: the owner's playground", () => {
     if (opts.on !== false) repo.start({ channelId: "C1", threadTs: opts.thread ?? "9.9", role: opts.role ?? "pal", startedBy: OWNER, startedAt: NOW - 1000, expiresAt: opts.expiresAt ?? NOW + 3_600_000 });
     return { deps: { ...deps, playground: { ...repo, ready: async () => undefined } }, seen, tickets, repo };
   };
-  const ticketOf = async (deps: HandleMessageDeps, inbound = ask) => {
+  const ticketOf = async (deps: HandleMessageDeps, inbound: Parameters<typeof handleMessage>[1] = ask) => {
     let minted: string | undefined;
     let during: ReturnType<CommandTickets["peek"]> | undefined;
     const real = deps.llm;
@@ -1291,6 +1291,14 @@ describe("handleMessage: the owner's playground", () => {
     const { deps, seen } = setup();
     await handleMessage(deps, { ...ask, trigger: "watch" as never });
     expect(seen.policy?.requireContainer).toBe(true);
+  });
+
+  test("a watch-fired turn in a playground keeps the watch flag on its command ticket but not the watch's grant", async () => {
+    const { deps } = setup();
+    const grant = { createdBy: OWNER, targets: [{ kind: "channel", channel: "C9" }] } as never;
+    const { during } = await ticketOf(deps, { ...ask, trigger: "watch" as never, watchGrant: grant });
+    expect(during).toMatchObject({ ok: true, ctx: { watch: true, role: "pal" } });
+    expect(during?.ok && "watchGrant" in during.ctx).toBe(false);
   });
 
   test("fail closed: a role that no longer qualifies, or no way to build its policy, denies the turn instead of running it", async () => {

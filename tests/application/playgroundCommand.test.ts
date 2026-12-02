@@ -3,6 +3,7 @@ import { dispatchCommand, type CommandDeps } from "../../src/application/command
 import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo.ts";
 import { OWNER, actor, build } from "./commandsFixture.ts";
+import { bridgeUser } from "../../src/application/commandTickets.ts";
 
 const HOUR = 3_600_000;
 const withPlayground = (ready: () => Promise<string | undefined> = async () => undefined, clock = () => 1_000_000) => {
@@ -107,5 +108,23 @@ describe("playground command", () => {
     await dispatchCommand(deps, actor(), "C7", "playground on --ttl 1h", inThread);
     now += 2 * HOUR;
     expect(await dispatchCommand(deps, actor(), "C7", "playground status", inThread)).toContain("OFF");
+  });
+});
+
+describe("a playground turn's commands fail closed where the owner's id is compared", () => {
+  const owner = { slackId: OWNER, role: "owner", displayName: "Kai" };
+  const asPlayground = bridgeUser(owner, { role: "pal" }) as ReturnType<typeof actor>;
+
+  test("coordinator and claim --force refuse the playground actor and still serve the owner", async () => {
+    const deps: CommandDeps = {
+      ...build(),
+      coordinator: { status: () => "coordinator status" } as unknown as CommandDeps["coordinator"],
+      writerClaims: { release: () => ({ ok: true }) } as unknown as CommandDeps["writerClaims"],
+    };
+    const run = (who: ReturnType<typeof actor>, line: string) => dispatchCommand(deps, who, "C7", line, { fromBrainRun: true, threadTs: "5.5" });
+    expect(await run(actor(), "coordinator status")).toBe("coordinator status");
+    expect(await run(asPlayground, "coordinator status")).toContain("owner alone");
+    expect(await run(actor(), "claim release bug:1 --force")).toContain("Released");
+    expect(await run(asPlayground, "claim release bug:1 --force")).toContain("Only the owner force-releases");
   });
 });

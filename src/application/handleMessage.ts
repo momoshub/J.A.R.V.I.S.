@@ -589,7 +589,7 @@ const runTurn = async (
     ...(playground ? { role: playground.role } : {}),
     // A turn a watch fired runs as whoever set it (the owner, say), but it read untrusted content: no owner-only command from it.
     // Its grant rides along (from the watch row, via the watcher) so a watch it re-arms can inherit it, never widen it.
-    ...(inbound.trigger === "watch" ? { watch: true as const, ...(inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}) } : {}),
+    ...(inbound.trigger === "watch" ? { watch: true as const, ...(!playground && inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}) } : {}),
   });
   if (runTicket) onRunTicket?.(runTicket);
   const window = deps.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
