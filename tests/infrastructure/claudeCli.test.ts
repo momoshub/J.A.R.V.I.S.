@@ -181,6 +181,25 @@ describe("createClaudeCliLlm", () => {
       expect(existsSync(`${rec}.args`)).toBe(false);
     });
 
+    test("a broker outage does not fail a turn that gets no container: the owner's and a host-login turn still spawn on the host", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const down = createClaudeCliLlm({ ...cfg(bin, real, runtime(false)), cwd: work });
+      expect(await down.complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(await down.complete({ ...ask })).toBe("on the host");
+      expect(await down.complete({ ...ask, policy: nonOwner, useHostLogin: true })).toBe("on the host");
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("a turn with no box never asks the runtime to bring the broker up", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin } = fakeContainer();
+      let ensured = 0;
+      const rt = { ...runtime(false), ensure: async () => (ensured++, "http://x") };
+      expect(await createClaudeCliLlm({ ...cfg(bin, real, rt), cwd: work }).complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(ensured).toBe(0);
+    });
+
     test("a refused mount fails the turn instead of running it: a working folder inside the bot's checkout root", async () => {
       const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
       const { bin, rec } = fakeContainer();
