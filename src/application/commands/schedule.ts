@@ -17,6 +17,7 @@ import { channelIdByName, type CommandDef, parseWindow } from "./shared.ts";
 import { coveredBy, describeTarget, MAX_WRITE_TARGETS, normalizeTargets, targetsNamedIn, type WriteTarget } from "../../domain/writeTargets.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { linkThreadRoot } from "./linkRoot.ts";
+import { isPlaygroundActor } from "../../domain/playground.ts";
 import { isOwnerRole, roleNamesWith } from "../../domain/roles.ts";
 
 /** How many watches one fired watch may hand its grant to while they wait: enough for a few things followed at once, not a multiplier. */
@@ -551,15 +552,17 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         if (last.outcome === "ok" && !said) {
           return `The last turn there finished fine. \`${prefix} mindful reply <link> <what to ask>\` if you want something new.`;
         }
+        const runAs = isPlaygroundActor(deps.ownerSlackId, actor.slackId) ? actor.slackId : last.slackUserId || actor.slackId;
         const text = said || last.request;
         if (!text.trim()) return "That turn left nothing to run again.";
         await deps.runTurn({
           channelId: ref.channel,
           threadTs: root,
-          slackUserId: last.slackUserId || actor.slackId,
+          // never as the person whose turn this was, when that is the owner and this is a contained turn's actor
+          slackUserId: runAs,
           text,
         });
-        return `running that one again for <@${last.slackUserId || actor.slackId}> 🔁`;
+        return `running that one again for <@${runAs}> 🔁`;
       }
 
       const windowMs = parseWindow(args[0]) ?? 4 * 60 * 60_000;

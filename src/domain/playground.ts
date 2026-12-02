@@ -14,7 +14,7 @@
  * This file builds nothing and starts nothing: the repo (`infrastructure/db/playgroundRepo.ts`) stores it, the command
  * (`application/commands/playground.ts`) runs it, `handleMessage` applies it to a turn.
  */
-import { PERM } from "./permissions.ts";
+import { PERM, commandPerm } from "./permissions.ts";
 import { OWNER_ROLE, can, lowestRole, type RoleBook } from "./roles.ts";
 import type { UserRole } from "./types.ts";
 
@@ -111,6 +111,15 @@ export const playgroundRoleRefusal = (book: RoleBook, name: string): string | un
   // by rank, not only by seed: a role that outranks or equals the admin seed holds its configuration commands, which would run through the broker
   const adminRank = book.list().find((r) => r.seed === "admin")?.rank;
   if (role.seed === "admin" || (adminRank !== undefined && role.rank >= adminRank)) return `\`${name}\` is not a playground role: it ranks at or above admin, and its configuration commands would run through the broker.`;
+  // A command the owner's playground turn could reach through the broker is still gated by the role's grants, so a role holding a grant
+  // beyond the ordinary and executer commands (`mindful`, `tell`, `role`, ... seeded at admin or owner) is refused: whatever such a
+  // command does with someone else's identity would be the owner's reach. The ceiling is what the book's executer row holds (the pal
+  // row when there is none; nothing when neither exists).
+  const ceiling = new Set(
+    (book.list().find((r) => r.seed === "executer") ?? book.list().find((r) => r.seed === "pal"))?.grants.filter((g) => g.startsWith(commandPerm("")) ) ?? [],
+  );
+  const beyond = role.grants.filter((g) => g.startsWith(commandPerm("")) && !ceiling.has(g)).map((g) => g.slice(commandPerm("").length));
+  if (beyond.length > 0) return `\`${shown(name)}\` holds ${beyond.length === 1 ? "a grant" : "grants"} to commands seeded above executer (${beyond.slice(0, 5).map((c) => `\`${shown(c)}\``).join(", ")}${beyond.length > 5 ? ", ..." : ""}): they could run as someone else through the broker.`;
   if (can(book, name, PERM.fullAccess)) return `\`${name}\` holds full access, so its turns are not contained.`;
   if (can(book, name, PERM.orca)) return `\`${name}\` can start Orca workers, which run on the host outside the container.`;
   return undefined;
@@ -159,6 +168,21 @@ export const playgroundHelpText = (prefix: string): string =>
     `- \`${prefix} playground off\` - end it now. It also ends by itself when the time is up, and survives a restart until then.`,
     `- \`${prefix} playground status\` - this thread's playground: role and expiry, and any other live ones.`,
     "A contained turn acts as a reduced role (default the lowest-ranked one, `--as` picks another; never the owner, admin, a full-access role or one that can start Orca workers): its ticket must not carry the owner's power through the broker, or it could still drive owner commands from inside the box.",
-    "What changes: your turns in the thread, and every model a command you type there starts (`ask`, `btw`, the errands, ...): they run contained as the playground role, and one that needs the host login is refused. A `workflow` and a `quick-review` (and the later rounds of one) are refused in a playground thread, because they would run on the host. Commands that start no model (`remind`, `follow`, ...) run as you, as before. A watch or reminder a contained turn sets runs as the playground's own actor and is refused, never run as you. What does run as you later, on the host: a turn the bot starts under your identity once the playground has ended or expired (a watch you set yourself, or the stale-promise sweep nudging a session that read playground content).",
+    "What changes: your turns in the thread, and every model a command you type there starts (`ask`, `btw`, the errands, ...): they run contained as the playground role, and one that needs the host login is refused. A `workflow` and a `quick-review` (and the later rounds of one) are refused in a playground thread, because they would run on the host. Commands that start no model (`remind`, `follow`, ...) run as you, as before. A contained turn's own bridged commands are an allowlist (`help`, `ping`, `whoami`, `ask`, `btw`, `ticket`, `investigate`, `remind`, `watch`, `claim`, `unblock`, `journey`, `bug-report`); anything else is refused, and a role that holds a grant to a command seeded above executer cannot be the playground role. A watch or reminder a contained turn sets runs as the playground's own actor and is refused, never run as you. What does run as you later, on the host: a turn the bot starts under your identity once the playground has ended or expired (a watch you set yourself, or the stale-promise sweep nudging a session that read playground content).",
     "Needs `TURN_SANDBOX=container` and the container service up; otherwise `on` refuses and a turn never runs on the host as if it were contained.",
   ].join("\n");
+
+/**
+ * The only commands a contained turn may run through the command bridge (as `playgroundActorId`). Everything else is refused with one
+ * line: the bridge used to be gated by the role's grants alone, and a command that acts as someone else (`mindful continue` runs as
+ * whoever asked the last time, `tell`, `reply`, `post`, `role`, ...) must not be one a playground turn can reach, whatever grants the
+ * playground role holds. Each of these either starts a contained model or acts only as the caller.
+ */
+export const PLAYGROUND_BRIDGE_COMMANDS: ReadonlySet<string> = new Set([
+  "help", "ping", "whoami", "ask", "btw", "ticket", "investigate", "remind", "watch", "claim", "unblock", "journey", "bug-report",
+]);
+
+export const playgroundBridgeRefusal = (command: string): string | undefined =>
+  PLAYGROUND_BRIDGE_COMMANDS.has(command)
+    ? undefined
+    : `🧪 \`${shown(command)}\` does not run from a contained playground turn. Allowed there: ${[...PLAYGROUND_BRIDGE_COMMANDS].map((c) => `\`${c}\``).join(", ")}.`;

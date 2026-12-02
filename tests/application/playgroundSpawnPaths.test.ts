@@ -123,6 +123,10 @@ describe("every place a model starts is classified for the owner's playground", 
     const guard = read("application/playgroundGuard.ts");
     expect(guard).toContain("isPlaygroundActor(deps.ownerSlackId, actor.slackId)");
     expect(read("index.ts")).toContain("bridgeUser(stored, ctx)");
+    // fail closed: the bridged actor runs an allowlist, checked in dispatchCommand before any grant
+    const cmds = read("application/commands.ts");
+    expect(cmds).toContain("playgroundBridgeRefusal(command.name)");
+    expect(cmds.indexOf("playgroundBridgeRefusal(command.name)")).toBeLessThan(cmds.indexOf("mayRun(book, actor.role, command.name)"));
   });
 
   test("a command that starts a turn from a pasted link keys it on the resolved thread root, never on the link's own thread_ts or ts", () => {

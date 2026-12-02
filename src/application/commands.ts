@@ -68,6 +68,7 @@ export {
 } from "./commands/shared.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import { containedDeps } from "./playgroundGuard.ts";
+import { isPlaygroundActor, playgroundBridgeRefusal } from "../domain/playground.ts";
 
 export const COMMANDS: readonly CommandDef[] = [
   {
@@ -301,6 +302,15 @@ export const dispatchCommand = async (
       : `I do not recognise \`${name}\`. Try \`${prefix} help\`.`;
     log(name, false, msg);
     return msg;
+  }
+  // A contained playground turn's own bridged actor runs only the commands proven safe there (an allowlist, not a list of what is
+  // not): a command that acts as someone else must not be reachable from inside the box, whatever the playground role is granted.
+  if (isPlaygroundActor(deps.ownerSlackId, actor.slackId)) {
+    const msg = playgroundBridgeRefusal(command.name);
+    if (msg) {
+      log(command.name, false, msg);
+      return msg;
+    }
   }
   // A quick review runs only when a person asks for it themselves. The brain's
   // run bridge is the one path where nobody typed the line: a turn the bot

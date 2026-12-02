@@ -9,6 +9,12 @@ import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts"
 import { playgroundWorkflowRefusal, runFrontTurn, runWorkflowTurn, type WorkflowDeps } from "../../src/application/workflow.ts";
 import type { LlmCompleteParams } from "../../src/application/ports.ts";
 import { bridgeUser } from "../../src/application/commandTickets.ts";
+import { PLAYGROUND_BRIDGE_COMMANDS, playgroundRoleRefusal } from "../../src/domain/playground.ts";
+import { SCHEDULE_COMMANDS } from "../../src/application/commands/schedule.ts";
+import type { WebClient } from "@slack/web-api";
+import { createSlackAdmin } from "../../src/infrastructure/slack/adminClient.ts";
+import { staticBook } from "../../src/domain/roles.ts";
+import { seededBook } from "../../src/domain/roleSeed.ts";
 
 const HOUR = 3_600_000;
 const withPlayground = (ready: () => Promise<string | undefined> = async () => undefined, clock = () => 1_000_000) => {
@@ -128,7 +134,7 @@ describe("a playground turn's commands fail closed where the owner's id is compa
     };
     const run = (who: ReturnType<typeof actor>, line: string) => dispatchCommand(deps, who, "C7", line, { fromBrainRun: true, threadTs: "5.5" });
     expect(await run(actor(), "coordinator status")).toBe("coordinator status");
-    expect(await run(asPlayground, "coordinator status")).toContain("owner alone");
+    expect(await run(asPlayground, "coordinator status")).toContain("does not run from a contained playground turn");
     expect(await run(actor(), "claim release bug:1 --force")).toContain("Released");
     expect(await run(asPlayground, "claim release bug:1 --force")).toContain("Only the owner force-releases");
   });
@@ -284,7 +290,7 @@ describe("a contained turn's own bridged commands are contained too (the playgro
   test("a bridged `workflow` is refused", async () => {
     const { deps, calls } = setup(true);
     const out = await dispatchCommand(deps, bridged("executer"), "C7", "workflow fix it", { fromBrainRun: true, threadTs: "5.5" });
-    expect(out).toContain("Nothing ran");
+    expect(out).toContain("does not run from a contained playground turn");
     expect(calls).toEqual([]);
     expect(deps.workflows!.activeFor("C7", "5.5")).toBeUndefined();
   });
@@ -333,7 +339,7 @@ describe("a link to a reply is keyed on the thread's root, so it cannot dodge th
   const NOW = 1_000_000;
   const ROOT = "1793700990.971739";
   const REPLY_LINK = "https://x.slack.com/archives/C7/p1793700991000100"; // a reply, copied without ?thread_ts=
-  const setup = (lookup: (channel: string, ts: string) => Promise<{ ts: string; threadTs?: string; broadcast: boolean; text: string } | undefined>) => {
+  const setup = (threadRoot: (channel: string, ts: string) => Promise<string | undefined>) => {
     const ran: { channelId: string; threadTs: string }[] = [];
     const repo = createPlaygroundRepo(openDatabase(":memory:"));
     repo.start({ channelId: "C7", threadTs: ROOT, role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
@@ -342,12 +348,12 @@ describe("a link to a reply is keyed on the thread's root, so it cannot dodge th
       ...base,
       clock: () => NOW,
       playground: { ...repo, ready: async () => undefined },
-      slack: { ...base.slack, lookup } as CommandDeps["slack"],
+      slack: { ...base.slack, threadRoot } as CommandDeps["slack"],
       runTurn: async (r) => void ran.push({ channelId: r.channelId, threadTs: r.threadTs }),
     };
     return { deps, ran };
   };
-  const slackSays = async (_c: string, ts: string) => ({ ts, threadTs: ROOT, broadcast: false, text: "" });
+  const slackSays = async () => ROOT;
   const slackBlind = async () => undefined;
 
   test("tell, reply and mindful reply|continue start the turn in the root's thread (where the playground is marked)", async () => {
@@ -358,6 +364,16 @@ describe("a link to a reply is keyed on the thread's root, so it cannot dodge th
     await Promise.resolve();
     expect(ran.length).toBeGreaterThanOrEqual(3);
     expect(ran.every((r) => r.channelId === "C7" && r.threadTs === ROOT)).toBe(true);
+  });
+
+  test("through the real admin client and Slack's real answer shape (the parent first), a reply link starts the turn at the root", async () => {
+    const real = createSlackAdmin({
+      conversations: { replies: async () => ({ ok: true, messages: [{ type: "message", ts: ROOT, thread_ts: ROOT, reply_count: 1 }] }) },
+    } as unknown as WebClient);
+    const { deps, ran } = setup(slackSays);
+    await dispatchCommand({ ...deps, slack: { ...deps.slack, threadRoot: real.threadRoot } as CommandDeps["slack"] }, actor(), "C1", `tell ${REPLY_LINK} hello`, { threadTs: "9.9" });
+    await Promise.resolve();
+    expect(ran[0]).toEqual({ channelId: "C7", threadTs: ROOT });
   });
 
   test("Slack's answer wins over a thread_ts written into the link", async () => {
@@ -394,5 +410,63 @@ describe("the playground command does not echo raw arguments", () => {
       expect(out.split("`").length % 2).toBe(1);
       expect(out).not.toContain(long);
     }
+  });
+});
+
+describe("a contained turn's bridge runs an allowlist of commands, and a role may not hold more", () => {
+  const owner = { slackId: OWNER, role: "owner", displayName: "Kai" };
+  const asPlayground = (role: string) => bridgeUser(owner, { role }) as ReturnType<typeof actor>;
+
+  test("every command outside the allowlist is refused with one line, whatever the role was granted", async () => {
+    const { deps } = withPlayground();
+    for (const line of ["mindful continue https://x.slack.com/archives/C7/p1793700990971739", "tell https://x.slack.com/archives/C7/p1793700990971739 hi", "role list", "post C7 hi", "promote U2", "fanout x", "workflow x", "quick-review https://github.com/o/r/pull/1", "playground off", "stop"]) {
+      for (const role of ["pal", "executer", "admin"]) {
+        const out = await dispatchCommand(deps, asPlayground(role), "C7", line, { fromBrainRun: true, threadTs: "5.5" });
+        expect(out).toContain("does not run from a contained playground turn");
+      }
+    }
+  });
+
+  test("the allowed ones still run (help, whoami, ping)", async () => {
+    const { deps } = withPlayground();
+    for (const line of ["help", "whoami", "ping"]) {
+      const out = await dispatchCommand(deps, asPlayground("pal"), "C7", line, { fromBrainRun: true, threadTs: "5.5" });
+      expect(out).not.toContain("does not run from a contained playground turn");
+    }
+    expect(PLAYGROUND_BRIDGE_COMMANDS.has("mindful")).toBe(false);
+  });
+
+  test("the owner's own typed commands are not on the allowlist path", async () => {
+    const { deps } = withPlayground();
+    const out = await dispatchCommand(deps, actor(), "C7", "whoami", { threadTs: "5.5" });
+    expect(out).not.toContain("does not run from a contained playground turn");
+  });
+
+  test("a role holding a grant to a command seeded at admin or owner is refused as the playground role, by name", async () => {
+    const registry = [{ name: "ask", minRole: "pal" }, { name: "ticket", minRole: "pal" }, { name: "investigate", minRole: "executer" }, { name: "mindful", minRole: "admin" }, { name: "role", minRole: "owner" }];
+    const custom = (name: string, grants: string[]) => ({ name, rank: 1, description: "", enabled: true, grants, deniedTools: [] });
+    const roles = staticBook([
+      ...seededBook({ commands: registry }).list(),
+      custom("helper", ["command:ask", "command:mindful"]),
+      custom("plain", ["command:ask", "command:investigate"]),
+      custom("owned", ["command:role"]),
+    ]);
+    expect(playgroundRoleRefusal(roles, "helper")).toContain("`mindful`");
+    expect(playgroundRoleRefusal(roles, "owned")).toContain("`role`");
+    expect(playgroundRoleRefusal(roles, "plain")).toBeUndefined();
+    expect(playgroundRoleRefusal(roles, "executer")).toBeUndefined();
+  });
+
+  test("`mindful continue` run as the playground actor runs as that actor, never as whoever asked last time", async () => {
+    const mindful = SCHEDULE_COMMANDS.find((c) => c.name === "mindful")!;
+    const ran: { slackUserId: string }[] = [];
+    const { deps } = withPlayground();
+    const link = "https://x.slack.com/archives/C7/p1793700990971739";
+    const turns = { latestInThread: () => ({ outcome: "failed", request: "again", slackUserId: OWNER }) } as unknown as CommandDeps["turns"];
+    const who = asPlayground("pal");
+    const out = await mindful.run({ deps: { ...deps, turns, runTurn: async (r: Parameters<NonNullable<CommandDeps["runTurn"]>>[0]) => void ran.push(r) }, actor: who, channelId: "C7", args: ["continue", link], rest: `continue ${link}`, prefix: "//bot", slash: false } as unknown as Parameters<typeof mindful.run>[0]);
+    expect(ran).toEqual([expect.objectContaining({ slackUserId: who.slackId })]);
+    expect(ran[0]!.slackUserId).not.toBe(OWNER);
+    expect(out).toContain("running that one again");
   });
 });
