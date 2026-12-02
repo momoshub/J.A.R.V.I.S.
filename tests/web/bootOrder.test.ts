@@ -46,4 +46,10 @@ describe("the dashboard boots with the key in the address (bug: the router fired
     expect(src).toContain('addEventListener("hashchange"');
     expect(src).toContain("adoptAndRevalidate(");
   });
+
+  test("every root `bun install` also installs the dashboard's deps, because the root suite boots the real router", () => {
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dir, "..", "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(pkg.scripts.postinstall).toBe("bun run web:install");
+    expect(pkg.scripts["web:install"]).toBe("cd web && bun install");
+  });
 });
