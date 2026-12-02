@@ -7,8 +7,8 @@ setDefaultTimeout(60_000);
 const fixture = join(import.meta.dir, "fixtures", "bootDashboard.ts");
 const KEY = "boot-secret-0123456789";
 
-type Boot = { stored: string | null; current: string | null; hash: string; calls: { url: string; authorized: boolean }[]; initialized: boolean };
-const boot = async (mode: "first" | "last"): Promise<Boot> => {
+type Boot = { rootError: boolean; errors: unknown; stored: string | null; current: string | null; hash: string; calls: { url: string; authorized: boolean }[]; initialized: boolean };
+const boot = async (mode: "first" | "last" | "paste"): Promise<Boot> => {
   const p = Bun.spawn({ cmd: ["bun", fixture, mode], stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   if (code !== 0) throw new Error(`fixture failed: ${err}`);
@@ -29,12 +29,21 @@ describe("the dashboard boots with the key in the address (bug: the router fired
     expect(r.calls.some((c) => !c.authorized)).toBe(true);
   });
 
+  test("a link pasted into an already-open tab (hash change only) stores the key, drops the fragment and the failed route loads again", async () => {
+    const r = await boot("paste");
+    expect(r.rootError).toBe(true);
+    expect(r.errors).toBeNull();
+    expect(r.calls.length).toBeGreaterThan(0);
+    expect(r.calls.filter((c) => !c.authorized)).toEqual([]);
+    expect(r).toMatchObject({ stored: KEY, current: KEY, hash: "" });
+  });
+
   test("main.tsx imports the capture module before anything that builds the router", () => {
     const src = readFileSync(resolve(import.meta.dir, "..", "..", "web", "src", "main.tsx"), "utf8");
     const imports = [...src.matchAll(/^import\s+(?:[^"']*from\s+)?["']([^"']+)["']/gm)].map((m) => m[1]);
     expect(imports[0]).toBe("./bootKey.ts");
     expect(imports.indexOf("./bootKey.ts")).toBeLessThan(imports.indexOf("./routes/router.tsx"));
     expect(src).toContain('addEventListener("hashchange"');
-    expect(src).toContain("router.revalidate()");
+    expect(src).toContain("adoptAndRevalidate(");
   });
 });

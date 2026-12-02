@@ -13,7 +13,9 @@
 # --host <origin> (with --print only) prints that origin instead of loopback, for another machine on the tailnet:
 #   dashboard-open.sh --print --host http://<tailnet-host>:<port>
 # Paste the link into a dashboard tab that is already open: the page picks the key up on the hashchange, no reload.
-# The origin is http(s)://host[:port] and nothing else (no path, query, fragment or userinfo).
+# The origin is http(s)://host[:port] and nothing else (no path, query, fragment or userinfo). It is the origin the
+# browser tab already uses: the dashboard binds loopback only, so another host reaches it through a proxy in front
+# of it (e.g. `tailscale serve`), whose origin must also be in DASHBOARD_ALLOWED_ORIGINS for edits (POST).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dashboard-auth.sh

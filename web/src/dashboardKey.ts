@@ -76,3 +76,10 @@ export const adoptHashKey = (place: Place, hist: Hist, store?: Store): boolean =
   hist.replaceState(null, "", place.pathname + place.search);
   return true;
 };
+
+/** The `hashchange` handler: a link pasted into an open tab changes only the hash, so keep the key and run the loaders again. */
+export const adoptAndRevalidate = (place: Place, hist: Hist, router: { revalidate: () => Promise<void> }, store?: Store): boolean => {
+  if (!adoptHashKey(place, hist, store)) return false;
+  void router.revalidate();
+  return true;
+};

@@ -55,7 +55,7 @@ describe("bin/dashboard-open.sh --print --host", () => {
 
   test("an origin with a path, userinfo, query, fragment, bad scheme or port is refused, and the secret is never printed", async () => {
     const { env } = setup();
-    for (const bad of ["http://box/path", "http://user@box", "http://user:pw@box:2001", "http://box?x=1", "http://box#key=1", "ftp://box", "box:2001", "http://", "http://box:99999", "http://box:", "http://bo x", "http://box//", "javascript://box"]) {
+    for (const bad of ["http://box/path", "http://user@box", "http://user:pw@box:2001", "http://box?x=1", "http://box#key=1", "ftp://box", "box:2001", "http://", "http://box:99999", "http://box:", "http://bo x", "http://box//", "javascript://box", 'http://box"', "http://box'", "http://box;ls", "http://box`id`", "http://box$(id)", "http://box\\x", "http://box\nx"]) {
       const r = await run(["--print", "--host", bad], env);
       expect([bad, r.code, r.out]).toEqual([bad, 2, ""]);
       expect(r.err).toContain("--host must be http(s)://host[:port]");
