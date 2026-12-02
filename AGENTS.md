@@ -9,7 +9,7 @@ Jarvis is a harness of harnesses (Bun + TypeScript): it wraps the local **Claude
 ## Commands
 
 ```bash
-bun test              # full test suite (bun:test); needs web/ deps (the root `bun install` runs `postinstall` = frozen web install, skipped when there is no `web/`, since the suite boots the dashboard's real router); queues behind any other full run on the host (see Key facts "Test lock")
+bun test              # full test suite (bun:test); needs web/ deps (the root `bun install` runs `postinstall` = frozen web install, skipped when there is no `web/`, since the suite boots the dashboard's real router; `bun run web:install` is the plain install that refreshes `web/bun.lock` after a web dependency change); queues behind any other full run on the host (see Key facts "Test lock")
 bun run typecheck     # tsc --noEmit  (root)
 bun run test:e2e      # opt-in, real Slack (block kit, stream, upload, watch): needs SLACK_BOT_TOKEN, see README "Testing"; not in bun test, CI runs it only on a push to main (e2e.yml, token from the main-only e2e environment), never on a PR
 bun run build:web     # build the React dashboard (web/ -> web/dist)

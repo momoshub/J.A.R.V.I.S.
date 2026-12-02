@@ -1999,7 +1999,7 @@ With the human attester path (the default), a verdict counts when an account nam
 ## Testing
 
 ```bash
-bun test           # full suite (needs the dashboard's deps in web/: the root `bun install` installs them through a frozen `postinstall`; `bun run web:install` refreshes `web/bun.lock` after a web dependency change; queues behind other full runs on this host, see below)
+bun test           # full suite (needs the dashboard's deps in web/: the root `bun install` installs them through a frozen `postinstall` that is skipped when there is no `web/`; `bun run web:install` refreshes `web/bun.lock` after a web dependency change; queues behind other full runs on this host, see below)
 bun run typecheck  # tsc --noEmit
 bun run test:e2e   # opt-in, real Slack: every e2e/*.e2e.ts (see below)
 ```
