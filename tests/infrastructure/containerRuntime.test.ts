@@ -127,6 +127,41 @@ describe("createContainerRuntime", () => {
     expect(f.calls.filter((c) => c[0] === "rm" && c[c.length - 1] === KEEPER_NAME)).toHaveLength(1); // only the stale keeper before its restart
   });
 
+  test("a running keeper with an unbindable gateway is recycled and the broker bound again (bug 45)", async () => {
+    const f = fake({ network: NET_JSON(), keeper: "running" });
+    let tries = 0;
+    const started: Array<{ hostname: string; port: number; subnet: string }> = [];
+    const startBroker = ((c: { hostname: string; port: number; subnet: string }) => {
+      if (++tries === 1) throw new Error("Failed to start server. Is port 2010 in use?");
+      started.push({ hostname: c.hostname, port: c.port, subnet: c.subnet });
+      return { hostname: c.hostname, port: c.port, stop: () => undefined };
+    }) as never;
+    const rt = createContainerRuntime(config(f.exec, [], { startBroker }));
+    expect(await rt.ensure()).toBe("http://192.168.128.1:2010");
+    expect(tries).toBe(2);
+    expect(started).toHaveLength(1);
+    const rmAt = f.calls.findIndex((c) => c[0] === "rm" && c.includes("--force") && c[c.length - 1] === KEEPER_NAME);
+    const runAt = f.calls.findIndex((c) => c[0] === "run" && c.includes(KEEPER_NAME));
+    expect(rmAt).toBeGreaterThan(-1);
+    expect(runAt).toBeGreaterThan(rmAt);
+    expect(f.calls.slice(runAt).some((c) => c[0] === "network" && c[1] === "inspect")).toBe(true); // fresh gateway after the recycle
+  });
+
+  test("a second bind failure after the rebuild still fails closed", async () => {
+    const f = fake({ network: NET_JSON(), keeper: "running" });
+    let tries = 0;
+    const startBroker = (() => {
+      tries++;
+      throw new Error("Failed to start server. Is port 2010 in use?");
+    }) as never;
+    const rt = createContainerRuntime(config(f.exec, [], { startBroker }));
+    await expect(rt.ensure()).rejects.toThrow(/could not bind the broker on 192\.168\.128\.1:2010/);
+    expect(tries).toBe(2); // once, one retry after the recycle, no loop
+    expect(f.calls.filter((c) => c[0] === "run" && c.includes(KEEPER_NAME))).toHaveLength(1);
+    expect(rt.brokerUrl()).toBeUndefined();
+    expect(rt.lastError()).toMatch(/also after recycling the keeper/);
+  });
+
   test("it fails closed with the reason: service down, image missing, a network that is not host-only, network not creatable", async () => {
     await expect(createContainerRuntime(config(fake({ service: false }).exec)).ensure()).rejects.toThrow(/service is not running/);
     await expect(createContainerRuntime(config(fake({ image: false }).exec)).ensure()).rejects.toThrow(/container-build/);
