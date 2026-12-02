@@ -67,6 +67,7 @@ case "$action" in
     git -C "$repo" worktree prune
     git -C "$repo" worktree add --quiet --detach "$dir" "$head"
     (cd "$dir" && bun install --frozen-lockfile >&2) || (cd "$dir" && bun install >&2)
+    if [ -d "$dir/web" ]; then (cd "$dir/web" && bun install --frozen-lockfile >&2) || (cd "$dir/web" && bun install >&2); fi # the dashboard tests boot the real router
     echo "CHECKOUT=$dir"
     echo "HEAD=$head"
     ;;

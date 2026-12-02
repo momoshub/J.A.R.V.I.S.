@@ -26,6 +26,9 @@ jobs:
         with:
           bun-version: 1.4.3 # same as the host; bump together
       - run: bun install --frozen-lockfile
+      # The dashboard has its own deps; tests/web/bootOrder.test.ts boots the real router, so they must be in before `bun test`.
+      - run: bun install --frozen-lockfile
+        working-directory: web
       - run: bun run typecheck
       # the leak guard tests need gitleaks, and fail rather than skip under CI
       - name: install gitleaks
@@ -33,9 +36,7 @@ jobs:
           GITLEAKS_VERSION: 8.30.1 # same as the gitleaks job; bump together
         run: curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
       - run: bun test
-      # The dashboard has its own deps and tsconfig, and only a build proves it bundles.
-      - run: bun install --frozen-lockfile
-        working-directory: web
+      # The dashboard has its own tsconfig, and only a build proves it bundles.
       - run: bunx tsc --noEmit
         working-directory: web
       - run: bun run build
@@ -62,6 +63,8 @@ jobs:
           git archive HEAD | tar -x -C "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
           bun install --frozen-lockfile
+          # the dashboard's own deps: tests/web/bootOrder.test.ts boots the real router
+          (cd web && bun install --frozen-lockfile)
           bun test
 
   # Secret scan with the gitleaks CLI (the action needs a licence for organisations).
