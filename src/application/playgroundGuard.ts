@@ -25,6 +25,17 @@ type Guarded = {
   llm?: LlmPort;
 };
 
+/**
+ * Why this thing may not run here, or undefined: the owner in a live playground thread, or a contained turn's own bridged actor, asked
+ * for something that would run a model on the host OUTSIDE `dispatchCommand`'s deps (a workflow's worker and front, a review round the
+ * review inbox starts later). Refused outright, with nothing recorded, rather than half-contained.
+ */
+export const playgroundRefusal = (deps: Pick<Guarded, "playground" | "ownerSlackId" | "clock">, channelId: string, threadTs: string | undefined, actor: { slackId: string }, what: string): string | undefined =>
+  !!deps.ownerSlackId &&
+  ((!!threadTs && actor.slackId === deps.ownerSlackId && !!deps.playground?.active(channelId, threadTs, deps.clock())) || isPlaygroundActor(deps.ownerSlackId, actor.slackId))
+    ? `🧪 This thread is a playground: ${what} would run on the host outside the container, so it does not run here. Nothing ran. (The owner: \`playground off\` first, or use another thread.)`
+    : undefined;
+
 /** The same deps, or a copy whose model calls are the playground's (when this actor is the owner and the thread is a live playground). */
 export const containedDeps = <D extends Guarded>(deps: D, actor: { slackId: string; role: UserRole }, channelId: string, threadTs: string | undefined): D => {
   if (!deps.ownerSlackId) return deps;

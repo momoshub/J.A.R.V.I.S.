@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dispatchCommand, type CommandDeps } from "../../src/application/commands.ts";
+import { dispatchCommand, startReview, type CommandDeps } from "../../src/application/commands.ts";
 import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo.ts";
 import { OWNER, actor, build, db } from "./commandsFixture.ts";
@@ -287,5 +287,44 @@ describe("a contained turn's own bridged commands are contained too (the playgro
     expect(out).toContain("Nothing ran");
     expect(calls).toEqual([]);
     expect(deps.workflows!.activeFor("C7", "5.5")).toBeUndefined();
+  });
+});
+
+describe("a quick review never starts in a playground thread, later rounds included", () => {
+  const NOW = 1_000_000;
+  const setup = () => {
+    const calls: LlmCompleteParams[] = [];
+    const repo = createPlaygroundRepo(openDatabase(":memory:"));
+    repo.start({ channelId: "C7", threadTs: "5.5", role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
+    const deps: CommandDeps = {
+      ...build(),
+      clock: () => NOW,
+      playground: { ...repo, ready: async () => undefined },
+      llm: { complete: async (p) => (calls.push(p), "reviewed") },
+    };
+    return { deps, calls };
+  };
+  const url = "https://github.com/momoshub/x/pull/9";
+  const start = (deps: CommandDeps, threadTs: string, who = actor()) =>
+    startReview(deps, { actor: who, channelId: "C7", threadTs, url, identity: "human", botCredentialOk: true, reply: async () => {} });
+
+  test("a round started by the review inbox (`startReview`, outside dispatchCommand) for the owner in a live playground thread is refused", async () => {
+    const { deps, calls } = setup();
+    const out = await start(deps, "5.5");
+    expect(out).toContain("playground");
+    expect(out).toContain("Nothing ran");
+    expect(calls).toEqual([]);
+  });
+
+  test("so is the typed command and one a contained turn runs through the bridge", async () => {
+    const { deps, calls } = setup();
+    expect(await dispatchCommand(deps, actor(), "C7", `quick-review ${url}`, { threadTs: "5.5" })).toContain("Nothing ran");
+    expect(await start(deps, "5.5", bridgeUser({ slackId: OWNER, role: "owner", displayName: "Kai" }, { role: "executer" }) as ReturnType<typeof actor>)).toContain("Nothing ran");
+    expect(calls).toEqual([]);
+  });
+
+  test("another thread is not affected", async () => {
+    const { deps } = setup();
+    expect(await start(deps, "6.6")).not.toContain("Nothing ran");
   });
 });

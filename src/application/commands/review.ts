@@ -1,5 +1,6 @@
 /** PR review and its settings: quick-review, logsource, review-inbox, github-app, review-policy. */
 
+import { playgroundRefusal } from "../playgroundGuard.ts";
 import { reviewHelp, reviewPrompt } from "../../domain/reviewPrompt.ts";
 import { roundStartText, type ReviewRound } from "../../domain/reviewRounds.ts";
 import {
@@ -119,6 +120,10 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
   const asApp = identity === "app";
     const { deps, actor, args, prefix, reply, channelId } = ctx;
     if (args.length === 0) return `Which PR? \`${prefix} quick-review <pr-url>\``;
+    // The owner's playground: a review (and every later round the review inbox starts by itself, through `startReview`, outside
+    // `dispatchCommand`) would run on the host and could not post as the app from the container, so none starts in such a thread.
+    const barred = playgroundRefusal(deps, channelId, ctx.threadTs, actor, "a quick review");
+    if (barred) return barred;
     if (!deps.llm) return "My brain is not wired up right now.";
     // A review runs on the caller's own Claude Code credential, never the
     // bot's: it is the long, expensive job, and the usage belongs to whoever
