@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Open the admin dashboard in the browser, signed in.
 #
-#   dashboard-open.sh [--print]
+#   dashboard-open.sh [--print [--host <origin>]]
 #
 # The dashboard's admin endpoints want a secret (see dashboard-auth.sh). The browser cannot read the
 # host's file, so this puts the secret in the URL FRAGMENT: `http://127.0.0.1:<port>/#key=<secret>`. A
@@ -10,6 +10,10 @@
 # a browser (LaunchServices is denied), so only the owner's own shell gets here.
 # The address bar entry is in the browser's history until the page rewrites it (loopback only, useless elsewhere).
 # --print writes the URL instead of opening it (it holds the secret: do not paste it anywhere).
+# --host <origin> (with --print only) prints that origin instead of loopback, for another machine on the tailnet:
+#   dashboard-open.sh --print --host http://<tailnet-host>:<port>
+# Paste the link into a dashboard tab that is already open: the page picks the key up on the hashchange, no reload.
+# The origin is http(s)://host[:port] and nothing else (no path, query, fragment or userinfo).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dashboard-auth.sh
@@ -22,11 +26,40 @@ if [ -z "$port" ] && [ -r "$REPO/.env" ]; then
 fi
 port=${port:-2001}
 
+print=0
+host=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --print) print=1 ;;
+    --host)
+      if [ $# -lt 2 ]; then echo "dashboard-open.sh: --host needs an origin" >&2; exit 2; fi
+      host=$2
+      shift
+      ;;
+    --host=*) host=${1#--host=} ;;
+    *) echo "usage: dashboard-open.sh [--print [--host <origin>]]" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+origin="http://127.0.0.1:$port"
+if [ -n "$host" ]; then
+  if [ "$print" != 1 ]; then echo "dashboard-open.sh: --host only works with --print (it opens the local browser otherwise)" >&2; exit 2; fi
+  host=${host%/}
+  # http(s)://host[:port], a DNS name, IPv4 or bracketed IPv6: no path, query, fragment or userinfo
+  re='^https?://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(:([0-9]{1,5}))?$'
+  if ! [[ "$host" =~ $re ]] || { [ -n "${BASH_REMATCH[4]}" ] && [ "$((10#${BASH_REMATCH[4]}))" -gt 65535 ]; }; then
+    echo "dashboard-open.sh: --host must be http(s)://host[:port] only (no path, userinfo, query or fragment)" >&2
+    exit 2
+  fi
+  origin=$host
+fi
+
 cfg=$(dashboard_curl_config) || exit 1
 secret=${cfg#header = \"Authorization: Bearer }
 secret=${secret%\"*}
-url="http://127.0.0.1:$port/#key=$secret"
-if [ "${1:-}" = "--print" ]; then printf '%s\n' "$url"; exit 0; fi
+url="$origin/#key=$secret"
+if [ "$print" = 1 ]; then printf '%s\n' "$url"; exit 0; fi
 # The URL goes to osascript on stdin, never as an argument: a process argv is readable by any other process of
 # this user (a sandboxed turn polling `ps`), and this URL holds the secret.
 printf 'open location "%s"\n' "$url" | osascript -

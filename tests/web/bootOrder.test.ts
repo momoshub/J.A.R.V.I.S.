@@ -1,0 +1,40 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+setDefaultTimeout(60_000);
+
+const fixture = join(import.meta.dir, "fixtures", "bootDashboard.ts");
+const KEY = "boot-secret-0123456789";
+
+type Boot = { stored: string | null; current: string | null; hash: string; calls: { url: string; authorized: boolean }[]; initialized: boolean };
+const boot = async (mode: "first" | "last"): Promise<Boot> => {
+  const p = Bun.spawn({ cmd: ["bun", fixture, mode], stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  if (code !== 0) throw new Error(`fixture failed: ${err}`);
+  return JSON.parse(out.trim().split("\n").at(-1) ?? "{}") as Boot;
+};
+
+describe("the dashboard boots with the key in the address (bug: the router fired its first request before the key was stored)", () => {
+  test("in main.tsx's order every first request carries the bearer, the key stays stored and the fragment leaves the address", async () => {
+    const r = await boot("first");
+    expect(r.initialized).toBe(true);
+    expect(r.calls.length).toBeGreaterThan(0);
+    expect(r.calls.filter((c) => !c.authorized)).toEqual([]);
+    expect(r).toMatchObject({ stored: KEY, current: KEY, hash: "" });
+  });
+
+  test("the guard bites: capturing AFTER the router (the old order) sends the first requests with no bearer", async () => {
+    const r = await boot("last");
+    expect(r.calls.some((c) => !c.authorized)).toBe(true);
+  });
+
+  test("main.tsx imports the capture module before anything that builds the router", () => {
+    const src = readFileSync(resolve(import.meta.dir, "..", "..", "web", "src", "main.tsx"), "utf8");
+    const imports = [...src.matchAll(/^import\s+(?:[^"']*from\s+)?["']([^"']+)["']/gm)].map((m) => m[1]);
+    expect(imports[0]).toBe("./bootKey.ts");
+    expect(imports.indexOf("./bootKey.ts")).toBeLessThan(imports.indexOf("./routes/router.tsx"));
+    expect(src).toContain('addEventListener("hashchange"');
+    expect(src).toContain("router.revalidate()");
+  });
+});
