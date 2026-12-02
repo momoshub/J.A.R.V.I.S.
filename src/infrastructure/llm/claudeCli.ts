@@ -562,9 +562,21 @@ const buildArgs = (
 /** A per-call policy overrides the adapter default. */
 const skipsPermissions = (config: ClaudeCliConfig, policy?: ToolPolicy): boolean => (policy ? policy.skipPermissions : config.skipPermissions !== false);
 
-/** TURN_SANDBOX=container: the broker must be up before a turn is spawned (rejects, so the turn fails closed, when it cannot be). */
-const containerReady = async (config: ClaudeCliConfig): Promise<void> => {
-  if (config.container && !config.container.runtime.brokerUrl()) await config.container.runtime.ensure();
+/** Which wrapper THIS turn gets: the one decision spawnClaude and containerReady both follow. */
+const sandboxFor = (config: ClaudeCliConfig, policy: ToolPolicy | undefined, useHostLogin: boolean | undefined) =>
+  turnSandboxFor({
+    mode: config.container ? "container" : config.seatbelt ? "seatbelt" : "off",
+    seatbelt: !!config.seatbelt,
+    fullAccess: skipsPermissions(config, policy),
+    hostLogin: !!useHostLogin,
+  });
+
+/**
+ * TURN_SANDBOX=container: the broker must be up before a turn that really gets a container is spawned (rejects, so that turn fails
+ * closed, when it cannot be). A turn with no box (the owner's, a host-login command) never touches the broker: an outage must not fail it.
+ */
+const containerReady = async (config: ClaudeCliConfig, policy: ToolPolicy | undefined, useHostLogin: boolean | undefined): Promise<void> => {
+  if (config.container && sandboxFor(config, policy, useHostLogin) === "container" && !config.container.runtime.brokerUrl()) await config.container.runtime.ensure();
 };
 
 const spawnClaude = (
@@ -584,12 +596,7 @@ const spawnClaude = (
   const slackTicket = config.slackTicket?.(bill, runTicket);
   // The claude.ai Slack connector acts as the human who authorised it: never in an owner turn, whatever else the connectors hold.
   const turnPolicy = ownerTicket ? withOwnerDenials(policy) : policy;
-  const sandbox = turnSandboxFor({
-    mode: config.container ? "container" : config.seatbelt ? "seatbelt" : "off",
-    seatbelt: !!config.seatbelt,
-    fullAccess: skipsPermissions(config, policy),
-    hostLogin: !!useHostLogin,
-  });
+  const sandbox = sandboxFor(config, policy, useHostLogin);
   const box = sandbox === "container" ? config.container : undefined;
   const claudeCmd = [
     config.binPath ?? "claude",
@@ -857,7 +864,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   const completeOneShot = async (params: LlmCompleteParams, asOwner = true): Promise<string> => {
     const { system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
-    await containerReady(config);
+    await containerReady(config, policy, useHostLogin);
     const proc = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),
@@ -910,7 +917,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
    */
   const runStreamingOnce = async ({ system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
-    await containerReady(config);
+    await containerReady(config, policy, useHostLogin);
     const proc = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const stderrPromise = new Response(proc.stderr).text();
 
