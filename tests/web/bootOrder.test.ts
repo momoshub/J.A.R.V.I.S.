@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 setDefaultTimeout(60_000);
@@ -50,7 +51,31 @@ describe("the dashboard boots with the key in the address (bug: the router fired
   test("every root `bun install` also installs the dashboard's deps, because the root suite boots the real router", () => {
     const pkg = JSON.parse(readFileSync(resolve(import.meta.dir, "..", "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
     // frozen: a web/bun.lock that drifted from web/package.json must fail the root install, as the CI web install used to
-    expect(pkg.scripts.postinstall).toBe("cd web && bun install --frozen-lockfile");
+    // guarded: an export without web/ (a bare source tree) must still install
+    expect(pkg.scripts.postinstall).toBe("[ ! -d web ] || (cd web && bun install --frozen-lockfile)");
     expect(pkg.scripts["web:install"]).toBe("cd web && bun install");
+  });
+
+  test("the postinstall skips a tree with no web/ but never swallows a real web install failure", () => {
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dir, "..", "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
+    const dir = mkdtempSync(join(tmpdir(), "postinstall-"));
+    try {
+      const shims = join(dir, "shims");
+      mkdirSync(shims);
+      writeFileSync(join(shims, "bun"), "#!/usr/bin/env bash\necho \"bun $* @$(basename \"$PWD\")\" >> \"$BUN_LOG\"\nexit \"${BUN_EXIT:-0}\"\n");
+      chmodSync(join(shims, "bun"), 0o755);
+      const run = (cwd: string, exit: string) =>
+        Bun.spawnSync(["sh", "-c", pkg.scripts.postinstall ?? ""], { cwd, env: { ...process.env, PATH: `${shims}:${process.env.PATH ?? ""}`, BUN_LOG: join(dir, "log"), BUN_EXIT: exit } }).exitCode;
+      const bare = join(dir, "bare");
+      mkdirSync(bare);
+      expect(run(bare, "0")).toBe(0);
+      const withWeb = join(dir, "full");
+      mkdirSync(join(withWeb, "web"), { recursive: true });
+      expect(run(withWeb, "0")).toBe(0);
+      expect(readFileSync(join(dir, "log"), "utf8")).toBe("bun install --frozen-lockfile @web\n");
+      expect(run(withWeb, "1")).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
