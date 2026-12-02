@@ -328,3 +328,71 @@ describe("a quick review never starts in a playground thread, later rounds inclu
     expect(await start(deps, "6.6")).not.toContain("Nothing ran");
   });
 });
+
+describe("a link to a reply is keyed on the thread's root, so it cannot dodge the playground", () => {
+  const NOW = 1_000_000;
+  const ROOT = "1793700990.971739";
+  const REPLY_LINK = "https://x.slack.com/archives/C7/p1793700991000100"; // a reply, copied without ?thread_ts=
+  const setup = (lookup: (channel: string, ts: string) => Promise<{ ts: string; threadTs?: string; broadcast: boolean; text: string } | undefined>) => {
+    const ran: { channelId: string; threadTs: string }[] = [];
+    const repo = createPlaygroundRepo(openDatabase(":memory:"));
+    repo.start({ channelId: "C7", threadTs: ROOT, role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
+    const base = build();
+    const deps: CommandDeps = {
+      ...base,
+      clock: () => NOW,
+      playground: { ...repo, ready: async () => undefined },
+      slack: { ...base.slack, lookup } as CommandDeps["slack"],
+      runTurn: async (r) => void ran.push({ channelId: r.channelId, threadTs: r.threadTs }),
+    };
+    return { deps, ran };
+  };
+  const slackSays = async (_c: string, ts: string) => ({ ts, threadTs: ROOT, broadcast: false, text: "" });
+  const slackBlind = async () => undefined;
+
+  test("tell, reply and mindful reply|continue start the turn in the root's thread (where the playground is marked)", async () => {
+    const { deps, ran } = setup(slackSays);
+    await dispatchCommand(deps, actor(), "C1", `tell ${REPLY_LINK} hello`, { threadTs: "9.9" });
+    await dispatchCommand(deps, actor(), "C1", `reply ${REPLY_LINK} hi`, { threadTs: "9.9" });
+    await dispatchCommand(deps, actor(), "C1", `mindful reply ${REPLY_LINK} look again`, { threadTs: "9.9" });
+    await Promise.resolve();
+    expect(ran.length).toBeGreaterThanOrEqual(3);
+    expect(ran.every((r) => r.channelId === "C7" && r.threadTs === ROOT)).toBe(true);
+  });
+
+  test("Slack's answer wins over a thread_ts written into the link", async () => {
+    const { deps, ran } = setup(slackSays);
+    await dispatchCommand(deps, actor(), "C1", `tell ${REPLY_LINK}?thread_ts=1.1 hello`, { threadTs: "9.9" });
+    await Promise.resolve();
+    expect(ran[0]?.threadTs).toBe(ROOT);
+  });
+
+  test("when Slack cannot say which thread, a live playground in that channel makes the link refused: no turn starts", async () => {
+    const { deps, ran } = setup(slackBlind);
+    for (const text of [`tell ${REPLY_LINK} hello`, `reply ${REPLY_LINK} hi`, `mindful reply ${REPLY_LINK} x`, `mindful continue ${REPLY_LINK}`]) {
+      expect(await dispatchCommand(deps, actor(), "C1", text, { threadTs: "9.9" })).toContain("playground is live in that channel");
+    }
+    await Promise.resolve();
+    expect(ran).toEqual([]);
+  });
+
+  test("in a channel with no playground, an unresolved link behaves as before", async () => {
+    const { deps, ran } = setup(slackBlind);
+    await dispatchCommand(deps, actor(), "C1", "tell https://x.slack.com/archives/C8/p1793700991000100 hello", { threadTs: "9.9" });
+    await Promise.resolve();
+    expect(ran[0]).toEqual({ channelId: "C8", threadTs: "1793700991.000100" });
+  });
+});
+
+describe("the playground command does not echo raw arguments", () => {
+  test("backticks, line breaks and length are cleaned from a bad option, form, duration and role", async () => {
+    const { deps } = withPlayground();
+    const long = "x".repeat(300);
+    for (const text of ["playground on --b`ad", "playground wat`ever\nmore", `playground on --ttl ${long}`, `playground on --as ${long}`]) {
+      const out = await dispatchCommand(deps, actor(), "C7", text, inThread);
+      expect(out.length).toBeLessThan(400);
+      expect(out.split("`").length % 2).toBe(1);
+      expect(out).not.toContain(long);
+    }
+  });
+});

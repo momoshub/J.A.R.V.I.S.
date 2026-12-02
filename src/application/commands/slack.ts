@@ -13,6 +13,7 @@ import { frontKeyOf } from "../../domain/workflowFront.ts";
 import { workerStateOf } from "../workflowFront.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { can } from "../../domain/roles.ts";
+import { linkThreadRoot } from "./linkRoot.ts";
 import { channelIdByName, type CommandDef, slackIdOf } from "./shared.ts";
 import { logAndIgnore } from "../ignoredError.ts";
 
@@ -116,7 +117,9 @@ Up to ${BOMB_SIZE} reactions; no category means *${DEFAULT_CATEGORY}*.`;
         const link = remote.replace(/^<|>$/g, "").replace(/&amp;/g, "&");
         const ref = parseMessageLink(link);
         if (!ref) return `Paste a Slack thread link: \`${prefix} workflow stop <thread-link>\``;
-        const root = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts;
+        const resolved = await linkThreadRoot(deps, link, ref);
+        if ("refusal" in resolved) return resolved.refusal;
+        const root = resolved.root;
         const there = deps.workflows.activeFor(ref.channel, root);
         if (!there) return "No workflow running in that thread.";
         deps.workflows.stop(there.id, deps.clock());
@@ -269,7 +272,9 @@ Up to ${BOMB_SIZE} reactions; no category means *${DEFAULT_CATEGORY}*.`;
       const link = (args[0] ?? "").replace(/^<|>$/g, "").replace(/&amp;/g, "&");
       const ref = parseMessageLink(link);
       if (!ref) return `Paste a Slack thread link: \`${prefix} tell <thread-link> <message>\``;
-      const root = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts;
+      const resolved = await linkThreadRoot(deps, link, ref);
+      if ("refusal" in resolved) return resolved.refusal;
+      const root = resolved.root;
       const message = args.slice(1).join(" ").trim();
       if (!message) return `And what to tell it? \`${prefix} tell <thread-link> <message>\``;
       if (ref.channel === channelId && root === threadTs) return "That is this thread - just say it here.";
@@ -330,7 +335,9 @@ Leaves a short note FOR another thread: what you posted there, why, the facts it
       } else {
         const ref = parseMessageLink(raw);
         if (!ref) return `Paste a Slack thread link: ${usage}`;
-        target = { channelId: ref.channel, threadTs: raw.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts };
+        const resolved = await linkThreadRoot(deps, raw, ref);
+        if ("refusal" in resolved) return resolved.refusal;
+        target = { channelId: ref.channel, threadTs: resolved.root };
       }
       if (target.channelId === channelId && target.threadTs === threadTs) return "That is this thread - a brief is for another one.";
       const text = cleanBriefText(args.slice(1).join(" "));
@@ -427,7 +434,9 @@ Leaves a short note FOR another thread: what you posted there, why, the facts it
       const link = (args[0] ?? "").replace(/^<|>$/g, "").replace(/&amp;/g, "&");
       const ref = parseMessageLink(link);
       if (!ref) return `Paste a Slack message link: \`${prefix} reply <message-link>\``;
-      const root = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts;
+      const resolved = await linkThreadRoot(deps, link, ref);
+      if ("refusal" in resolved) return resolved.refusal;
+      const root = resolved.root;
       const said = args.slice(1).join(" ").trim();
       const text = [
         `<@${actor.slackId}> wants you to answer the message at ts ${ref.ts} in this thread, posted by someone else.`,

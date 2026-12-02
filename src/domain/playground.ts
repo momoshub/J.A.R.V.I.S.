@@ -43,6 +43,13 @@ export type PlaygroundRequest =
   | { readonly kind: "help" }
   | { readonly kind: "error"; readonly message: string };
 
+/** What the owner typed, safe to echo: no backticks or line breaks (they would break the code span), clipped. */
+const SHOWN_MAX = 40;
+export const shown = (text: string): string => {
+  const flat = text.replace(/[`\r\n]+/g, " ").trim();
+  return flat.length > SHOWN_MAX ? `${flat.slice(0, SHOWN_MAX)}...` : flat;
+};
+
 /** `90m`, `2h`, `1.5h` or a bare number of hours. Undefined when it is not a duration. */
 export const parsePlaygroundTtl = (token: string): number | undefined => {
   const m = token.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*([mh])?$/);
@@ -67,7 +74,7 @@ export const parsePlayground = (args: readonly string[]): PlaygroundRequest => {
   if (sub === "help" || sub === "?") return { kind: "help" };
   if (sub === "status" || sub === "show") return rest.length === 0 ? { kind: "status" } : { kind: "error", message: "`playground status` takes no arguments." };
   if (sub === "off" || sub === "stop") return rest.length === 0 ? { kind: "off" } : { kind: "error", message: "`playground off` takes no arguments." };
-  if (sub !== "on" && sub !== "start") return { kind: "error", message: `Unknown form \`${sub}\`. Use \`on [--ttl 2h] [--as <role>]\`, \`off\`, \`status\` or \`help\`.` };
+  if (sub !== "on" && sub !== "start") return { kind: "error", message: `Unknown form \`${shown(sub)}\`. Use \`on [--ttl 2h] [--as <role>]\`, \`off\`, \`status\` or \`help\`.` };
 
   let ttlMs = PLAYGROUND_DEFAULT_TTL_MS;
   let role: string | undefined;
@@ -75,14 +82,14 @@ export const parsePlayground = (args: readonly string[]): PlaygroundRequest => {
     const a = rest[i] ?? "";
     const eq = a.indexOf("=");
     const flag = (eq > 0 ? a.slice(0, eq) : a).toLowerCase();
-    if (flag !== "--ttl" && flag !== "--as") return { kind: "error", message: `Unknown option \`${a}\`. \`playground on\` takes \`--ttl <2h|90m>\` and \`--as <role>\`.` };
+    if (flag !== "--ttl" && flag !== "--as") return { kind: "error", message: `Unknown option \`${shown(a)}\`. \`playground on\` takes \`--ttl <2h|90m>\` and \`--as <role>\`.` };
     const value = eq > 0 ? a.slice(eq + 1) : (rest[++i] ?? "");
     if (!value) return { kind: "error", message: `\`${flag}\` needs a value.` };
     if (flag === "--ttl") {
       const parsed = parsePlaygroundTtl(value);
-      if (parsed === undefined) return { kind: "error", message: `\`${value}\` is not a duration. Use \`90m\` or \`2h\`.` };
+      if (parsed === undefined) return { kind: "error", message: `\`${shown(value)}\` is not a duration. Use \`90m\` or \`2h\`.` };
       if (parsed < PLAYGROUND_MIN_TTL_MS) return { kind: "error", message: `The shortest playground is ${fmtMs(PLAYGROUND_MIN_TTL_MS)}.` };
-      if (parsed > PLAYGROUND_MAX_TTL_MS) return { kind: "error", message: `The longest playground is ${fmtMs(PLAYGROUND_MAX_TTL_MS)}; \`${value}\` is more. Nothing was switched on.` };
+      if (parsed > PLAYGROUND_MAX_TTL_MS) return { kind: "error", message: `The longest playground is ${fmtMs(PLAYGROUND_MAX_TTL_MS)}; \`${shown(value)}\` is more. Nothing was switched on.` };
       ttlMs = parsed;
     } else {
       role = value.trim().toLowerCase();
@@ -99,8 +106,8 @@ export const parsePlayground = (args: readonly string[]): PlaygroundRequest => {
 export const playgroundRoleRefusal = (book: RoleBook, name: string): string | undefined => {
   if (name === OWNER_ROLE) return "`owner` is never a playground role: the point is a turn without the owner's power.";
   const role = book.get(name);
-  if (!role) return `There is no role named \`${name}\`.`;
-  if (!role.enabled) return `The \`${name}\` role is switched off.`;
+  if (!role) return `There is no role named \`${shown(name)}\`.`;
+  if (!role.enabled) return `The \`${shown(name)}\` role is switched off.`;
   // by rank, not only by seed: a role that outranks or equals the admin seed holds its configuration commands, which would run through the broker
   const adminRank = book.list().find((r) => r.seed === "admin")?.rank;
   if (role.seed === "admin" || (adminRank !== undefined && role.rank >= adminRank)) return `\`${name}\` is not a playground role: it ranks at or above admin, and its configuration commands would run through the broker.`;
@@ -152,6 +159,6 @@ export const playgroundHelpText = (prefix: string): string =>
     `- \`${prefix} playground off\` - end it now. It also ends by itself when the time is up, and survives a restart until then.`,
     `- \`${prefix} playground status\` - this thread's playground: role and expiry, and any other live ones.`,
     "A contained turn acts as a reduced role (default the lowest-ranked one, `--as` picks another; never the owner, admin, a full-access role or one that can start Orca workers): its ticket must not carry the owner's power through the broker, or it could still drive owner commands from inside the box.",
-    "What changes: your turns in the thread, and every model a command you type there starts (`ask`, `btw`, `quick-review`, the errands, ...): they run contained as the playground role, and one that needs the host login is refused. A `workflow` and a `quick-review` (and the later rounds of one) are refused in a playground thread, because they would run on the host. Commands that start no model (`remind`, `follow`, ...) run as you, as before. Work a playground turn leaves behind (a watch, a hand-back) that fires after it ended runs as you on the host.",
+    "What changes: your turns in the thread, and every model a command you type there starts (`ask`, `btw`, the errands, ...): they run contained as the playground role, and one that needs the host login is refused. A `workflow` and a `quick-review` (and the later rounds of one) are refused in a playground thread, because they would run on the host. Commands that start no model (`remind`, `follow`, ...) run as you, as before. A watch or reminder a contained turn sets runs as the playground's own actor and is refused, never run as you. What does run as you later, on the host: a turn the bot starts under your identity once the playground has ended or expired (a watch you set yourself, or the stale-promise sweep nudging a session that read playground content).",
     "Needs `TURN_SANDBOX=container` and the container service up; otherwise `on` refuses and a turn never runs on the host as if it were contained.",
   ].join("\n");
