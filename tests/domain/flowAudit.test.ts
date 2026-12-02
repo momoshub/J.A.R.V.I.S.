@@ -14,6 +14,7 @@ import {
   shasIn,
   verdictOf,
 } from "../../src/domain/flowAudit.ts";
+import { stampBody } from "../../src/domain/verdictStamp.ts";
 
 const H1 = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const H2 = "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -157,6 +158,30 @@ describe("parseFlowAudit / flowAuditProblem", () => {
     expect(parseFlowAudit(audit())).toEqual({ ok: true, verdict: "clean", sha: H2 });
     expect(flowAuditProblem(audit(), H2)).toBeUndefined();
     expect(flowAuditProblem(audit({ sha: H2.slice(0, 7) }), H2)).toBeUndefined();
+  });
+
+  describe("a comment the bot stamped (role ticket)", () => {
+    const m = { role: "flow-auditor" as const, ticketId: "a1b2c3d4", dispatchId: "ctx_aud1", sha: H2 };
+    test("a stamped clean audit parses clean and stands on the head", () => {
+      expect(parseFlowAudit(stampBody(audit(), m))).toEqual({ ok: true, verdict: "clean", sha: H2 });
+      expect(flowAuditProblem(stampBody(audit(), m), H2)).toBeUndefined();
+    });
+    test("a stamped bullshit found parses as such and does not stand", () => {
+      const body = stampBody(audit({ verdict: "bullshit found", status: "FALSE" }), m);
+      expect(parseFlowAudit(body)).toEqual({ ok: true, verdict: "bullshit found", sha: H2 });
+      expect(flowAuditProblem(body, H2)).toContain("bullshit found");
+    });
+    test("the stamp above the last line is still rejected", () => {
+      const above = `${audit().trimEnd().split("\n").slice(0, -1).join("\n")}\n<!-- jarvis-verdict role=flow-auditor ticket=a1b2c3d4 dispatch=ctx_aud1 sha=${H2} -->\nVERDICT: clean\n`;
+      expect(parseFlowAudit(above)).toMatchObject({ ok: false, reason: "the marker appears above the last line" });
+    });
+    test("a malformed trailing marker is not stripped, so the audit still fails", () => {
+      expect(parseFlowAudit(`${audit()}\n<!-- jarvis-verdict role=flow-auditor ticket=zz -->`)).toMatchObject({ ok: false });
+    });
+    test("an unstamped body behaves as before", () => {
+      expect(parseFlowAudit(audit())).toEqual({ ok: true, verdict: "clean", sha: H2 });
+      expect(parseFlowAudit(`${audit()}trailing words`)).toMatchObject({ ok: false });
+    });
   });
 
   test("two VERDICT lines are rejected, whichever order", () => {
