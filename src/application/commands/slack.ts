@@ -3,7 +3,7 @@
 import { BOMB_SIZE, DEFAULT_CATEGORY, parseCategories, pickBomb, renderCategories } from "../../domain/emoji.ts";
 import { parseMessageLink, parsePostTarget } from "../../domain/slackLinks.ts";
 import { UNSIGNED } from "../../domain/messageFooter.ts";
-import { runWorkflowTurn, WORKFLOW_MIN_ROLE, type WorkflowDeps } from "../workflow.ts";
+import { playgroundWorkflowRefusal, runWorkflowTurn, WORKFLOW_MIN_ROLE, type WorkflowDeps } from "../workflow.ts";
 import { afterWorkflowTurn, steerWorker } from "../workflowContinue.ts";
 import { allowanceFor, limitFor, PAL_WINDOW_MS, setLimit, type CommandLimitDeps } from "../commandLimits.ts";
 import { forHowLong } from "../../domain/runControl.ts";
@@ -159,6 +159,9 @@ Up to ${BOMB_SIZE} reactions; no category means *${DEFAULT_CATEGORY}*.`;
       }
       if (!sub) return `What should I work on? \`${prefix} workflow <task>\``;
       if (!deps.llm) return "My brain is not wired up right now.";
+      // the owner's playground: no workflow starts (its worker would run on the host), and no record is left behind
+      const barred = playgroundWorkflowRefusal(deps as WorkflowDeps, channelId, threadTs, actor);
+      if (barred) return barred;
 
       const workflow = deps.workflows.start(
         {

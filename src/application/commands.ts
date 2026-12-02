@@ -67,6 +67,7 @@ export {
   type CommandInfo,
 } from "./commands/shared.ts";
 import { logAndIgnore } from "./ignoredError.ts";
+import { containedDeps } from "./playgroundGuard.ts";
 
 export const COMMANDS: readonly CommandDef[] = [
   {
@@ -371,7 +372,8 @@ export const dispatchCommand = async (
   }
   try {
     const result = await command.run({
-      deps,
+      // the owner's command in a playground thread starts its models contained (`playgroundGuard.ts`)
+      deps: containedDeps(deps, actor, channelId, opts.threadTs),
       actor,
       channelId,
       threadTs: opts.threadTs,

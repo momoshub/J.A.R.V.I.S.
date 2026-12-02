@@ -1,0 +1,61 @@
+/**
+ * The owner's playground, for everything the owner types as a COMMAND in a playground thread.
+ *
+ * `handleMessage` contains the owner's chat turns there. A command is another way to start a model (`ask`, `btw`, `workflow`, the
+ * errands, `quick-review`, the adapter commands, ...), each building its own policy, and most build the OWNER's (`toolPolicy("owner")`)
+ * because the owner is who typed it. Listing them one by one leaves the next new command uncontained, so the class is closed here
+ * instead: a command the owner runs in a live playground thread gets deps whose `toolPolicy` and `llm` can only produce the
+ * playground's reduced, container-required policy, whatever the command asks for. A command that needs the host login (`useHostLogin`)
+ * is refused by the spawn itself (`requireContainer`), never run on the host.
+ */
+import { playgroundRoleRefusal } from "../domain/playground.ts";
+import { seededBook } from "../domain/roleSeed.ts";
+import type { RoleBook } from "../domain/roles.ts";
+import type { ToolPolicy } from "../domain/toolPolicy.ts";
+import type { UserRole } from "../domain/types.ts";
+import type { PlaygroundRepo } from "../infrastructure/db/playgroundRepo.ts";
+import type { Clock, LlmCompleteParams, LlmPort } from "./ports.ts";
+
+type Guarded = {
+  playground?: Pick<PlaygroundRepo, "active">;
+  ownerSlackId?: string;
+  clock: Clock;
+  roles?: RoleBook;
+  toolPolicy?: (role: UserRole, channelId?: string) => ToolPolicy;
+  llm?: LlmPort;
+};
+
+/** The same deps, or a copy whose model calls are the playground's (when this actor is the owner and the thread is a live playground). */
+export const containedDeps = <D extends Guarded>(deps: D, actor: { slackId: string }, channelId: string, threadTs: string | undefined): D => {
+  if (!threadTs || !deps.ownerSlackId || actor.slackId !== deps.ownerSlackId) return deps;
+  const entry = deps.playground?.active(channelId, threadTs, deps.clock());
+  if (!entry) return deps;
+  const why = playgroundRoleRefusal(deps.roles ?? seededBook(), entry.role);
+  const policyOf = (channel?: string): ToolPolicy => {
+    if (why) throw new Error(`this thread is a playground, but its role no longer qualifies: ${why}`);
+    if (!deps.toolPolicy) throw new Error("this thread is a playground and this process cannot build the contained policy");
+    return { ...deps.toolPolicy(entry.role, channel ?? channelId), requireContainer: true };
+  };
+  // Not the caller's policy, not the owner's own-message bit or a watch grant on the bill: only the reduced policy (and its time or model).
+  const force = (p: LlmCompleteParams): LlmCompleteParams => {
+    const { ownMessage: _own, watchGrant: _grant, ...bill } = p.bill ?? ({} as NonNullable<LlmCompleteParams["bill"]>);
+    return {
+      ...p,
+      policy: { ...policyOf(), ...(p.policy?.timeoutMs ? { timeoutMs: p.policy.timeoutMs } : {}), ...(p.policy?.model ? { model: p.policy.model } : {}) },
+      ...(p.bill ? { bill } : {}),
+    };
+  };
+  const llm = deps.llm;
+  return {
+    ...deps,
+    toolPolicy: (_role: UserRole, channel?: string) => policyOf(channel),
+    ...(llm
+      ? {
+          llm: {
+            complete: (p: LlmCompleteParams) => llm.complete(force(p)),
+            ...(llm.stream ? { stream: (p: LlmCompleteParams, sink: Parameters<NonNullable<LlmPort["stream"]>>[1]) => llm.stream!(force(p), sink) } : {}),
+          },
+        }
+      : {}),
+  };
+};

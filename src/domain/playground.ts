@@ -148,6 +148,6 @@ export const playgroundHelpText = (prefix: string): string =>
     `- \`${prefix} playground off\` - end it now. It also ends by itself when the time is up, and survives a restart until then.`,
     `- \`${prefix} playground status\` - this thread's playground: role and expiry, and any other live ones.`,
     "A contained turn acts as a reduced role (default the lowest-ranked one, `--as` picks another; never the owner, admin, a full-access role or one that can start Orca workers): its ticket must not carry the owner's power through the broker, or it could still drive owner commands from inside the box.",
-    "Only your turns change: a command you type in the thread (`ask`, `btw`, ...) still runs as you on the host, as before. Work a playground turn leaves behind (a watch, a hand-back) that fires after it ended runs as you on the host.",
+    "What changes: your turns in the thread, and every model a command you type there starts (`ask`, `btw`, `quick-review`, the errands, ...): they run contained as the playground role, and one that needs the host login is refused. A `workflow` is refused in a playground thread, because its worker would run on the host. Commands that start no model (`remind`, `follow`, ...) run as you, as before. Work a playground turn leaves behind (a watch, a hand-back) that fires after it ended runs as you on the host.",
     "Needs `TURN_SANDBOX=container` and the container service up; otherwise `on` refuses and a turn never runs on the host as if it were contained.",
   ].join("\n");

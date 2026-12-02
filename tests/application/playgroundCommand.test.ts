@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { dispatchCommand, type CommandDeps } from "../../src/application/commands.ts";
 import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo.ts";
-import { OWNER, actor, build } from "./commandsFixture.ts";
+import { OWNER, actor, build, db } from "./commandsFixture.ts";
+import { toolPolicyFor } from "../../src/domain/toolPolicy.ts";
+import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts";
+import { playgroundWorkflowRefusal, runFrontTurn, runWorkflowTurn, type WorkflowDeps } from "../../src/application/workflow.ts";
+import type { LlmCompleteParams } from "../../src/application/ports.ts";
 import { bridgeUser } from "../../src/application/commandTickets.ts";
 
 const HOUR = 3_600_000;
@@ -126,5 +130,105 @@ describe("a playground turn's commands fail closed where the owner's id is compa
     expect(await run(asPlayground, "coordinator status")).toContain("owner alone");
     expect(await run(actor(), "claim release bug:1 --force")).toContain("Released");
     expect(await run(asPlayground, "claim release bug:1 --force")).toContain("Only the owner force-releases");
+  });
+});
+
+describe("a command the owner types in a playground thread starts its models contained", () => {
+  const NOW = 1_000_000;
+  const policyOpts = { fullCwd: "/work", sandboxCwd: "/scratch" };
+  const setup = (on: boolean) => {
+    const calls: LlmCompleteParams[] = [];
+    const repo = createPlaygroundRepo(openDatabase(":memory:"));
+    if (on) repo.start({ channelId: "C7", threadTs: "5.5", role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
+    const deps: CommandDeps = {
+      ...build(),
+      clock: () => NOW,
+      playground: { ...repo, ready: async () => undefined },
+      toolPolicy: (role) => toolPolicyFor(role, policyOpts),
+      llm: { complete: async (p) => (calls.push(p), "answer") },
+    };
+    return { deps, calls };
+  };
+
+  test("`ask` runs under the reduced, container-required policy, without the owner bit on its bill", async () => {
+    const { deps, calls } = setup(true);
+    expect(await dispatchCommand(deps, actor(), "C7", "ask what is up", { threadTs: "5.5" })).toBe("answer");
+    expect(calls[0]?.policy).toMatchObject({ skipPermissions: false, requireContainer: true, cwd: "/scratch" });
+    expect(calls[0]?.bill?.ownMessage).toBeUndefined();
+    expect(calls[0]?.bill?.actor).toBe(OWNER);
+  });
+
+  test("a command that builds the OWNER's policy itself (the errands, quick-review, adapter) still gets the reduced one", async () => {
+    const { deps, calls } = setup(true);
+    // what every such command does: `deps.toolPolicy?.("owner")`, and a model call that spreads it
+    const guardedDeps = (await import("../../src/application/playgroundGuard.ts")).containedDeps(deps, actor(), "C7", "5.5");
+    const full = guardedDeps.toolPolicy!("owner");
+    await guardedDeps.llm!.complete({ system: "s", messages: [], assistantName: "x", policy: { ...full, skipPermissions: true, cwd: "/work", timeoutMs: 9 } });
+    await guardedDeps.llm!.complete({ system: "s", messages: [], assistantName: "x" }); // no policy at all would default to full access
+    for (const c of calls) expect(c.policy).toMatchObject({ skipPermissions: false, requireContainer: true });
+    expect(calls[0]?.policy?.cwd).toBe("/scratch");
+    expect(calls[0]?.policy?.timeoutMs).toBe(9);
+  });
+
+  test("outside a playground, another thread, another person: untouched (full access for the owner)", async () => {
+    const off = setup(false);
+    await dispatchCommand(off.deps, actor(), "C7", "ask hi", { threadTs: "5.5" });
+    expect(off.calls[0]?.policy?.skipPermissions).toBe(true);
+    expect(off.calls[0]?.policy?.requireContainer).toBeUndefined();
+    const on = setup(true);
+    await dispatchCommand(on.deps, actor(), "C7", "ask hi", { threadTs: "6.6" });
+    expect(on.calls[0]?.policy?.skipPermissions).toBe(true);
+    await dispatchCommand(on.deps, actor({ slackId: "U0OTHER", role: "executer" }), "C7", "ask hi", { threadTs: "5.5" });
+    expect(on.calls[1]?.policy?.requireContainer).toBeUndefined();
+  });
+
+  test("a role that stopped qualifying, or no policy builder, makes the command's model call throw instead of running", async () => {
+    const lost = setup(true);
+    lost.deps.playground!.start({ channelId: "C7", threadTs: "5.5", role: "admin", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
+    expect(await dispatchCommand(lost.deps, actor(), "C7", "ask hi", { threadTs: "5.5" })).toContain("no longer qualifies");
+    expect(lost.calls).toEqual([]);
+    const bare = setup(true);
+    delete (bare.deps as { toolPolicy?: unknown }).toolPolicy;
+    expect(await dispatchCommand(bare.deps, actor(), "C7", "ask hi", { threadTs: "5.5" })).toContain("cannot build the contained policy");
+    expect(bare.calls).toEqual([]);
+  });
+});
+
+describe("a workflow never runs in the owner's playground thread", () => {
+  const NOW = 1_000_000;
+  const setup = () => {
+    const calls: LlmCompleteParams[] = [];
+    const repo = createPlaygroundRepo(openDatabase(":memory:"));
+    repo.start({ channelId: "C7", threadTs: "5.5", role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
+    const base = build();
+    const deps: CommandDeps & WorkflowDeps = {
+      ...base,
+      clock: () => NOW,
+      playground: { ...repo, ready: async () => undefined },
+      workflows: createWorkflowRepo(db),
+      llm: { complete: async (p) => (calls.push(p), "step done") },
+    };
+    return { deps, calls };
+  };
+
+  test("`workflow <task>` is refused before anything is recorded or started", async () => {
+    const { deps, calls } = setup();
+    const out = await dispatchCommand(deps, actor(), "C7", "workflow fix the bug", { threadTs: "5.5" });
+    expect(out).toContain("playground");
+    expect(out).toContain("Nothing ran");
+    expect(calls).toEqual([]);
+    expect(deps.workflows!.activeFor("C7", "5.5")).toBeUndefined();
+    // another thread still starts one
+    expect(await dispatchCommand(deps, actor(), "C7", "workflow fix the bug", { threadTs: "6.6" })).not.toContain("Nothing ran");
+  });
+
+  test("a workflow already there (started before `on`): the worker step, its auto-continue and the front turn all stand down", async () => {
+    const { deps, calls } = setup();
+    const wf = deps.workflows!.start({ channelId: "C7", threadTs: "5.5", sessionId: "s1", task: "t", startedBy: OWNER }, NOW);
+    const who = actor();
+    expect(await runWorkflowTurn(deps, wf, who, "go", false)).toMatchObject({ wantsContinue: false, text: expect.stringContaining("Nothing ran") });
+    expect(await runFrontTurn(deps, wf, who, "hi", "digest")).toMatchObject({ steers: [], text: expect.stringContaining("Nothing ran") });
+    expect(calls).toEqual([]);
+    expect(playgroundWorkflowRefusal(deps, "C7", "5.5", actor({ slackId: "U0OTHER" }))).toBeUndefined();
   });
 });

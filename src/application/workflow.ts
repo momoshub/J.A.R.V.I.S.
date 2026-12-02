@@ -8,6 +8,7 @@
  *
  * The session id lives in the database, so a bot restart does not lose it.
  */
+import type { PlaygroundRepo } from "../infrastructure/db/playgroundRepo.ts";
 import { frontPrompt, workflowPrompt } from "../domain/workflowPrompt.ts";
 import { createMarkerFilter, parseContinue } from "../domain/workflowContinue.ts";
 import { createSteerFilter, FRONT_TIMEOUT_MS, frontMessage, parseSteers } from "../domain/workflowFront.ts";
@@ -32,12 +33,25 @@ export type WorkflowDeps = {
   llm?: LlmPort;
   clock: Clock;
   toolPolicy?: (role: UserRole, channelId?: string) => ToolPolicy;
+  /** The owner's playground threads and the owner's id: a workflow's worker would run on the host, so none runs in one (`playgroundWorkflowRefusal`). */
+  playground?: Pick<PlaygroundRepo, "active">;
+  ownerSlackId?: string;
   /** The stored roles (Orca is a grant). Absent means the seeded defaults. */
   roles?: RoleBook;
   botInfo?: () => { botName: string; model: string };
   /** Fresh session id; injected so tests are deterministic. */
   newSessionId?: () => string;
 };
+
+/**
+ * Why a workflow may not run in this thread, or undefined. A workflow's worker (and its front) runs as the owner with the owner's
+ * policy, on the host: in a playground thread that would put the owner's full access inside a thread marked as contained, so the
+ * owner's workflow stays out of it (the owner's `playground off`, or another thread, first).
+ */
+export const playgroundWorkflowRefusal = (deps: Pick<WorkflowDeps, "playground" | "ownerSlackId" | "clock">, channelId: string, threadTs: string, actor: AllowedUser): string | undefined =>
+  !!deps.ownerSlackId && actor.slackId === deps.ownerSlackId && deps.playground?.active(channelId, threadTs, deps.clock())
+    ? "🧪 This thread is a playground: a workflow's worker would run on the host as you, outside the container, so none runs here. Nothing ran. `playground off` first, or start the workflow in another thread."
+    : undefined;
 
 const botNameOf = (deps: WorkflowDeps): string => deps.botInfo?.().botName ?? "Assistant";
 
@@ -85,6 +99,8 @@ export const runWorkflowTurn = async (
   signal?: AbortSignal,
 ): Promise<WorkflowTurn> => {
   if (!deps.llm) return { text: "My brain is not wired up right now.", wantsContinue: false };
+  const barred = playgroundWorkflowRefusal(deps, workflow.channelId, workflow.threadTs, actor);
+  if (barred) return { text: barred, wantsContinue: false };
   const name = botNameOf(deps);
   const base = deps.toolPolicy?.(actor.role, workflow.channelId) ?? { skipPermissions: true };
   let usage: LlmUsage | undefined;
@@ -144,6 +160,8 @@ export const runFrontTurn = async (
   signal?: AbortSignal,
 ): Promise<FrontTurn> => {
   if (!deps.llm) return { text: "My brain is not wired up right now.", steers: [] };
+  const barred = playgroundWorkflowRefusal(deps, workflow.channelId, workflow.threadTs, actor);
+  if (barred) return { text: barred, steers: [] };
   const name = botNameOf(deps);
   const base = deps.toolPolicy?.(actor.role, workflow.channelId) ?? { skipPermissions: true };
   const sessionId = workflow.frontSessionId ?? (deps.newSessionId ?? (() => crypto.randomUUID()))();
