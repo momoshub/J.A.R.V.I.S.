@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -35,7 +35,7 @@ beforeEach(() => {
   const shims = join(dir, "shims");
   mkdirSync(home);
   mkdirSync(shims);
-  writeFileSync(join(shims, "bun"), "#!/usr/bin/env bash\necho \"bun $*\" >> \"$BUN_LOG\"\n");
+  writeFileSync(join(shims, "bun"), "#!/usr/bin/env bash\necho \"bun $* @$(basename \"$PWD\")\" >> \"$BUN_LOG\"\n");
   chmodSync(join(shims, "bun"), 0o755);
   env = {
     ...process.env,
@@ -50,6 +50,8 @@ beforeEach(() => {
   mkdirSync(join(repo, "bin"));
   copyFileSync(script, join(repo, "bin", "worker-checkout.sh"));
   writeFileSync(join(repo, "a.txt"), "main\n");
+  mkdirSync(join(repo, "web"));
+  writeFileSync(join(repo, "web", "package.json"), "{}\n");
   git(repo, "add", "-A");
   git(repo, "commit", "--quiet", "-m", "main");
   git(repo, "branch", "-M", "main");
@@ -73,7 +75,10 @@ describe("worker-checkout.sh", () => {
     expect(git(folder, "rev-parse", "HEAD")).toBe(headSha);
     expect(git(folder, "branch", "--show-current")).toBe("");
     expect(Bun.file(join(folder, "a.txt")).text()).resolves.toBe("pr head\n");
-    expect(Bun.file(env.BUN_LOG as string).text()).resolves.toContain("bun install");
+    // the dashboard's deps too: the root suite boots the real router (tests/web/bootOrder.test.ts)
+    const log = readFileSync(env.BUN_LOG as string, "utf8");
+    expect(log).toContain("bun install --frozen-lockfile @pr-7");
+    expect(log).toContain("bun install --frozen-lockfile @web");
     // the main checkout is untouched
     expect(git(repo, "log", "--format=%s", "-1")).toBe("main");
   });

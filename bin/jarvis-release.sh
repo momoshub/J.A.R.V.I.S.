@@ -104,6 +104,8 @@ cmd_prepare() {
     : > "$dir/.building"
     if ! git -C "$src" archive "$sha" | tar -x -C "$dir"; then rm -rf "$dir"; say "cannot export $sha"; return 1; fi
     if ! (cd "$dir" && bun install --frozen-lockfile >&2); then rm -rf "$dir"; say "bun install failed for $sha"; return 1; fi
+    # the dashboard's own deps too: `bun test` boots the real router (tests/web/bootOrder.test.ts) and jarvis-restart.sh runs it here
+    if [ -d "$dir/web" ] && ! (cd "$dir/web" && bun install --frozen-lockfile >&2); then rm -rf "$dir"; say "bun install (web) failed for $sha"; return 1; fi
     rm -f "$dir/.building"
   fi
   echo "$dir"

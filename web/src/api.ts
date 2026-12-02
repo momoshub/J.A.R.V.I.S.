@@ -2,35 +2,34 @@
  * Tiny JSON API client. Requests go to the same-origin `/api` with the admin secret as a bearer
  * (`dashboardKey.ts`: `bin/dashboard-open.sh` hands it over in the URL fragment).
  */
-import { currentKey, forgetKey } from "./dashboardKey.ts";
+import { currentKey, forgetKeyIfSent, NOT_SIGNED_IN } from "./dashboardKey.ts";
 
-const headers = (): HeadersInit => {
-  const key = currentKey();
-  return { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) };
-};
+const headers = (key: string | undefined): HeadersInit => ({ "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) });
 
-/** A 401 means the secret is missing or stale: drop a stale one and say how to sign in. */
-const failure = async (res: Response, what: string): Promise<Error> => {
+/** A 401 means the secret is missing or stale: drop the stale one that was sent (never a newer one) and say how to sign in. */
+const failure = async (res: Response, what: string, sent: string | undefined): Promise<Error> => {
   if (res.status === 401) {
-    forgetKey();
-    return new Error("Not signed in: run bin/dashboard-open.sh on the machine that runs the bot to open the dashboard with its secret.");
+    forgetKeyIfSent(sent);
+    return new Error(NOT_SIGNED_IN);
   }
   return new Error((await res.json().catch(() => ({}))).error ?? what);
 };
 
 export const get = async <T>(path: string): Promise<T> => {
-  const res = await fetch(`/api/${path}`, { headers: headers() });
-  if (!res.ok) throw await failure(res, `GET ${path} failed`);
+  const sent = currentKey();
+  const res = await fetch(`/api/${path}`, { headers: headers(sent) });
+  if (!res.ok) throw await failure(res, `GET ${path} failed`, sent);
   return res.json() as Promise<T>;
 };
 
 export const post = async <T = { ok: true }>(path: string, body: unknown): Promise<T> => {
+  const sent = currentKey();
   const res = await fetch(`/api/${path}`, {
     method: "POST",
-    headers: headers(),
+    headers: headers(sent),
     body: JSON.stringify(body ?? {}),
   });
-  if (!res.ok) throw await failure(res, `POST ${path} failed`);
+  if (!res.ok) throw await failure(res, `POST ${path} failed`, sent);
   return (await res.json().catch(() => ({}))) as T;
 };
 
