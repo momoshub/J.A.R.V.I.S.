@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 # Has anything new been said in this thread?
 #
-#   slack-wait.sh <channel> <thread-ts> <after-ts> [from-user-id]
+#   slack-wait.sh <channel> <thread-ts> <after-ts> [from-user-id] [own-ids]
 #
 # Exits 0 as soon as a reply newer than <after-ts> exists (optionally only one
-# from a given person), 1 while there is nothing new, and 2 if the thread could
+# from a given person) and prints "ts=<its ts> <what it said>" - the ts is what
+# the next watch on this thread starts after. A post by <own-ids> (the bot's user id
+# and bot id, comma separated: the bot itself) never counts: its own message in the thread is not the answer. 1 while there is nothing new, and 2 if the thread could
 # not be read for good (channel_not_found, thread_not_found, invalid_auth,
 # missing_scope, not_in_channel on a private channel, an unreadable answer): a watch counts exit 2 as a BROKEN check
 # and gives up after ten in a row, with the reason from stderr. A read that
 # fails for a moment (ratelimited, fatal_error, internal_error,
 # service_unavailable, request_timeout, or no answer at all from the proxy) is
 # "not yet", exit 1, so an outage of Slack never ends a long watch.
+#
+# This poll is the FALLBACK of `watch reply`: the Slack message event fires the
+# watch the moment a reply lands (application/replyWatch.ts), and this catches
+# what an event missed, so it runs every few minutes, not every minute.
 #
 # This is what lets the bot wait for an ANSWER: another agent's investigation
 # posted back into the thread, a colleague confirming a deploy, Amazon Q
@@ -31,6 +37,7 @@ channel=${1:?channel}
 thread=${2:?thread ts}
 after=${3:?after ts}
 from=${4:-}
+self=${5:-}
 
 # <thread-ts> may be a REPLY's ts (a link to a message inside a thread): Slack then
 # returns just that one message, so the check would sit at exit 1 forever. Ask
@@ -73,6 +80,7 @@ while [ "$page" -lt "$max_pages" ]; do
 import json, sys
 after = float(sys.argv[1])
 who = sys.argv[2]
+me = sys.argv[4]
 raw = sys.stdin.read()
 if not raw.strip():
     print("no answer from Slack", file=sys.stderr)
@@ -93,13 +101,16 @@ for m in d.get("messages", []):
         continue
     if ts <= after:
         continue
+    # Its own post is never the answer the bot waits for.
+    if me and (m.get("user") in me.split(",") or m.get("bot_id") in me.split(",")):
+        continue
     if who and m.get("user") != who and m.get("bot_id") != who:
         continue
     # Something was said, and it was not the thread parent being re-read.
-    print("hit " + m.get("text", "")[:300].replace("\n", " "))
+    print("hit ts=" + str(m.get("ts")) + " " + m.get("text", "")[:300].replace("\n", " "))
     sys.exit(0)
 print("none " + ((d.get("response_metadata") or {}).get("next_cursor") or ""))
-' "$after" "$from" "$TRANSIENT") || exit $?
+' "$after" "$from" "$TRANSIENT" "$self") || exit $?
   case "$res" in
     hit*) printf '%s\n' "${res#hit }"; exit 0 ;;
   esac

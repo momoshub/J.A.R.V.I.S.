@@ -92,6 +92,8 @@ export type CommandDeps = {
   artifactScript?: string;
   /** Absolute path of the "has anything new been said" helper, for `watch reply`. */
   slackWaitScript?: string;
+  /** The bot's own Slack user id, so a `watch reply` never counts the bot's own post as the answer. */
+  botUserId?: () => Promise<string | undefined>;
   /** Why a shell check may not be armed (`sh -n` and one dry run), or `undefined` when it may; absent skips the check. */
   validateCheck?: (cmd: string) => Promise<string | undefined>;
   /** The command that runs `bin/orca-worker-wait.ts` (bun + script), for `watch worker`. */
