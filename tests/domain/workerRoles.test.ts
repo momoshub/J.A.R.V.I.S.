@@ -130,6 +130,10 @@ describe("raw osascript", () => {
       const deny = ROLE_PROFILES[r].deny;
       for (const p of ["osascript:*", "*/osascript*", "env osascript:*", "*=* osascript*"]) expect(deny).toContain(`Bash(${p})`);
       expect(ROLE_PROFILES[r].allow.some((a) => a.includes("osascript"))).toBe(false);
+      // the raw driver is as bad as osascript: `agent-desktop press cmd+w` was the incident's own command
+      for (const p of ["agent-desktop:*", "*/agent-desktop*", "env agent-desktop:*", "bunx agent-desktop:*", "npx agent-desktop:*"]) expect(deny).toContain(`Bash(${p})`);
+      expect(deny).not.toContain("Bash(*=* agent-desktop*)");
+      expect(ROLE_PROFILES[r].allow.some((a) => a.includes("agent-desktop"))).toBe(false);
     }
   });
 });

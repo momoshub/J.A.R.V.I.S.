@@ -140,4 +140,33 @@ describe("targetProblem", () => {
     expect(targetProblem("agent-desktop", ["snapshot", "--app", "Brave Browser"])).toBeNull();
     expect(targetProblem("agent-desktop", ["launch", "Brave Browser"])).toBeNull();
   });
+
+  test("a global option with a value in front of the subcommand does not hide it", () => {
+    // review round 1: `--session s1 press cmd+w` read "s1" as the subcommand and passed
+    expect(targetProblem("agent-desktop", ["--session", "s1", "press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["--trace", "/tmp/t", "--agent-id", "a", "type", "hello"])).toContain("@<ref>");
+    expect(targetProblem("agent-desktop", ["--session", "s1", "mouse-click", "--xy", "1,2"])).toContain("coordinate");
+    expect(targetProblem("agent-desktop", ["--session", "s1", "press", "return", "--app", "Brave Browser"])).toBeNull();
+    expect(isReadOnly("agent-desktop", ["--session", "s1", "snapshot", "--app", "Brave Browser"])).toBe(true);
+    expect(isReadOnly("agent-desktop", ["--session", "s1", "press", "cmd+w"])).toBe(false);
+  });
+
+  test("batch and mcp run other commands behind the check, so they are refused", () => {
+    expect(targetProblem("agent-desktop", ["batch", '[{"command":"press","args":{"combo":"cmd+w"}}]'])).toContain("batch");
+    expect(targetProblem("agent-desktop", ["--session", "s", "mcp"])).toContain("mcp");
+  });
+
+  test("any screen point is refused, on drag and hover too, in both flag forms", () => {
+    expect(targetProblem("agent-desktop", ["drag", "--from-xy", "1,2", "--to-xy", "3,4", "--headed"])).toContain("--from-xy");
+    expect(targetProblem("agent-desktop", ["drag", "--from-xy=-1,2", "--to", "@s:e1"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["hover", "--xy", "5,6", "--headed"])).toContain("--xy");
+    expect(targetProblem("agent-desktop", ["hover", "--xy=5,6"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["drag", "--from", "@s:e1", "--to", "@s:e2", "--headed"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["hover", "@s:e1", "--headed"])).toBeNull();
+  });
+
+  test("type needs the ref as its first argument, not anywhere", () => {
+    expect(targetProblem("agent-desktop", ["type", "hello", "@bob"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["--session", "s", "type", "@s1:e4", "hello"])).toBeNull();
+  });
 });

@@ -52,7 +52,7 @@ export const isDesktopDriver = (name: string): name is DesktopDriver =>
 
 /** True when the command only reads the screen, so no lock is needed. */
 export const isReadOnly = (driver: DesktopDriver, args: readonly string[]): boolean => {
-  const sub = args.find((a) => !a.startsWith("-"));
+  const sub = driver === "agent-desktop" ? positionals(args)[0] : args.find((a) => !a.startsWith("-"));
   if (!sub) return args.length === 0 || args.every((a) => /^(-h|--help|-V|--version)$/.test(a));
   return READ_ONLY[driver].has(sub);
 };
@@ -71,6 +71,28 @@ export const releasesKeysAfter = (driver: DesktopDriver, args: readonly string[]
 
 /** agent-desktop commands that act at an absolute screen point: whatever is under it gets the click. */
 const COORDINATE_COMMANDS: ReadonlySet<string> = new Set(["mouse-click", "mouse-move", "mouse-down", "mouse-up", "mouse-wheel"]);
+/** Flags that carry a screen point on any command (`drag --from-xy`, `hover --xy`, ...). */
+const COORDINATE_FLAGS = ["--xy", "--from-xy", "--to-xy"] as const;
+/** Commands that run other commands, so the check above never sees what they run. */
+const RUNS_OTHER_COMMANDS: ReadonlySet<string> = new Set(["batch", "mcp"]);
+/** agent-desktop options that take a value as the next argument; the value is not the subcommand. */
+const VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "--session", "--agent-id", "--trace", "--screenshot", "-w", "--wait-for", "--wait-for-gone", "--wait-timeout",
+  "--app", "--window-id", "--timeout-ms",
+]);
+
+/** The arguments that are neither a flag nor a flag's value, in order: the subcommand first. */
+const positionals = (args: readonly string[]): string[] => {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? "";
+    if (VALUE_FLAGS.has(a)) i++;
+    else if (!a.startsWith("-")) out.push(a);
+  }
+  return out;
+};
+
+const hasFlag = (args: readonly string[], name: string): boolean => args.some((a) => a === name || a.startsWith(`${name}=`));
 
 const flagValue = (args: readonly string[], name: string): string | undefined => {
   for (let i = 0; i < args.length; i++) {
@@ -91,28 +113,37 @@ const flagValue = (args: readonly string[], name: string): string | undefined =>
  * the screen happens to be, so the wrapper refuses it instead of guessing:
  * - `agent-desktop press` needs `--app <name>` (or `--window-id`), which sends the keys to that
  *   process without stealing focus;
- * - `agent-desktop type` needs an `@ref` from a snapshot;
+ * - `agent-desktop type` needs an `@ref` from a snapshot as its first argument;
  * - `mac-ui type` / `key` need the app as their first argument;
- * - absolute-coordinate mouse commands are refused outright: use `click @ref`.
+ * - anything at an absolute screen point (`mouse-*`, any `--xy`, `--from-xy`, `--to-xy`) is refused:
+ *   use `click @ref`;
+ * - `batch` and `mcp` run other commands behind this check, so they are refused.
+ * The subcommand is found past the global options that take a value (`--session s1 press ...`).
+ * Closing a tab with a targeted `press cmd+w --app ...` is still allowed: that one rests on the prompt.
  */
 export const targetProblem = (driver: DesktopDriver, args: readonly string[]): string | null => {
-  const sub = args.find((a) => !a.startsWith("-"));
   if (driver === "mac-ui") {
+    const sub = args.find((a) => !a.startsWith("-"));
     if (sub !== "type" && sub !== "key") return null;
     const target = args[args.indexOf(sub) + 1];
     if (target && !target.startsWith("-")) return null;
     return `mac-ui ${sub} needs the app it is for: \`mac-ui ${sub} "<app>" ...\`. Without one the ${sub === "key" ? "keys" : "text"} would go to whatever has focus`;
   }
-  if (sub && COORDINATE_COMMANDS.has(sub)) {
-    return `agent-desktop ${sub} acts at a screen coordinate, so it hits whatever is under that point (another app's tab, a Slack window). Take a snapshot of the app and use \`click @<ref>\` instead`;
+  const [sub, first] = positionals(args);
+  if (sub && RUNS_OTHER_COMMANDS.has(sub)) {
+    return `agent-desktop ${sub} runs other commands behind this check, so it is refused. Run each command on its own, with its target`;
+  }
+  const point = COORDINATE_FLAGS.find((f) => hasFlag(args, f));
+  if ((sub && COORDINATE_COMMANDS.has(sub)) || point) {
+    return `agent-desktop ${sub ?? ""}${point ? ` ${point}` : ""} acts at a screen coordinate, so it hits whatever is under that point (another app's tab, a Slack window). Take a snapshot of the app and use \`click @<ref>\` instead`;
   }
   if (sub === "press") {
     if (flagValue(args, "--app") || flagValue(args, "--window-id")) return null;
     return "agent-desktop press needs a target app: pass `--app \"<app>\"` (or `--window-id <id>` from list-windows). Without one the keys go to whatever has focus, such as the owner's chat or another browser tab";
   }
   if (sub === "type") {
-    if (args.some((a) => /^@\S/.test(a))) return null;
-    return "agent-desktop type needs an element ref from a snapshot: `type @<ref> \"<text>\"`. Typing with no element sends the text to whatever has focus";
+    if (first && /^@\S/.test(first)) return null;
+    return "agent-desktop type needs an element ref from a snapshot as its first argument: `type @<ref> \"<text>\"`. Typing with no element sends the text to whatever has focus";
   }
   return null;
 };
