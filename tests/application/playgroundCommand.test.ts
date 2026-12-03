@@ -419,7 +419,7 @@ describe("a contained turn's bridge runs an allowlist of commands, and a role ma
 
   test("every command outside the allowlist is refused with one line, whatever the role was granted", async () => {
     const { deps } = withPlayground();
-    for (const line of ["mindful continue https://x.slack.com/archives/C7/p1793700990971739", "tell https://x.slack.com/archives/C7/p1793700990971739 hi", "role list", "post C7 hi", "promote U2", "fanout x", "workflow x", "quick-review https://github.com/o/r/pull/1", "playground off", "stop"]) {
+    for (const line of ["mindful continue https://x.slack.com/archives/C7/p1793700990971739", "tell https://x.slack.com/archives/C7/p1793700990971739 hi", "role list", "post C7 hi", "promote U2", "fanout x", "workflow x", "remind me in 1h x", "watch pr https://github.com/o/r/pull/1 look", "quick-review https://github.com/o/r/pull/1", "playground off", "stop"]) {
       for (const role of ["pal", "executer", "admin"]) {
         const out = await dispatchCommand(deps, asPlayground(role), "C7", line, { fromBrainRun: true, threadTs: "5.5" });
         expect(out).toContain("does not run from a contained playground turn");
@@ -434,6 +434,9 @@ describe("a contained turn's bridge runs an allowlist of commands, and a role ma
       expect(out).not.toContain("does not run from a contained playground turn");
     }
     expect(PLAYGROUND_BRIDGE_COMMANDS.has("mindful")).toBe(false);
+    // what is set now and fires later (a reminder posts as the bot, a watch runs a turn) is not something a contained turn may set
+    expect(PLAYGROUND_BRIDGE_COMMANDS.has("remind")).toBe(false);
+    expect(PLAYGROUND_BRIDGE_COMMANDS.has("watch")).toBe(false);
   });
 
   test("the owner's own typed commands are not on the allowlist path", async () => {
