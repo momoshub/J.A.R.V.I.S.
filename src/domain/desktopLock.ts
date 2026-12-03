@@ -69,6 +69,54 @@ export const isReadOnly = (driver: DesktopDriver, args: readonly string[]): bool
 export const releasesKeysAfter = (driver: DesktopDriver, args: readonly string[]): boolean =>
   !isReadOnly(driver, args) && !(driver === "mac-ui" && args[0] === "release-keys");
 
+/** agent-desktop commands that act at an absolute screen point: whatever is under it gets the click. */
+const COORDINATE_COMMANDS: ReadonlySet<string> = new Set(["mouse-click", "mouse-move", "mouse-down", "mouse-up", "mouse-wheel"]);
+
+const flagValue = (args: readonly string[], name: string): string | undefined => {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? "";
+    if (a.startsWith(`${name}=`) && a.length > name.length + 1) return a.slice(name.length + 1);
+    const next = args[i + 1];
+    if (a === name && next !== undefined && next !== "" && !next.startsWith("-")) return next;
+  }
+  return undefined;
+};
+
+/**
+ * Why a command that sends keys, text or a click is refused, or null when it names its target.
+ *
+ * The gap: a background agent testing in the browser sent `agent-desktop press ...` with no app, so
+ * the keys went to whatever had focus (the owner's Slack, and two of their Brave tabs were closed by
+ * a coordinate click). A key, a typed string or a click that names no app or element lands wherever
+ * the screen happens to be, so the wrapper refuses it instead of guessing:
+ * - `agent-desktop press` needs `--app <name>` (or `--window-id`), which sends the keys to that
+ *   process without stealing focus;
+ * - `agent-desktop type` needs an `@ref` from a snapshot;
+ * - `mac-ui type` / `key` need the app as their first argument;
+ * - absolute-coordinate mouse commands are refused outright: use `click @ref`.
+ */
+export const targetProblem = (driver: DesktopDriver, args: readonly string[]): string | null => {
+  const sub = args.find((a) => !a.startsWith("-"));
+  if (driver === "mac-ui") {
+    if (sub !== "type" && sub !== "key") return null;
+    const target = args[args.indexOf(sub) + 1];
+    if (target && !target.startsWith("-")) return null;
+    return `mac-ui ${sub} needs the app it is for: \`mac-ui ${sub} "<app>" ...\`. Without one the ${sub === "key" ? "keys" : "text"} would go to whatever has focus`;
+  }
+  if (sub && COORDINATE_COMMANDS.has(sub)) {
+    return `agent-desktop ${sub} acts at a screen coordinate, so it hits whatever is under that point (another app's tab, a Slack window). Take a snapshot of the app and use \`click @<ref>\` instead`;
+  }
+  if (sub === "press") {
+    if (flagValue(args, "--app") || flagValue(args, "--window-id")) return null;
+    return "agent-desktop press needs a target app: pass `--app \"<app>\"` (or `--window-id <id>` from list-windows). Without one the keys go to whatever has focus, such as the owner's chat or another browser tab";
+  }
+  if (sub === "type") {
+    if (args.some((a) => /^@\S/.test(a))) return null;
+    return "agent-desktop type needs an element ref from a snapshot: `type @<ref> \"<text>\"`. Typing with no element sends the text to whatever has focus";
+  }
+  return null;
+};
+
 const live = (lock: DesktopLock | null, now: number, ttlMs: number): lock is DesktopLock =>
   lock !== null && now - lock.last < ttlMs;
 

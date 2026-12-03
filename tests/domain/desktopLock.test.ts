@@ -6,6 +6,7 @@ import {
   isDesktopFree,
   isReadOnly,
   releasesKeysAfter,
+  targetProblem,
 } from "../../src/domain/desktopLock.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -98,5 +99,45 @@ describe("modifier keys never stay held", () => {
     expect(src).toContain("kCGEventSourceStatePrivate");
     expect(src).toMatch(/finally \{\s*releaseModifiers\(\);/);
     expect(src).toContain("cmd === 'release-keys'");
+  });
+});
+
+describe("targetProblem", () => {
+  test("agent-desktop press with no app is refused, with the flag to pass", () => {
+    // the incident: `press ...` with no target went to whatever app had focus
+    expect(targetProblem("agent-desktop", ["press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["press", "cmd+w", "--headed"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["press", "cmd+w", "--app"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["press", "cmd+w", "--app", "--headed"])).not.toBeNull();
+  });
+
+  test("a press that names its app or window passes", () => {
+    expect(targetProblem("agent-desktop", ["press", "return", "--app", "Brave Browser"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["--app=Brave Browser", "press", "return"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["press", "return", "--window-id", "w12"])).toBeNull();
+  });
+
+  test("agent-desktop type needs an @ref", () => {
+    expect(targetProblem("agent-desktop", ["type", "hello"])).toContain("@<ref>");
+    expect(targetProblem("agent-desktop", ["type", "@s1:e4", "hello"])).toBeNull();
+  });
+
+  test("mac-ui type and key need the app first; its other commands are not judged here", () => {
+    expect(targetProblem("mac-ui", ["key"])).toContain("needs the app");
+    expect(targetProblem("mac-ui", ["key", "--cmd", "return"])).not.toBeNull();
+    expect(targetProblem("mac-ui", ["type"])).not.toBeNull();
+    expect(targetProblem("mac-ui", ["key", "Brave Browser", "return"])).toBeNull();
+    expect(targetProblem("mac-ui", ["type", "Brave Browser", "hi"])).toBeNull();
+    expect(targetProblem("mac-ui", ["click", "Brave Browser", "Save"])).toBeNull();
+    expect(targetProblem("mac-ui", ["release-keys"])).toBeNull();
+  });
+
+  test("coordinate mouse commands are refused, ref clicks and reads are not", () => {
+    for (const c of ["mouse-click", "mouse-move", "mouse-down", "mouse-up", "mouse-wheel"]) {
+      expect(targetProblem("agent-desktop", [c, "--x", "10", "--y", "20"])).toContain("@<ref>");
+    }
+    expect(targetProblem("agent-desktop", ["click", "@s1:e3"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["snapshot", "--app", "Brave Browser"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["launch", "Brave Browser"])).toBeNull();
   });
 });
