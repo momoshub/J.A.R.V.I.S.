@@ -699,7 +699,7 @@ export const readyMessage = (note: string, waited: number, output?: string): str
   return [
     blocked.length ? blockedLead(blocked) : "",
     worker?.lead ??
-      `The thing you were waiting for is ready (after ${humanDuration(waited)}). Carry on with exactly this, and do not start it over:`,
+      `The thing you were waiting for is ready (after ${humanDuration(waited)}, counted from when THIS watch was set - it says nothing about how long any job or run started since has been going; read that job's own status before you quote a time for it). Carry on with exactly this, and do not start it over:`,
     note,
     "",
     worker?.waiting

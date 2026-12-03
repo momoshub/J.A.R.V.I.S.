@@ -99,6 +99,33 @@ describe("watcher", () => {
     expect(watches.waiting()[0]?.attempts).toBe(1);
   });
 
+  test("a non-zero exit never fires, whatever the check printed (bug #49)", async () => {
+    const created = add();
+    const w = build(async () => ({ code: 1, output: "completed\nin_progress" }));
+    for (let i = 0; i < 5; i++) {
+      now += EVERY;
+      await w.tick();
+    }
+    expect(turns).toHaveLength(0);
+    expect(watches.get(created.id)?.state).toBe("waiting");
+  });
+
+  test("the waited time is counted from this watch's own creation, not from an older watch on the thread (bug #49)", async () => {
+    const DAY = 86_400_000;
+    // An older watch on the same thread waited two days and fired; a new one is set right after.
+    const old = add({ createdAt: now - 2 * DAY, deadlineAt: now + 10 * EVERY });
+    watches.claim(old.id, now, "");
+    const fresh = add();
+    const w = build(async () => ({ code: 0, output: "completed" }));
+    now += EVERY;
+    await w.tick();
+
+    expect(watches.get(fresh.id)?.state).toBe("fired");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain("(after 1m,");
+    expect(turns[0]?.text).not.toContain("1d");
+  });
+
   test("ready hands the thread a turn that carries on", async () => {
     const created = add();
     const w = build(async () => ({ code: 0, output: "status\ncompleted" }));
