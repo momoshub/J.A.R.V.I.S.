@@ -313,6 +313,17 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
       };
     },
 
+    threadRoot: async (channel, ts) => {
+      // `conversations.replies` answers for a parent and for a reply alike, but ALWAYS starts at the thread's parent: asked about a
+      // reply it returns the parent first (whose thread_ts is its own ts), so matching the reply's ts in the answer misses it.
+      // An unthreaded message comes back as itself, with no thread_ts.
+      const first = (
+        ((await client.conversations.replies({ channel, ts, limit: 1 })) as { messages?: RawMessage[] }).messages ?? []
+      )[0];
+      if (first?.thread_ts) return first.thread_ts;
+      return first?.ts === ts ? ts : undefined;
+    },
+
     broadcast: async (channel, ts) => {
       // No content: the typed args insist on some, but Slack keeps the
       // message as it is and only flips it into the channel.

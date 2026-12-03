@@ -53,6 +53,7 @@ import type { LearningApprovalDeps } from "../learningApproval.ts";
 import type { StuckWork } from "../../domain/stuckWork.ts";
 import type { FollowRepo } from "../../infrastructure/db/followRepo.ts";
 import type { MuteRepo } from "../../infrastructure/db/muteRepo.ts";
+import type { PlaygroundRepo } from "../../infrastructure/db/playgroundRepo.ts";
 import type { WorkflowRepo } from "../../infrastructure/db/workflowRepo.ts";
 import type { CommandApprovalRepo } from "../../infrastructure/db/commandApprovalRepo.ts";
 import type { CloudwatchDeps } from "../cloudwatch.ts";
@@ -72,6 +73,9 @@ export type ReviewApp = {
   /** A token for one repository, revoked by `revoke` when the review ends. Throws when the app is not installed there. */
   mintToken: (repo: string) => Promise<{ token: string; revoke: () => Promise<void> }>;
 };
+
+/** The playground repo plus the check that the container is really there (see `CommandDeps.playground`). */
+export type PlaygroundPort = PlaygroundRepo & { ready: () => Promise<string | undefined> };
 
 export type CommandDeps = {
   users: UserRepo;
@@ -138,6 +142,11 @@ export type CommandDeps = {
   follows?: FollowRepo;
   /** Threads it was told to stay out of, even when tagged. */
   mutes?: MuteRepo;
+  /**
+   * The owner's playground threads, for `playground`; `handleMessage` reads the same repo. `ready` is why a playground cannot
+   * start now (the container mode is off, or its service is down), or undefined when it can: `on` never switches on without it.
+   */
+  playground?: PlaygroundPort;
   /** Reminders people asked for, posted on a timer outside any turn. */
   reminders?: ReminderRepo;
   /** The bot's own record of its work, for the `journey` command. */

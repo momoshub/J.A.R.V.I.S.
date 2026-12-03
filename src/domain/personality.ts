@@ -23,6 +23,7 @@ import { ROLE_TICKET_RULE } from "./roleTicketRule.ts";
 import { WORKER_MCP_TRIM_RULE } from "./workerMcp.ts";
 import type { Participant, PromptContext, Reactable } from "./types.ts";
 import { allowedMethodNames, type ExtraSlackMethods } from "./slackProxy.ts";
+import { playgroundContextLine } from "./playground.ts";
 
 /**
  * Frames the per-turn block that rides at the end of each turn's message. The
@@ -507,6 +508,8 @@ export type BuildSystemPromptOptions = PromptContext & {
    * dontAsk`), so it is told how to shape a Bash call that list can match.
    */
   readonly sandboxed?: boolean;
+  /** The owner's playground: the role this contained turn acts as. One line in the turn context says so. */
+  readonly playgroundRole?: string;
   /** true when this turn is an untagged reply under a thread the bot started */
   readonly following?: boolean;
   /** true when this message is being retried after a restart cut the first attempt off */
@@ -637,7 +640,8 @@ export const buildSystemPromptParts = (
   // keeps the whole thing in one string, volatile before the tail, for the
   // callers with no message to put it in (the fingerprint, the side commands).
   const nonce = options.turnNonce ?? randomBytes(6).toString("hex");
-  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}`;
+  const playing = options.playgroundRole ? `\n${playgroundContextLine(options.playgroundRole)}\n` : "";
+  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}${playing}`;
   const finish = (stable: string, guides: readonly PromptGuide[]) => ({
     prompt: `${stable}${volatile}${tail}`,
     system: `${stable}${tail}`,

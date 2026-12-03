@@ -3,7 +3,7 @@
 import { BOMB_SIZE, DEFAULT_CATEGORY, parseCategories, pickBomb, renderCategories } from "../../domain/emoji.ts";
 import { parseMessageLink, parsePostTarget } from "../../domain/slackLinks.ts";
 import { UNSIGNED } from "../../domain/messageFooter.ts";
-import { runWorkflowTurn, WORKFLOW_MIN_ROLE, type WorkflowDeps } from "../workflow.ts";
+import { playgroundWorkflowRefusal, runWorkflowTurn, WORKFLOW_MIN_ROLE, type WorkflowDeps } from "../workflow.ts";
 import { afterWorkflowTurn, steerWorker } from "../workflowContinue.ts";
 import { allowanceFor, limitFor, PAL_WINDOW_MS, setLimit, type CommandLimitDeps } from "../commandLimits.ts";
 import { forHowLong } from "../../domain/runControl.ts";
@@ -13,6 +13,7 @@ import { frontKeyOf } from "../../domain/workflowFront.ts";
 import { workerStateOf } from "../workflowFront.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { can } from "../../domain/roles.ts";
+import { linkThreadRoot } from "./linkRoot.ts";
 import { channelIdByName, type CommandDef, slackIdOf } from "./shared.ts";
 import { logAndIgnore } from "../ignoredError.ts";
 
@@ -116,7 +117,9 @@ Up to ${BOMB_SIZE} reactions; no category means *${DEFAULT_CATEGORY}*.`;
         const link = remote.replace(/^<|>$/g, "").replace(/&amp;/g, "&");
         const ref = parseMessageLink(link);
         if (!ref) return `Paste a Slack thread link: \`${prefix} workflow stop <thread-link>\``;
-        const root = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts;
+        const resolved = await linkThreadRoot(deps, link, ref);
+        if ("refusal" in resolved) return resolved.refusal;
+        const root = resolved.root;
         const there = deps.workflows.activeFor(ref.channel, root);
         if (!there) return "No workflow running in that thread.";
         deps.workflows.stop(there.id, deps.clock());
@@ -159,6 +162,9 @@ Up to ${BOMB_SIZE} reactions; no category means *${DEFAULT_CATEGORY}*.`;
       }
       if (!sub) return `What should I work on? \`${prefix} workflow <task>\``;
       if (!deps.llm) return "My brain is not wired up right now.";
+      // the owner's playground: no workflow starts (its worker would run on the host), and no record is left behind
+      const barred = playgroundWorkflowRefusal(deps as WorkflowDeps, channelId, threadTs, actor);
+      if (barred) return barred;
 
       const workflow = deps.workflows.start(
         {
@@ -266,7 +272,9 @@ Up to ${BOMB_SIZE} reactions; no category means *${DEFAULT_CATEGORY}*.`;
       const link = (args[0] ?? "").replace(/^<|>$/g, "").replace(/&amp;/g, "&");
       const ref = parseMessageLink(link);
       if (!ref) return `Paste a Slack thread link: \`${prefix} tell <thread-link> <message>\``;
-      const root = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts;
+      const resolved = await linkThreadRoot(deps, link, ref);
+      if ("refusal" in resolved) return resolved.refusal;
+      const root = resolved.root;
       const message = args.slice(1).join(" ").trim();
       if (!message) return `And what to tell it? \`${prefix} tell <thread-link> <message>\``;
       if (ref.channel === channelId && root === threadTs) return "That is this thread - just say it here.";
@@ -327,7 +335,9 @@ Leaves a short note FOR another thread: what you posted there, why, the facts it
       } else {
         const ref = parseMessageLink(raw);
         if (!ref) return `Paste a Slack thread link: ${usage}`;
-        target = { channelId: ref.channel, threadTs: raw.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts };
+        const resolved = await linkThreadRoot(deps, raw, ref);
+        if ("refusal" in resolved) return resolved.refusal;
+        target = { channelId: ref.channel, threadTs: resolved.root };
       }
       if (target.channelId === channelId && target.threadTs === threadTs) return "That is this thread - a brief is for another one.";
       const text = cleanBriefText(args.slice(1).join(" "));
@@ -424,7 +434,9 @@ Leaves a short note FOR another thread: what you posted there, why, the facts it
       const link = (args[0] ?? "").replace(/^<|>$/g, "").replace(/&amp;/g, "&");
       const ref = parseMessageLink(link);
       if (!ref) return `Paste a Slack message link: \`${prefix} reply <message-link>\``;
-      const root = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1] ?? ref.ts;
+      const resolved = await linkThreadRoot(deps, link, ref);
+      if ("refusal" in resolved) return resolved.refusal;
+      const root = resolved.root;
       const said = args.slice(1).join(" ").trim();
       const text = [
         `<@${actor.slackId}> wants you to answer the message at ts ${ref.ts} in this thread, posted by someone else.`,

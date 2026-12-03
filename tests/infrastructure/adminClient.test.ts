@@ -317,3 +317,36 @@ describe("the console's reads", () => {
     expect(asked.map((a) => a.cursor)).toEqual([undefined, "p2"]);
   });
 });
+
+describe("threadRoot reads Slack's real thread shape", () => {
+  const ROOT = "1793700990.971739";
+  const REPLY = "1793700991.000100";
+  // conversations.replies ALWAYS starts at the thread's parent: asked about a reply (limit 1) it answers with the parent, whose
+  // thread_ts is its own ts. An unthreaded message comes back as itself, without thread_ts.
+  const answering = (messages: Record<string, unknown>[], seen: Record<string, unknown>[] = []) =>
+    createSlackAdmin({
+      conversations: {
+        replies: async (a: Record<string, unknown>) => {
+          seen.push(a);
+          return { ok: true, messages };
+        },
+      },
+    } as unknown as WebClient);
+
+  test("a reply's ts resolves to the parent, which is what the answer starts with", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const admin = answering([{ type: "message", user: "U1", text: "root", ts: ROOT, thread_ts: ROOT, reply_count: 2 }], seen);
+    expect(await admin.threadRoot!("C7", REPLY)).toBe(ROOT);
+    expect(seen[0]).toMatchObject({ channel: "C7", ts: REPLY });
+  });
+
+  test("a parent resolves to itself, and a message outside any thread to its own ts", async () => {
+    expect(await answering([{ ts: ROOT, thread_ts: ROOT }]).threadRoot!("C7", ROOT)).toBe(ROOT);
+    expect(await answering([{ ts: REPLY, text: "plain" }]).threadRoot!("C7", REPLY)).toBe(REPLY);
+  });
+
+  test("an empty answer, or one about some other message with no thread, resolves to nothing (the caller fails closed)", async () => {
+    expect(await answering([]).threadRoot!("C7", REPLY)).toBeUndefined();
+    expect(await answering([{ ts: ROOT, text: "other" }]).threadRoot!("C7", REPLY)).toBeUndefined();
+  });
+});

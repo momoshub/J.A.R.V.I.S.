@@ -154,7 +154,8 @@ import { createReviewRunRepo } from "./infrastructure/db/reviewRunRepo.ts";
 import { createReviewRoundRepo } from "./infrastructure/db/reviewRoundRepo.ts";
 import { createReviewRounds, type ReviewRounds } from "./application/reviewRounds.ts";
 import { DEFAULT_ROUND_LIMITS } from "./domain/reviewRounds.ts";
-import { createCommandTickets, refusalMessage } from "./application/commandTickets.ts";
+import { bridgeUser, createCommandTickets, peekStanding, redeemStanding, refusalMessage } from "./application/commandTickets.ts";
+import { createPlaygroundRepo } from "./infrastructure/db/playgroundRepo.ts";
 import { createSlackTickets, slackTicketContext } from "./application/slackTickets.ts";
 import { createOwnerTickets, ownerTicketWanted } from "./application/ownerTickets.ts";
 import { createNoticeLookup } from "./infrastructure/db/noticeLookup.ts";
@@ -318,6 +319,7 @@ const main = async () => {
   const loops = createLoopRepo(db);
   const follows = createFollowRepo(db);
   const mutes = createMuteRepo(db);
+  const playgroundRepo = createPlaygroundRepo(db);
   const statusMessages = createStatusMessageRepo(db);
   const kitViews = createKitViewRepo(db);
   const adapterDeps = () => ({
@@ -857,6 +859,19 @@ const main = async () => {
     watches,
     follows,
     mutes,
+    // The owner's playground threads: `playground` writes them, a turn in one runs contained as a reduced role.
+    playground: {
+      ...playgroundRepo,
+      ready: async () => {
+        if (config.turnSandbox.mode !== "container") return `TURN_SANDBOX is \`${config.turnSandbox.mode}\`, not \`container\`: there is no container sandbox to play in.`;
+        try {
+          await containerRuntimeFor(config).ensure();
+          return undefined;
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      },
+    },
     reminders,
     journeys,
     bugReports,
@@ -1089,10 +1104,7 @@ const main = async () => {
             return undefined;
           }
         },
-        peekTurn: (token) => {
-          const r = commandTickets.peek(token);
-          return r.ok ? { actor: r.ctx.actor, channel: r.ctx.channel } : undefined;
-        },
+        peekTurn: peekStanding(commandTickets),
         redeemWorker: workerTickets.redeem,
         users,
         roles,
@@ -1199,8 +1211,10 @@ const main = async () => {
         const resolved = commandTickets.redeem(ticket);
         if (!resolved.ok) throw new Error(refusalMessage(resolved.reason, resolved.limit));
         const ctx = resolved.ctx;
-        const user = users.get(ctx.actor);
-        if (!user) throw new Error("whoever asked is not on the access list");
+        const stored = users.get(ctx.actor);
+        if (!stored) throw new Error("whoever asked is not on the access list");
+        // The owner's playground: the reduced role and an id no owner comparison matches (`bridgeUser`).
+        const user = bridgeUser(stored, ctx);
 
         // `fromBrainRun` is what lets `worker-ticket` mint: it exists only on this path, after a turn ticket redeemed.
         const opts = {
@@ -1595,11 +1609,7 @@ const main = async () => {
     githubApp = app;
     githubActions = createGithubActions({
       clock,
-      resolve: (ticket) => {
-        const resolved = commandTickets.redeem(ticket);
-        if (!resolved.ok) throw new Error(refusalMessage(resolved.reason, resolved.limit));
-        return { actor: resolved.ctx.actor, channel: resolved.ctx.channel, ...(resolved.ctx.threadTs ? { threadTs: resolved.ctx.threadTs } : {}) };
-      },
+      resolve: redeemStanding(commandTickets),
       resolveWorker: workerTickets.redeem,
       renewWorker: workerTickets.renewSelf,
       onPrCreated: ({ url, channelId, threadTs }) =>

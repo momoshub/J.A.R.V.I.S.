@@ -597,6 +597,12 @@ const spawnClaude = (
   // The claude.ai Slack connector acts as the human who authorised it: never in an owner turn, whatever else the connectors hold.
   const turnPolicy = ownerTicket ? withOwnerDenials(policy) : policy;
   const sandbox = sandboxFor(config, policy, useHostLogin);
+  if (policy?.requireContainer && (sandbox !== "container" || !config.container)) {
+    // The owner's playground: never fall back to the host as if contained.
+    slackTicket?.end();
+    ownerTicket?.end();
+    throw new Error("playground turn refused: it must run in the container sandbox and this spawn would not (TURN_SANDBOX is not container, or a host-login spawn)");
+  }
   const box = sandbox === "container" ? config.container : undefined;
   const claudeCmd = [
     config.binPath ?? "claude",

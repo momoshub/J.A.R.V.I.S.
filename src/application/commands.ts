@@ -58,6 +58,7 @@ import { MCP_TOOLS_COMMANDS } from "./commands/mcpTools.ts";
 import { SLACK_METHODS_COMMANDS } from "./commands/slackMethods.ts";
 import { CLOUDWATCH_COMMANDS } from "./commands/cloudwatch.ts";
 import { ROLE_COMMANDS } from "./commands/roles.ts";
+import { PLAYGROUND_COMMANDS } from "./commands/playground.ts";
 export {
   DEFAULT_COMMAND_PREFIX,
   DEFAULT_SLASH_COMMAND,
@@ -66,6 +67,8 @@ export {
   type CommandInfo,
 } from "./commands/shared.ts";
 import { logAndIgnore } from "./ignoredError.ts";
+import { containedDeps } from "./playgroundGuard.ts";
+import { isPlaygroundActor, playgroundBridgeRefusal } from "../domain/playground.ts";
 
 export const COMMANDS: readonly CommandDef[] = [
   {
@@ -123,6 +126,7 @@ export const COMMANDS: readonly CommandDef[] = [
   ...SCHEDULE_COMMANDS,
   ...PEOPLE_COMMANDS,
   ...ROLE_COMMANDS,
+  ...PLAYGROUND_COMMANDS,
   ...ADAPTER_COMMANDS,
   ...LEARNINGS_COMMANDS,
   ...JOURNEY_COMMANDS,
@@ -299,6 +303,15 @@ export const dispatchCommand = async (
     log(name, false, msg);
     return msg;
   }
+  // A contained playground turn's own bridged actor runs only the commands proven safe there (an allowlist, not a list of what is
+  // not): a command that acts as someone else must not be reachable from inside the box, whatever the playground role is granted.
+  if (isPlaygroundActor(deps.ownerSlackId, actor.slackId)) {
+    const msg = playgroundBridgeRefusal(command.name);
+    if (msg) {
+      log(command.name, false, msg);
+      return msg;
+    }
+  }
   // A quick review runs only when a person asks for it themselves. The brain's
   // run bridge is the one path where nobody typed the line: a turn the bot
   // started (a watch, `tell`, a workflow step, a worker's question) or a chat
@@ -369,7 +382,8 @@ export const dispatchCommand = async (
   }
   try {
     const result = await command.run({
-      deps,
+      // the owner's command in a playground thread starts its models contained (`playgroundGuard.ts`)
+      deps: containedDeps(deps, actor, channelId, opts.threadTs),
       actor,
       channelId,
       threadTs: opts.threadTs,

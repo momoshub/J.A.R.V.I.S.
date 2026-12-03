@@ -67,6 +67,8 @@ import type { McpToolsPort } from "../infrastructure/mcp/approvals.ts";
 import type { SettingsRepo } from "../infrastructure/db/settingsRepo.ts";
 import { requestAccess } from "./accessRequests.ts";
 import type { CommandTickets } from "./commandTickets.ts";
+import type { PlaygroundPort } from "./commands/shared.ts";
+import { playgroundRoleRefusal } from "../domain/playground.ts";
 import type { ClaudeTokenPort } from "./claudeTokens.ts";
 import type { TotpPort } from "./totp.ts";
 import { isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
@@ -296,6 +298,11 @@ export type HandleMessageDeps = {
   githubAppSlug?: string;
   /** Mints the per-turn ticket that decides who a triggered command runs as. */
   commandTickets?: CommandTickets;
+  /**
+   * The owner's playground threads (`playground on`): the owner's turns in a live one run as the playground's reduced role, in the
+   * container, with a ticket that carries that role. Absent: no thread is a playground.
+   */
+  playground?: PlaygroundPort;
   /** Configured message command prefix + slash name, for the command layer. */
   commandPrefix?: string;
   slashCommand?: string;
@@ -538,6 +545,20 @@ const runTurn = async (
   ensureUserRecord(deps, decision.user.slackId, decision.user.role, inbound.displayName);
 
   const now = deps.clock();
+  // The owner's own turn in a thread they marked as a playground: it runs as the playground's reduced role, in the container.
+  // Anything the owner's identity starts there counts (a watch, a loop, a hand-back), not only a typed message.
+  const playground =
+    inbound.threadTs && !!deps.ownerSlackId && decision.user.slackId === deps.ownerSlackId
+      ? deps.playground?.active(inbound.channelId, inbound.threadTs, now)
+      : undefined;
+  if (playground) {
+    // Fail closed: a role that lost its standing since `on` (deleted, switched off, granted full access) ends the playground's turns.
+    const why = playgroundRoleRefusal(deps.roles ?? seededBook(), playground.role);
+    if (why) return { kind: "denied", text: `This thread is a playground, but its role no longer qualifies: ${why} Switch it off and on again.` };
+    if (!deps.toolPolicy) return { kind: "denied", text: "This thread is a playground and this process cannot build the contained turn's tool policy." };
+  }
+  // What the turn is judged as: the playground's role, never the owner's.
+  const turnRole = playground?.role ?? decision.user.role;
   deps.messages.append(
     {
       channelId: inbound.channelId,
@@ -563,12 +584,14 @@ const runTurn = async (
     threadTs: inbound.threadTs,
     messageTs: inbound.messageTs,
     // The owner's own message: what `watch` may later let a watch write to. Same decision as the Slack ticket's owner bit.
-    ...(!!deps.ownerSlackId && typedByActor(inbound, decision.user.slackId) && decision.user.slackId === deps.ownerSlackId
+    ...(!playground && !!deps.ownerSlackId && typedByActor(inbound, decision.user.slackId) && decision.user.slackId === deps.ownerSlackId
       ? { owner: true as const, named: targetsNamedIn(inbound.text) }
       : {}),
+    // The playground's ticket acts as its reduced role everywhere the broker redeems it, and carries no owner bit.
+    ...(playground ? { role: playground.role } : {}),
     // A turn a watch fired runs as whoever set it (the owner, say), but it read untrusted content: no owner-only command from it.
     // Its grant rides along (from the watch row, via the watcher) so a watch it re-arms can inherit it, never widen it.
-    ...(inbound.trigger === "watch" ? { watch: true as const, ...(inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}) } : {}),
+    ...(inbound.trigger === "watch" ? { watch: true as const, ...(!playground && inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}) } : {}),
   });
   if (runTicket) onRunTicket?.(runTicket);
   const window = deps.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
@@ -584,7 +607,8 @@ const runTurn = async (
   // Needed before the prompt is built: a sandboxed turn cannot read the
   // adapter's files, so it must not be offered skills it could never open.
   const book = deps.roles ?? seededBook();
-  const rolePolicy = deps.toolPolicy?.(decision.user.role, inbound.channelId);
+  const builtPolicy = deps.toolPolicy?.(turnRole, inbound.channelId);
+  const rolePolicy = builtPolicy && playground ? { ...builtPolicy, requireContainer: true } : builtPolicy;
   const policy = rolePolicy && inbound.model ? { ...rolePolicy, model: inbound.model } : rolePolicy;
   const promptOptions: Parameters<typeof buildSystemPromptParts>[0] = {
     botName: ctx.botName,
@@ -607,17 +631,17 @@ const runTurn = async (
     // It drives the real screen somebody is sitting at, so it is offered only
     // to the roles whose tool policy grants it: full access, and executers for
     // browser testing.
-    macUiScript: canDrive(book, decision.user.role) ? deps.macUiScript : undefined,
-    agentDesktop: canDrive(book, decision.user.role) ? deps.agentDesktop : undefined,
-    desktopScript: canDrive(book, decision.user.role) ? deps.desktopScript : undefined,
+    macUiScript: canDrive(book, turnRole) ? deps.macUiScript : undefined,
+    agentDesktop: canDrive(book, turnRole) ? deps.agentDesktop : undefined,
+    desktopScript: canDrive(book, turnRole) ? deps.desktopScript : undefined,
     // ... and keep a durable fact, but only when talking to someone who could
     // have taught it one by hand. Learnings apply to everyone, everywhere.
-    learnUrl: canTeach(book, decision.user.role) ? deps.learnUrl : undefined,
+    learnUrl: canTeach(book, turnRole) ? deps.learnUrl : undefined,
     // Working on its own source is admin+, and not as a formality: a bad change
     // restarted into is a crash-loop that cannot be fixed from Slack.
-    repoPath: canTeach(book, decision.user.role) ? deps.repoPath : undefined,
-    restartScript: canTeach(book, decision.user.role) ? deps.restartScript : undefined,
-    selfPrAccounts: canTeach(book, decision.user.role) ? deps.selfPrAccounts : undefined,
+    repoPath: canTeach(book, turnRole) ? deps.repoPath : undefined,
+    restartScript: canTeach(book, turnRole) ? deps.restartScript : undefined,
+    selfPrAccounts: canTeach(book, turnRole) ? deps.selfPrAccounts : undefined,
     // Offered to everyone: the command's own role gate decides what actually
     // runs, so asking in words can never do more than typing it would.
     runUrl: deps.runUrl,
@@ -632,12 +656,13 @@ const runTurn = async (
     // A watch belongs to a thread it can come back to, and setting one needs
     // the role that `watch` is gated on - offering it to anyone else would be
     // describing a door that is locked.
-    canWatch: !!deps.watches && !!inbound.threadTs && canTeach(book, decision.user.role),
+    canWatch: !!deps.watches && !!inbound.threadTs && canTeach(book, turnRole),
     // Orca workers run with full permissions on the host: owner only, everyone
     // else is told to use the Agent tool in their own process.
-    orca: mayUseOrca(decision.user.role, book),
+    orca: mayUseOrca(turnRole, book),
     // An allow-listed shell denies a chained line whole, so it is told to split.
     sandboxed: tierOf(policy) === "sandbox",
+    playgroundRole: playground?.role,
     following: inbound.following === true,
     interrupted: inbound.interrupted === true,
     coalesced: inbound.coalesced,
@@ -757,9 +782,10 @@ const runTurn = async (
       // Typed by the person themselves: not a bot-started turn (watch, loop, tell, nudge, a queued step), not a followed
       // thread's chatter written by anyone else, and not the bot's own continuation of a workflow. A followed thread's
       // untagged message (or buffered batch) that only this actor wrote counts (`typedByActor`).
-      ...(typedByActor(inbound, decision.user.slackId) ? { ownMessage: true as const } : {}),
+      // (never in a playground: the Slack ticket's owner bit and a watch's grant are the owner's power over other channels)
+      ...(!playground && typedByActor(inbound, decision.user.slackId) ? { ownMessage: true as const } : {}),
       // A watch the owner created fires with a grant to the places it named, not with the owner bit.
-      ...(inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}),
+      ...(!playground && inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}),
     },
     onUsage: (u: LlmUsage) => {
       usage = u;
