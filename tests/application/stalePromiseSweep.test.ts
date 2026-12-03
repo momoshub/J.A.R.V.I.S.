@@ -30,7 +30,6 @@ const setup = (
     threads: () => threads,
     replies: async (c, t) => replies[`${c}:${t}`] ?? [],
     turnRunning: () => false,
-    workflowActive: () => false,
     watches: () => 0,
     reminders: () => 0,
     liveWorker: async () => false,
@@ -95,7 +94,6 @@ describe("stale promise sweep", () => {
 
   const blockers: [string, Partial<StalePromiseDeps>][] = [
     ["a running turn", { turnRunning: () => true }],
-    ["a workflow", { workflowActive: () => true }],
     ["a waiting watch", { watches: () => 1 }],
     ["a waiting reminder", { reminders: () => 1 }],
     ["a live worker", { liveWorker: async () => true }],

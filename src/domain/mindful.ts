@@ -3,8 +3,7 @@
  *
  * Each piece of this already existed somewhere and nowhere together. The run
  * registry knows what is in flight but only to stop it. `llm_usage` knows what
- * things cost. `turn_log` now knows how turns ended. Workflows know what is
- * still open. Spread over four places, the one question an owner actually asks
+ * things cost. `turn_log` now knows how turns ended. Spread over three places, the one question an owner actually asks
  * - "what is going on right now, and is anything stuck" - could not be asked
  * at all, and the answer that mattered most (a thread that failed and is just
  * sitting there) reached nobody: a failed turn posts an apology into its own
@@ -41,13 +40,6 @@ export type StuckTurn = {
   readonly endedAt: number;
 };
 
-export type OpenWorkflow = {
-  readonly channelId: string;
-  readonly threadTs: string;
-  readonly task: string;
-  readonly lastTurnAt: number;
-};
-
 export type Watching = {
   readonly id: number;
   readonly channelId: string;
@@ -63,7 +55,6 @@ export type MindfulView = {
   readonly live: readonly LiveRun[];
   readonly watching?: readonly Watching[];
   readonly stuck: readonly StuckTurn[];
-  readonly workflows: readonly OpenWorkflow[];
   /** Orca tasks whose worker is gone, and quiet PRs on the bot's own repo. */
   readonly stuckWork?: StuckWork;
   /** Turns that ended in the window, for the success/failure count. */
@@ -145,7 +136,6 @@ export const mindfulReport = (view: MindfulView, team?: string): string => {
   if (
     view.stuck.length === 0 &&
     view.live.length === 0 &&
-    view.workflows.length === 0 &&
     watching.length === 0 &&
     work.length === 0
   ) {
@@ -184,16 +174,6 @@ export const mindfulReport = (view: MindfulView, team?: string): string => {
     for (const w of watching) {
       lines.push(
         `- ${threadRef(w.channelId, w.threadTs, team)} ${w.check ? `\`${clip(w.check, 45)}\`` : "timer"} - ${w.attempts} checks, gives up in ${ago(Math.max(0, w.deadlineAt - view.now))}`,
-      );
-    }
-    lines.push("");
-  }
-
-  if (view.workflows.length > 0) {
-    lines.push(`*open workflows* - ${view.workflows.length}`);
-    for (const w of view.workflows) {
-      lines.push(
-        `- ${threadRef(w.channelId, w.threadTs, team)} "${clip(w.task, 60)}" - last turn ${ago(view.now - w.lastTurnAt)} ago`,
       );
     }
     lines.push("");

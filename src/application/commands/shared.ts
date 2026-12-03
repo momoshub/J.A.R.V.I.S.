@@ -54,7 +54,6 @@ import type { StuckWork } from "../../domain/stuckWork.ts";
 import type { FollowRepo } from "../../infrastructure/db/followRepo.ts";
 import type { MuteRepo } from "../../infrastructure/db/muteRepo.ts";
 import type { PlaygroundRepo } from "../../infrastructure/db/playgroundRepo.ts";
-import type { WorkflowRepo } from "../../infrastructure/db/workflowRepo.ts";
 import type { CommandApprovalRepo } from "../../infrastructure/db/commandApprovalRepo.ts";
 import type { CloudwatchDeps } from "../cloudwatch.ts";
 import { SETTING_KEYS, type SettingsRepo } from "../../infrastructure/db/settingsRepo.ts";
@@ -186,27 +185,17 @@ export type CommandDeps = {
     text: string;
     /** Resume the thread's session even if its rules changed since. */
     keepSession?: boolean;
-    /** A workflow step the bot started itself, not a human message. */
-    autoContinue?: boolean;
     /** Started by the bot, nobody typed it. */
     unprompted?: boolean;
     /** What the bot's own sender is, for the reply's footer. */
     trigger?: InternalKind;
   }) => Promise<unknown>;
-  /** Timer for a workflow's next step; injected so tests need not wait. */
-  continueTimer?: (fn: () => void, ms: number) => void;
-  /** Failed workflow steps in a row, per workflow id, so a failure is retried once. */
-  stepFailures?: Map<number, number>;
   /** Slack Web API operations, for the power tools (bomb, reply). */
   slack?: SlackAdminPort;
   /** GitHub actions the bot takes itself - the up-front approve in `quick-review`. */
   github?: GitHubPort;
   /** CI gate of `quick-review`: look at the checks first, watch a running CI. Absent: no CI gate. */
   ciGate?: CiGate;
-  /** Long-running workflow sessions bound to a thread. */
-  workflows?: WorkflowRepo;
-  /** Fresh CLI session id for a new workflow; injected for deterministic tests. */
-  newSessionId?: () => string;
   /** CloudWatch Logs Insights, for `cloudwatch`: the AWS port, the audit repo, the Confirm flow. */
   cloudwatch?: CloudwatchDeps;
   /** Commands parked for approval once a limited role runs out of allowance. */
@@ -235,7 +224,7 @@ export type CommandDeps = {
   runs?: RunRegistry;
   /** What a thread's turns left running outside their own process, for `stop`. */
   backgroundAgents?: BackgroundAgentsPort;
-  /** Per-thread turn queue; a workflow's first step takes its place in it. */
+  /** Per-thread turn queue. */
   threadQueue?: ThreadQueue;
   /** One review per PR at a time, across every `quick-review` ask. */
   reviewGuard?: ReviewGuard;

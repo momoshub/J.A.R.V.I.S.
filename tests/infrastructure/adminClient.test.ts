@@ -80,10 +80,10 @@ describe("every message the admin client writes is signed", () => {
       durationMs: 196_000,
     };
     await admin.post("D1", "done", "100.1", undefined, usage);
-    await admin.post("D1", "done", "100.1", "workflow worker", usage);
+    await admin.post("D1", "done", "100.1", "watch", usage);
     expect(signedBy(calls[0]?.[1])).toBe(footerLine("Jarvis", usageFooter(usage)));
     expect(signedBy(calls[0]?.[1])).toBe("Jarvis · claude-opus-5-5 · in 95.9k · out 10.6k · cache r 1.6M w 20.4k · $1.30 · 3m 16s");
-    expect(signedBy(calls[1]?.[1])).toStartWith("workflow worker · claude-opus-5-5 · ");
+    expect(signedBy(calls[1]?.[1])).toStartWith("watch · claude-opus-5-5 · ");
   });
 
   test("a Block Kit post keeps its blocks and gains the footer", async () => {

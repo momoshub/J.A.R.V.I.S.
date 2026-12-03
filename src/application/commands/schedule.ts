@@ -126,7 +126,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       const followed = deps.follows?.isFollowed(target.channel, target.ts)
         ? " Its follow stays saved but is suppressed meanwhile."
         : "";
-      return `${added ? "muted" : "already muted"} - I answer nobody in that thread now, even when tagged, and start nothing from their messages. Only \`${prefix} ...\` commands still run there, so \`${prefix} mute off\` works from inside it. Work I already have bound to the thread (a watch, a loop, a tell, a workflow step) keeps running.${followed} 🔇`;
+      return `${added ? "muted" : "already muted"} - I answer nobody in that thread now, even when tagged, and start nothing from their messages. Only \`${prefix} ...\` commands still run there, so \`${prefix} mute off\` works from inside it. Work I already have bound to the thread (a watch, a loop, a tell) keeps running.${followed} 🔇`;
     },
   },
   {
@@ -617,12 +617,6 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           deadlineAt: w.deadlineAt,
           attempts: w.attempts,
         })),
-        workflows: (deps.workflows?.listActive() ?? []).map((w) => ({
-          channelId: w.channelId,
-          threadTs: w.threadTs,
-          task: w.task,
-          lastTurnAt: w.updatedAt,
-        })),
         stuckWork: await deps.stuckWork?.(),
         done,
         spend: deps.usage?.totals(since) ?? {
@@ -641,7 +635,6 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       // built from ids rather than costing an API call of its own.
       const anchor =
         view.stuck[0] ??
-        view.workflows[0] ??
         view.stuckWork?.tasks.find((t) => t.owner)?.owner ??
         view.stuckWork?.prs.find((p) => p.owner)?.owner;
       const resolved =

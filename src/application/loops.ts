@@ -99,7 +99,7 @@ export type LoopRunnerDeps = {
    * message posted for it (none for a silent run): move what was bound to that
    * thread - the session, and any watch or reminder the turn set - onto the
    * message, or for a silent run onto the DM's top level. Not everything keyed
-   * by a thread follows (workflows, follows and worker questions do not).
+   * by a thread follows (follows and worker questions do not).
    * The CLI session keeps its name from the made-up ts.
    */
   adopt?: (from: { channel: string; ts: string }, to?: { channel: string; ts: string }) => void;

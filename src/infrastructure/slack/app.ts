@@ -31,7 +31,6 @@ import { HARVEST_ACTION_PREFIX } from "../../domain/harvest.ts";
 import { decideSkillDraftPress, draftPressNotice } from "../../application/learningHarvest.ts";
 import { CODE_ACTION_PREFIX } from "../../domain/cloudwatch.ts";
 import { forHowLong, mayStopRun } from "../../domain/runControl.ts";
-import { frontKeyOf } from "../../domain/workflowFront.ts";
 import { streamsToClose } from "../../application/runRegistry.ts";
 import {
   AGENT_SESSION_STOPPED,
@@ -283,7 +282,7 @@ export const threadKeyOf = (m: { ts: string; thread_ts?: string }): string => m.
  * dropped before anything starts: no turn, no reaction, no placeholder. A
  * known command is let through so `mute off` works from inside the thread.
  * Only person-originated intake asks: the bot's own work (a watch handing the
- * thread back, a loop, a tell, a workflow step) never passes through here.
+ * thread back, a loop, a tell) never passes through here.
  */
 export const mutedAway = (
   mutes: Pick<MuteRepo, "isMuted"> | undefined,
@@ -866,7 +865,7 @@ export const createHandler =
       // A turn reaped for running long is not a bug, and saying "I hit an error"
       // invites the same question again rather than a narrower one.
       const text = isTimeout(err)
-        ? "that one ran past my time limit for a single turn, so I lost it. it usually means I was digging through a lot - ask me again with a narrower scope, or run it as a `workflow` which has no such limit"
+        ? "that one ran past my time limit for a single turn, so I lost it. it usually means I was digging through a lot - ask me again with a narrower scope, or hand it to an Orca worker, which has no such limit"
         : "Sorry, I hit an error handling that. Please try again in a moment.";
       await msg
         .say({ ...signedText(text, footerLine(SIGNATURES.jarvis)), thread_ts: msg.threadTs })
@@ -1355,7 +1354,7 @@ export const createSessionStopHandler =
     // still writing into them), not the session - and is told so, privately.
     const user = decideAccess(plan.by, deps.ownerSlackId, deps.users.get);
     const mayStopOthers = user.allowed && can(bookOf(deps), user.user.role, PERM.stopAny);
-    const running = [deps.runs?.current(plan.key), deps.runs?.current(frontKeyOf(plan.key))].filter((r) => r !== undefined);
+    const running = [deps.runs?.current(plan.key)].filter((r) => r !== undefined);
     const refused = running.find((r) => !mayStopRun(r, plan.by, mayStopOthers));
     if (refused) {
       const link = logChannel ? await deps.slack?.permalink?.(plan.channel, plan.threadTs).catch(logAndIgnore("stop log permalink")) : undefined;
@@ -1374,11 +1373,7 @@ export const createSessionStopHandler =
       return;
     }
 
-    // In a workflow thread the button is drawn on the front's streamed reply,
-    // but the work is the worker's step on the thread's own key: stop both.
-    const worker = deps.runs?.stopThread(plan.key, plan.by);
-    const front = deps.runs?.stopThread(frontKeyOf(plan.key), plan.by);
-    const stopped = worker ?? front;
+    const stopped = deps.runs?.stopThread(plan.key, plan.by);
 
     // Only the streams of what was stopped (or of nothing): a queued
     // message's reply is in the same session, and Slack names it too.
@@ -1399,9 +1394,7 @@ export const createSessionStopHandler =
     // stopped is still going in the thread (a queued turn): the run this press
     // just stopped stays in the registry as `stopping` until its turn unwinds,
     // so it must not hold the session open.
-    const live = [...(deps.runs?.inThread(plan.key) ?? []), ...(deps.runs?.inThread(frontKeyOf(plan.key)) ?? [])].filter(
-      (r) => r.state !== "stopping",
-    );
+    const live = (deps.runs?.inThread(plan.key) ?? []).filter((r) => r.state !== "stopping");
     if (mayIdleSession(live.length)) await idleSession(api, plan.channel, plan.threadTs, log);
 
     // Nothing goes into the thread: Slack's UI already showed the presser it
@@ -1438,7 +1431,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
     ? new App({ token: config.botToken, receiver: config.inbox as never })
     : new App({ token: config.botToken, appToken: config.appToken, socketMode: true });
   // Whichever run of a thread ends last idles its agent session, whatever kind
-  // of run it was (chat turn, queued turn, workflow worker step).
+  // of run it was (chat turn, queued turn).
   deps.runs?.onSessionIdle((channel, threadTs) => {
     void idleSession(app.client as unknown as Pick<SlackClient, "apiCall">, channel, threadTs, log);
   });

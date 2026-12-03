@@ -42,7 +42,6 @@ export type StalePromiseDeps = {
   /** The thread as Slack has it, oldest first. */
   readonly replies: (channelId: string, threadTs: string) => Promise<readonly { ts: string; own: boolean; text: string }[]>;
   readonly turnRunning: (channelId: string, threadTs: string) => boolean;
-  readonly workflowActive: (channelId: string, threadTs: string) => boolean;
   readonly watches: (channelId: string, threadTs: string) => number;
   readonly reminders: (channelId: string, threadTs: string) => number;
   /** A worker or background session the thread started is still running (or could not be checked). */
@@ -98,7 +97,6 @@ export const createStalePromiseSweep = (deps: StalePromiseDeps): StalePromiseSwe
       if (nudged[key]?.seen !== undefined && t.lastAt <= nudged[key].seen) continue;
       const state = {
         turnRunning: deps.turnRunning(t.channelId, t.threadTs),
-        workflowActive: deps.workflowActive(t.channelId, t.threadTs),
         watches: deps.watches(t.channelId, t.threadTs),
         reminders: deps.reminders(t.channelId, t.threadTs),
         liveWorker: false,
@@ -165,7 +163,6 @@ export const createStalePromiseSweep = (deps: StalePromiseDeps): StalePromiseSwe
         now,
         minAgeMs: 0,
         turnRunning: deps.turnRunning(t.channelId, t.threadTs),
-        workflowActive: deps.workflowActive(t.channelId, t.threadTs),
         watches: deps.watches(t.channelId, t.threadTs),
         reminders: deps.reminders(t.channelId, t.threadTs),
         liveWorker: false,

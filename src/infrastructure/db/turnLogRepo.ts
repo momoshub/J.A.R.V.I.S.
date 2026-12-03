@@ -1,7 +1,7 @@
 /**
  * How each turn ended, so "what is going on" has an answer.
  *
- * One row per chat or workflow turn: who asked, in which thread, what they
+ * One row per chat turn: who asked, in which thread, what they
  * asked, and whether it worked. A failed turn keeps its request text so it can
  * simply be run again.
  */

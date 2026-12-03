@@ -36,7 +36,7 @@ no classes.
   |                    tool policy per role, stream.ts -> live Slack reply  |
   |                                                                         |
   |  timers, outside every turn:                                            |
-  |    watcher | reminders | loops | reviewInbox | workflow continues | ...  |
+  |    watcher | reminders | loops | reviewInbox | ...                  |
   |    orcaQuestions (worker questions -> the thread that started it)      |
   |    offlineAlarm (keeps an "I'm offline" Slack scheduled msg armed)     |
   |    stuckSweeper (dead Orca workers, quiet own PRs -> owner DM, 15 min)  |
@@ -167,8 +167,7 @@ no classes.
   started a worker in (linked from the turn's tool trace as `worker-start`
   prints it) and hands each question a worker is still blocked on to that
   thread as a turn that answers it with `orca orchestration reply`, once per
-  question (`orca_questions`; in a workflow thread on the worker's lane via
-  `workerLane`, since the front cannot run `orca`); `workflowContinue` resumes long workflows after a restart;
+  question (`orca_questions`);
   `learningHarvest` (off unless `learning_harvest` is on) reviews recent person-written turns every 30 minutes on a small model and PROPOSES facts (through `learningApproval`) and skill drafts (`skill_drafts`, its own Approve / Reject DM, written through `editAdapterFile` on approval): only public-channel turns a person typed (`turn_log.typed`) are reviewed and every proposal must quote that person's own words, a daily cap and dedupe bound it, and nothing is saved without the owner's press;
   `innerChild` watches the bot's own conversations (triage on a small model every 30 minutes) and queues fixes to itself - run only when `inner_child_autofix` is on, never files from or fixes a thread whose bug report the owner decided (`bug_reports`: rejected is closed, approved runs its own fix) and holds the autofix while one is still pending -
   and steers a session whose reply drifted from the voice rules (a private
@@ -194,7 +193,7 @@ no classes.
   `stalePromiseSweep` (`STALE_PROMISE_INTERVAL_MS`, default 15 min, 0 = off) looks
   at threads the bot spoke in during the last 24 h whose newest message is its own,
   older than 30 minutes, promises further work ("next I will ...", "việc tiếp theo
-  là ...") and has nothing waiting on it (no running turn, workflow, watch,
+  là ...") and has nothing waiting on it (no running turn, watch,
   reminder or live Orca worker). It steers each such session once, as the same
   internal turn `tell` starts (do it now, set a watch, or end with `NO_REPLY`), and
   posts nothing itself; a bot message is nudged at most once and a thread only
@@ -292,7 +291,7 @@ no classes.
   arrive there): a muted thread's message that is not a known command is dropped
   before a turn, a reaction or a stream exists. Known commands pass, so `mute off`
   works from inside. It outranks a follow, which stays stored but unused. Only
-  person-originated intake asks; watch hand-backs, loops, tells and workflow steps
+  person-originated intake asks; watch hand-backs, loops and tells
   reach `respond` another way and are untouched.
 - **GitHub App.** A loopback listener (`GITHUB_APP_PORT`, reached through
   Tailscale Funnel) verifies each webhook, answers 202 and hands it to
@@ -405,7 +404,7 @@ No I/O, no frameworks. Just data shapes and functions of their inputs.
 - `harvest.ts` - the learning harvest's prompt, how its answer is read and every check on a proposal (person-typed turns only, quote grounded in a person's words, secrets and personal data, skill draft limits, the line diff, the owner's notice text)
 - `innerChild.ts`, `voiceDrift.ts` - the self-review triage, and the cheap voice-drift check, nudge and log lines
 - `githubApp.ts` - webhook signature, owner allowlist, trigger detection and what the GitHub App says
-- `*Prompt.ts` - prompts for the preset tasks (quick-review, ticket, investigate, read, note, workflow, ...)
+- `*Prompt.ts` - prompts for the preset tasks (quick-review, ticket, investigate, read, note, ...)
 - `blockKit.ts`, `kitEvents.ts`, `slackFormat.ts`, `slackLinks.ts` - Slack formatting, Block Kit (model fences are normalised against Slack's min-length rules and can be rendered as words when Slack refuses them) and links
 - `usageFooter.ts`, `collapseSteps.ts`, `messageFooter.ts` - the one grey line under a message: who wrote it (Jarvis, inner child Jarvis, watch, reminder, ...), what started the turn when it was not a person chatting (`triggered by watch`; the internal sender names it in `runTurn`/`steerViaRespond` -> `InboundMessage.trigger` -> `HandleResult.trigger`, never read off the text), what the turn cost (cache reads and writes shown apart, `cache r 60.5k w 39.4k`), the step summary, and nothing about edits (no "updated" time: an edit keeps or rebuilds the footer as it was); only a message in the session's own thread carries it, so the `post` command, a console post or edit and a cross-thread proxy write have none (`UNSIGNED`); `signedText` posts plain text as one `markdown` block (run through `toSlackMarkdown`, since that block is standard Markdown where mrkdwn `*x*` would be italic; the streaming equivalent is `slack/emphasis.ts`) (never folded behind "Show more", unlike a long section) up to Slack's 12k markdown cap, and `sectionChunks` cuts the rest (and the `signedSections` fallback) into sections Slack accepts, hard-splitting long lines and keeping code fences closed
 
@@ -434,7 +433,6 @@ Orchestrates the domain and depends on **ports**, not concrete adapters.
 - `ciGate.ts` (application) - the CI gate of `quick-review`: idempotent request-changes and approve against GitHub's own state, the watcher row for a running CI, and its poll
 - `watcher.ts` (+ `replyWatch.ts`: the Slack message event that fires a waiting `watch reply` at once, before the mute check; the poll in `bin/slack-wait.sh` is its fallback, and both settle through `WatchRepo.claim` so a reply fires once), `reminders.ts`, `loops.ts`, `reviewInbox.ts`, `reviewRounds.ts`, `reviewGuard.ts`, `innerChild.ts`, `learningHarvest.ts`, `offlineAlarm.ts`, `orcaQuestions.ts`, `idleReaper.ts`, `stuckSweeper.ts`, `stalePromiseSweep.ts` - the timers (`orcaQuestions` also sits on the tool-trace sink, linking each Orca worker to the thread that started it)
 - `githubApp.ts` - calls from the GitHub App: dedupe/queue, identity mapping, the turn, the answer back
-- `workflow.ts`, `workflowFront.ts`, `workflowContinue.ts` - long tasks driven from one thread on a durable session
 - `accessRequests.ts` - unknown people ask the owner and admins, who decide with a reaction; on ✅ the person's original message (stored whole, with its Slack ts) is answered as a normal turn through the Slack intake, falling back to a short "you are in" line if the replay fails
 - `adapterMemory.ts`, `botProfile.ts`, `claudeTokens.ts` - memory, instance identity and CLI tokens (`adapterMemory.ts` also holds `rememberFact` / `forgetFact`: `adapter forget <fact>` drops one fact's line as a new revision, since an approved fact has no learnings row left to delete by id)
 - `slackAdmin.ts`, `draftReply.ts` - Console + power tools port, AI reply drafting
@@ -463,7 +461,7 @@ Concrete implementations of the seams and the transports.
 - `mcp/approvals.ts` + `domain/mcpApproval.ts` + `application/commands/mcpTools.ts` - discovery is not exposure: per-server approval state in `<schema cache>/approvals/<server>.json`; the proxy takes a server's first-run tools as the baseline, hides any tool listed later from `tools/list` and refuses its `tools/call` until the owner runs `mcp-tools approve`
 - `mcp/codeMode.ts` + `mcp/sandbox.ts` + `domain/mcpCodeMode.ts` + `domain/mcpTypes.ts` + `domain/mcpSandbox.ts` + `bin/mcp.ts` - the `mcp list | search | schema | call | types | run` CLI: reads tool lists from the schema cache, calls through the same lazy proxy, writes the full result to a file and prints a short summary; `--fields` projects JSON; `types` generates TypeScript declarations from the cache and `run` executes one model-written script in a QuickJS/WASM isolate (no network, files, process or env; only `mcp.<server>.<tool>()` bridged to the host, each call gated like `call`, with time, memory, call-count and output limits); refuses what the turn's role (`BOT_MCP_ACCESS`, `BOT_MCP_DENY`) may not use
 - `llm/anthropic.ts` - alternative `LlmPort` backed by the Anthropic API
-- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, workflows, usage, turn and command logs, Orca worker threads and questions, ...), `secretBox.ts` for encrypted tokens, `tokenKeyStore.ts` for where its key lives (file, or a macOS Keychain item via the `security` CLI, `TOKEN_KEY_SOURCE`)
+- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, usage, turn and command logs, Orca worker threads and questions, ...), `secretBox.ts` for encrypted tokens, `tokenKeyStore.ts` for where its key lives (file, or a macOS Keychain item via the `security` CLI, `TOKEN_KEY_SOURCE`)
 - `adapter/adapterStore.ts` - the memory adapter in the `adapter_files` table, mirrored to `data/adapter-mirror` so skills can be read by path
 - `github/` - `gh` CLI wrapper and review-request polling; the GitHub App's fetch client (`appClient.ts`, RS256 JWT -> cached installation token), credentials from files (`appCredentials.ts`) and webhook listener (`webhookServer.ts`)
 - `system/` - host probes (system load, Accessibility access, shell checks for watches, `orcaProbe.ts` reading Orca's status, newest Runs and their tasks for `sys` under one deadline), `guideWriter.ts`, which writes the prompt's how-to guides to `data/prompt-guides`, and `orcaTerminal.ts`, the bot's own Orca terminal (created once, checked against Orca at most once a minute, re-created when gone) whose handle every spawned turn gets as `ORCA_TERMINAL_HANDLE` so it can open Orca Runs and start workers, and `workerTranscript.ts`, which finds an Orca worker's Claude Code session (one message id from `worker-read --source transcript`, matched to the `uuid` in a `~/.claude/projects` jsonl) and sums what it used

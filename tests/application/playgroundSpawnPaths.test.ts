@@ -34,7 +34,6 @@ const CLASSIFIED: Record<string, { kind: Kind; starts: number; why: string }> = 
   "application/commands/errands.ts": { kind: "dispatch", starts: 30, why: "read, investigate, fanout, ticket, note, close: toolPolicy(\"owner\") + host login, replaced by containedDeps" },
   "application/commands/adapter.ts": { kind: "dispatch", starts: 4, why: "the adapter commands: toolPolicy(\"owner\"), replaced by containedDeps" },
   "application/commands/runtime.ts": { kind: "dispatch", starts: 1, why: "reads only the tier of a policy, starts no model" },
-  "application/workflow.ts": { kind: "refused", starts: 8, why: "worker and front turns are not reached through dispatchCommand: playgroundWorkflowRefusal" },
   "application/commands/review.ts": { kind: "refused", starts: 5, why: "a quick review and its later rounds (startReview, the review inbox) run outside dispatchCommand's deps: playgroundRefusal" },
   "application/draftReply.ts": { kind: "background", starts: 1, why: "the dashboard's reply draft, no thread, no tools policy of an owner turn" },
   "application/followGateModel.ts": { kind: "background", starts: 1, why: "the follow gate: a no-tools check of a followed thread's text" },
@@ -114,8 +113,6 @@ describe("every place a model starts is classified for the owner's playground", 
   });
 
   test("what runs outside dispatchCommand's deps refuses in a playground thread", () => {
-    expect(read("application/workflow.ts").match(/playgroundWorkflowRefusal\(deps/g)?.length).toBe(2);
-    expect(read("application/commands/slack.ts")).toContain("playgroundWorkflowRefusal(");
     expect(read("application/commands/review.ts")).toContain('playgroundRefusal(deps, channelId, ctx.threadTs, actor, "a quick review")');
   });
 
@@ -131,7 +128,7 @@ describe("every place a model starts is classified for the owner's playground", 
 
   test("a command that starts a turn from a pasted link keys it on the resolved thread root, never on the link's own thread_ts or ts", () => {
     expect(read("application/commands/slack.ts")).not.toContain("thread_ts=");
-    expect(read("application/commands/slack.ts").match(/linkThreadRoot\(/g)?.length).toBe(4);
+    expect(read("application/commands/slack.ts").match(/linkThreadRoot\(/g)?.length).toBe(3);
     expect(read("application/commands/schedule.ts").match(/linkThreadRoot\(/g)?.length).toBe(1);
   });
 

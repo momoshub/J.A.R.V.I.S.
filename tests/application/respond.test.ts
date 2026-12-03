@@ -6,7 +6,6 @@ import { TURN_CONTEXT_OPEN } from "../../src/domain/personality.ts";
 import { respond, type RespondDeps } from "../../src/application/respond.ts";
 import { createThreadQueue } from "../../src/application/threadQueue.ts";
 import { createRunRegistry, cutForRestart, RESTART_STOPPER } from "../../src/application/runRegistry.ts";
-import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts";
 import { createTurnLogRepo } from "../../src/infrastructure/db/turnLogRepo.ts";
 import { createWatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
 import { tellPrompt } from "../../src/domain/tellPrompt.ts";
@@ -98,14 +97,10 @@ describe("respond", () => {
 
   const REVIEW_PR = "https://github.com/o/r/pull/1";
 
-  /** A respond() whose chat brain records that it ran; `workflowThread` puts a live workflow under the thread. */
-  const withBrain = (workflowThread?: string) => {
+  /** A respond() whose chat brain records that it ran. */
+  const withBrain = () => {
     const db = openDatabase(":memory:");
     let t = 1;
-    const workflows = createWorkflowRepo(db);
-    if (workflowThread) {
-      workflows.start({ channelId: "C1", threadTs: workflowThread, sessionId: "s1", task: "the blog", startedBy: OWNER }, 1);
-    }
     const ran = { brain: false };
     const deps: RespondDeps = {
       users: createUserRepo(db),
@@ -114,7 +109,6 @@ describe("respond", () => {
       clock: () => t++,
       ownerSlackId: OWNER,
       contextWindow: 10,
-      workflows,
     };
     return { deps, ran };
   };
@@ -174,7 +168,7 @@ describe("respond", () => {
   });
 
   test("a raw quick-review line from a turn the bot started is dropped", async () => {
-    for (const extra of [{ unprompted: true }, { autoContinue: true }, { workerLane: true }]) {
+    for (const extra of [{ unprompted: true }]) {
       const { deps, ran } = withBrain();
       const res = await respond(deps, { channelId: "C1", slackUserId: OWNER, text: `!quick-review ${REVIEW_PR}`, ...extra });
       expect(res).toEqual({ kind: "ignored" });
@@ -184,23 +178,21 @@ describe("respond", () => {
 
   test("quick-review never starts from anything but a human's tag", async () => {
     const text = `<@UBOT> review ${REVIEW_PR}`;
-    const cases: [string, Partial<Parameters<typeof respond>[1]>, string?][] = [
+    const cases: [string, Partial<Parameters<typeof respond>[1]>][] = [
       ["no tag (a DM without the bot's tag, or a followed thread's reply)", { mentioned: undefined }],
       ["an untagged follow-up", { mentioned: true, following: true }],
       ["a turn the bot started itself", { mentioned: true, unprompted: true }],
       ["a batch of buffered messages", { mentioned: true, batched: true }],
-      ["a workflow step", { mentioned: true, autoContinue: true }],
-      ["a worker's question", { mentioned: true, unprompted: true, workerLane: true }],
-      ["a thread driving a workflow", { mentioned: true, threadTs: "7.7" }, "7.7"],
+      ["a worker's question", { mentioned: true, unprompted: true }],
     ];
-    for (const [why, extra, workflowThread] of cases) {
-      const { deps, ran } = withBrain(workflowThread);
+    for (const [why, extra] of cases) {
+      const { deps, ran } = withBrain();
       const res = await respond(deps, { channelId: "C1", slackUserId: OWNER, text, ...extra });
       // nothing was turned into the command: whatever answered, it was not quick-review
       const answer = res.kind === "reply" ? res.text : "";
       expect(answer, why).not.toContain("caller's own");
       expect(answer, why).not.toContain("Which PR");
-      if (!extra.autoContinue) expect(ran.brain, why).toBe(true);
+      expect(ran.brain, why).toBe(true);
     }
   });
 
@@ -1129,54 +1121,5 @@ describe("a turn started by a watch can actually DO things", () => {
     const { deps, seen } = build2();
     await respond(deps, fired);
     expect(seen[0]?.system).toContain("Waiting for something to finish");
-  });
-});
-
-describe("a workflow worker does not hold a restart open", () => {
-  /** What the registry held while the turn was actually in flight. */
-  const runDuring = async (threadTs: string, withWorkflow: boolean) => {
-    const db = openDatabase(":memory:");
-    let t = 1;
-    const runs = createRunRegistry(() => t);
-    const workflows = createWorkflowRepo(db);
-    if (withWorkflow) {
-      workflows.start({ channelId: "C1", threadTs, sessionId: "s1", task: "the blog", startedBy: OWNER }, 1);
-    }
-    let inFlight: ReturnType<typeof runs.all> = [];
-    const deps: RespondDeps = {
-      users: createUserRepo(db),
-      messages: createMessageRepo(db),
-      // Looked at from inside the call, which is the only moment the run exists
-      llm: { complete: async () => ((inFlight = runs.all()), "done") },
-      clock: () => t++,
-      ownerSlackId: OWNER,
-      contextWindow: 10,
-      runs,
-      workflows,
-    };
-    await respond(deps, {
-      channelId: "C1",
-      slackUserId: OWNER,
-      text: "carry on",
-      threadTs,
-      messageTs: threadTs,
-      viaSlash: false,
-    });
-    return inFlight;
-  };
-
-  test("a turn in a workflow thread is marked background", async () => {
-    // the incident: a worker running nine minutes kept the bot deaf, because
-    // idleness counted it. A cut worker is redelivered on the same session,
-    // so waiting on one only costs everybody else their replies
-    const runs = await runDuring("9.9", true);
-    expect(runs).toHaveLength(1);
-    expect(runs[0]?.background).toBe(true);
-  });
-
-  test("an ordinary thread's turn is not background, and still holds it open", async () => {
-    const runs = await runDuring("8.8", false);
-    expect(runs).toHaveLength(1);
-    expect(runs[0]?.background).toBeUndefined();
   });
 });
