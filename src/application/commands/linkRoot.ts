@@ -16,7 +16,7 @@ export const linkThreadRoot = async (
   const given = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1];
   const found = await deps.slack?.threadRoot?.(ref.channel, ref.ts).catch(() => undefined);
   if (found) return { root: found };
-  const playgroundHere = (deps.playground?.list(deps.clock()) ?? []).some((e) => e.channelId === ref.channel);
+  const playgroundHere = (deps.playground?.list(deps.clock()) ?? []).some((e) => e.channelId.toUpperCase() === ref.channel.toUpperCase());
   if (playgroundHere) return { refusal: "I cannot tell which thread that link is in, and a playground is live in that channel. Paste the link of the thread's first message." };
   return { root: given ?? ref.ts };
 };

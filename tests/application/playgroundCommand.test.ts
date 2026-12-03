@@ -9,10 +9,12 @@ import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts"
 import { playgroundWorkflowRefusal, runFrontTurn, runWorkflowTurn, type WorkflowDeps } from "../../src/application/workflow.ts";
 import type { LlmCompleteParams } from "../../src/application/ports.ts";
 import { bridgeUser } from "../../src/application/commandTickets.ts";
-import { PLAYGROUND_BRIDGE_COMMANDS, playgroundRoleRefusal } from "../../src/domain/playground.ts";
+import { PLAYGROUND_BRIDGE_COMMANDS, PLAYGROUND_ROLE_CEILING, playgroundHelpText, playgroundRoleRefusal } from "../../src/domain/playground.ts";
 import { SCHEDULE_COMMANDS } from "../../src/application/commands/schedule.ts";
 import type { WebClient } from "@slack/web-api";
 import { createSlackAdmin } from "../../src/infrastructure/slack/adminClient.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { staticBook } from "../../src/domain/roles.ts";
 import { seededBook } from "../../src/domain/roleSeed.ts";
 
@@ -458,6 +460,32 @@ describe("a contained turn's bridge runs an allowlist of commands, and a role ma
     expect(playgroundRoleRefusal(roles, "owned")).toContain("`role`");
     expect(playgroundRoleRefusal(roles, "plain")).toBeUndefined();
     expect(playgroundRoleRefusal(roles, "executer")).toBeUndefined();
+  });
+
+  test("the refusal says the rule the code enforces, and so do the docs: the ceiling is the CURRENT executer row, not the seeded meaning", async () => {
+    const registry = [{ name: "ask", minRole: "pal" }, { name: "mindful", minRole: "admin" }];
+    const base = seededBook({ commands: registry }).list();
+    const custom = (name: string, grants: string[]) => ({ name, rank: 1, description: "", enabled: true, grants, deniedTools: [] });
+    // an owner who gave executer `mindful` moves the ceiling up: a role holding it now qualifies
+    const widened = staticBook([...base.map((r) => (r.seed === "executer" ? { ...r, grants: [...r.grants, "command:mindful"] } : r)), custom("m", ["command:mindful"])]);
+    expect(playgroundRoleRefusal(widened, "m")).toBeUndefined();
+    // and one that took `ask` away from executer moves it down: a role holding `ask` is refused, by the same wording
+    const narrowed = staticBook([...base.map((r) => (r.seed === "executer" ? { ...r, grants: r.grants.filter((g) => g !== "command:ask") } : r)), custom("a", ["command:ask"])]);
+    const why = playgroundRoleRefusal(narrowed, "a");
+    expect(why).toContain(PLAYGROUND_ROLE_CEILING);
+    expect(why).toContain("`ask`");
+    // with no executer row the pal row is the ceiling
+    const noExecuter = staticBook([...base.filter((r) => r.seed !== "executer"), custom("m", ["command:mindful"])]);
+    expect(playgroundRoleRefusal(noExecuter, "m")).toContain(PLAYGROUND_ROLE_CEILING);
+    // the help and every doc use the same words, and none still says "seeded above executer"
+    const root = join(import.meta.dir, "..", "..");
+    for (const f of ["README.md", "SECURITY.md", "AGENTS.md"]) {
+      const text = readFileSync(join(root, f), "utf8");
+      expect(text).toContain(PLAYGROUND_ROLE_CEILING);
+      expect(text).not.toContain("seeded above executer");
+    }
+    expect(playgroundHelpText("//bot")).toContain(PLAYGROUND_ROLE_CEILING);
+    expect(playgroundHelpText("//bot")).not.toContain("seeded above executer");
   });
 
   test("`mindful continue` run as the playground actor runs as that actor, never as whoever asked last time", async () => {
