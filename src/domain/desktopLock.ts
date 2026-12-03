@@ -81,16 +81,32 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--app", "--window-id", "--timeout-ms",
 ]);
 
-/** The arguments that are neither a flag nor a flag's value, in order: the subcommand first. */
-const positionals = (args: readonly string[]): string[] => {
-  const out: string[] = [];
+/** Every agent-desktop command (`agent-desktop --help`, 1.2.0): the subcommand must be one of these. */
+const KNOWN_COMMANDS: ReadonlySet<string> = new Set([
+  "snapshot", "find", "screenshot", "get", "is", "click", "double-click", "triple-click", "right-click", "type",
+  "set-value", "clear", "focus", "select", "toggle", "check", "uncheck", "expand", "collapse", "scroll", "scroll-to",
+  "press", "key-down", "key-up", "hover", "drag", "mouse-move", "mouse-click", "mouse-down", "mouse-up", "mouse-wheel",
+  "launch", "close-app", "list-windows", "list-displays", "list-apps", "focus-window", "resize-window", "move-window",
+  "minimize", "maximize", "restore", "list-surfaces", "open-system-surface", "list-notifications",
+  "dismiss-notification", "dismiss-all-notifications", "notification-action", "clipboard-get", "clipboard-set",
+  "clipboard-clear", "wait", "status", "permissions", "version", "batch", "skills", "session", "cursor-overlay",
+  "trace", "mcp", "help",
+]);
+
+/** A short flag cluster ending in `w` (`-w`, `-vw`) is clap's `-w <SEL>`: it takes the next argument as its value. */
+const takesValue = (a: string): boolean => VALUE_FLAGS.has(a) || /^-[A-Za-z]*w$/.test(a);
+
+/** The arguments that are neither a flag nor a flag's value, in order, with where each one sits: the subcommand first. */
+const positionalsAt = (args: readonly string[]): { arg: string; at: number }[] => {
+  const out: { arg: string; at: number }[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? "";
-    if (VALUE_FLAGS.has(a)) i++;
-    else if (!a.startsWith("-")) out.push(a);
+    if (takesValue(a)) i++;
+    else if (!a.startsWith("-")) out.push({ arg: a, at: i });
   }
   return out;
 };
+const positionals = (args: readonly string[]): string[] => positionalsAt(args).map((p) => p.arg);
 
 const hasFlag = (args: readonly string[], name: string): boolean => args.some((a) => a === name || a.startsWith(`${name}=`));
 
@@ -118,7 +134,7 @@ const flagValue = (args: readonly string[], name: string): string | undefined =>
  * - anything at an absolute screen point (`mouse-*`, any `--xy`, `--from-xy`, `--to-xy`) is refused:
  *   use `click @ref`;
  * - `batch` and `mcp` run other commands behind this check, so they are refused.
- * The subcommand is found past the global options that take a value (`--session s1 press ...`).
+ * The subcommand is found past the global options that take a value (`--session s1 press ...`, `-vw SEL press ...`); one that is not a known command is refused.
  * Closing a tab with a targeted `press cmd+w --app ...` is still allowed: that one rests on the prompt.
  */
 export const targetProblem = (driver: DesktopDriver, args: readonly string[]): string | null => {
@@ -129,7 +145,17 @@ export const targetProblem = (driver: DesktopDriver, args: readonly string[]): s
     if (target && !target.startsWith("-")) return null;
     return `mac-ui ${sub} needs the app it is for: \`mac-ui ${sub} "<app>" ...\`. Without one the ${sub === "key" ? "keys" : "text"} would go to whatever has focus`;
   }
+  const found = positionalsAt(args);
   const [sub, first] = positionals(args);
+  // A subcommand that is not a known command means an option we did not read as taking a value has
+  // hidden the real one (`-vw x press cmd+w`): refuse rather than guess which command this is.
+  if (sub !== undefined && !KNOWN_COMMANDS.has(sub)) {
+    return `agent-desktop: cannot tell which command \`${sub}\` is (put the command first, options after it)`;
+  }
+  const subAt = found[0]?.at ?? args.length;
+  if (args.slice(0, subAt).some((a) => a === "press" || a === "type" || a === "batch" || a === "mcp" || COORDINATE_COMMANDS.has(a))) {
+    return "agent-desktop: a command name sits before the command (an option's value?); put the command first, options after it";
+  }
   if (sub && RUNS_OTHER_COMMANDS.has(sub)) {
     return `agent-desktop ${sub} runs other commands behind this check, so it is refused. Run each command on its own, with its target`;
   }

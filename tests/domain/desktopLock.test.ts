@@ -169,4 +169,20 @@ describe("targetProblem", () => {
     expect(targetProblem("agent-desktop", ["type", "hello", "@bob"])).not.toBeNull();
     expect(targetProblem("agent-desktop", ["--session", "s", "type", "@s1:e4", "hello"])).toBeNull();
   });
+
+  test("a clustered short flag that takes a value does not hide the command (review round 2)", () => {
+    expect(targetProblem("agent-desktop", ["-vw", "zz", "press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["-w", "x", "press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["-vw", "x", "mouse-click", "--xy", "1,2"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["-vw", "x", "press", "return", "--app", "Brave Browser"])).toBeNull();
+  });
+
+  test("an unknown subcommand, or a command name ahead of it, is refused rather than guessed", () => {
+    expect(targetProblem("agent-desktop", ["-x", "zz", "press", "cmd+w"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["--future-flag", "press", "press", "cmd+w"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["frobnicate"])).toContain("cannot tell");
+    expect(targetProblem("agent-desktop", ["skills", "get", "desktop"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["--version"])).toBeNull();
+    expect(targetProblem("agent-desktop", [])).toBeNull();
+  });
 });
