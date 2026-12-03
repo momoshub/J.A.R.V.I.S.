@@ -57,9 +57,8 @@ const desktopLockRules = (desktop?: string): string =>
  * the agent is told so it does not get that far.
  */
 const ownTabRules = `
-- test in a tab or window YOU opened. Open a NEW one for the test (never reuse, navigate, reload or close a tab you did not open: the owner's tabs hold live logins, a VPN client, dashboards), and close only the one you opened, by its own ref
-- every key and every typed string names its target: \`press <combo> --app "<app>"\`, \`type @<ref> <text>\`, \`mac-ui type|key "<app>" ...\`. With no target keys go to whatever has focus (the owner's chat, another tab), so the wrapper refuses it. A refusal is not a thing to work around
-- never click by screen coordinates (\`mouse-click\`, or \`osascript\` / System Events / a \`click.js\` script): it hits whatever is under that point. Click a \`@ref\` from a fresh snapshot of your own tab. A background worker has no raw \`osascript\` at all`;
+- test in a tab or window YOU opened; never reuse, navigate or close one you did not open (the owner's tabs hold live logins). Close only your own, by its ref
+- every key and typed string names its target (\`press <combo> --app "<app>"\`, \`type @<ref> <text>\`, \`mac-ui key|type "<app>" ...\`), or the wrapper refuses it. Never click by screen coordinates or \`osascript\`: click a \`@ref\``;
 
 export const macUiRules = (script?: string, agentDesktop?: string, desktop?: string): string => {
   if (!script) return "";
