@@ -45,7 +45,6 @@ export const LIMITS: Limit[] = [
   { label: "longest watch", value: 30 * 24 * 60 * 60_000, unit: "ms", source: "src/domain/watch.ts:MAX_DEADLINE_MS", why: "a month, then closed with one last message and never re-armed" },
   { label: "always-on memory budget", value: 8_000, unit: "bytes", source: "src/domain/adapterCheck.ts:ALWAYS_ON_BUDGET", why: "what loads into every prompt; refine must get under it" },
   { label: "cold-session context window", value: 20, unit: "count", source: "src/domain/conversation.ts:DEFAULT_CONTEXT_WINDOW", why: "turns replayed when a session reopens cold" },
-  { label: "workflow steps without a human", value: 30, unit: "count", source: "src/domain/workflowContinue.ts:AUTO_CONTINUE_CAP", why: "auto-continue pauses and asks after this many" },
   { label: "review sub-agents", value: 3, unit: "count", source: "src/domain/reviewPrompt.ts:DEFAULT_REVIEW_AGENTS", why: "default fan-out for a big PR, configurable 1-8" },
 ];
 
@@ -82,7 +81,7 @@ export const TABLES: Table[] = [
     cols: [{ name: "id", key: "pk" }, { name: "channel_id", key: "ref" }, { name: "thread_ts", key: "ref" }, { name: "slack_user_id", key: "ref" }, { name: "role" }, { name: "content" }] },
   { name: "thread_sessions", db: "bot.db", note: "one CLI session per thread and tier", col: 1, row: 1,
     cols: [{ name: "channel_id", key: "pk" }, { name: "thread_ts", key: "pk" }, { name: "tier", key: "pk" }, { name: "session_id" }, { name: "prompt_hash" }] },
-  { name: "workflows", db: "bot.db", note: "long tasks on a durable session", col: 1, row: 2,
+  { name: "workflows", db: "bot.db", note: "legacy: the removed workflow command; no code reads or writes it", col: 1, row: 2,
     cols: [{ name: "id", key: "pk" }, { name: "channel_id", key: "ref" }, { name: "thread_ts", key: "ref" }, { name: "session_id" }, { name: "status" }, { name: "steers" }] },
   { name: "watches", db: "bot.db", note: "a shell check polled outside any turn", col: 1, row: 3,
     cols: [{ name: "id", key: "pk" }, { name: "channel_id", key: "ref" }, { name: "thread_ts", key: "ref" }, { name: "check_cmd" }, { name: "next_at" }, { name: "state" }] },
@@ -112,7 +111,6 @@ export const RELATIONS: Relation[] = [
   { from: "command_log", to: "allowed_users", on: "slack_user_id" },
   { from: "roles", to: "allowed_users", on: "name = role" },
   { from: "thread_sessions", to: "messages", on: "channel_id, thread_ts" },
-  { from: "workflows", to: "messages", on: "channel_id, thread_ts (own durable session_id, not a thread_sessions row)" },
   { from: "watches", to: "messages", on: "channel_id, thread_ts" },
   { from: "turn_log", to: "messages", on: "channel_id, thread_ts" },
   { from: "orca_questions", to: "messages", on: "channel_id, thread_ts (the thread that started the worker, via orca_threads)" },

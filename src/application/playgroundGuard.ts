@@ -1,7 +1,7 @@
 /**
  * The owner's playground, for everything the owner types as a COMMAND in a playground thread.
  *
- * `handleMessage` contains the owner's chat turns there. A command is another way to start a model (`ask`, `btw`, `workflow`, the
+ * `handleMessage` contains the owner's chat turns there. A command is another way to start a model (`ask`, `btw`, the
  * errands, `quick-review`, the adapter commands, ...), each building its own policy, and most build the OWNER's (`toolPolicy("owner")`)
  * because the owner is who typed it. Listing them one by one leaves the next new command uncontained, so the class is closed here
  * instead: a command the owner runs in a live playground thread gets deps whose `toolPolicy` and `llm` can only produce the
@@ -27,7 +27,7 @@ type Guarded = {
 
 /**
  * Why this thing may not run here, or undefined: the owner in a live playground thread, or a contained turn's own bridged actor, asked
- * for something that would run a model on the host OUTSIDE `dispatchCommand`'s deps (a workflow's worker and front, a review round the
+ * for something that would run a model on the host OUTSIDE `dispatchCommand`'s deps (a review round the
  * review inbox starts later). Refused outright, with nothing recorded, rather than half-contained.
  */
 export const playgroundRefusal = (deps: Pick<Guarded, "playground" | "ownerSlackId" | "clock">, channelId: string, threadTs: string | undefined, actor: { slackId: string }, what: string): string | undefined =>

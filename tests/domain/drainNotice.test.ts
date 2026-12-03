@@ -121,7 +121,7 @@ describe("what waits for the next process while a restart is pending", () => {
     expect(waitsForRestart("events_api", msg("<@UBOT> what changed today", "app_mention"), P)).toBe(false);
   });
   test("a command, typed or spoken, waits: it cannot be cut and picked up again", () => {
-    expect(waitsForRestart("events_api", reply("X/jv workflow start ship it"), P)).toBe(true);
+    expect(waitsForRestart("events_api", reply("X/jv ask ship it"), P)).toBe(true);
     expect(waitsForRestart("events_api", msg("<@UBOT> X/jv review 12", "app_mention"), P)).toBe(true);
     expect(waitsForRestart("events_api", dm("!ping"), P)).toBe(true);
     expect(waitsForRestart("events_api", reply("x/JV status"), P)).toBe(true);

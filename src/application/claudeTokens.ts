@@ -5,7 +5,7 @@
  * A stored token runs `quick-review` and nothing else. It is the expensive,
  * long-running job, and the one whose cost should obviously sit with whoever asked
  * for it, so it requires the caller's token and never falls back to the bot's.
- * Every other CLI turn - chat, chat commands, workflow sessions - runs on the
+ * Every other CLI turn - chat, chat commands - runs on the
  * bot's own credential even when the speaker has a token on file, so a stale or
  * revoked token can never break an ordinary turn.
  *

@@ -23,7 +23,7 @@ export type StatsRepo = {
   spendPerDay: (since: number, offsetMs: number) => SpendDay[];
   /** Commands run since `since`, most-run first. */
   topCommands: (since: number, limit: number) => CommandCount[];
-  /** People by chat/workflow turns plus commands since `since`, busiest first. */
+  /** People by chat turns plus commands since `since`, busiest first. */
   topUsers: (since: number, limit: number) => UserActivity[];
   /** Threads whose session was used since `since`. */
   activeThreads: (since: number) => number;

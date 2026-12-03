@@ -12,7 +12,7 @@ import type { DbClient } from "./client.ts";
 
 export type UsageEntry = {
   readonly slackUserId: string;
-  /** `chat`, `workflow`, or the command's name. */
+  /** `chat`, or the command's name. */
   readonly kind: string;
   readonly channelId: string;
   readonly model: string;
@@ -76,7 +76,7 @@ export type UsageRepo = {
   totals: (since: number) => UsageTotals;
   /** Per person, dearest first. */
   byUser: (since: number, limit?: number) => UsageSlice[];
-  /** Per command (`chat` and `workflow` included), dearest first. */
+  /** Per command (`chat` included), dearest first. */
   byKind: (since: number, limit?: number) => UsageSlice[];
   count: () => number;
 };

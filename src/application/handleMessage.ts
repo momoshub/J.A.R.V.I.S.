@@ -52,7 +52,6 @@ import type { WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import { cancelWatchesOnWorkerStop } from "./watcher.ts";
 import type { FollowRepo } from "../infrastructure/db/followRepo.ts";
 import type { MuteRepo } from "../infrastructure/db/muteRepo.ts";
-import type { WorkflowRepo } from "../infrastructure/db/workflowRepo.ts";
 import type { AccessRequestRepo } from "../infrastructure/db/accessRequestRepo.ts";
 import type { CommandApprovalRepo } from "../infrastructure/db/commandApprovalRepo.ts";
 import type { CloudwatchDeps } from "./cloudwatch.ts";
@@ -164,12 +163,8 @@ export type HandleMessageDeps = {
     slackUserId: string;
     text: string;
     keepSession?: boolean;
-    /** A workflow step the bot started itself, not a human message. */
-    autoContinue?: boolean;
     /** Started by the bot, nobody typed it. */
     unprompted?: boolean;
-    /** In a workflow thread, run on the worker's lane (see `InboundMessage`). */
-    workerLane?: boolean;
     /** A loop's scheduled fire: runs on the `loop` model (see `InboundMessage.model`). */
     loop?: boolean;
     /** Return the final reply (when it is a real answer) instead of posting it; a loop's fire. */
@@ -177,8 +172,6 @@ export type HandleMessageDeps = {
     /** What the bot's own sender is, for the reply's footer. */
     trigger?: InternalKind;
   }) => Promise<{ text: string; trigger?: InternalKind } | void>;
-  /** Timer for a workflow's next step; injected so tests need not wait. */
-  continueTimer?: (fn: () => void, ms: number) => void;
   /** Set of disabled command names (managed from the dashboard). */
   disabledCommands?: () => ReadonlySet<string>;
   /** The stored roles: what each is granted (see `CommandDeps`). Absent means the seeded defaults. */
@@ -266,8 +259,6 @@ export type HandleMessageDeps = {
   repoPath?: string;
   /** Who opens the bot's own PRs and who reviews and merges them. Admin+ only, with repoPath. */
   selfPrAccounts?: SelfPrAccounts;
-  /** Long-running workflow sessions bound to a thread. */
-  workflows?: WorkflowRepo;
   /** Pending access requests, so a stranger is put to the owner rather than refused. */
   accessRequests?: AccessRequestRepo;
   /** Commands parked for approval once a limited role runs out of allowance. */
@@ -282,7 +273,7 @@ export type HandleMessageDeps = {
   logSources?: () => readonly string[];
   /** Whether a ticket tracker is configured, so chat bug reports can be raised. */
   canRaiseTickets?: () => boolean;
-  /** Fresh CLI session id for a workflow or a thread session; injected for tests. */
+  /** Fresh CLI session id for a thread session; injected for tests. */
   newSessionId?: () => string;
   /** Local endpoint the bot can POST a learning to, if the listener may teach. */
   learnUrl?: string;
@@ -365,27 +356,12 @@ export type InboundMessage = {
    */
   keepSession?: boolean;
   /**
-   * A workflow step the bot queued itself after a turn ended with
-   * `[continue]`. It only ever drives a live workflow: with none in the
-   * thread it is dropped rather than handed to the chat brain.
-   */
-  autoContinue?: boolean;
-  /**
    * Started by the bot itself, not typed by anyone: a watch handing the
    * thread back. It still queues behind a running turn.
    */
   unprompted?: boolean;
   /** A watch the owner set in their own turn fired this turn: it may write into the targets that turn named (see `domain/writeTargets.ts`). Set only by the watcher. */
   watchGrant?: WatchGrant;
-  /**
-   * In a workflow thread, run on the worker's lane - the workflow session,
-   * the thread's own key, full tools - rather than the front's. For an Orca
-   * worker's question: the session that started the worker must answer it,
-   * and the front's tools cannot run `orca`. Unlike `autoContinue` it is not
-   * a step: no steers are taken and no next step is scheduled. Outside a
-   * workflow it changes nothing.
-   */
-  workerLane?: boolean;
   /**
    * The human messages this turn stands for, exactly as people typed them (author, text, ts): one for a message, several for a
    * followed thread's buffered batch. Set ONLY by the Slack event intake. It is the one thing `relayToLinkedThreads` reads, so a
@@ -404,34 +380,34 @@ export type InboundMessage = {
   trigger?: InternalKind;
 };
 
-/** The message was typed by the person it is from: not started by the bot (`trigger`, `unprompted`, `autoContinue`), not a followed thread's chatter. */
-export const typedByPerson = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.autoContinue && !m.composed && !m.following && !m.batched;
+/** The message was typed by the person it is from: not started by the bot (`trigger`, `unprompted`), not a followed thread's chatter. */
+export const typedByPerson = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.composed && !m.following && !m.batched;
 
 /**
  * The turn runs on words that `actor` typed themselves, followed thread or not. `typedByPerson` is false for a followed thread's
  * untagged message and for its buffered batch (somebody else's chatter may ride in), which is what kept the owner's own untagged
  * reply in a followed thread from being an owner's turn. Here such a turn still counts when the Slack intake recorded every
  * human message it stands for (`humanMessages`, never set by the bot's own senders) and each one is the actor's. A bot-started
- * turn (`trigger`, `unprompted`, `autoContinue`) or composed text never counts, and one other author in the batch ends it.
+ * turn (`trigger`, `unprompted`) or composed text never counts, and one other author in the batch ends it.
  */
 export const typedByActor = (m: InboundMessage, actor: string): boolean =>
   typedByPerson(m) ||
-  (!m.trigger && !m.unprompted && !m.autoContinue && !m.composed && !!m.humanMessages?.length && m.humanMessages.every((h) => h.userId === actor));
+  (!m.trigger && !m.unprompted && !m.composed && !!m.humanMessages?.length && m.humanMessages.every((h) => h.userId === actor));
 
 /**
- * A person wrote this message's text: the bot did not start the turn itself (`trigger`, `unprompted`, `autoContinue`) and did not compose the text (`composed`).
+ * A person wrote this message's text: the bot did not start the turn itself (`trigger`, `unprompted`) and did not compose the text (`composed`).
  * Looser than `typedByPerson`: a followed thread's chatter and a queued batch are still people's words. Recorded on the turn log,
  * because the text alone cannot say (a hand-back the bot wrote to itself reads like any message).
  */
-export const writtenByPeople = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.autoContinue && !m.composed;
+export const writtenByPeople = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.composed;
 
 /** What a turn says when the model said nothing. A placeholder, not an answer. */
 export const EMPTY_REPLY_FALLBACK = "I do not have anything useful to add there.";
 
 export type HandleResult =
   /**
-   * `by` names who wrote the reply when it is not plain Jarvis (a workflow
-   * worker, a command), for the footer signature (domain/messageFooter.ts).
+   * `by` names who wrote the reply when it is not plain Jarvis (a command,
+   * a watch), for the footer signature (domain/messageFooter.ts).
    * `usage` is what the turn cost when the model reported it, so a reply
    * posted after the fact (nobody watched it stream) carries the same usage
    * line in its footer as a live one. `trigger` is what started the turn when
@@ -779,8 +755,8 @@ const runTurn = async (
       kind: "chat",
       channel: inbound.channelId,
       threadTs: inbound.threadTs ?? inbound.messageTs,
-      // Typed by the person themselves: not a bot-started turn (watch, loop, tell, nudge, a queued step), not a followed
-      // thread's chatter written by anyone else, and not the bot's own continuation of a workflow. A followed thread's
+      // Typed by the person themselves: not a bot-started turn (watch, loop, tell, nudge), not a followed
+      // thread's chatter written by anyone else. A followed thread's
       // untagged message (or buffered batch) that only this actor wrote counts (`typedByActor`).
       // (never in a playground: the Slack ticket's owner bit and a watch's grant are the owner's power over other channels)
       ...(!playground && typedByActor(inbound, decision.user.slackId) ? { ownMessage: true as const } : {}),

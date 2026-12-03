@@ -5,8 +5,6 @@ import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo
 import { OWNER, actor, build, db } from "./commandsFixture.ts";
 import { SETTING_KEYS, createSettingsRepo } from "../../src/infrastructure/db/settingsRepo.ts";
 import { toolPolicyFor } from "../../src/domain/toolPolicy.ts";
-import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts";
-import { playgroundWorkflowRefusal, runFrontTurn, runWorkflowTurn, type WorkflowDeps } from "../../src/application/workflow.ts";
 import type { LlmCompleteParams } from "../../src/application/ports.ts";
 import { bridgeUser } from "../../src/application/commandTickets.ts";
 import { PLAYGROUND_BRIDGE_COMMANDS, PLAYGROUND_ROLE_CEILING, playgroundHelpText, playgroundRoleRefusal } from "../../src/domain/playground.ts";
@@ -203,45 +201,6 @@ describe("a command the owner types in a playground thread starts its models con
   });
 });
 
-describe("a workflow never runs in the owner's playground thread", () => {
-  const NOW = 1_000_000;
-  const setup = () => {
-    const calls: LlmCompleteParams[] = [];
-    const repo = createPlaygroundRepo(openDatabase(":memory:"));
-    repo.start({ channelId: "C7", threadTs: "5.5", role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
-    const base = build();
-    const deps: CommandDeps & WorkflowDeps = {
-      ...base,
-      clock: () => NOW,
-      playground: { ...repo, ready: async () => undefined },
-      workflows: createWorkflowRepo(db),
-      llm: { complete: async (p) => (calls.push(p), "step done") },
-    };
-    return { deps, calls };
-  };
-
-  test("`workflow <task>` is refused before anything is recorded or started", async () => {
-    const { deps, calls } = setup();
-    const out = await dispatchCommand(deps, actor(), "C7", "workflow fix the bug", { threadTs: "5.5" });
-    expect(out).toContain("playground");
-    expect(out).toContain("Nothing ran");
-    expect(calls).toEqual([]);
-    expect(deps.workflows!.activeFor("C7", "5.5")).toBeUndefined();
-    // another thread still starts one
-    expect(await dispatchCommand(deps, actor(), "C7", "workflow fix the bug", { threadTs: "6.6" })).not.toContain("Nothing ran");
-  });
-
-  test("a workflow already there (started before `on`): the worker step, its auto-continue and the front turn all stand down", async () => {
-    const { deps, calls } = setup();
-    const wf = deps.workflows!.start({ channelId: "C7", threadTs: "5.5", sessionId: "s1", task: "t", startedBy: OWNER }, NOW);
-    const who = actor();
-    expect(await runWorkflowTurn(deps, wf, who, "go", false)).toMatchObject({ wantsContinue: false, text: expect.stringContaining("Nothing ran") });
-    expect(await runFrontTurn(deps, wf, who, "hi", "digest")).toMatchObject({ steers: [], text: expect.stringContaining("Nothing ran") });
-    expect(calls).toEqual([]);
-    expect(playgroundWorkflowRefusal(deps, "C7", "5.5", actor({ slackId: "U0OTHER" }))).toBeUndefined();
-  });
-});
-
 describe("a contained turn's own bridged commands are contained too (the playground actor)", () => {
   const NOW = 1_000_000;
   const policyOpts = { fullCwd: "/work", sandboxCwd: "/scratch" };
@@ -257,12 +216,11 @@ describe("a contained turn's own bridged commands are contained too (the playgro
     const calls: LlmCompleteParams[] = [];
     const repo = createPlaygroundRepo(openDatabase(":memory:"));
     if (live) repo.start({ channelId: "C7", threadTs: "5.5", role: "pal", startedBy: OWNER, startedAt: NOW - 1, expiresAt: NOW + HOUR });
-    const deps: CommandDeps & WorkflowDeps = {
+    const deps: CommandDeps = {
       ...build(),
       clock: () => NOW,
       playground: { ...repo, ready: async () => undefined },
       toolPolicy: (role) => toolPolicyFor(role, policyOpts),
-      workflows: createWorkflowRepo(db),
       llm: { complete: async (p) => (calls.push(p), "ok") },
     };
     return { deps, calls };
@@ -287,14 +245,6 @@ describe("a contained turn's own bridged commands are contained too (the playgro
     await dispatchCommand(deps, bridged("executer"), "C7", "investigate why it is slow", { fromBrainRun: true, threadTs: "5.5" });
     expect(calls.length).toBeGreaterThan(0);
     for (const c of calls) expect(c.policy).toMatchObject({ skipPermissions: false, requireContainer: true });
-  });
-
-  test("a bridged `workflow` is refused", async () => {
-    const { deps, calls } = setup(true);
-    const out = await dispatchCommand(deps, bridged("executer"), "C7", "workflow fix it", { fromBrainRun: true, threadTs: "5.5" });
-    expect(out).toContain("does not run from a contained playground turn");
-    expect(calls).toEqual([]);
-    expect(deps.workflows!.activeFor("C7", "5.5")).toBeUndefined();
   });
 });
 
@@ -421,7 +371,7 @@ describe("a contained turn's bridge runs an allowlist of commands, and a role ma
 
   test("every command outside the allowlist is refused with one line, whatever the role was granted", async () => {
     const { deps } = withPlayground();
-    for (const line of ["mindful continue https://x.slack.com/archives/C7/p1793700990971739", "tell https://x.slack.com/archives/C7/p1793700990971739 hi", "role list", "post C7 hi", "promote U2", "fanout x", "workflow x", "remind me in 1h x", "watch pr https://github.com/o/r/pull/1 look", "quick-review https://github.com/o/r/pull/1", "playground off", "stop"]) {
+    for (const line of ["mindful continue https://x.slack.com/archives/C7/p1793700990971739", "tell https://x.slack.com/archives/C7/p1793700990971739 hi", "role list", "post C7 hi", "promote U2", "fanout x", "remind me in 1h x", "watch pr https://github.com/o/r/pull/1 look", "quick-review https://github.com/o/r/pull/1", "playground off", "stop"]) {
       for (const role of ["pal", "executer", "admin"]) {
         const out = await dispatchCommand(deps, asPlayground(role), "C7", line, { fromBrainRun: true, threadTs: "5.5" });
         expect(out).toContain("does not run from a contained playground turn");

@@ -187,8 +187,6 @@ describe("the restart's wiring", () => {
     const queued = runs.track(run({ id: "q", startedAt: DRAIN - 1 }));
     expect(drainSettled(runs, 0, DRAIN)).toBe(false);
     queued.done();
-    // a background (workflow) turn never holds it
-    runs.track(run({ id: "w", startedAt: DRAIN - 1, background: true }));
     // nor does a turn started after the request: that one is on a budget
     runs.track(run({ id: "n", startedAt: DRAIN + 1 }));
     expect(drainSettled(runs, 0, DRAIN)).toBe(true);
@@ -251,17 +249,6 @@ describe("session idle", () => {
     a.done();
     expect(idled).toEqual([]);
     b.done();
-    expect(idled).toEqual(["C1:100.1"]);
-  });
-
-  test("a workflow thread's two lanes share one session", () => {
-    const { runs, idled } = setup();
-    const worker = runs.track(run({ id: "w", background: true }));
-    const front = runs.track(run({ id: "f", key: "C1:100.1:front", messageTs: "100.3" }));
-    runs.streamOpened("C1", "100.3", "200.3");
-    front.done();
-    expect(idled).toEqual([]);
-    worker.done();
     expect(idled).toEqual(["C1:100.1"]);
   });
 

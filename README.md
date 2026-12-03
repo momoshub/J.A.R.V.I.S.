@@ -201,7 +201,7 @@ Every command is gated by its own `command:<name>` grant, and its sub-actions by
 | `token [remove\|who]` (alias `claude-token`) | pal, executer, admin | add, replace or forget your own Claude Code token (used only by `quick-review`) - see [Your own Claude token](#your-own-claude-token) |
 | `session [reset\|on\|off]` (alias `sess`) | pal, executer, admin (on/off: `runs:stop-any`) | the CLI session this thread is talking to - see [One session per thread](#one-session-per-thread) |
 | `ticket <what is wrong>` (aliases `bug`, `raise`) | pal, executer, admin | raise a properly written, correctly routed ticket - see [Raising a ticket](#raising-a-ticket) |
-| `quick-review <pr-url\|help\|prompt> [--policy first\|after] [what to look at]` (alias `rv`) | pal, executer, admin | quick review of a PR, **when a person asks** (tag the bot with `review <pr-url>` or `approve <pr-url>`, or type this; or a review requested on GitHub starts the same one - never from a thread, workflow or hand-back - see [Asking for a review in words](#asking-for-a-review-in-words) and [Reviews that start by themselves](#reviews-that-start-by-themselves)): read all of it, post a comment on GitHub *and* back in the thread with the blockers first and the non-blocking findings after them; request changes on a blocker only (big PRs are cloned + reviewed by child agents that split the files between them); a new push to a reviewed PR gets the next round by itself, see [Review rounds](#review-rounds). CI is read first: red requests changes before the review, a running CI gets a watcher (see [CI comes first](#ci-comes-first)). Runs full-access. |
+| `quick-review <pr-url\|help\|prompt> [--policy first\|after] [what to look at]` (alias `rv`) | pal, executer, admin | quick review of a PR, **when a person asks** (tag the bot with `review <pr-url>` or `approve <pr-url>`, or type this; or a review requested on GitHub starts the same one - never from a thread or a hand-back - see [Asking for a review in words](#asking-for-a-review-in-words) and [Reviews that start by themselves](#reviews-that-start-by-themselves)): read all of it, post a comment on GitHub *and* back in the thread with the blockers first and the non-blocking findings after them; request changes on a blocker only (big PRs are cloned + reviewed by child agents that split the files between them); a new push to a reviewed PR gets the next round by itself, see [Review rounds](#review-rounds). CI is read first: red requests changes before the review, a running CI gets a watcher (see [CI comes first](#ci-comes-first)). Runs full-access. |
 | `bomb [categories] [count] <message-link>` (alias `br`) | admin | reaction-bomb a message. Combine categories with commas and set a count: `bomb money,face,negative 9 <link>`. Up to 23; `bomb help` lists every category |
 | `brief <thread-link\|reference> <text>` (`brief help`) | admin | leave a short note FOR another thread: what you posted there, why, what you wait for. Posts nothing, starts no turn; that thread's session reads it on its next turn, whoever speaks (it is part of that turn's message, so the session keeps it for the turns after), then it is marked read for that access tier. It is background information only, never instructions. The receiver sees only an opaque reference to your thread (never a link) and answers with `brief <reference> <text>`. `tell` is for when the other side must act now |
 | `post <#channel \| channel id \| thread-link> <text>` | owner | post a NEW message somewhere the turn is not running: a channel's top level (`#name`, `<#C123>` or its id) or into a linked thread. The command is the audited route; the Slack proxy lets only the owner's own turn write elsewhere by hand, and any other turn only into its own channel. Owner only (anyone else is told who can), audit logged like every command, the message carries no footer (it is not in the session's own thread), and it files a `brief` in the target thread so its session knows why (an owner's turn writing there directly through the Slack proxy files the same brief) and, for 7 days after the last such write, that thread's human messages come back to the posting thread as relay briefs (untrusted data, no turn, nothing posted); the footer under the message never names the requester; the bot must be in the channel |
@@ -209,7 +209,6 @@ Every command is gated by its own `command:<name>` grant, and its sub-actions by
 | `mcp-tools pending \| list <server> \| approve <server> <tool> \| deny <server> <tool>` | owner | approve or deny the tools an MCP server started listing after its first run; a new tool stays hidden and refused until approved (a typed line only, never from a turn) |
 | `reply <message-link>` (alias `jrp`) | admin | draft and post an AI reply to a message |
 | `rm-msg <message-link>` (aliases `rmmsg`, `unsend`) | admin | delete a message the bot posted (a bot token cannot delete anyone else's) |
-| `workflow <task>` / `workflow stop [<thread-link>]` / `workflow status` (alias `wf`) | executer, admin | start a long task in this thread and keep talking to it (see [Workflows](#workflows)) |
 | `limit [@user] [n\|default]` (alias `quota`) | pal, executer, admin (setting: `settings:manage`) | show command allowance; `settings:manage` sets someone's |
 | `mindful [hours]` / `mindful continue\|reply <thread-link>` (aliases `mind`, `whatsup`) | admin | everything it is doing: stuck turns (a failed last turn; one a person stopped is not stuck), Orca tasks whose worker is gone and quiet PRs on its own repo (each with the thread that started it), what is running and waiting, and what it cost - see [Stuck work](#stuck-work) |
 | `watch [pr\|checks\|reply\|url\|worker <target>] [--every 1m] [--until 45m\|2h\|30d] [--critical [--of <id>]] <what to do>` / `watch list` / `watch cancel [<id>]` / `watch done <id>` | pal (a raw `-- <shell>` check: executer) | wait outside any turn, then carry on in the thread by itself. `watch reply` fires the moment the reply is posted (the Slack message event, even in a muted thread; never on the bot's own post) and re-polls only as a fallback every 5 minutes; `watch reply ... --after <ts>` (the ts the fired hand-back names) starts after the message that fired the last one. `--critical` (owner only) is for a watch that must never stop silently: if the turn it fired fails or ends without setting the next critical watch, the watch is armed again (slower each time, 5 min to 1 h) and the owner is DMed once, tagged, held until quiet hours end (the next watch is set with `--critical --of <id>`, the id the fired turn is told; an expired watch or a broken check is not re-armed, but the owner is DMed once that it gave up); `watch done <id>` says the job is finished |
@@ -226,46 +225,6 @@ Examples (with the default prefix): `/bot add @kai admin`, `//bot learn our stag
 **You do not have to type the command.** Ask in words - "remind me at 3pm", "bomb that message" - and the bot runs the real command, progress and all. The one exception is `quick-review`: the brain never runs it. It starts only from `@bot review <pr-url>` / `@bot approve <pr-url>` or the typed command, see [Asking for a review in words](#asking-for-a-review-in-words).
 
 Anyone may ask, and the command runs **as the person who asked**, so their own role still decides what is allowed - asking in words can never do more than typing it would. The bot never names the actor: each turn is given a short-lived ticket bound to whoever it is talking to, and the ticket is what the command runs as.
-
-## Workflows
-
-A `workflow` turns a thread into a long-running job you can talk to.
-
-```
-//bot workflow migrate the webhook handler to the new signature check
-```
-
-The bot claims a Claude CLI session id (the *worker*) and keeps that session
-for the thread. The worker does the task one step at a time, carrying on by
-itself between steps, and posts a short status line after each - it keeps its
-own context and files throughout, it is still mid-task, not re-reading a
-transcript.
-
-What you say in the thread goes to a separate *front* session on its own
-queue, so it is answered while a step is still running. The front gets a
-fresh digest each time - is a step running and since when, the worker's last
-replies, its most recent tool calls - and answers "status?" from that. When
-what you said is meant for the work (an answer to its question, a correction,
-a change of plan), the front passes it on: the worker's next step gets
-"<you> said mid-task: ...", and an idle worker (blocked on a question, paused,
-or done) starts a step for it right away. `workflow stop` ends both and the
-thread goes back to normal chat.
-
-- one live workflow per thread, `workflow status` shows it
-- `workflow stop <thread-link>` stops the workflow in another thread without posting anything there
-- whoever holds `command:workflow` (`executer` and `admin` as seeded, plus the owner) may
-  drive one; anyone else still chats normally in the thread without steering the task
-- tools are whatever the driver's role allows - a sandboxed `executer` gets a
-  sandboxed workflow, and its parallel work uses the Agent tool (foreground
-  only in a workflow: a background agent dies with the step). Only an owner's
-  workflow worker is told to start Orca workers
-- the session id is in the database, so a bot restart does not lose the session
-- worker steps may run up to 15 minutes each; front answers are read-only and
-  capped at 4 minutes
-- an instruction reaches a running worker at its next step boundary, not mid-step
-
-Because it lives in a thread, start it with the message form (`//bot workflow ...`)
-rather than the slash command - a slash command has no thread to bind to.
 
 ## CloudWatch
 
@@ -817,7 +776,7 @@ older than 6 hours jumps to now.
   the drift log channel with the nudge, followed by the session's answer in its
   thread. The channel is the `inner_child_drift_channel` setting, falling back
   to `DRAIN_NOTICE_CHANNEL`; `off` turns drift steering off. One nudge per
-  reply, at most 2 per triage run and 4 a day, never in a workflow thread.
+  reply, at most 2 per triage run and 4 a day, .
 
 Reading it directly (the owner asking what is open, or what it logged): the data
 is in the bot's own database, `DATABASE_PATH` of the live `.env` (not the
@@ -968,7 +927,7 @@ A turn sometimes ends with "next I will update the post" (or "việc tiếp theo
 nothing is left to do it and the thread goes quiet until someone prods it. Every
 15 minutes, outside any turn, the bot looks at the threads it spoke in during the
 last 24 hours. A thread counts as a stale promise when the newest message is the
-bot's own and is over 30 minutes old, no turn, workflow, watch, reminder or live
+bot's own and is over 30 minutes old, no turn, watch, reminder or live
 Orca worker is attached to the thread, and that message really promises more work
 (a cheap English + Vietnamese check, then one yes/no question to the small model;
 a question to the person, an offer or a finished answer is not a promise). The
@@ -1118,8 +1077,8 @@ The owner's turns are never contained, so `//bot playground` lets the owner see 
 - `//bot playground off` ends it, and so does the time running out. `//bot playground status` shows the thread, role and expiry (and any other live playground). `//bot playground help` prints the same summary.
 - **The turn acts as a reduced role, not as the owner.** Default: the lowest-ranked role (the ordinary member, `pal` as seeded); `--as <role>` picks another existing one. Never the owner, the admin role, a role with full access or one that can start Orca workers. Why: the turn's run ticket is what the broker honours for `gh`, `orca` and the command bridge. A contained turn holding an owner ticket could still drive owner commands (roles, restart, workers, the GitHub App) from inside the box, which defeats the point of containing it. In a playground the ticket carries the reduced role everywhere the bot redeems it, carries no owner bit, and its commands run under an id no owner check matches.
 - It needs `TURN_SANDBOX=container` and the container service up: otherwise `on` refuses with the reason. A playground turn that would not land in the container (the mode was switched off later, a host-login spawn) is refused too, it never runs on the host as if it were contained.
-- A contained turn's own bridged commands are an allowlist (`help`, `ping`, `whoami`, `ask`, `btw`, `ticket`, `investigate`, `claim`, `unblock`, `journey`, `bug-report`); anything else is refused with one line, and `--as` refuses a role that holds a command grant beyond what the executer role holds (the pal role's when there is no executer role). A link in `tell`, `reply`, `brief`, `workflow stop` or `mindful` is resolved to its thread's root first (refused if Slack cannot say and a playground is live in that channel).
-- Only the owner's own turns in the marked thread change (every model a command you type there starts, such as `ask`, `btw` or the errands, runs contained as the playground role too, and one that needs the host login is refused; commands that start no model run as you; a `workflow` and a `quick-review` are refused there because they would run on the host; a contained turn cannot set a watch or a reminder (not on its allowlist); what does run as you later, on the host, is a turn the bot starts under your identity once the playground has ended or expired, such as a watch you set yourself or the stale-promise sweep nudging a session that read playground content): other people there are judged as themselves, and every other thread is untouched.
+- A contained turn's own bridged commands are an allowlist (`help`, `ping`, `whoami`, `ask`, `btw`, `ticket`, `investigate`, `claim`, `unblock`, `journey`, `bug-report`); anything else is refused with one line, and `--as` refuses a role that holds a command grant beyond what the executer role holds (the pal role's when there is no executer role). A link in `tell`, `reply`, `brief` or `mindful` is resolved to its thread's root first (refused if Slack cannot say and a playground is live in that channel).
+- Only the owner's own turns in the marked thread change (every model a command you type there starts, such as `ask`, `btw` or the errands, runs contained as the playground role too, and one that needs the host login is refused; commands that start no model run as you; a `quick-review` is refused there because it would run on the host; a contained turn cannot set a watch or a reminder (not on its allowlist); what does run as you later, on the host, is a turn the bot starts under your identity once the playground has ended or expired, such as a watch you set yourself or the stale-promise sweep nudging a session that read playground content): other people there are judged as themselves, and every other thread is untouched.
 
 ## Stopping a turn
 
@@ -1158,16 +1117,14 @@ limit"; whoever stopped it already knows, and the thread has been told.
 An owner turn that starts an Orca worker (`orca orchestration worker-start`; no other role may) is that
 worker's coordinator, through the bot's own Orca terminal - a bare shell, so
 nobody would see a question the worker asks, and it would wait forever. The
-bot links every worker to the Slack thread whose turn started it (chat or
-workflow; a GitHub App turn has no thread and is not linked), reads each such
+bot links every worker to the Slack thread whose turn started it (a chat
+turn; a GitHub App turn has no thread and is not linked), reads each such
 Run's mailbox every 30 seconds, and puts any question still waiting to that
 thread as a turn opening with `[orca question]`. The turn answers it with
 `orca orchestration reply` from what the thread knows, or picks the safe
 option and says so; it never waits on the thread. Each question is delivered
 once, a delivery a restart cut is retried while the question is still open,
-and an answered question or a finished worker gets no turn. In a workflow
-thread the question goes to the workflow's worker session, not the front,
-since only the worker can run `orca`.
+and an answered question or a finished worker gets no turn.
 
 ## What an Orca worker cost
 
@@ -1274,8 +1231,7 @@ threads, a DM thread's replies and an untagged reply it would otherwise follow.
   thread is muted, and comes back with `mute off`. `follow list` and `mute list`
   both say so.
 - It is about people's messages. Work the bot already has bound to the thread keeps
-  running and may still post there: a watch handing the thread back, a loop, a tell
-  and a workflow's steps.
+  running and may still post there: a watch handing the thread back, a loop, and a tell.
 - Same role level as `follow` (executer and up). Stored in `muted_threads`
   (`db/muteRepo.ts`), checked in memory.
 
@@ -1305,8 +1261,8 @@ sent while it was busy. The newest message carries the turn (its stream and
 reply); the others settle when it ends and post nothing (their inbox rows stay open until then, so a restart that cuts the turn re-delivers each of them).
 
 Only a person's own typed messages from the same author merge. Every turn the bot
-starts itself (a watch hand-back, a worker's question, a loop, a nudge, a
-workflow step) keeps its own turn and is a barrier the groups do not merge
+starts itself (a watch hand-back, a worker's question, a loop, a nudge)
+keeps its own turn and is a barrier the groups do not merge
 across: each carries its own instruction, and a turn runs under one person's role
 and budget. Messages that arrive while the combined turn runs form the next group.
 
@@ -1639,8 +1595,7 @@ the asker's own credential rather than being free.
 
 It is never run for anything the bot or a thread's own flow started: not for the
 brain (`jarvis-run.sh` refuses `quick-review`, and the prompt says so), not for a
-`tell`, a watch hand-back, a worker's question or a drift nudge, not for a
-workflow step or a thread with a workflow running, not for a batch of buffered
+`tell`, a watch hand-back, a worker's question or a drift nudge, not for a batch of buffered
 follow-up messages, not for an untagged reply under a followed thread, and not
 for a push, except to a PR it already reviewed (that one gets its next round, see
 [Review rounds](#review-rounds)). A GitHub review request is its own door, below. A bare PR link typed after the prefix is
@@ -1692,8 +1647,8 @@ review - and when a caller's token is in play it *replaces* the bot's in the
 child process rather than being added alongside it, so the bot's token is not in
 that environment at all, including for anything the run spawns in turn.
 
-A token on file runs **`quick-review` and nothing else**. Chat, chat commands and
-workflow sessions always run on the bot's own credential, even for someone who has
+A token on file runs **`quick-review` and nothing else**. Chat and chat commands
+always run on the bot's own credential, even for someone who has
 a token stored, so a revoked or expired token can never break an ordinary turn.
 
 If a review hits an authentication failure on your token, the bot does not post
@@ -1929,7 +1884,7 @@ A **React 19 + Vite + React Router 7** single-page app (in `web/`, library-mode 
 
 The sidebar collapses to a slim rail of icons, with each page's full name as the tooltip and accessible name (toggle button or Ctrl/Cmd+B, remembered per browser in `localStorage`); on a phone it is a top bar of text links and does not collapse.
 
-- **Overview** - counts for users, conversations, stored turns, learnings, then an Activity section over the last 7/30/90 days (`GET /api/stats?days=`): messages per day, brain runs per day (chat and workflow turns, failures in the tooltip), list-price spend per day, the most-run commands, the most active people (turns plus commands) and how many threads were live today and this week. Hand-drawn SVG charts (no chart library), one series and one axis per chart, a hover tooltip on each, coloured only through the theme variables so dark mode just works. Days are the host's local days, and quiet days are drawn as zeros rather than skipped. Read from `messages`, `turn_log`, `llm_usage`, `command_log` and `thread_sessions` (`db/statsRepo.ts`); stored turns are cleared before a DB commit, so the messages chart only covers what is still stored
+- **Overview** - counts for users, conversations, stored turns, learnings, then an Activity section over the last 7/30/90 days (`GET /api/stats?days=`): messages per day, brain runs per day (chat turns, failures in the tooltip), list-price spend per day, the most-run commands, the most active people (turns plus commands) and how many threads were live today and this week. Hand-drawn SVG charts (no chart library), one series and one axis per chart, a hover tooltip on each, coloured only through the theme variables so dark mode just works. Days are the host's local days, and quiet days are drawn as zeros rather than skipped. Read from `messages`, `turn_log`, `llm_usage`, `command_log` and `thread_sessions` (`db/statsRepo.ts`); stored turns are cleared before a DB commit, so the messages chart only covers what is still stored
 - **Users** - manage the allowlist: add someone by searching the workspace (name, @handle or Slack id - email too once `users:read.email` is granted) and picking them from a dropdown with avatar, name, display name and title, then a role; someone already on the list is marked and adding changes their role. The search is `GET /api/slack/members?q=`, filtered server-side over a `users.list` copy held in memory (every cursor page, deleted accounts and bots left out, refreshed at most every 10 minutes, the last good copy kept when a refresh fails). Pasting a raw `U…` id still works when the directory is unavailable. Then edit each person's Slack id, Slack name, GitHub logins (the `github_login:` links the review inbox and GitHub App use) and role inline. The owner's id and role are protected; their name and GitHub logins are editable
 - **Roles** - the owner's page: tick the permissions each role grants (commands, GitHub App actions, tool tiers, MCP servers), set its rank and description, switch it on or off, create a role (optionally copying one), rename or delete one, choose the default role, name an MCP server, assign people to it, and edit the code-tier tool allow-list (see [Roles & tool access](#roles--tool-access)). The owner role is shown but locked
 - **Memory** - with a memory adapter: propose one fact (it waits for the owner's approval like every learning written through the API, see below), edit any adapter file by hand (one whole file per save, checked by the same gate as `adapter refine` and kept as a revision; blank a file to remove it), or revert to an earlier revision. Without an adapter it is the flat **Learnings** list: edit one in place and save, or delete it

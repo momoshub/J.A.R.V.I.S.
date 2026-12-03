@@ -1129,7 +1129,6 @@ describe("typedByPerson", () => {
     expect(typedByPerson({ ...typed, trigger: "tell" })).toBe(false);
     expect(typedByPerson({ ...typed, trigger: "loop" })).toBe(false);
     expect(typedByPerson({ ...typed, unprompted: true })).toBe(false);
-    expect(typedByPerson({ ...typed, autoContinue: true })).toBe(false);
     expect(typedByPerson({ ...typed, composed: true })).toBe(false);
     expect(typedByPerson({ ...typed, following: true })).toBe(false);
     expect(typedByPerson({ ...typed, batched: true })).toBe(false);
@@ -1158,7 +1157,7 @@ describe("typedByActor", () => {
   });
 
   test("never for a turn the bot started or composed, whatever humanMessages says", () => {
-    for (const flag of [{ trigger: "watch" as const }, { unprompted: true }, { autoContinue: true }, { composed: true }]) {
+    for (const flag of [{ trigger: "watch" as const }, { unprompted: true }, { composed: true }]) {
       expect(typedByActor({ ...followed, ...flag, humanMessages: said(OWNER_ID) }, OWNER_ID)).toBe(false);
     }
   });

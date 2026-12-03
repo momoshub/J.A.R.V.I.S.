@@ -20,7 +20,7 @@
  * other, each replying on its own to a thread that had moved on. Everything
  * that queued behind the running turn now waits as ONE group, and when its turn
  * comes it runs once with all of them. Whatever is not a person's message (a
- * watch hand-back, a workflow step, a worker's question) is a plain `run`: a
+ * watch hand-back, a worker's question) is a plain `run`: a
  * barrier the groups never merge across, so a bot-started turn keeps its own turn.
  *
  * Commands are deliberately NOT serialised here: a review is its own process
@@ -53,7 +53,7 @@ export type ThreadQueue = {
     /** Index of the item whose caller receives the result. Defaults to the last. */
     leader?: (items: readonly I[]) => number;
   }) => Promise<T>;
-  /** How many turns are waiting or running for `key`, for callers that wait on a thread (workflow checks). */
+  /** How many turns are waiting or running for `key`, for callers that wait on a thread. */
   depth: (key: string) => number;
 };
 

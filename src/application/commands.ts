@@ -238,7 +238,7 @@ const holders = (book: RoleBook, command: string): string => roleNamesWith(book,
 export type DispatchOptions = {
   prefix?: string;
   slash?: string;
-  /** Thread the command came from; workflows are bound to one. */
+  /** Thread the command came from. */
   threadTs?: string;
   /** Slack ts of the message the command came from, for a command that remembers its origin. */
   messageTs?: string;
@@ -314,7 +314,7 @@ export const dispatchCommand = async (
   }
   // A quick review runs only when a person asks for it themselves. The brain's
   // run bridge is the one path where nobody typed the line: a turn the bot
-  // started (a watch, `tell`, a workflow step, a worker's question) or a chat
+  // started (a watch, `tell`, a worker's question) or a chat
   // turn deciding on its own must never start one.
   if (opts.fromBrainRun && command.name === "quick-review") {
     const msg = `\`quick-review\` runs only when a person asks for it: \`@bot review <pr-url>\` in Slack, or \`${prefix} quick-review <pr-url>\`. I do not start one myself.`;
