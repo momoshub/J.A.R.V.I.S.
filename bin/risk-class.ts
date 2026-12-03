@@ -68,7 +68,7 @@ const untrackedFiles = (): readonly ChangedFile[] =>
       }
     });
 
-// a tracked name that is a directory now (a file replaced by one): `:(literal)<name>` would also match the blocks of what is inside it, so none are taken
+// a tracked name (the path, or the old path of a rename) that is a directory now (a file replaced by one): `:(literal)<name>` would also match the blocks of what is inside it, so none are taken
 const isDirectoryNow = (p: string): boolean => {
   try {
     return lstatSync(p).isDirectory();
@@ -99,7 +99,7 @@ const readFiles = (): readonly ChangedFile[] => {
   const names = parseNameStatusZ(git("diff", "-z", "--name-status", ...opts));
   if (names === undefined) return fail("cannot read `git diff -z --name-status`");
   const literal = (p: string): string => `:(literal)${p}`;
-  const tracked = names.flatMap((n) => (isDirectoryNow(n.path) ? [{ path: n.path, patch: "", unverifiable: true }] : namedBlocks(parseUnifiedDiff(git("diff", ...opts, "--", ...(n.oldPath !== undefined ? [literal(n.oldPath)] : []), literal(n.path))), n)));
+  const tracked = names.flatMap((n) => (isDirectoryNow(n.path) || (n.oldPath !== undefined && isDirectoryNow(n.oldPath)) ? [{ path: n.path, patch: "", unverifiable: true }] : namedBlocks(parseUnifiedDiff(git("diff", ...opts, "--", ...(n.oldPath !== undefined ? [literal(n.oldPath)] : []), literal(n.path))), n)));
   return [...tracked, ...untrackedFiles()];
 };
 
