@@ -215,6 +215,7 @@ describe("bin/jarvis-restart.sh under the release supervisor", () => {
     expect(res.exitCode).toBe(0);
     expect(calls()).toEqual([
       `bun install --frozen-lockfile @${sha}`,
+      `bun install --frozen-lockfile @web`,
       `bun run typecheck @${sha}`,
       `bun test @${sha}`,
       `bun run build:web @${sha}`,

@@ -9,6 +9,8 @@
  *    so one tiny KEEPER container holds the network up and the broker binds that gateway address.
  *  - a host service on loopback is NOT reachable from the VM, one on 0.0.0.0 IS (also through the LAN
  *    address): the broker therefore binds the gateway address alone.
+ *  - the gateway address can vanish from every host interface while the keeper still runs (Bun then says "port in
+ *    use"): a failed bind recycles the keeper and reads the network again before it gives up.
  *  - killing the `container run` client does not stop the VM: a turn is stopped by name (`killTurn`),
  *    and VMs left by a crashed bot are reaped at start (`reap`).
  */
@@ -104,19 +106,38 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
       const made = await exec([config.bin, "network", "create", "--internal", config.network]);
       if (made.code !== 0) throw new Error(`could not create the host-only network: ${made.stderr.trim().slice(0, 200)}`);
     }
-    if (!(await keeperRunning())) {
+    const startKeeper = async (): Promise<void> => {
       await exec([config.bin, "rm", "--force", KEEPER_NAME]);
       const k = await exec([config.bin, "run", "--detach", "--name", KEEPER_NAME, "--network", config.network, "--user", CONTAINER_USER, "--cap-drop", "ALL", "--read-only", "--cpus", "1", "--memory", "256M", "--progress", "none", config.image, "sleep", "infinity"]);
       if (k.code !== 0) throw new Error(`could not start the network keeper: ${k.stderr.trim().slice(0, 200)}`);
-    }
-    net = await exec([config.bin, "network", "inspect", config.network]);
-    const parsed = parseNetwork(net.stdout);
-    if (typeof parsed === "string") throw new Error(parsed);
-    const target = `http://${parsed.gateway}:${config.brokerPort}`;
+    };
+    const readNetwork = async (): Promise<Gateway> => {
+      const read = parseNetwork((await exec([config.bin, "network", "inspect", config.network])).stdout);
+      if (typeof read === "string") throw new Error(read);
+      return read;
+    };
+    const bind = (g: Gateway): BrokerServer => serve({ hostname: g.gateway, port: config.brokerPort, dashboardPort: config.dashboardPort, subnet: g.subnet });
+    const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+    if (!(await keeperRunning())) await startKeeper();
+    let parsed = await readNetwork();
     if (!broker || broker.hostname !== parsed.gateway) {
       broker?.stop();
-      broker = serve({ hostname: parsed.gateway, port: config.brokerPort, dashboardPort: config.dashboardPort, subnet: parsed.subnet });
+      broker = undefined;
+      try {
+        broker = bind(parsed);
+      } catch (first) {
+        // a running keeper does not prove the gateway address is on a host interface: it can vanish while the keeper lives
+        // (Bun then reports a misleading "port in use"). Recycle the keeper, read the network again and bind once more.
+        await startKeeper();
+        parsed = await readNetwork();
+        try {
+          broker = bind(parsed);
+        } catch (second) {
+          throw new Error(`could not bind the broker on ${parsed.gateway}:${config.brokerPort} (also after recycling the keeper): ${reason(second)} (first try: ${reason(first)})`);
+        }
+      }
     }
+    const target = `http://${parsed.gateway}:${config.brokerPort}`;
     // once, at the first start of this process: later ensures run while turns are live, and those must not be reaped
     if (!reaped) reaped = await reap();
     mkdirSync(config.stateRoot, { recursive: true, mode: 0o700 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { kindOf, MARKER_WORD, parseStamp, ROLE_OF_KIND, stampBody, stampLine, stampMatches, type VerdictStamp } from "../../src/domain/verdictStamp.ts";
+import { kindOf, MARKER_WORD, parseStamp, ROLE_OF_KIND, stampBody, stampLine, stampMatches, unstamped, type VerdictStamp } from "../../src/domain/verdictStamp.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const marker = { role: "reviewer" as const, ticketId: "a1b2c3d4", dispatchId: "ctx_rev1", sha: SHA };
@@ -48,5 +48,14 @@ describe("verdict stamp", () => {
     for (const wrong of [{ role: "verifier" as const }, { ticketId: "00000000" }, { dispatchId: "ctx_other" }, { sha: "f".repeat(40) }]) {
       expect(stampMatches(marker, { ...row, ...wrong })).toBe(false);
     }
+  });
+
+  test("unstamped cuts a valid trailing marker, leaves other bodies alone and flags a marker above the last line", () => {
+    expect(unstamped(stampBody("a\nVERDICT: clean", marker))).toEqual({ text: "a\nVERDICT: clean" });
+    expect(unstamped("a\nVERDICT: clean")).toEqual({ text: "a\nVERDICT: clean" });
+    const bad = "a\n<!-- jarvis-verdict role=reviewer -->";
+    expect(unstamped(bad)).toEqual({ text: bad });
+    const above = `${stampLine(marker)}\nVERDICT: clean`;
+    expect(unstamped(above)).toEqual({ text: above, problem: "the marker appears above the last line" });
   });
 });

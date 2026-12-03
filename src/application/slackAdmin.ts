@@ -219,6 +219,8 @@ export type SlackAdminPort = {
   addReactions: (channel: string, ts: string, names: readonly string[]) => Promise<number>;
   /** The bot's own Slack user id, so it can recognise itself being tagged. */
   botUserId: () => Promise<string | undefined>;
+  /** The bot's own `bot_id` (`B...`), which a post that carries no `user` (a `bot_message`) is known by. */
+  botId?: () => Promise<string | undefined>;
   /** Resolve Slack display names for a set of user ids (cached, best-effort). */
   resolveNames: (ids: readonly string[]) => Promise<Record<string, string>>;
   /**
