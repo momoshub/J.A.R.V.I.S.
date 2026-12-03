@@ -124,6 +124,20 @@ describe("rule syntax (checked against Claude Code 2.1.285)", () => {
   });
 });
 
+describe("raw osascript", () => {
+  test("every worker role is denied osascript in each spelling, also behind an assignment; the allow lists never name it", () => {
+    for (const r of WORKER_ROLES) {
+      const deny = ROLE_PROFILES[r].deny;
+      for (const p of ["osascript:*", "*/osascript*", "env osascript:*", "*=* osascript*"]) expect(deny).toContain(`Bash(${p})`);
+      expect(ROLE_PROFILES[r].allow.some((a) => a.includes("osascript"))).toBe(false);
+      // the raw driver is as bad as osascript: `agent-desktop press cmd+w` was the incident's own command
+      for (const p of ["agent-desktop:*", "*/agent-desktop*", "env agent-desktop:*", "bunx agent-desktop:*", "npx agent-desktop:*"]) expect(deny).toContain(`Bash(${p})`);
+      expect(deny).not.toContain("Bash(*=* agent-desktop*)");
+      expect(ROLE_PROFILES[r].allow.some((a) => a.includes("agent-desktop"))).toBe(false);
+    }
+  });
+});
+
 describe("checkout helper", () => {
   test("a reviewer and a verifier may run bin/worker-checkout.sh add and remove, the others not", () => {
     for (const r of ["reviewer", "verifier"] as const) {
