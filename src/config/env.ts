@@ -107,6 +107,15 @@ const schema = z
     // for when you reach it through a proxy/tunnel/port-forward. Loopback origins
     // are always allowed.
     DASHBOARD_ALLOWED_ORIGINS: z.string().optional(),
+    // The shared secret every admin dashboard endpoint demands as `Authorization: Bearer <secret>`.
+    // The bot makes the file (0600) on first boot; the restart helper and `bin/dashboard-open.sh`
+    // read it on the host. Keep it under ~/.config/jarvis, which the seatbelt profile denies to a
+    // sandboxed process (a path elsewhere is denied too, rendered from .env by bin/sandboxed.sh).
+    // Absolute (or `~/`): a relative path would mean a different file to the bot, the sandbox wrapper and the helpers.
+    DASHBOARD_SECRET_PATH: z
+      .string()
+      .refine((v) => v.trim().startsWith("/") || v.trim().startsWith("~/"), "DASHBOARD_SECRET_PATH must be absolute or start with ~/")
+      .default(join(homedir(), ".config", "jarvis", "dashboard-secret")),
     // The live database. Keep it OUTSIDE the git checkout (`~/` works).
     DATABASE_PATH: z.string().default("data/bot.db"),
     // One-time move: when DATABASE_PATH does not exist yet and this file does,
@@ -248,6 +257,25 @@ const schema = z
     SEATBELT: z.enum(["on", "off"]).default("off"),
     // The secret that signs seatbelt sessions (created by bin/sandboxed.sh, read by the bot).
     SEATBELT_SECRET_PATH: z.string().default(join(homedir(), ".config", "jarvis", "sandbox-secret")),
+    // Where a NON-OWNER turn runs (deny by default; the owner's turns are never touched):
+    //   off       (default) nothing changes
+    //   seatbelt  every turn through the macOS sandbox-exec wrapper (same as SEATBELT=on)
+    //   container each non-owner turn in its own Apple `container` VM that sees only what is mounted,
+    //             holds only its own login and tickets, and reaches only the bot's broker on a
+    //             host-only network. Needs macOS 26, apple/container and `bin/container-build.sh`.
+    TURN_SANDBOX: z.enum(["off", "seatbelt", "container"]).default("off"),
+    // The image `bin/container-build.sh` built and pinned.
+    TURN_SANDBOX_IMAGE: z.string().trim().min(1).default("jarvis-turn:1"),
+    // The host-only (`--internal`) network the turn VMs join; created on first use.
+    TURN_SANDBOX_NETWORK: z.string().trim().min(1).default("jarvis-turn-net"),
+    // The broker's port on that network's gateway address (not on loopback, not on the LAN).
+    TURN_SANDBOX_BROKER_PORT: z.coerce.number().int().min(1024).max(65535).default(2010),
+    // CPUs and memory of each turn VM, and where its per-session state lives (the container CLI path is CONTAINER_BIN).
+    TURN_SANDBOX_CPUS: z.coerce.number().int().min(1).max(16).default(2),
+    TURN_SANDBOX_MEMORY: z.string().regex(/^\d+[KMGkmg]?$/).default("2G"),
+    // Per-session Claude state of container turns (never the host's ~/.claude).
+    TURN_SANDBOX_STATE_DIR: z.string().default(join(homedir(), ".jarvis", "container-state")),
+    CONTAINER_BIN: z.string().default("/opt/homebrew/bin/container"),
     // The bot's own merge gate (`merge-gate` action): when on, the bot merges a
     // PR itself, with the app's credential, once checks, review and verify hold
     // on the named sha, and `bin/merge-when-green.sh` holds only a ticket. Off
@@ -381,6 +409,8 @@ export type AppConfig = {
   anthropicModel: string;
   ownerSlackId: string;
   dashboardPort: number;
+  /** The dashboard's admin secret file (`DASHBOARD_SECRET_PATH`), made on first boot. */
+  dashboardSecretPath: string;
   dashboardAllowedOrigins: string[];
   databasePath: string;
   /** Old location of the database, copied from once when `databasePath` is missing. */
@@ -410,6 +440,8 @@ export type AppConfig = {
   orcaReap: { intervalMs: number; idleMs: number; dryRun: boolean };
   /** The seatbelt (`SEATBELT=on`): every turn is started through `bin/sandboxed-claude.sh`, and the proxy checks sessions signed with `secretPath`. */
   seatbelt: { enabled: boolean; secretPath: string };
+  /** `TURN_SANDBOX`: where non-owner turns run. `container` puts each in its own Apple `container` VM (see `domain/turnSandbox.ts`). */
+  turnSandbox: { mode: "off" | "seatbelt" | "container"; image: string; network: string; brokerPort: number; cpus: number; memory: string; stateDir: string; bin: string };
   /** Stale-promise sweep: interval (0 = off), minimum age of the promise, look-back window, nudges per sweep. */
   stalePromise: { intervalMs: number; minAgeMs: number; windowMs: number; maxNudges: number };
   /** The coordinator (domain/coordinator.ts): its display name (what it signs with), tick interval (0 = off), stale journey age, prod blocker re-ask, quiet hours (local hours) and the zone's offset in minutes east of UTC. */
@@ -495,6 +527,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     anthropicModel: env.ANTHROPIC_MODEL,
     ownerSlackId: env.OWNER_SLACK_ID,
     dashboardPort: env.DASHBOARD_PORT,
+    dashboardSecretPath: expandHome(env.DASHBOARD_SECRET_PATH.trim()),
     dashboardAllowedOrigins: (env.DASHBOARD_ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((o) => o.trim())
@@ -536,7 +569,18 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     },
     ...(env.OFFLINE_ALARM_CHANNEL ? { offlineAlarmChannel: env.OFFLINE_ALARM_CHANNEL } : {}),
     ...(env.SLASH_MIRROR_CHANNEL ? { slashMirrorChannel: env.SLASH_MIRROR_CHANNEL } : {}),
-    seatbelt: { enabled: env.SEATBELT === "on", secretPath: expandHome(env.SEATBELT_SECRET_PATH) },
+    // TURN_SANDBOX=seatbelt is the same switch as SEATBELT=on
+    seatbelt: { enabled: env.SEATBELT === "on" || env.TURN_SANDBOX === "seatbelt", secretPath: expandHome(env.SEATBELT_SECRET_PATH) },
+    turnSandbox: {
+      mode: env.TURN_SANDBOX,
+      image: env.TURN_SANDBOX_IMAGE.trim(),
+      network: env.TURN_SANDBOX_NETWORK.trim(),
+      brokerPort: env.TURN_SANDBOX_BROKER_PORT,
+      cpus: env.TURN_SANDBOX_CPUS,
+      memory: env.TURN_SANDBOX_MEMORY,
+      stateDir: expandHome(env.TURN_SANDBOX_STATE_DIR),
+      bin: expandHome(env.CONTAINER_BIN),
+    },
     githubApp: {
       ...(env.GITHUB_APP_ID?.trim() ? { appId: env.GITHUB_APP_ID.trim() } : {}),
       privateKeyPath: env.GITHUB_APP_PRIVATE_KEY_PATH,

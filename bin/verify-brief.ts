@@ -15,6 +15,7 @@
 //
 // Exit: 0 ok, 1 the run could not finish or the check failed, 2 usage.
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   agentAssignments,
   buildBrief,
@@ -151,6 +152,7 @@ if (args.cmd === "help") {
     ...(blockers ? { blockers } : {}),
     ...(blockersNote ? { blockersNote } : {}),
     ...(args.agentNote ? { agentNote: args.agentNote } : {}),
+    checkoutHelper: resolve(import.meta.dir, "worker-checkout.sh"),
   });
   if (args.out) writeFileSync(args.out, brief);
   else process.stdout.write(brief);

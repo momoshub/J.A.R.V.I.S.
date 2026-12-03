@@ -34,6 +34,8 @@ import { claudeAuthError } from "../../domain/threadSession.ts";
 import { runsOrcaWorkerStart } from "../../domain/threadBackground.ts";
 import { isNoiseTool, redactPaths, redactSecrets } from "../../domain/toolVisibility.ts";
 import { scrubSecretEnv } from "../../domain/turnEnv.ts";
+import { containerRunArgs, containerTurnEnv, safeStateKey, turnMounts, turnSandboxFor } from "../../domain/turnSandbox.ts";
+import { TURN_NAME_PREFIX, worktreeOf, type ContainerRuntime } from "../system/containerRuntime.ts";
 import { stopProcess } from "./killTree.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
 import { turnMcpEnv } from "../../domain/mcpCodeMode.ts";
@@ -48,6 +50,25 @@ export type ClaudeCliConfig = {
    * Orca through the bot's proxy with its ticket. Absent: the turn runs as before.
    */
   seatbelt?: { wrapper: string };
+  /**
+   * `TURN_SANDBOX=container`: every NON-OWNER turn (no full access, not a host-login command) runs in its own
+   * Apple `container` VM that sees only what is mounted, holds only its login and tickets, and reaches only the
+   * broker (`domain/turnSandbox.ts`). The owner's turns are untouched. Fails closed: a turn that cannot be put in
+   * the container does not run. Absent: nothing changes.
+   */
+  container?: {
+    runtime: Pick<ContainerRuntime, "ensure" | "brokerUrl" | "killTurn" | "stateDirFor">;
+    /** The `container` CLI, the pinned image, its host-only network and size. */
+    bin: string;
+    image: string;
+    network: string;
+    cpus: number;
+    memory: string;
+    /** The bot's checkout (its `bin/` is mounted read-only) and the home, for the mount rules. */
+    checkout: string;
+    home: string;
+    stateRoot: string;
+  };
   /** Model alias or id passed as --model (e.g. "opus"). Omitted when undefined. */
   model?: string;
   /** Pass --dangerously-skip-permissions for full tool access. Default true. */
@@ -541,6 +562,23 @@ const buildArgs = (
 /** A per-call policy overrides the adapter default. */
 const skipsPermissions = (config: ClaudeCliConfig, policy?: ToolPolicy): boolean => (policy ? policy.skipPermissions : config.skipPermissions !== false);
 
+/** Which wrapper THIS turn gets: the one decision spawnClaude and containerReady both follow. */
+const sandboxFor = (config: ClaudeCliConfig, policy: ToolPolicy | undefined, useHostLogin: boolean | undefined) =>
+  turnSandboxFor({
+    mode: config.container ? "container" : config.seatbelt ? "seatbelt" : "off",
+    seatbelt: !!config.seatbelt,
+    fullAccess: skipsPermissions(config, policy),
+    hostLogin: !!useHostLogin,
+  });
+
+/**
+ * TURN_SANDBOX=container: the broker must be up before a turn that really gets a container is spawned (rejects, so that turn fails
+ * closed, when it cannot be). A turn with no box (the owner's, a host-login command) never touches the broker: an outage must not fail it.
+ */
+const containerReady = async (config: ClaudeCliConfig, policy: ToolPolicy | undefined, useHostLogin: boolean | undefined): Promise<void> => {
+  if (config.container && sandboxFor(config, policy, useHostLogin) === "container" && !config.container.runtime.brokerUrl()) await config.container.runtime.ensure();
+};
+
 const spawnClaude = (
   config: ClaudeCliConfig,
   args: string[],
@@ -558,21 +596,84 @@ const spawnClaude = (
   const slackTicket = config.slackTicket?.(bill, runTicket);
   // The claude.ai Slack connector acts as the human who authorised it: never in an owner turn, whatever else the connectors hold.
   const turnPolicy = ownerTicket ? withOwnerDenials(policy) : policy;
+  const sandbox = sandboxFor(config, policy, useHostLogin);
+  const box = sandbox === "container" ? config.container : undefined;
   const claudeCmd = [
     config.binPath ?? "claude",
     ...args,
     // Chat turns only: a workflow step is a background run that never blocked a thread, and its prompt tells it to run agents in the foreground.
-    ...(bill?.kind === "chat" ? agentGuardArgs() : []),
+    // In the container the hook runs with the image's own bun, on the bot's bin/ mounted read-only.
+    ...(bill?.kind === "chat" ? (box ? agentGuardArgs("bun", join(box.checkout, "bin", "agent-guard-hook.ts")) : agentGuardArgs()) : []),
     ...(ownerTicket ? ["--disallowedTools", SLACK_CONNECTOR_SERVER] : []),
-    ...connectorArgs(config, turnPolicy, useHostLogin, !!ownerTicket),
+    // No MCP server in a container: a stdio one is a host process, a remote one needs the internet (follow-up: brokered MCP).
+    ...(box ? ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'] : connectorArgs(config, turnPolicy, useHostLogin, !!ownerTicket)),
   ];
+  // The environment the turn would have had: in the container only an allow-list of it crosses.
+  const turnEnvFull: Record<string, string | undefined> = {
+    ...hostLoginEnv(oauthToken, useHostLogin, config.envPassthrough, !!ownerTicket),
+    ...extraEnv,
+    // A turn's proxy standing is its ticket (and its role), never a bare session: the wrapper must not mint one.
+    ...(config.seatbelt ? { JARVIS_CLAUDE_BIN: config.binPath ?? "claude", SEATBELT_NO_SESSION: "1" } : {}),
+    // What the `mcp` code-mode CLI needs to hold a call to the turn's role (full access, disallowed servers).
+    ...turnMcpEnv({ skipPermissions: skipsPermissions(config, policy), disallowedTools: turnPolicy?.disallowedTools }),
+    // undefined removes one inherited from a parent turn: an owner ticket is never borrowed
+    JARVIS_OWNER_TICKET: ownerTicket?.token,
+    ...(ownerTicket && config.ownerApiUrl ? { JARVIS_OWNER_API_URL: config.ownerApiUrl } : {}),
+    ...(runTicket ? { JARVIS_RUN_TICKET: runTicket } : {}),
+    // undefined removes one inherited from a parent turn: a ticket is never borrowed
+    JARVIS_SLACK_TICKET: slackTicket?.token,
+    BOT_SESSION_ID: session?.id,
+  };
+  let cmd: string[] = config.seatbelt && sandbox === "seatbelt" ? [config.seatbelt.wrapper, ...claudeCmd.slice(1)] : claudeCmd;
+  let spawnEnv: Record<string, string | undefined> = turnEnvFull;
+  let containerName: string | undefined;
+  if (box) {
+    const brokerUrl = box.runtime.brokerUrl();
+    const cwd = policy?.cwd ?? config.cwd;
+    if (!brokerUrl) throw new Error("container sandbox unavailable: the broker is not up");
+    if (!cwd) throw new Error("container sandbox: the turn has no working folder to mount");
+    const worktree = worktreeOf(cwd, box.checkout);
+    const key = safeStateKey(session?.id);
+    containerName = `${TURN_NAME_PREFIX}${crypto.randomUUID()}`;
+    const { env, inheritEnv } = containerTurnEnv({ host: turnEnvFull, brokerUrl, checkout: box.checkout, ...(worktree ? { worktree } : {}) });
+    const ctx = { home: box.home, checkout: box.checkout, stateRoot: box.stateRoot };
+    cmd = [
+      box.bin,
+      ...containerRunArgs(
+        {
+          bin: box.bin,
+          image: box.image,
+          name: containerName,
+          network: box.network,
+          cpus: box.cpus,
+          memory: box.memory,
+          workdir: cwd,
+          mounts: turnMounts({ cwd, checkout: box.checkout, ...(key ? { stateDir: box.runtime.stateDirFor(key) } : {}), ...(worktree ? { worktree } : {}) }),
+          env,
+          inheritEnv,
+          command: ["claude", ...claudeCmd.slice(1)],
+        },
+        ctx,
+      ),
+    ];
+    // The `container` client itself holds only what it must pass on: the login and the tickets, by name, never on its command line.
+    spawnEnv = {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      USER: process.env.USER,
+      TMPDIR: process.env.TMPDIR,
+      LANG: process.env.LANG,
+      ...Object.fromEntries(inheritEnv.map((n) => [n, turnEnvFull[n]])),
+    };
+  }
   const proc = Bun.spawn({
     // Sandboxed: the wrapper takes the real claude from JARVIS_CLAUDE_BIN and the login from the env or its token file.
-    cmd: config.seatbelt ? [config.seatbelt.wrapper, ...claudeCmd.slice(1)] : claudeCmd,
+    cmd,
     stdin: Buffer.from(prompt),
     stdout: "pipe",
     stderr: "pipe",
-    cwd: policy?.cwd ?? config.cwd,
+    // a container turn's folder is mounted, the client itself runs where the bot does
+    cwd: box ? undefined : policy?.cwd ?? config.cwd,
     // The environment is the bot's MINUS its secrets (`hostLoginEnv`): the turn's
     // Bash tool is driven by a model that reads untrusted text, so a token in
     // here is one curl from leaving. Slack goes through the ticket below instead.
@@ -583,28 +684,19 @@ const spawnClaude = (
     // lists processes otherwise finds `claude -p --resume <id>` working in its
     // repo and reports itself as a second writer. A one-shot run has no
     // session, and an inherited id from a parent turn must not leak into it.
-    env: {
-      ...hostLoginEnv(oauthToken, useHostLogin, config.envPassthrough, !!ownerTicket),
-      ...extraEnv,
-      // A turn's proxy standing is its ticket (and its role), never a bare session: the wrapper must not mint one.
-      ...(config.seatbelt ? { JARVIS_CLAUDE_BIN: config.binPath ?? "claude", SEATBELT_NO_SESSION: "1" } : {}),
-      // What the `mcp` code-mode CLI needs to hold a call to the turn's role (full access, disallowed servers).
-      ...turnMcpEnv({ skipPermissions: skipsPermissions(config, policy), disallowedTools: turnPolicy?.disallowedTools }),
-      // undefined removes one inherited from a parent turn: an owner ticket is never borrowed
-      JARVIS_OWNER_TICKET: ownerTicket?.token,
-      ...(ownerTicket && config.ownerApiUrl ? { JARVIS_OWNER_API_URL: config.ownerApiUrl } : {}),
-      ...(runTicket ? { JARVIS_RUN_TICKET: runTicket } : {}),
-      // undefined removes one inherited from a parent turn: a ticket is never borrowed
-      JARVIS_SLACK_TICKET: slackTicket?.token,
-      BOT_SESSION_ID: session?.id,
-    },
+    env: spawnEnv,
   });
+  // Killing the `container run` client leaves its VM running (measured): a stop also stops the VM by name.
+  const stopTurn = (): void => {
+    stopProcess(proc);
+    if (box && containerName) void box.runtime.killTurn(containerName);
+  };
   // Stopping kills the whole TREE, not just the CLI: the model's shell commands
   // are its children, and a turn wedged inside one of them ignores a signal to
   // the parent entirely. SIGTERM first so the session file is flushed, SIGKILL
   // after a grace period for anything still standing.
   if (signal) {
-    const stop = () => stopProcess(proc);
+    const stop = stopTurn;
     if (signal.aborted) stop();
     else signal.addEventListener("abort", stop, { once: true });
   }
@@ -612,7 +704,7 @@ const spawnClaude = (
   // that one sends a single SIGTERM to the CLI, and a CLI stuck inside a tool
   // call shrugs it off. A background investigate ran on like that for over an
   // hour, never settled, and never told its thread anything.
-  const limit = setTimeout(() => stopProcess(proc), policy?.timeoutMs ?? config.timeoutMs ?? 120_000);
+  const limit = setTimeout(stopTurn, policy?.timeoutMs ?? config.timeoutMs ?? 120_000);
   limit.unref?.();
   void proc.exited.then(() => clearTimeout(limit));
   // The Slack ticket belongs to this process alone.
@@ -772,6 +864,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   const completeOneShot = async (params: LlmCompleteParams, asOwner = true): Promise<string> => {
     const { system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
+    await containerReady(config, policy, useHostLogin);
     const proc = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),
@@ -824,6 +917,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
    */
   const runStreamingOnce = async ({ system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
+    await containerReady(config, policy, useHostLogin);
     const proc = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const stderrPromise = new Response(proc.stderr).text();
 

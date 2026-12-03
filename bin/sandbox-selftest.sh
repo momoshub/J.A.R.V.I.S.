@@ -5,7 +5,8 @@
 #
 # Runs tests/infrastructure/sandboxProfile.test.ts (a fake home and checkout: nothing
 # real is read or written) plus the shim and policy tests, and prints the result.
-# Every escape is first shown open WITHOUT the sandbox, then refused inside it.
+# Every escape is first shown open WITHOUT the sandbox, then refused inside it: the credential stores, what the host runs later, and the
+# holes of review round 5 (A: ~/.claude shell snapshots, B: other repos under ~/Workspaces, C: stray dot-files and .env files, D: package caches).
 # Off macOS the profile tests skip themselves with a "SKIPPED sandbox profile tests" line.
 set -uo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1

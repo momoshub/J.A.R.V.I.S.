@@ -130,7 +130,7 @@ export const BOUNDARIES: readonly Boundary[] = [
     keywords: ["fingerprint", "probe gate", "prompt guide"],
     cases: [
       "the prompt-fingerprint test holds, and a rule change that reopens live threads is said out loud",
-      "check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule",
+      "check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule. Run it with `bun <repo>/bin/verify-prompt-run.ts --system-file <rendered rules> --message <text> --out <trace file>` (a raw `claude -p` is refused to a verifier): it keeps the trace of what the model asked for; quote the trace file and its tool_use lines in the `[verify]` comment, and `n/a prompt.2` only when no prompt text, guide or skill changed",
     ],
   },
   {
@@ -339,6 +339,8 @@ export type BriefInput = {
   readonly blockers?: readonly PastBlocker[];
   readonly blockersNote?: string;
   readonly agentNote?: string;
+  /** Absolute path of `bin/worker-checkout.sh`: the verifier cannot run git on the repository, so the brief hands it the one way to get the head on disk. */
+  readonly checkoutHelper?: string;
 };
 
 // Policy docs by name (POLICY_DOC_NAMES, src/domain/policyDocs.ts): the text that governs is read at the merge base, so a diff that edits one never feeds its own words into the brief.
@@ -362,6 +364,9 @@ export const buildBrief = (input: BriefInput): string => {
       "This brief was assembled by `bin/verify-brief.ts` from the diff's paths, the policy docs, the git history and the contracts. It does not come from the PR description or the writer, on purpose: do not read the PR body before you have tried the cases below. Afterwards the writer's claim is one more thing to falsify, not the plan.",
       "Follow `.claude/skills/verify/SKILL.md` for the setup, the fast gate and the evidence rules, with this brief deciding WHAT to attack.",
       `Base \`${input.base}\`, head \`${input.head}\` (verify exactly this head).`,
+      ...(input.checkoutHelper && input.pr
+        ? [`Get the head on disk with \`${input.checkoutHelper} add ${input.pr} ${input.head}\` (it fetches and cuts a detached checkout inside your own folder and runs \`bun install\`), \`cd\` into the \`CHECKOUT=\` folder it prints to run the change, and \`${input.checkoutHelper} remove ${input.pr}\` when done. Your rules refuse \`git fetch\`, \`git -C\` and \`git worktree add\` on the repository: do not try them.`]
+        : []),
     ].join("\n\n"),
   );
   out.push(`## Changed paths (${input.paths.length})\n\n${input.paths.slice(0, MAX_LISTED_PATHS).map((p) => `- \`${p}\``).join("\n") || "- (none)"}${input.paths.length > MAX_LISTED_PATHS ? `\n- ... and ${input.paths.length - MAX_LISTED_PATHS} more` : ""}`);

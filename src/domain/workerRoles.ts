@@ -92,6 +92,38 @@ const READ_GH = bash("gh pr view:*", "gh pr diff:*", "gh pr checks:*", "gh pr li
 const ORCA = bash("orca orchestration:*");
 const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun run:*");
 
+/**
+ * How a reviewer or verifier gets the PR head onto disk to run it. It cannot do it with `git`: it starts in
+ * its own home (not a repository), `git -C` is denied, and `cd <repo> && git ...` or any `cd` outside the
+ * home needs an approval no one gives (checked on 2.1.285: `git fetch` and `git worktree add` allow rules
+ * alone never helped). `bin/worker-checkout.sh add <pr> <sha>` does the fetch and the detached checkout
+ * itself, inside the home, where `cd`, `bun install`, `bun test` and `bun bin/...` all work. It commits,
+ * pushes and merges nothing.
+ */
+const CHECKOUT_HELPER = bash("*/bin/worker-checkout.sh add:*", "*/bin/worker-checkout.sh remove:*");
+
+/**
+ * How a verifier runs a prompt, guide or skill change live (`prompt.2`): `bin/verify-prompt-run.ts`, which runs
+ * one `claude -p` in a throwaway cwd with an environment of PATH, HOME and locale, nested tools denied, and the
+ * stream-json `tool_use` trace in a file. The boundary is what the helper does (see `domain/promptTrace.ts`),
+ * NOT these rules: they point a verifier at the helper and name the raw forms of `claude` to avoid, a convenience.
+ * The role also allows `bun run:*` and a worker runs with prompts off (the allow list is documentation there), so
+ * a script of its own that spawns claude is not stopped (a verifier showed it on cd50ca87) and nothing here
+ * claims otherwise. The allow rule still names real folders, never `*` + `/bin/...`: the checkouts
+ * `bin/worker-checkout.sh` cuts in the role's home (`<home>/checkouts/pr-<n>`) and the repository the trim ran
+ * from. The deny list (raw `claude` in its forms, `..` next to the helper's name) is enforced by the session but
+ * only catches those spellings: narrowing, not a sandbox.
+ */
+export type PromptRunPaths = { readonly home: string; readonly repo?: string };
+export const promptRunRules = (paths: PromptRunPaths): { allow: string[]; deny: string[] } => {
+  const roots = [`${paths.home.replace(/\/+$/, "")}/checkouts/pr-*`, ...(paths.repo ? [paths.repo.replace(/\/+$/, "")] : [])];
+  return {
+    allow: roots.flatMap((r) => bash(`bun ${r}/bin/verify-prompt-run.ts:*`, `${r}/bin/verify-prompt-run.ts:*`)),
+    deny: denyBash("*..*verify-prompt-run*:*"),
+  };
+};
+const NO_RAW_CLAUDE = denyBash("claude:*", "*/bin/claude:*", "bunx claude:*", "npx claude:*", "env claude:*", "command claude:*", "exec claude:*");
+
 /** An API call that changes anything but a review or a comment. */
 const GH_API_MUTATIONS = [
   "gh api*-X PUT", "gh api*-X DELETE", "gh api*-X PATCH", "gh api*-XPUT", "gh api*-XDELETE", "gh api*-XPATCH",
@@ -120,8 +152,8 @@ const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...de
 /**
  * The profiles. Read-only roles (reviewer, investigator) get no editing tool and no
  * way to push or merge; a reviewer may also post a review or comment and cut its own
- * `git worktree` to run the checks; the verifier runs the change in a checkout of its
- * own and comments its verdict; the writer does everything but merge by hand: its one
+ * checkout (`bin/worker-checkout.sh`) to run the checks; the verifier runs the change in a checkout of its
+ * own the same way (and a prompt change through `bin/verify-prompt-run.ts`, `promptRunRules`) and comments its verdict; the writer does everything but merge by hand: its one
  * way to land a PR is `bin/merge-when-green.sh`, a script whose own `gh` calls are not
  * subject to the writer's rules.
  */
@@ -134,7 +166,8 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   },
   reviewer: {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
-      ...bash("gh pr review:*", "gh pr comment:*", "gh api:*", "git worktree add:*", "git worktree remove:*", "git worktree prune"),
+      ...bash("gh pr review:*", "gh pr comment:*", "gh api:*"),
+      ...CHECKOUT_HELPER,
       ...githubApp("comment"),
     ]),
     deny: [
@@ -145,11 +178,12 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   },
   verifier: {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
-      ...bash("gh pr comment:*", "gh api:*", "git worktree add:*", "git worktree remove:*", "git worktree prune"),
+      ...bash("gh pr comment:*", "gh api:*"),
+      ...CHECKOUT_HELPER,
       ...githubApp("comment"),
     ]),
     deny: [
-      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
+      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES), ...NO_RAW_CLAUDE,
       ...denyBash("gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr review:*", "gh issue create:*", "gh issue edit:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],
@@ -201,7 +235,7 @@ export type ProfileResult = { ok: true; text: string; changed: boolean } | { ok:
  * are replaced, not merged: a profile that lost a rule loses it in the folder too.
  * Everything else in the file stays; a file that is not a settings object is refused.
  */
-export const applyRoleProfile = (existing: string | undefined, role: WorkerRole): ProfileResult => {
+export const applyRoleProfile = (existing: string | undefined, role: WorkerRole, paths?: PromptRunPaths): ProfileResult => {
   let settings: Record<string, unknown> = {};
   if (existing !== undefined && existing.trim() !== "") {
     let parsed: unknown;
@@ -219,7 +253,8 @@ export const applyRoleProfile = (existing: string | undefined, role: WorkerRole)
     return { ok: false, error: "`permissions` in the settings file is not an object; fix it by hand" };
   }
   const profile = ROLE_PROFILES[role];
-  const next = { ...settings, permissions: { ...asRecord(permissions), allow: [...profile.allow], deny: [...profile.deny] } };
+  const run = role === "verifier" && paths ? promptRunRules(paths) : { allow: [], deny: [] };
+  const next = { ...settings, permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] } };
   const text = `${JSON.stringify(next, null, 2)}\n`;
   return { ok: true, text, changed: text !== existing };
 };

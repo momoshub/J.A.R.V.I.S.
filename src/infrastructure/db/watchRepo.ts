@@ -39,9 +39,20 @@ export type Watch = {
   readonly alert: string;
   /** The fired critical watch this one was set to follow (`--of <id>`); 0 for any other watch. */
   readonly successorOf: number;
+  /** `watch reply` only (empty for every other watch): the thread it waits on, so a Slack event can fire it without a poll. */
+  readonly replyChannel: string;
+  readonly replyRoot: string;
+  /** The person or bot it waits for; empty means anyone but the bot itself. */
+  readonly replyFrom: string;
+  /** A message must be newer than this ts to count; once fired, the ts of the message that fired it. */
+  readonly replyAfter: string;
 };
 
-export type NewWatch = Omit<Watch, "id" | "state" | "attempts" | "errors" | "lastError" | "nextAt" | "createdBy" | "writeTargets" | "parentWatchId" | "critical" | "alert" | "successorOf"> & {
+export type NewWatch = Omit<Watch, "id" | "state" | "attempts" | "errors" | "lastError" | "nextAt" | "createdBy" | "writeTargets" | "parentWatchId" | "critical" | "alert" | "successorOf" | "replyChannel" | "replyRoot" | "replyFrom" | "replyAfter"> & {
+  readonly replyChannel?: string;
+  readonly replyRoot?: string;
+  readonly replyFrom?: string;
+  readonly replyAfter?: string;
   readonly createdBy?: string;
   readonly writeTargets?: readonly WriteTarget[];
   readonly parentWatchId?: number;
@@ -72,6 +83,10 @@ type Row = {
   critical: number | null;
   alert: string | null;
   successor_of: number | null;
+  reply_channel: string | null;
+  reply_root: string | null;
+  reply_from: string | null;
+  reply_after: string | null;
 };
 
 const STATES: readonly string[] = ["waiting", "fired", "expired", "cancelled", "failed"];
@@ -98,6 +113,10 @@ const toWatch = (r: Row): Watch => ({
   critical: (r.critical ?? 0) === 1,
   alert: r.alert ?? "",
   successorOf: r.successor_of ?? 0,
+  replyChannel: r.reply_channel ?? "",
+  replyRoot: r.reply_root ?? "",
+  replyFrom: r.reply_from ?? "",
+  replyAfter: r.reply_after ?? "",
 });
 
 export type WatchRepo = {
@@ -128,15 +147,25 @@ export type WatchRepo = {
   setAlert: (id: number, alert: string) => void;
   /** Watches whose owner DM is owed and held for quiet hours. */
   alertsHeld: (limit?: number) => Watch[];
+  /** Waiting `watch reply` rows on one thread (channel + root ts), for the Slack event path. */
+  waitingReply: (channelId: string, rootTs: string) => Watch[];
+  /**
+   * Settle a waiting watch as fired, once: true for the caller that won, false when it had already ended (the event and the poll
+   * race for the same row, and only one may hand the thread a turn). `seenTs` is the message that fired it; the next watch on
+   * that thread starts after it.
+   */
+  claim: (id: number, at: number, seenTs?: string) => boolean;
 };
 
 export const createWatchRepo = (db: DbClient): WatchRepo => {
   const insertStmt = db.query(
     `INSERT INTO watches
        (channel_id, thread_ts, slack_user_id, note, check_cmd, every_ms, deadline_at, next_at,
-        state, attempts, errors, last_error, created_at, updated_at, created_by, write_targets, parent_watch_id, critical, alert, successor_of)
+        state, attempts, errors, last_error, created_at, updated_at, created_by, write_targets, parent_watch_id, critical, alert, successor_of,
+        reply_channel, reply_root, reply_from, reply_after)
      VALUES ($channelId, $threadTs, $slackUserId, $note, $check, $everyMs, $deadlineAt, $nextAt,
-        'waiting', 0, 0, '', $at, $at, $createdBy, $writeTargets, $parentWatchId, $critical, $alert, $successorOf)
+        'waiting', 0, 0, '', $at, $at, $createdBy, $writeTargets, $parentWatchId, $critical, $alert, $successorOf,
+        $replyChannel, $replyRoot, $replyFrom, $replyAfter)
      RETURNING *`,
   );
   const dueStmt = db.query<Row, [number, number]>(
@@ -172,6 +201,13 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     "UPDATE watches SET thread_ts = $toTs WHERE channel_id = $channelId AND thread_ts = $fromTs AND state = 'waiting'",
   );
 
+  const waitingReplyStmt = db.query<Row, [string, string]>(
+    "SELECT * FROM watches WHERE reply_channel = ? AND reply_root = ? AND state = 'waiting' ORDER BY id ASC",
+  );
+  const claimStmt = db.query(
+    "UPDATE watches SET state = 'fired', updated_at = $at, reply_after = CASE WHEN $seen = '' THEN reply_after ELSE $seen END WHERE id = $id AND state = 'waiting'",
+  );
+
   const successorStmt = db.query<{ n: number }, [number]>(
     "SELECT COUNT(*) AS n FROM watches WHERE successor_of = ? AND critical = 1 AND state != 'cancelled'",
   );
@@ -180,6 +216,8 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   const alertsHeldStmt = db.query<Row, [number]>("SELECT * FROM watches WHERE alert LIKE 'held:%' ORDER BY id ASC LIMIT ?");
 
   return {
+    waitingReply: (channelId, rootTs) => (channelId && rootTs ? waitingReplyStmt.all(channelId, rootTs).map(toWatch) : []),
+    claim: (id, at, seenTs = "") => claimStmt.run({ $id: id, $at: at, $seen: seenTs }).changes > 0,
     hasCriticalSuccessor: (id) => (successorStmt.get(id)?.n ?? 0) > 0,
     setCritical: (id, critical) => setCriticalStmt.run({ $id: id, $critical: critical ? 1 : 0 }).changes > 0,
     setAlert: (id, alert) => void setAlertStmt.run({ $id: id, $alert: alert.slice(0, 40) }),
@@ -209,6 +247,10 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
           $critical: w.critical ? 1 : 0,
           $alert: w.alerted ? "sent" : "",
           $successorOf: w.critical ? (w.successorOf ?? 0) : 0,
+          $replyChannel: w.replyChannel ?? "",
+          $replyRoot: w.replyRoot ?? "",
+          $replyFrom: w.replyFrom ?? "",
+          $replyAfter: w.replyAfter ?? "",
         }) as Row,
       ),
     due: (now, limit = 20) => dueStmt.all(now, Math.max(1, limit)).map(toWatch),

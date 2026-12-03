@@ -11,7 +11,7 @@
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { loadConfig, modelLabel, WORKER_TICKET_DIR, type AppConfig } from "./config/env.ts";
 import { isSilenceNote } from "./domain/silence.ts";
 import { openDatabase } from "./infrastructure/db/client.ts";
@@ -56,6 +56,7 @@ import { createStatusMessageRepo } from "./infrastructure/db/statusMessageRepo.t
 import { sweepStatusMessages } from "./infrastructure/slack/statusMessage.ts";
 import { createKitViewRepo } from "./infrastructure/db/kitViewRepo.ts";
 import { CHECK_TIMEOUT_MS, createWatcher } from "./application/watcher.ts";
+import { createReplyWatchEvent } from "./application/replyWatch.ts";
 import { createBackgroundWatch } from "./application/backgroundWatch.ts";
 import { createBackgroundJobRepo } from "./infrastructure/db/backgroundJobRepo.ts";
 import { createReviewGuard } from "./application/reviewGuard.ts";
@@ -140,9 +141,11 @@ import { readLegacyPolicies } from "./infrastructure/db/rolePolicyRepo.ts";
 import { commandPerm } from "./domain/permissions.ts";
 import { can as roleCan } from "./domain/roles.ts";
 import { logSourceOrder } from "./domain/investigation.ts";
+import { describeDashboardSecret, loadDashboardSecret } from "./infrastructure/dashboard/secret.ts";
 import { createDashboard } from "./infrastructure/dashboard/server.ts";
 import { createExecProxy } from "./application/execProxy.ts";
 import { createExecRunner } from "./infrastructure/system/execProxyRunner.ts";
+import { createContainerRuntime, type ContainerRuntime } from "./infrastructure/system/containerRuntime.ts";
 import { runForBrain } from "./application/brainRun.ts";
 import { dispatchCommand, isQuietCommand, listCommandInfo, startReview } from "./application/commands.ts";
 import type { ReviewApp } from "./application/commands/shared.ts";
@@ -195,6 +198,20 @@ const ensureDir = (path: string): string => {
   return path;
 };
 
+/** The one container runtime of this process (`TURN_SANDBOX=container`), made on first use. */
+let sharedContainerRuntime: ContainerRuntime | undefined;
+const containerRuntimeFor = (config: AppConfig): ContainerRuntime => {
+  sharedContainerRuntime ??= createContainerRuntime({
+    bin: config.turnSandbox.bin,
+    image: config.turnSandbox.image,
+    network: config.turnSandbox.network,
+    brokerPort: config.turnSandbox.brokerPort,
+    dashboardPort: config.dashboardPort,
+    stateRoot: config.turnSandbox.stateDir,
+  });
+  return sharedContainerRuntime;
+};
+
 // TODO(split): move buildLlm to src/infrastructure/llm/buildLlm.ts
 /** Pick the brain based on config: the local Claude Code CLI or the API. */
 const buildLlm = (
@@ -212,6 +229,22 @@ const buildLlm = (
         binPath: config.claudeBin,
         // SEATBELT=on: every turn, whatever its role, starts through the wrapper (docs: README "Seatbelt").
         ...(config.seatbelt.enabled ? { seatbelt: { wrapper: join(import.meta.dir, "..", "bin", "sandboxed-claude.sh") } } : {}),
+        // TURN_SANDBOX=container: non-owner turns run in their own Apple `container` VM (docs: SECURITY.md "Container sandbox").
+        ...(config.turnSandbox.mode === "container"
+          ? {
+              container: {
+                runtime: containerRuntimeFor(config),
+                bin: config.turnSandbox.bin,
+                image: config.turnSandbox.image,
+                network: config.turnSandbox.network,
+                cpus: config.turnSandbox.cpus,
+                memory: config.turnSandbox.memory,
+                checkout: join(import.meta.dir, ".."),
+                home: homedir(),
+                stateRoot: config.turnSandbox.stateDir,
+              },
+            }
+          : {}),
         model: config.claudeModel,
         skipPermissions: config.claudeSkipPermissions,
         cwd,
@@ -847,6 +880,11 @@ const main = async () => {
     loopApproval,
     learningApproval,
     slackWaitScript,
+    // the bot's user id and bot id, comma separated: either one marks a post as its own
+    botUserId: async () => {
+      const ids = [await slackAdmin.botUserId(), await slackAdmin.botId?.()].filter(Boolean);
+      return ids.length ? ids.join(",") : undefined;
+    },
     orcaWorkerWait,
     validateCheck: validateWatchCheck,
     workerTickets,
@@ -1018,6 +1056,7 @@ const main = async () => {
         runs.all().filter((r) => !r.background).length === 0 && (slackApp?.inFlight() ?? 0) === 0,
       exit: () => {
         console.log("Restarting on request ...");
+        commandTickets.revokeAll();
         process.exit(0);
       },
       schedule: (fn, ms) => {
@@ -1039,7 +1078,8 @@ const main = async () => {
   // TODO(split): move dashboard wiring to src/application/dashboardWiring.ts
   // The exec proxy for sandboxed callers' `gh` and `orca` shims (SEATBELT=on). It needs no GitHub App:
   // it runs the real `gh` with the bot's own login, so it is built whenever the seatbelt is on.
-  const execProxy = config.seatbelt.enabled
+  // A container turn's `gh` and `orca` shims use the same proxy, through the broker.
+  const execProxy = config.seatbelt.enabled || config.turnSandbox.mode === "container"
     ? createExecProxy({
         clock,
         sessionSecret: () => {
@@ -1062,11 +1102,28 @@ const main = async () => {
       })
     : undefined;
   console.log(`[seatbelt] ${config.seatbelt.enabled ? "on: turns start through bin/sandboxed-claude.sh, the exec proxy serves gh and orca" : "off"}`);
+  if (config.turnSandbox.mode === "container") {
+    // Bring the host-only network, its keeper and the broker up now, and repair them while running (the keeper dies with the container service). A turn that finds it down fails closed.
+    const runtime = containerRuntimeFor(config);
+    const bringUp = () =>
+      runtime.ensure().then(
+        (url) => console.log(`[turn-sandbox] container: non-owner turns run in ${config.turnSandbox.image}, broker ${url}`),
+        (e: unknown) => console.error(`[turn-sandbox] container sandbox is DOWN, non-owner turns will fail until it is up: ${e instanceof Error ? e.message : String(e)}`),
+      );
+    void bringUp();
+    setInterval(() => void runtime.ensure().catch(() => undefined), 30_000).unref?.();
+  } else {
+    console.log(`[turn-sandbox] ${config.turnSandbox.mode}`);
+  }
   // Set once the GitHub App is wired below; the dashboard reaches it through this.
   let githubApp: GithubApp | undefined;
   let githubActions: GithubActions | undefined;
+  // Every admin endpoint stands on this file; without it they refuse (fail closed) and the boot log says why.
+  const dashboardSecret = loadDashboardSecret(config.dashboardSecretPath);
+  console.log(describeDashboardSecret(dashboardSecret, config.dashboardSecretPath));
   const dashboard = createDashboard(
     {
+      ...(dashboardSecret.ok ? { secret: dashboardSecret.secret } : {}),
       port: config.dashboardPort,
       ownerSlackId: config.ownerSlackId,
       model: modelLabel(config),
@@ -1267,6 +1324,15 @@ const main = async () => {
     },
     {
       ...deps,
+      // A reply in a thread a `watch reply` waits on fires it at once; the poll is only the fallback. `watcher` is built below, and
+      // no event arrives before the app starts.
+      onMessage: createReplyWatchEvent({
+        watches,
+        fire: (w, output) => watcher.fireNow(w, output),
+        botUserId: () => slackAdmin.botUserId(),
+        botId: async () => slackAdmin.botId?.(),
+        log: (msg) => console.error(`[watch] ${msg}`),
+      }),
       statusMessages,
       kitViews,
       log: activity.line,
@@ -1858,6 +1924,8 @@ const main = async () => {
     // seconds before the next process re-arms, and no notice for a shutdown.
     // `jarvis-restart.sh` exits without it, and the next process cancels the leftover.
     await offlineAlarm?.disarm();
+    // Every turn's run ticket ends with the process, so a copy cannot be used while the turns are being cut.
+    commandTickets.revokeAll();
     dashboard.stop();
     webhookServer?.stop();
     await slack.stop();

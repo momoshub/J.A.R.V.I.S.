@@ -14,12 +14,15 @@ let dir: string;
 let repo: string;
 let log: string;
 let shims: string;
+let secretFile: string;
+const SECRET = "t".repeat(40);
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "jarvis-restart-"));
   repo = join(dir, "repo");
   mkdirSync(join(repo, "web"), { recursive: true });
   log = join(dir, "calls.log");
   shims = join(dir, "shims");
+  secretFile = join(dir, "dashboard-secret");
   mkdirSync(shims);
   writeFileSync(
     join(shims, "bun"),
@@ -30,7 +33,14 @@ echo "bun $* @$(basename "$PWD")" >> "${log}"
 exit 0
 `,
   );
-  writeFileSync(join(shims, "curl"), `#!/usr/bin/env bash\necho "curl" >> "${log}"\necho '{"ok":true}'\n`);
+  // the curl shim keeps what it was given: its argv, and the config the secret header comes in on (`-K -`).
+  // It answers CURL_BODY (default ok) with the status line CURL_CODE after it, as `-w '\n%{http_code}'` would.
+  // Nothing here opens a socket, so no real port is touched.
+  writeFileSync(
+    join(shims, "curl"),
+    `#!/usr/bin/env bash\necho "curl" >> "${log}"\necho "$*" > "${dir}/curl.args"\ncat > "${dir}/curl.stdin"\nprintf '%s\\n%s' "\${CURL_BODY:-{\\"ok\\":true}}" "\${CURL_CODE:-200}"\n`,
+  );
+  writeFileSync(secretFile, `${SECRET}\n`);
   chmodSync(join(shims, "bun"), 0o755);
   chmodSync(join(shims, "curl"), 0o755);
 });
@@ -44,6 +54,7 @@ const run = (args: string[], failOn = "", env: Record<string, string> = {}) =>
       HOME: process.env.HOME,
       JARVIS_REPO: repo,
       JARVIS_RELEASES_DIR: join(dir, "releases"),
+      DASHBOARD_SECRET_PATH: secretFile,
       FAIL_ON: failOn,
       ...env,
     },
@@ -56,6 +67,90 @@ describe("bin/jarvis-restart.sh", () => {
     const res = run([]);
     expect(res.exitCode).toBe(0);
     expect(calls()).toEqual(["bun run typecheck @repo", "bun test @repo", "bun run build:web @repo", "curl"]);
+  });
+
+  test("the restart request is signed with the dashboard secret, which rides on stdin and never in argv", () => {
+    const res = run([]);
+    expect(res.exitCode).toBe(0);
+    expect(readFileSync(join(dir, "curl.stdin"), "utf8")).toBe(`header = "Authorization: Bearer ${SECRET}"\n`);
+    const args = readFileSync(join(dir, "curl.args"), "utf8");
+    expect(args).toContain("/api/restart");
+    expect(args).toContain("-K -");
+    expect(args).not.toContain(SECRET);
+  });
+
+  test("no secret file yet (a pre-auth bot never made it): the request goes out unsigned, loudly", () => {
+    rmSync(secretFile);
+    const res = run([]);
+    expect(res.exitCode).toBe(0);
+    expect(res.stderr.toString()).toContain("no dashboard secret yet");
+    expect(res.stderr.toString()).toContain("sending unsigned for a pre-auth bot");
+    expect(calls().filter((c) => c === "curl")).toHaveLength(1);
+    expect(readFileSync(join(dir, "curl.stdin"), "utf8").trim()).toBe("");
+    const args = readFileSync(join(dir, "curl.args"), "utf8");
+    expect(args).toContain("/api/restart");
+    expect(args).not.toContain("-K");
+    expect(args).not.toContain("Authorization");
+  });
+
+  test("an unsigned request the bot refuses (401, or 503) fails with a clear message and is sent once", () => {
+    rmSync(secretFile);
+    for (const code of ["401", "503"]) {
+      rmSync(log, { force: true });
+      const res = run([], "", { CURL_CODE: code, CURL_BODY: '{"error":"unauthorized"}' });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain(`refused the unsigned restart request (HTTP ${code})`);
+      expect(res.stderr.toString()).toContain("Not retrying");
+      expect(calls().filter((c) => c === "curl")).toHaveLength(1);
+    }
+  });
+
+  test("a secret file that exists but is empty or unreadable is an error, never an unsigned request", () => {
+    writeFileSync(secretFile, "\n");
+    const empty = run([]);
+    expect(empty.exitCode).toBe(1);
+    expect(empty.stderr.toString()).toContain("cannot be signed");
+    expect(empty.stderr.toString()).not.toContain("sending unsigned");
+    expect(calls()).not.toContain("curl");
+
+    writeFileSync(secretFile, `${SECRET}\n`);
+    chmodSync(secretFile, 0o000);
+    try {
+      // root reads a 0000 file anyway: only assert where the mode really denies it
+      if (process.getuid?.() !== 0) {
+        const unreadable = run([]);
+        expect(unreadable.exitCode).toBe(1);
+        expect(unreadable.stderr.toString()).not.toContain("sending unsigned");
+        expect(calls()).not.toContain("curl");
+      }
+    } finally {
+      chmodSync(secretFile, 0o600);
+    }
+  });
+
+  test("a secret file that cannot even be looked up (closed parent folder) is an error, not an absent file", () => {
+    // root and a 0000 folder still stat fine: only assert where the mode really denies it
+    if (process.getuid?.() === 0) return;
+    const closed = join(dir, "closed");
+    mkdirSync(closed);
+    writeFileSync(join(closed, "secret"), `${SECRET}\n`);
+    chmodSync(closed, 0o000);
+    try {
+      const res = run([], "", { DASHBOARD_SECRET_PATH: join(closed, "secret") });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain("cannot be looked at");
+      expect(res.stderr.toString()).not.toContain("sending unsigned");
+      expect(calls()).not.toContain("curl");
+    } finally {
+      chmodSync(closed, 0o700);
+    }
+  });
+
+  test("a signed request refused by the bot is reported as a failed request", () => {
+    const res = run([], "", { CURL_CODE: "401", CURL_BODY: '{"error":"unauthorized"}' });
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr.toString()).toContain("the restart request failed");
+    expect(calls().filter((c) => c === "curl")).toHaveLength(1);
   });
 
   test("a failed dashboard build refuses the restart", () => {
@@ -120,6 +215,7 @@ describe("bin/jarvis-restart.sh under the release supervisor", () => {
     expect(res.exitCode).toBe(0);
     expect(calls()).toEqual([
       `bun install --frozen-lockfile @${sha}`,
+      `bun install --frozen-lockfile @web`,
       `bun run typecheck @${sha}`,
       `bun test @${sha}`,
       `bun run build:web @${sha}`,

@@ -205,6 +205,8 @@ export type SlackAppConfig = {
 };
 
 type Deps = RespondDeps & {
+  /** Every channel message, first of all (before the mute check): fires the `watch reply` rows waiting on its thread. */
+  onMessage?: (m: { channel: string; ts: string; thread_ts?: string; user?: string; bot_id?: string; subtype?: string; text?: string }) => Promise<unknown>;
   /** Optional logger override, mostly for tests. */
   log?: (msg: string) => void;
   /** Modals the brain stored, opened by a `jv:modal:<id>` button. */
@@ -2267,6 +2269,9 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
 
   app.message(async ({ message, client, say, context }) => {
     const m = message as RawMessage & { channel: string; ts: string };
+    // A reply watch is owed its answer whether or not the bot may talk in the thread, so this comes before the mute check and
+    // before any decision about handling the message at all. Never awaited into the message's own path: it must not delay or break it.
+    if (deps.onMessage) void deps.onMessage(m).catch(ignoreQuietly("reply watch event"));
     // A bot's message counts as a person's only when its id is allowlisted and
     // it carries a user that is not the bot itself; the bot's own id is needed
     // for that, so an unknown one leaves every bot message dropped.

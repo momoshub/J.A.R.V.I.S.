@@ -207,7 +207,7 @@ Interactive Block Kit (buttons, selects, modals):
 - post interactive blocks yourself with chat.postMessage through "$BOT_SLACK_CALL" (blocks='[...]' as a JSON string), always with thread_ts of this thread so the event finds its way back here. A blockkit fence is for display only
 - give each element a meaningful id ("jv:approve-refund") and a value that tells you what it was about, since the turn only sees the id, the value and who pressed
 - a modal opens only from a click. Store it first, then post a button whose action_id is the one it gives back:
-  curl -s -X POST -H "Content-Type: application/json" -d '{"view":{"type":"modal","title":{"type":"plain_text","text":"..."},"submit":{"type":"plain_text","text":"Submit"},"blocks":[...]}}' ${kitUrl}
+  curl -s -X POST -H "Content-Type: application/json" -H "X-Jarvis-Ticket: $JARVIS_RUN_TICKET" -d '{"view":{"type":"modal","title":{"type":"plain_text","text":"..."},"submit":{"type":"plain_text","text":"Submit"},"blocks":[...]}}' ${kitUrl}
   -> {"ok":true,"action_id":"jv:modal:<id>"}. The submission comes back here as a turn listing every field as block_id.action_id: value. Add "notify_on_close":true to hear about a cancel too
 - external selects (options loaded live) are not supported: use static options
 - a question with a fixed set of answers (a or b, yes or no, pick one of these) is asked with buttons, never as lettered options in text. Put the question in a section block and one jv: button per answer, the value naming the answer

@@ -238,6 +238,8 @@ export type HandleMessageDeps = {
   slackCallScript?: string;
   /** Absolute path of the "has anything new been said" helper, for `watch reply`. */
   slackWaitScript?: string;
+  /** The bot's own Slack user id, so a `watch reply` never counts the bot's own post as the answer. */
+  botUserId?: () => Promise<string | undefined>;
   /** Why a watch's shell check may not be armed (`sh -n` and one dry run), or `undefined` when it may; absent skips the check. */
   validateCheck?: (cmd: string) => Promise<string | undefined>;
   /** The command that runs `bin/orca-worker-wait.ts` (bun + script), for `watch worker`. */
@@ -472,7 +474,30 @@ const relayToLinkedThreads = (deps: HandleMessageDeps, inbound: InboundMessage, 
   }
 };
 
+/**
+ * One turn. Its run ticket is revoked when the turn ends, however it ends (answer, error, abort, restart cut): a copy of
+ * it taken by the turn is worth nothing afterwards. A watch-fired turn, a resumed one and a hand-back each run through
+ * here and mint their own; nothing legitimate redeems a turn's ticket after it (workers hold worker tickets).
+ */
 export const handleMessage = async (
+  deps: HandleMessageDeps,
+  inbound: InboundMessage,
+  sink?: LlmStreamSink,
+  signal?: AbortSignal,
+  onRunTicket?: (ticket: string) => void,
+): Promise<HandleResult> => {
+  let minted: string | undefined;
+  try {
+    return await runTurn(deps, inbound, sink, signal, (ticket) => {
+      minted = ticket;
+      onRunTicket?.(ticket);
+    });
+  } finally {
+    if (minted) deps.commandTickets?.revoke(minted);
+  }
+};
+
+const runTurn = async (
   deps: HandleMessageDeps,
   inbound: InboundMessage,
   sink?: LlmStreamSink,
