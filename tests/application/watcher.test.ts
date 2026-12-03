@@ -108,12 +108,19 @@ describe("watcher", () => {
     }
     expect(turns).toHaveLength(0);
     expect(watches.get(created.id)?.state).toBe("waiting");
+    now += 10 * EVERY;
+    await w.tick();
+    expect(watches.get(created.id)?.state).toBe("expired");
   });
 
   test("the waited time is counted from this watch's own creation, not from an older watch on the thread (bug #49)", async () => {
     const DAY = 86_400_000;
     // An older watch on the same thread waited two days and fired; a new one is set right after.
-    const old = add({ createdAt: now - 2 * DAY, deadlineAt: now + 10 * EVERY });
+    const old = watches.add(
+      { channelId: "C1", threadTs: "9.9", slackUserId: "U7", note: "merge", check: "true", everyMs: EVERY, deadlineAt: now + 10 * EVERY, createdAt: now - 2 * DAY },
+      now - 2 * DAY,
+    );
+    expect(watches.get(old.id)?.createdAt).toBe(now - 2 * DAY);
     watches.claim(old.id, now, "");
     const fresh = add();
     const w = build(async () => ({ code: 0, output: "completed" }));
