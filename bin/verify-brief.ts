@@ -32,6 +32,7 @@ import {
   reviewBlockers,
   VERIFY_BRIEF_USAGE,
 } from "../src/domain/verifyBrief.ts";
+import { parseNameStatusZ } from "../src/domain/riskClass.ts";
 
 const fail = (message: string, code = 1): never => {
   console.error(message);
@@ -92,7 +93,9 @@ if (args.cmd === "help") {
   } else {
     head = verifyRef(args.head);
     baseRef = args.base;
-    paths = git("diff", "--name-only", `${verifyRef(baseRef)}...${head}`).split("\n").map((x) => x.trim()).filter(Boolean);
+    // -z: names verbatim, never git's quoted escapes (a non-ASCII steering name would miss its boundary); a rename or copy keeps its old name too, as --pr does
+    const names = parseNameStatusZ(git("diff", "-z", "--name-status", "--find-renames", `${verifyRef(baseRef)}...${head}`));
+    paths = (names ?? fail("cannot read `git diff -z --name-status`")).flatMap((n) => (n.oldPath !== undefined ? [n.oldPath, n.path] : [n.path]));
   }
   paths = [...new Set(paths)].sort();
 

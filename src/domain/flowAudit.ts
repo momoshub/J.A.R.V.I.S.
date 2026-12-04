@@ -410,7 +410,7 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     "",
     `- head: \`${input.head}\` (base \`${input.base}\`), PR author \`${input.author}\``,
     `- policy below was read from origin/main at \`${input.policySha}\`, never from the PR branch`,
-    `- runtime code: ${input.runtime ? "yes: a review and a verify are required" : "no: docs, prompt text, skills or dashboard only, no reviewer or verifier is required"}`,
+    `- runtime code: ${input.runtime ? "yes: a review and a verify are required" : "no: plain doc files only (markdown, rst, images, pdf outside the steering paths), no reviewer or verifier is required"}`,
     `- required checks (the default of origin/main, not necessarily this instance's MERGE_GATE_REQUIRED_CHECKS): ${input.requiredChecks.map((c) => `\`${c}\``).join(", ") || "(none given)"}; review round cap: ${cap}`,
     `- attesters (accounts whose review / verify / audit words count): ${input.attesters.map((a) => `\`${a}\``).join(", ") || "(not given: judge from the record)"}`,
     `- files (${input.files.length}): ${input.files.slice(0, 40).map((f) => `\`${f}\``).join(", ")}${input.files.length > 40 ? ", ..." : ""}`,

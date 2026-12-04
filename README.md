@@ -1478,7 +1478,7 @@ is refused by GitHub) only when **all** of this holds on that exact sha:
 
 - the PR is open, not a draft, and mergeable (a conflict answers `conflict`: exit 4);
 - every required check (`MERGE_GATE_REQUIRED_CHECKS`, default `checks` and `gitleaks`) is green and no other check is red, judged per name: cancelled and skipped runs are set aside (CI cancels a run when a newer push supersedes it, and a push-only `checks` run skips itself, so most heads carry some next to the real one), any other red run refuses and is never hidden by a later green one, an unfinished one waits, and a required name with only cancelled or skipped runs has not run on this head yet (`pending`); one not yet reported or still running answers `pending` (exit 3, run it again);
-- for a PR that touches runtime code (anything that is not `*.md`, `docs/`, `web/`, `.claude/skills/`, `data/prompt-guides/`, `.env.example`; `.github/`, `bin/`, `tests/` and prompt text in `.ts` count as runtime): the latest `[review round N]` review was written on this head and ends `VERDICT: clean`, and the latest `[verify]` comment ends `VERDICT: verified` and names the head sha;
+- for a PR that is not docs-only (`touchesRuntime` is `!files.every(isDocPath)`: everything `isDocPath` does not call a plain doc file counts as runtime - every code file, steering files such as `CLAUDE.md`, `AGENTS.md`, skills and prompt guides, settings, mcp config and hooks, workflow, action, hook, lockfile and manifest paths, `web/`, `.env.example`, `.github/`, `bin/`, `tests/`; only plain `.md`, `.rst`, image and pdf files outside those paths do not): the latest `[review round N]` review was written on this head and ends `VERDICT: clean`, and the latest `[verify]` comment ends `VERDICT: verified` and names the head sha;
 - those review and verify words come from an account named in `MERGE_GATE_ATTESTERS` that is neither the PR's author nor the app itself (`<slug>[bot]`); with the list empty a runtime PR is refused. The writer can comment as the app and the repo is public, so neither its own nor a stranger's `VERDICT: clean` counts. A `[verify]` comment edited after it was posted refuses the merge (anyone with write access can edit another's comment, so an edited verdict proves nothing, and an older good one is not used instead), and a renamed file counts under both its old and new path, so moving code into `docs/` is still runtime. GitHub lists at most 3000 files of a PR: fewer than the PR changed counts as runtime, and a list that fills the 30-page cap refuses.
 
 Anything else answers `refused` with every reason (exit 1). Exit codes of the
@@ -1896,6 +1896,37 @@ Identity and learnings are stored in the DB and applied on the next reply - no r
 
 **Learnings need the owner's approval.** A learning is injected into every future reply, in every channel, so only the owner typing `learn <fact>` saves one active. A `learn` from anyone else, a `learn` the agent runs for itself, and every `POST /api/learnings` (the endpoint the agent curls, and the dashboard's teach box - the loopback API cannot tell the two apart) is stored *pending*: it never reaches a prompt, the API answers `{"status":"pending", "id":N, "message":...}` so the agent does not claim it saved one, and the owner gets a DM with Approve / Reject buttons (or `learn pending`, `learn approve <id>`, `learn reject <id>`). The agent may itself run `learn approve|reject` only inside a turn the owner's own message started (the run ticket says so, never the text); it then DMs the owner what it approved, from which thread, and how to take it back. A watch, worker, `tell` or loop turn, and every non-owner, stays refused. Existing learnings stay active. Up to 20 can wait at once, and `POST /api/learnings/update` (new wording) sends the learning back to pending. With a memory adapter an approved fact lives only in the adapter, so there is no numbered learning left to delete: `adapter forget <fact>` (a typed line, never run by a turn; the text as `learnings` shows it) removes that line from the global notes and from every channel note that holds it, as one new revision. `adapter revert <id>` rolls back TO that revision, so everything after it is undone - it is not a way to drop a single fact. **Scope:** a learning applies in every channel by default, but a lesson about one pod or channel should not load into unrelated threads. `POST /api/learnings` takes an optional `"scope"`: `"channel"` (the channel of the turn that proposes it, found through its run ticket), a list of channel ids, or nothing for global. The owner's notice shows the scope, and `learn approve <id> global` or `learn approve <id> <channel id>` changes it as they approve. Existing learnings stay global; `learnings` and `learn pending` show a scope when there is one. With a memory adapter, a scoped fact is filed into that channel's own note.
 
+## Routing a change by what it can do
+
+A self-fix PR is reviewed by risk, and the risk is read off what the diff can change, not off the folder it sits in. `bin/risk-class.ts` classifies the diff of a worktree (the merge base with `origin/main` to the working tree, plus untracked files) or a unified diff you hand it:
+
+```bash
+bun bin/risk-class.ts                       # text: class, reviewer / verifier / probe gate, one line per file
+bun bin/risk-class.ts --json                # the whole report with the reasons
+bun bin/risk-class.ts --base origin/main    # the default base
+gh pr diff 123 | bun bin/risk-class.ts --diff -
+```
+
+| class | what it is | owes |
+| --- | --- | --- |
+| `docs` | a plain doc file (markdown, rst, images, pdf, LICENSE) outside every steering path (so not `SECURITY.md` or `ARCHITECTURE.md`); never a code file, a comment included, and never svg, txt, a lockfile or a requirements file | nothing: typecheck, tests and CI |
+| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, `SECURITY.md`/`ARCHITECTURE.md` (policy the verifier brief loads), skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks), which also owes the probe gate | a reviewer and a verifier (and the probe gate for a steering file or prompt text) |
+| `capability` | what the bot or its workers may do: settings, mcp config and hook files, tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI | a reviewer (told the reasons) and a verifier |
+
+The path decides the floor and no line of content ever lowers it (a steering file's fence, block scalar or env map included); a line can only raise a code file to `capability`. A PR takes the class of its riskiest file. The exit code is 0 whatever the class (it routes, it does not gate), 2 when it cannot read a diff, which the self-fix guide treats as `runtime`.
+
+### Measuring the reviewer
+
+`bin/reviewer-metrics.ts` walks the newest merged PRs through `gh api` (read-only; `gh` logged in with read access) and reports, per PR and in total, the review rounds, the blockers raised, the false positives (blockers the writer pushed back on and the reviewer then let go) and the defects that got past a `VERDICT: clean` (a later fix or revert PR that cites the PR, and, as a weaker upper bound, one that only rewrites its lines):
+
+```bash
+bun bin/reviewer-metrics.ts                                  # the newest 60 merged PRs of this repo, as text
+bun bin/reviewer-metrics.ts --repo owner/repo --limit 100 --since 2026-11-01 --window-days 14
+bun bin/reviewer-metrics.ts --json --out reviewer-metrics.json
+```
+
+It also breaks the numbers down by risk class and counts the PRs the classifier says needed a reviewer that had none. The rules are heuristics over the review and fix comments (`[review round N]`, `[fix round N]`, `VERDICT:`) and the patches; they undercount rather than invent, and `src/domain/reviewerMetrics.ts` states each one.
+
 ## Probing a prompt or skill change
 
 A change to the system prompt, an adapter skill or a prompt guide changes what the model does, and a reader cannot see that in a diff. `bin/probe-harness.ts` runs the same replay cases on the text before and after the change and has a judge model compare the answers pairwise, after Harness2's Propose-Probe-Compose ([google-research/harness2](https://github.com/google-research/harness2)). It needs no ground truth: it compares behaviour.
@@ -1936,7 +1967,7 @@ bun bin/verify-brief.ts check --brief brief.md --comment verify.md  # exit 1 whe
 
 `--pr` takes the PR's head, base and file list from GitHub (paged, so a very large diff works), never from the checkout you run in. The policy docs and the contracts are read at the merge base, so a PR that edits `SECURITY.md` cannot feed its own words into the brief (the edit is flagged as a change to scrutinise instead).
 
-The brief lists the boundaries the changed paths cross (tickets, roles, commands, Slack, merge gates, scripts, databases, env, prompts, watches, web) with adversarial and escalation cases to try beyond the happy path, the policy paragraphs that govern them, the regression history of the same files (fix, bug and revert merges, the tests they touched, past `[review round]` blockers) and the contracts (tests, system-model tests, command fixtures, `.env.example`). The verifier's `[verify]` comment names the items it exercised (`Exercised: ticket.1, command.2`, `n/a <id>: <reason>`). `agent` starts the verifier on another model family (`codex`, then `antigravity`) when its CLI is on the host, and on `claude` with a note when none is. See `.claude/skills/verify/SKILL.md`.
+The brief lists the boundaries the changed paths cross (tickets, roles, commands, Slack, merge gates, scripts, databases, env, prompts, watches, web, steering files, agent settings / mcp config / hooks, and a last `other` boundary for any path that is not a plain doc file, so only a diff of plain doc files is called docs-only) with adversarial and escalation cases to try beyond the happy path, the policy paragraphs that govern them, the regression history of the same files (fix, bug and revert merges, the tests they touched, past `[review round]` blockers) and the contracts (tests, system-model tests, command fixtures, `.env.example`). The verifier's `[verify]` comment names the items it exercised (`Exercised: ticket.1, command.2`, `n/a <id>: <reason>`). `agent` starts the verifier on another model family (`codex`, then `antigravity`) when its CLI is on the host, and on `claude` with a note when none is. See `.claude/skills/verify/SKILL.md`.
 
 ## Auditing the review flow
 
