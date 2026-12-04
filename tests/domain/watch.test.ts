@@ -115,6 +115,13 @@ describe("the messages a watch sends back", () => {
     expect(m).toContain("completed");
   });
 
+  test("ready says its time is this watch's own, so it is not quoted for a run started since (bug #49)", () => {
+    const m = readyMessage("merge, then check the run", 2 * 86_400_000);
+    expect(m.startsWith("The thing you were waiting for is ready (after 2d")).toBe(true);
+    expect(m).toContain("counted from when THIS watch was set");
+    expect(m).toContain("read that job's own status");
+  });
+
   test("ready says DO IT, because handing the work back is the failure", () => {
     // the turn that set the watch was already asking a human to run the
     // promote; forty minutes later that person is no longer reading

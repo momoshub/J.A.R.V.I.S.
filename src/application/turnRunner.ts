@@ -20,9 +20,7 @@ export type TurnRequest = {
   slackUserId: string;
   text: string;
   keepSession?: boolean;
-  autoContinue?: boolean;
   unprompted?: boolean;
-  workerLane?: boolean;
   loop?: boolean;
   hold?: boolean;
   /**
@@ -48,7 +46,7 @@ export const createTurnRunner =
     /** The model a loop's fire runs on. */
     loopModel: () => string | undefined;
   }) =>
-  async ({ channelId, threadTs, slackUserId, text, keepSession, autoContinue, unprompted, workerLane, loop, hold, reportRan, reportCut, inboxRowId, trigger, watchGrant }: TurnRequest) => {
+  async ({ channelId, threadTs, slackUserId, text, keepSession, unprompted, loop, hold, reportRan, reportCut, inboxRowId, trigger, watchGrant }: TurnRequest) => {
     const result = await d.respond({
       channelId,
       slackUserId,
@@ -58,9 +56,7 @@ export const createTurnRunner =
       viaSlash: false,
       following: false,
       keepSession,
-      autoContinue,
       unprompted,
-      workerLane,
       ...(inboxRowId !== undefined ? { inboxRowId } : {}),
       trigger,
       ...(watchGrant ? { watchGrant } : {}),

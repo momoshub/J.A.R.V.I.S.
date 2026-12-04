@@ -83,7 +83,7 @@ function Activity({ stats }: { stats: Extract<StatsView, { recording: true }> })
         <div className="card chart-card">
           <div className="chart-title">
             <b>Brain runs per day</b>
-            <span className="muted">chat and workflow turns</span>
+            <span className="muted">chat turns</span>
           </div>
           <DayChart
             kind="bar"

@@ -139,8 +139,6 @@ export type DriftDeps = {
     text: string;
     ts?: string;
   }>;
-  /** A thread driving a workflow is never steered: a nudge there would reach the worker. */
-  workflowActive?: (channel: string, threadTs: string) => boolean;
   /** The activity log. */
   activity?: (event: string, data: Record<string, unknown>) => void;
   maxPerDay?: number;
@@ -155,19 +153,17 @@ type SteerRequest = { channelId: string; threadTs: string; slackUserId: string; 
  * queue, same session, the person's role), posting only a real answer. A
  * refusal, an empty turn, a silence note or the empty-reply placeholder posts
  * nothing - the drifted thread must never get a line nobody asked for. A
- * workflow thread, or a person no longer allowed in, is not run at all: the
- * first would hand the nudge to the worker, the second would raise an access
+ * person no longer allowed in is not run at all: it would raise an access
  * request in their name.
  */
 export const steerViaRespond =
   (d: {
     run: (req: SteerRequest) => Promise<{ kind: string; text?: string; trigger?: InternalKind }>;
     post: (channel: string, text: string, threadTs: string, trigger?: InternalKind) => Promise<{ ts: string } | void | undefined>;
-    workflowActive: (channel: string, threadTs: string) => boolean;
     allowed: (slackUserId: string) => boolean;
   }) =>
   async (req: SteerRequest): Promise<{ text: string; ts?: string }> => {
-    if (d.workflowActive(req.channelId, req.threadTs) || !d.allowed(req.slackUserId)) return { text: "" };
+    if (!d.allowed(req.slackUserId)) return { text: "" };
     const result = await d.run(req);
     const text = result.kind === "reply" ? (result.text ?? "").trim() : "";
     if (!text) return { text: "" };
@@ -534,8 +530,7 @@ export const createInnerChild = (deps: InnerChildDeps): InnerChild => {
         !!t.threadTs &&
         !isDriftNudge(t.request) &&
         t.channelId !== deps.channelId &&
-        t.channelId !== logChannel &&
-        !deps.drift?.workflowActive?.(t.channelId, t.threadTs)
+        t.channelId !== logChannel
       );
     };
     ordered.forEach((_, i) => {

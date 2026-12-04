@@ -3,8 +3,8 @@
  *
  * Only what a person typed is merged: the same author, no bot-started turn in
  * between. Everything the bot starts itself keeps its own turn, because each
- * carries its own steer (a watch hand-back, a worker's question, a workflow
- * step, a loop's fire, a drift nudge) and folding a steer into a person's
+ * carries its own steer (a watch hand-back, a worker's question,
+ * a loop's fire, a drift nudge) and folding a steer into a person's
  * message would hand the model a request nobody made.
  */
 
@@ -17,9 +17,7 @@ export type CoalesceFields = {
   readonly batched?: boolean;
   readonly interrupted?: boolean;
   readonly keepSession?: boolean;
-  readonly autoContinue?: boolean;
   readonly unprompted?: boolean;
-  readonly workerLane?: boolean;
   readonly trigger?: string;
   readonly model?: string;
 };
@@ -39,9 +37,7 @@ export const coalesceKind = (m: CoalesceFields): string | undefined =>
   m.batched ||
   m.interrupted ||
   m.keepSession ||
-  m.autoContinue ||
   m.unprompted ||
-  m.workerLane ||
   m.trigger ||
   m.model
     ? undefined

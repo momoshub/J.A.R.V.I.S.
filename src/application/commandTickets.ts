@@ -23,6 +23,7 @@
  * enough that only a loop hits it, and a spent ticket says so in those words
  * rather than looking like an expired one.
  */
+import { playgroundActorId } from "../domain/playground.ts";
 import type { WatchGrant, WriteTarget } from "../domain/writeTargets.ts";
 import type { Clock } from "./ports.ts";
 
@@ -53,6 +54,12 @@ export type TicketContext = {
   owner?: true;
   /** With `owner`: the channels and threads the owner's own message named (links, mentions, ids). */
   named?: readonly WriteTarget[];
+  /**
+   * The turn is the owner's playground (`playground on`): it acts as THIS reduced role, never the actor's own, wherever the ticket is
+   * redeemed (command bridge, `gh` / `orca` shims, GitHub App actions) and its commands run under `playgroundActorId`. Set by the bot
+   * from its own record, never by the brain. Absent: the actor's own role.
+   */
+  role?: string;
   /** A watch started this turn (`trigger: "watch"`, set by the bot's own watcher): the run bridge refuses owner-only commands in it. */
   watch?: true;
   /**
@@ -125,6 +132,7 @@ export const createCommandTickets = (
         channel: entry.channel,
         threadTs: entry.threadTs,
         messageTs: entry.messageTs,
+        ...(entry.role ? { role: entry.role } : {}),
         ...(entry.owner ? { owner: true as const, named: entry.named ?? [] } : {}),
         ...(entry.watch ? { watch: true as const, ...(entry.watchGrant ? { watchGrant: entry.watchGrant } : {}) } : {}),
       },
@@ -154,6 +162,41 @@ export const createCommandTickets = (
     },
   };
 };
+
+/**
+ * The standing a ticket's turn acts with: the actor's record, as the ticket's role when it carries one (the owner's playground).
+ * Every place that turns a redeemed ticket into a user goes through here, so a reduced ticket is reduced everywhere.
+ */
+export const ticketUser = <U extends { readonly role: string }>(user: U | undefined, role: string | undefined): U | undefined =>
+  user && role ? { ...user, role } : user;
+
+/**
+ * What the exec proxy asks of a turn ticket: who, where and the ticket's own role. Without the role the owner's playground would
+ * be judged as the owner there (`index.ts` wires exactly this, and the test holds it).
+ */
+export const peekStanding =
+  (tickets: Pick<CommandTickets, "peek">) =>
+  (token: string): { actor: string; channel: string; role?: string } | undefined => {
+    const r = tickets.peek(token);
+    return r.ok ? { actor: r.ctx.actor, channel: r.ctx.channel, ...(r.ctx.role ? { role: r.ctx.role } : {}) } : undefined;
+  };
+
+/** What the GitHub App actions ask of a turn ticket: the same, spending a use, and the thread; a refused ticket throws its reason. */
+export const redeemStanding =
+  (tickets: Pick<CommandTickets, "redeem">) =>
+  (token: string): { actor: string; channel: string; threadTs?: string; role?: string } => {
+    const r = tickets.redeem(token);
+    if (!r.ok) throw new Error(refusalMessage(r.reason, r.limit));
+    return { actor: r.ctx.actor, channel: r.ctx.channel, ...(r.ctx.threadTs ? { threadTs: r.ctx.threadTs } : {}), ...(r.ctx.role ? { role: r.ctx.role } : {}) };
+  };
+
+/**
+ * The user a command from a turn runs as. A plain ticket: the stored user. A playground ticket: the reduced role AND an id no
+ * owner comparison matches (`playgroundActorId`), so `claim release --force`, `watch --critical`, `coordinator` and `unblock`,
+ * which compare the id with the owner's, fail closed too.
+ */
+export const bridgeUser = <U extends { readonly role: string; readonly slackId: string }>(stored: U, ctx: { readonly role?: string }): U =>
+  ctx.role ? { ...stored, role: ctx.role, slackId: playgroundActorId(stored.slackId) } : stored;
 
 /** What the brain is told when a ticket will not resolve. */
 export const refusalMessage = (reason: TicketRefusal, limit: number): string =>

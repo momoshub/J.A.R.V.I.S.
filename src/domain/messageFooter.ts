@@ -31,8 +31,6 @@ import { SECTION_LIMIT, toSlackMarkdown } from "./slackFormat.ts";
 export const SIGNATURES = {
   jarvis: "Jarvis",
   innerChild: "inner child Jarvis",
-  workflowWorker: "workflow worker",
-  workflowFront: "workflow front",
   command: "command",
   watch: "watch",
   reminder: "reminder",

@@ -546,13 +546,11 @@ describe("the rule against sitting and waiting", () => {
 });
 
 describe("a turn can recognise its own process", () => {
-  test("chat and workflow prompts both name the session env var and forbid killing it", async () => {
-    const { workflowPrompt } = await import("../../src/domain/workflowPrompt.ts");
-    for (const prompt of [buildSystemPrompt({}), workflowPrompt("Bot", "build the blog")]) {
-      expect(prompt).toContain("$BOT_SESSION_ID");
-      expect(prompt).toContain("is YOU, never another agent");
-      expect(prompt).toContain("never kill it");
-    }
+  test("the chat prompt names the session env var and forbids killing it", () => {
+    const prompt = buildSystemPrompt({});
+    expect(prompt).toContain("$BOT_SESSION_ID");
+    expect(prompt).toContain("is YOU, never another agent");
+    expect(prompt).toContain("never kill it");
   });
 });
 

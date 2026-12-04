@@ -36,8 +36,6 @@ budget.
   writing rows, so nothing is lost and the next process handles them
 - timers that start turns hold: watcher, inner child, review inbox. Reminders
   still post, since they start no turn
-- a workflow step that comes due is left on its row (`continue_as`) and
-  `resumeContinues` starts it in the next process
 - past `RESTART_MAX_WAIT_MS` (15 min) it exits anyway. Just before, `markCut`
   stamps `cut_at` on every running inbox row. Recovery redelivers a cut row at
   once and ages it from the cut, so a turn that had run for forty minutes is
@@ -54,8 +52,7 @@ Known limits:
 - a budget cut costs the row one of its `MAX_ATTEMPTS` (4), like any cut: a long
   question caught by several restarts in a row can run out of attempts and be
   dropped with the "cut off on every attempt" notice
-- turns that are not inbox rows (a watch firing, an inner child fix, a workflow
-  step already running) die on a forced exit and are not resumed. launchd kills
+- turns that are not inbox rows (a watch firing, an inner child fix) die on a forced exit and are not resumed. launchd kills
   the job's whole process group, so their CLI processes do not linger
 
 ## Phase 2 - turns that outlive the bot (next)
@@ -90,7 +87,7 @@ Things to settle while building it:
 - the run registry and thread queue are rebuilt at boot from the `turns` table,
   so the stop button and one-turn-per-thread keep working across
   a restart
-- workflow steps and watch-fired turns become rows in `turns` like any other,
+- watch-fired turns become rows in `turns` like any other,
   which removes the phase 1 limit above
 
 Delivery, each PR shippable alone:

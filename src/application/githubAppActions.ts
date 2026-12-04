@@ -9,6 +9,7 @@
  * own owner, so an app installed on several orgs reaches each of them; GitHub's
  * refusal (not installed, missing permission) is returned as it came.
  */
+import { ticketUser } from "./commandTickets.ts";
 import {
   type ActionRequest,
   type GithubCall,
@@ -36,7 +37,7 @@ import { type WorkerRedeem, type WorkerRenewal, renewalSummary } from "./workerT
 export type GithubActionDeps = {
   clock: Clock;
   /** Resolve a turn's ticket to who it runs as; throws with a plain message if it will not. */
-  resolve: (ticket: string) => { actor: string; channel: string; threadTs?: string };
+  resolve: (ticket: string) => { actor: string; channel: string; threadTs?: string; role?: string };
   /**
    * Resolve a worker ticket (`jvwk_...`, see `workerTickets.ts`) for ONE call:
    * it checks the action and the repo against what the ticket grants. Absent
@@ -222,7 +223,8 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
       const ctx = worker?.ok ? worker : worker ? { actor: worker.actor ?? "worker-ticket", channel: worker.channel ?? "" } : deps.resolve(ticket);
       const role = worker?.ok ? worker.role : undefined;
       const tag = worker ? ` worker=${worker.dispatchId ?? "unbound"} t=${worker.id ?? "?"}${role ? ` role=${role}` : ""}` : "";
-      const user = deps.users.get(ctx.actor);
+      // only a TURN ticket may carry a role of its own (the owner's playground): a worker ticket's `role` is its verdict role, not a standing
+      const user = ticketUser(deps.users.get(ctx.actor), asWorker ? undefined : (ctx as { role?: string }).role);
       const log = (ok: boolean, result: string): void =>
         deps.audit.add(
           {

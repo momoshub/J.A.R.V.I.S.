@@ -52,7 +52,6 @@ import type { WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import { cancelWatchesOnWorkerStop } from "./watcher.ts";
 import type { FollowRepo } from "../infrastructure/db/followRepo.ts";
 import type { MuteRepo } from "../infrastructure/db/muteRepo.ts";
-import type { WorkflowRepo } from "../infrastructure/db/workflowRepo.ts";
 import type { AccessRequestRepo } from "../infrastructure/db/accessRequestRepo.ts";
 import type { CommandApprovalRepo } from "../infrastructure/db/commandApprovalRepo.ts";
 import type { CloudwatchDeps } from "./cloudwatch.ts";
@@ -67,6 +66,8 @@ import type { McpToolsPort } from "../infrastructure/mcp/approvals.ts";
 import type { SettingsRepo } from "../infrastructure/db/settingsRepo.ts";
 import { requestAccess } from "./accessRequests.ts";
 import type { CommandTickets } from "./commandTickets.ts";
+import type { PlaygroundPort } from "./commands/shared.ts";
+import { playgroundRoleRefusal } from "../domain/playground.ts";
 import type { ClaudeTokenPort } from "./claudeTokens.ts";
 import type { TotpPort } from "./totp.ts";
 import { isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
@@ -162,12 +163,8 @@ export type HandleMessageDeps = {
     slackUserId: string;
     text: string;
     keepSession?: boolean;
-    /** A workflow step the bot started itself, not a human message. */
-    autoContinue?: boolean;
     /** Started by the bot, nobody typed it. */
     unprompted?: boolean;
-    /** In a workflow thread, run on the worker's lane (see `InboundMessage`). */
-    workerLane?: boolean;
     /** A loop's scheduled fire: runs on the `loop` model (see `InboundMessage.model`). */
     loop?: boolean;
     /** Return the final reply (when it is a real answer) instead of posting it; a loop's fire. */
@@ -175,8 +172,6 @@ export type HandleMessageDeps = {
     /** What the bot's own sender is, for the reply's footer. */
     trigger?: InternalKind;
   }) => Promise<{ text: string; trigger?: InternalKind } | void>;
-  /** Timer for a workflow's next step; injected so tests need not wait. */
-  continueTimer?: (fn: () => void, ms: number) => void;
   /** Set of disabled command names (managed from the dashboard). */
   disabledCommands?: () => ReadonlySet<string>;
   /** The stored roles: what each is granted (see `CommandDeps`). Absent means the seeded defaults. */
@@ -264,8 +259,6 @@ export type HandleMessageDeps = {
   repoPath?: string;
   /** Who opens the bot's own PRs and who reviews and merges them. Admin+ only, with repoPath. */
   selfPrAccounts?: SelfPrAccounts;
-  /** Long-running workflow sessions bound to a thread. */
-  workflows?: WorkflowRepo;
   /** Pending access requests, so a stranger is put to the owner rather than refused. */
   accessRequests?: AccessRequestRepo;
   /** Commands parked for approval once a limited role runs out of allowance. */
@@ -280,7 +273,7 @@ export type HandleMessageDeps = {
   logSources?: () => readonly string[];
   /** Whether a ticket tracker is configured, so chat bug reports can be raised. */
   canRaiseTickets?: () => boolean;
-  /** Fresh CLI session id for a workflow or a thread session; injected for tests. */
+  /** Fresh CLI session id for a thread session; injected for tests. */
   newSessionId?: () => string;
   /** Local endpoint the bot can POST a learning to, if the listener may teach. */
   learnUrl?: string;
@@ -296,6 +289,11 @@ export type HandleMessageDeps = {
   githubAppSlug?: string;
   /** Mints the per-turn ticket that decides who a triggered command runs as. */
   commandTickets?: CommandTickets;
+  /**
+   * The owner's playground threads (`playground on`): the owner's turns in a live one run as the playground's reduced role, in the
+   * container, with a ticket that carries that role. Absent: no thread is a playground.
+   */
+  playground?: PlaygroundPort;
   /** Configured message command prefix + slash name, for the command layer. */
   commandPrefix?: string;
   slashCommand?: string;
@@ -358,27 +356,12 @@ export type InboundMessage = {
    */
   keepSession?: boolean;
   /**
-   * A workflow step the bot queued itself after a turn ended with
-   * `[continue]`. It only ever drives a live workflow: with none in the
-   * thread it is dropped rather than handed to the chat brain.
-   */
-  autoContinue?: boolean;
-  /**
    * Started by the bot itself, not typed by anyone: a watch handing the
    * thread back. It still queues behind a running turn.
    */
   unprompted?: boolean;
   /** A watch the owner set in their own turn fired this turn: it may write into the targets that turn named (see `domain/writeTargets.ts`). Set only by the watcher. */
   watchGrant?: WatchGrant;
-  /**
-   * In a workflow thread, run on the worker's lane - the workflow session,
-   * the thread's own key, full tools - rather than the front's. For an Orca
-   * worker's question: the session that started the worker must answer it,
-   * and the front's tools cannot run `orca`. Unlike `autoContinue` it is not
-   * a step: no steers are taken and no next step is scheduled. Outside a
-   * workflow it changes nothing.
-   */
-  workerLane?: boolean;
   /**
    * The human messages this turn stands for, exactly as people typed them (author, text, ts): one for a message, several for a
    * followed thread's buffered batch. Set ONLY by the Slack event intake. It is the one thing `relayToLinkedThreads` reads, so a
@@ -397,34 +380,34 @@ export type InboundMessage = {
   trigger?: InternalKind;
 };
 
-/** The message was typed by the person it is from: not started by the bot (`trigger`, `unprompted`, `autoContinue`), not a followed thread's chatter. */
-export const typedByPerson = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.autoContinue && !m.composed && !m.following && !m.batched;
+/** The message was typed by the person it is from: not started by the bot (`trigger`, `unprompted`), not a followed thread's chatter. */
+export const typedByPerson = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.composed && !m.following && !m.batched;
 
 /**
  * The turn runs on words that `actor` typed themselves, followed thread or not. `typedByPerson` is false for a followed thread's
  * untagged message and for its buffered batch (somebody else's chatter may ride in), which is what kept the owner's own untagged
  * reply in a followed thread from being an owner's turn. Here such a turn still counts when the Slack intake recorded every
  * human message it stands for (`humanMessages`, never set by the bot's own senders) and each one is the actor's. A bot-started
- * turn (`trigger`, `unprompted`, `autoContinue`) or composed text never counts, and one other author in the batch ends it.
+ * turn (`trigger`, `unprompted`) or composed text never counts, and one other author in the batch ends it.
  */
 export const typedByActor = (m: InboundMessage, actor: string): boolean =>
   typedByPerson(m) ||
-  (!m.trigger && !m.unprompted && !m.autoContinue && !m.composed && !!m.humanMessages?.length && m.humanMessages.every((h) => h.userId === actor));
+  (!m.trigger && !m.unprompted && !m.composed && !!m.humanMessages?.length && m.humanMessages.every((h) => h.userId === actor));
 
 /**
- * A person wrote this message's text: the bot did not start the turn itself (`trigger`, `unprompted`, `autoContinue`) and did not compose the text (`composed`).
+ * A person wrote this message's text: the bot did not start the turn itself (`trigger`, `unprompted`) and did not compose the text (`composed`).
  * Looser than `typedByPerson`: a followed thread's chatter and a queued batch are still people's words. Recorded on the turn log,
  * because the text alone cannot say (a hand-back the bot wrote to itself reads like any message).
  */
-export const writtenByPeople = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.autoContinue && !m.composed;
+export const writtenByPeople = (m: InboundMessage): boolean => !m.trigger && !m.unprompted && !m.composed;
 
 /** What a turn says when the model said nothing. A placeholder, not an answer. */
 export const EMPTY_REPLY_FALLBACK = "I do not have anything useful to add there.";
 
 export type HandleResult =
   /**
-   * `by` names who wrote the reply when it is not plain Jarvis (a workflow
-   * worker, a command), for the footer signature (domain/messageFooter.ts).
+   * `by` names who wrote the reply when it is not plain Jarvis (a command,
+   * a watch), for the footer signature (domain/messageFooter.ts).
    * `usage` is what the turn cost when the model reported it, so a reply
    * posted after the fact (nobody watched it stream) carries the same usage
    * line in its footer as a live one. `trigger` is what started the turn when
@@ -538,6 +521,20 @@ const runTurn = async (
   ensureUserRecord(deps, decision.user.slackId, decision.user.role, inbound.displayName);
 
   const now = deps.clock();
+  // The owner's own turn in a thread they marked as a playground: it runs as the playground's reduced role, in the container.
+  // Anything the owner's identity starts there counts (a watch, a loop, a hand-back), not only a typed message.
+  const playground =
+    inbound.threadTs && !!deps.ownerSlackId && decision.user.slackId === deps.ownerSlackId
+      ? deps.playground?.active(inbound.channelId, inbound.threadTs, now)
+      : undefined;
+  if (playground) {
+    // Fail closed: a role that lost its standing since `on` (deleted, switched off, granted full access) ends the playground's turns.
+    const why = playgroundRoleRefusal(deps.roles ?? seededBook(), playground.role);
+    if (why) return { kind: "denied", text: `This thread is a playground, but its role no longer qualifies: ${why} Switch it off and on again.` };
+    if (!deps.toolPolicy) return { kind: "denied", text: "This thread is a playground and this process cannot build the contained turn's tool policy." };
+  }
+  // What the turn is judged as: the playground's role, never the owner's.
+  const turnRole = playground?.role ?? decision.user.role;
   deps.messages.append(
     {
       channelId: inbound.channelId,
@@ -563,12 +560,14 @@ const runTurn = async (
     threadTs: inbound.threadTs,
     messageTs: inbound.messageTs,
     // The owner's own message: what `watch` may later let a watch write to. Same decision as the Slack ticket's owner bit.
-    ...(!!deps.ownerSlackId && typedByActor(inbound, decision.user.slackId) && decision.user.slackId === deps.ownerSlackId
+    ...(!playground && !!deps.ownerSlackId && typedByActor(inbound, decision.user.slackId) && decision.user.slackId === deps.ownerSlackId
       ? { owner: true as const, named: targetsNamedIn(inbound.text) }
       : {}),
+    // The playground's ticket acts as its reduced role everywhere the broker redeems it, and carries no owner bit.
+    ...(playground ? { role: playground.role } : {}),
     // A turn a watch fired runs as whoever set it (the owner, say), but it read untrusted content: no owner-only command from it.
     // Its grant rides along (from the watch row, via the watcher) so a watch it re-arms can inherit it, never widen it.
-    ...(inbound.trigger === "watch" ? { watch: true as const, ...(inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}) } : {}),
+    ...(inbound.trigger === "watch" ? { watch: true as const, ...(!playground && inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}) } : {}),
   });
   if (runTicket) onRunTicket?.(runTicket);
   const window = deps.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
@@ -584,7 +583,8 @@ const runTurn = async (
   // Needed before the prompt is built: a sandboxed turn cannot read the
   // adapter's files, so it must not be offered skills it could never open.
   const book = deps.roles ?? seededBook();
-  const rolePolicy = deps.toolPolicy?.(decision.user.role, inbound.channelId);
+  const builtPolicy = deps.toolPolicy?.(turnRole, inbound.channelId);
+  const rolePolicy = builtPolicy && playground ? { ...builtPolicy, requireContainer: true } : builtPolicy;
   const policy = rolePolicy && inbound.model ? { ...rolePolicy, model: inbound.model } : rolePolicy;
   const promptOptions: Parameters<typeof buildSystemPromptParts>[0] = {
     botName: ctx.botName,
@@ -607,17 +607,17 @@ const runTurn = async (
     // It drives the real screen somebody is sitting at, so it is offered only
     // to the roles whose tool policy grants it: full access, and executers for
     // browser testing.
-    macUiScript: canDrive(book, decision.user.role) ? deps.macUiScript : undefined,
-    agentDesktop: canDrive(book, decision.user.role) ? deps.agentDesktop : undefined,
-    desktopScript: canDrive(book, decision.user.role) ? deps.desktopScript : undefined,
+    macUiScript: canDrive(book, turnRole) ? deps.macUiScript : undefined,
+    agentDesktop: canDrive(book, turnRole) ? deps.agentDesktop : undefined,
+    desktopScript: canDrive(book, turnRole) ? deps.desktopScript : undefined,
     // ... and keep a durable fact, but only when talking to someone who could
     // have taught it one by hand. Learnings apply to everyone, everywhere.
-    learnUrl: canTeach(book, decision.user.role) ? deps.learnUrl : undefined,
+    learnUrl: canTeach(book, turnRole) ? deps.learnUrl : undefined,
     // Working on its own source is admin+, and not as a formality: a bad change
     // restarted into is a crash-loop that cannot be fixed from Slack.
-    repoPath: canTeach(book, decision.user.role) ? deps.repoPath : undefined,
-    restartScript: canTeach(book, decision.user.role) ? deps.restartScript : undefined,
-    selfPrAccounts: canTeach(book, decision.user.role) ? deps.selfPrAccounts : undefined,
+    repoPath: canTeach(book, turnRole) ? deps.repoPath : undefined,
+    restartScript: canTeach(book, turnRole) ? deps.restartScript : undefined,
+    selfPrAccounts: canTeach(book, turnRole) ? deps.selfPrAccounts : undefined,
     // Offered to everyone: the command's own role gate decides what actually
     // runs, so asking in words can never do more than typing it would.
     runUrl: deps.runUrl,
@@ -632,12 +632,13 @@ const runTurn = async (
     // A watch belongs to a thread it can come back to, and setting one needs
     // the role that `watch` is gated on - offering it to anyone else would be
     // describing a door that is locked.
-    canWatch: !!deps.watches && !!inbound.threadTs && canTeach(book, decision.user.role),
+    canWatch: !!deps.watches && !!inbound.threadTs && canTeach(book, turnRole),
     // Orca workers run with full permissions on the host: owner only, everyone
     // else is told to use the Agent tool in their own process.
-    orca: mayUseOrca(decision.user.role, book),
+    orca: mayUseOrca(turnRole, book),
     // An allow-listed shell denies a chained line whole, so it is told to split.
     sandboxed: tierOf(policy) === "sandbox",
+    playgroundRole: playground?.role,
     following: inbound.following === true,
     interrupted: inbound.interrupted === true,
     coalesced: inbound.coalesced,
@@ -754,12 +755,13 @@ const runTurn = async (
       kind: "chat",
       channel: inbound.channelId,
       threadTs: inbound.threadTs ?? inbound.messageTs,
-      // Typed by the person themselves: not a bot-started turn (watch, loop, tell, nudge, a queued step), not a followed
-      // thread's chatter written by anyone else, and not the bot's own continuation of a workflow. A followed thread's
+      // Typed by the person themselves: not a bot-started turn (watch, loop, tell, nudge), not a followed
+      // thread's chatter written by anyone else. A followed thread's
       // untagged message (or buffered batch) that only this actor wrote counts (`typedByActor`).
-      ...(typedByActor(inbound, decision.user.slackId) ? { ownMessage: true as const } : {}),
+      // (never in a playground: the Slack ticket's owner bit and a watch's grant are the owner's power over other channels)
+      ...(!playground && typedByActor(inbound, decision.user.slackId) ? { ownMessage: true as const } : {}),
       // A watch the owner created fires with a grant to the places it named, not with the owner bit.
-      ...(inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}),
+      ...(!playground && inbound.watchGrant ? { watchGrant: inbound.watchGrant } : {}),
     },
     onUsage: (u: LlmUsage) => {
       usage = u;

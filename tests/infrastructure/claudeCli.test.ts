@@ -181,6 +181,22 @@ describe("createClaudeCliLlm", () => {
       expect(existsSync(`${rec}.args`)).toBe(false);
     });
 
+    test("a policy that requires the container (the owner's playground) never runs on the host: no container mode, or a host-login spawn, refuses it", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\ntouch ${work}/PLAYGROUND-RAN-ON-HOST\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const required = { ...nonOwner, requireContainer: true };
+      // TURN_SANDBOX is not `container`: the reduced role would otherwise run on the host as if it were contained
+      await expect(createClaudeCliLlm({ binPath: real, cwd: work }).complete({ ...ask, policy: required })).rejects.toThrow(/playground turn refused/);
+      await expect(createClaudeCliLlm({ binPath: real, cwd: work, seatbelt: { wrapper: real } }).complete({ ...ask, policy: required })).rejects.toThrow(/playground turn refused/);
+      // a host-login spawn would not be contained either
+      await expect(createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: required, useHostLogin: true })).rejects.toThrow(/playground turn refused/);
+      expect(existsSync(join(work, "PLAYGROUND-RAN-ON-HOST"))).toBe(false);
+      expect(existsSync(`${rec}.args`)).toBe(false);
+      // with the container on, the same policy runs in it, with the broker and no MCP
+      expect(await createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: required })).toBe("in the container");
+      expect(readFileSync(`${rec}.args`, "utf8")).toContain("--strict-mcp-config");
+    });
+
     test("a broker outage does not fail a turn that gets no container: the owner's and a host-login turn still spawn on the host", async () => {
       const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
       const { bin, rec } = fakeContainer();
@@ -502,7 +518,7 @@ describe("createClaudeCliLlm", () => {
     }
   });
 
-  test("the agent guard rides chat turns only, not a workflow step or a command", async () => {
+  test("the agent guard rides chat turns only, not a command", async () => {
     const bin = fakeBin(
       `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$(printf '%s' "$*" | grep -c -- --settings)]\\"}"`,
     );
@@ -510,7 +526,6 @@ describe("createClaudeCliLlm", () => {
     const ask = (kind: string) =>
       llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], bill: { actor: "U1", kind } });
     expect(await ask("chat")).toBe("[1]");
-    expect(await ask("workflow")).toBe("[0]");
     expect(await ask("review")).toBe("[0]");
   });
 

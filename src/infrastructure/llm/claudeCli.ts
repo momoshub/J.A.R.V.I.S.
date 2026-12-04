@@ -532,7 +532,7 @@ const buildArgs = (
   if (model) args.push("--model", model);
   const agents = config.agents?.();
   if (agents && Object.keys(agents).length > 0) args.push("--agents", JSON.stringify(agents));
-  // A workflow keeps one CLI session alive across turns: claim the id on the
+  // A thread keeps one CLI session alive across turns: claim the id on the
   // first call, resume it on every later one, and the model keeps its context.
   if (session) args.push(session.resume ? "--resume" : "--session-id", session.id);
   if (session?.name) args.push("--name", session.name);
@@ -597,11 +597,17 @@ const spawnClaude = (
   // The claude.ai Slack connector acts as the human who authorised it: never in an owner turn, whatever else the connectors hold.
   const turnPolicy = ownerTicket ? withOwnerDenials(policy) : policy;
   const sandbox = sandboxFor(config, policy, useHostLogin);
+  if (policy?.requireContainer && (sandbox !== "container" || !config.container)) {
+    // The owner's playground: never fall back to the host as if contained.
+    slackTicket?.end();
+    ownerTicket?.end();
+    throw new Error("playground turn refused: it must run in the container sandbox and this spawn would not (TURN_SANDBOX is not container, or a host-login spawn)");
+  }
   const box = sandbox === "container" ? config.container : undefined;
   const claudeCmd = [
     config.binPath ?? "claude",
     ...args,
-    // Chat turns only: a workflow step is a background run that never blocked a thread, and its prompt tells it to run agents in the foreground.
+    // Chat turns only.
     // In the container the hook runs with the image's own bun, on the bot's bin/ mounted read-only.
     ...(bill?.kind === "chat" ? (box ? agentGuardArgs("bun", join(box.checkout, "bin", "agent-guard-hook.ts")) : agentGuardArgs()) : []),
     ...(ownerTicket ? ["--disallowedTools", SLACK_CONNECTOR_SERVER] : []),

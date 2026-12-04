@@ -14,6 +14,7 @@
  * the writes its role holds, and may use Orca only if the role holds `tools:orca`.
  * Every call is audited (what, never the text) and a refusal says why.
  */
+import { ticketUser } from "./commandTickets.ts";
 import { isAllowedOwner } from "../domain/githubApp.ts";
 import { classifyGh, classifyOrca, type Classified, type Need } from "../domain/proxyPolicy.ts";
 import { can, type RoleBook } from "../domain/roles.ts";
@@ -48,7 +49,7 @@ export type ExecProxyDeps = {
   /** The session secret, read fresh each call (the file may be created after boot); undefined when there is none. */
   sessionSecret: () => string | undefined;
   /** Who a turn ticket runs as, without spending a use; throws or returns undefined when it is not valid. */
-  peekTurn: (token: string) => { actor: string; channel: string } | undefined;
+  peekTurn: (token: string) => { actor: string; channel: string; role?: string } | undefined;
   redeemWorker: (token: string, call: { action: string; repo: string }) => WorkerRedeem;
   users: { get: (slackId: string) => AllowedUser | undefined };
   roles: RoleBook;
@@ -108,14 +109,15 @@ export const createExecProxy = (deps: ExecProxyDeps): { handle: (req: ExecReques
       if (need.kind === "write" && !can(deps.roles, user.role, githubPerm(need.action))) return { status: 403, error: `the role that minted this ticket may not ${need.action}` };
       return { kind: "worker", actor: redeemed.actor, channel: redeemed.channel, user, id: redeemed.id, dispatchId: redeemed.dispatchId };
     }
-    let turn: { actor: string; channel: string } | undefined;
+    let turn: { actor: string; channel: string; role?: string } | undefined;
     try {
       turn = deps.peekTurn(bearer);
     } catch {
       turn = undefined;
     }
     if (!turn) return { status: 403, error: "that ticket is not valid any more" };
-    const user = deps.users.get(turn.actor);
+    // a playground turn acts as its reduced role, not the owner it was started by
+    const user = ticketUser(deps.users.get(turn.actor), turn.role);
     if (!user) return { status: 403, error: "whoever asked is not on the access list" };
     if (need.kind === "write" && !can(deps.roles, user.role, githubPerm(need.action))) return { status: 403, error: `the ${user.role} role may not ${need.action} on GitHub (needs \`${githubPerm(need.action)}\`)` };
     if (need.kind === "orca" && !can(deps.roles, user.role, PERM.orca)) return { status: 403, error: `the ${user.role} role may not use Orca (needs \`${PERM.orca}\`)` };

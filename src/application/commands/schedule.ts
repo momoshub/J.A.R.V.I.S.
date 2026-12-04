@@ -16,6 +16,8 @@ import { loopOriginText } from "../loops.ts";
 import { channelIdByName, type CommandDef, parseWindow } from "./shared.ts";
 import { coveredBy, describeTarget, MAX_WRITE_TARGETS, normalizeTargets, targetsNamedIn, type WriteTarget } from "../../domain/writeTargets.ts";
 import { PERM } from "../../domain/permissions.ts";
+import { linkThreadRoot } from "./linkRoot.ts";
+import { isPlaygroundActor } from "../../domain/playground.ts";
 import { isOwnerRole, roleNamesWith } from "../../domain/roles.ts";
 
 /** How many watches one fired watch may hand its grant to while they wait: enough for a few things followed at once, not a multiplier. */
@@ -124,7 +126,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       const followed = deps.follows?.isFollowed(target.channel, target.ts)
         ? " Its follow stays saved but is suppressed meanwhile."
         : "";
-      return `${added ? "muted" : "already muted"} - I answer nobody in that thread now, even when tagged, and start nothing from their messages. Only \`${prefix} ...\` commands still run there, so \`${prefix} mute off\` works from inside it. Work I already have bound to the thread (a watch, a loop, a tell, a workflow step) keeps running.${followed} 🔇`;
+      return `${added ? "muted" : "already muted"} - I answer nobody in that thread now, even when tagged, and start nothing from their messages. Only \`${prefix} ...\` commands still run there, so \`${prefix} mute off\` works from inside it. Work I already have bound to the thread (a watch, a loop, a tell) keeps running.${followed} 🔇`;
     },
   },
   {
@@ -534,8 +536,12 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
 
       if (sub === "continue" || sub === "retry" || sub === "reply") {
         if (!deps.runTurn) return "I cannot start a turn from here right now.";
-        const ref = parseMessageLink((args[1] ?? "").replace(/^<|>$/g, ""));
+        const mindfulLink = (args[1] ?? "").replace(/^<|>$/g, "");
+        const ref = parseMessageLink(mindfulLink);
         if (!ref) return `Which thread? \`${prefix} mindful ${sub} <thread link>\``;
+        const resolved = await linkThreadRoot(deps, mindfulLink, ref);
+        if ("refusal" in resolved) return resolved.refusal;
+        const root = resolved.root;
         const said = args.slice(2).join(" ").trim();
 
         if (sub === "reply") {
@@ -545,27 +551,29 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           const text =
             said ||
             "Read this thread from the start, then reply only if you have something it needs. If you do not, say nothing.";
-          await deps.runTurn({ channelId: ref.channel, threadTs: ref.ts, slackUserId: actor.slackId, text });
+          await deps.runTurn({ channelId: ref.channel, threadTs: root, slackUserId: actor.slackId, text });
           return `nudged that thread${said ? "" : " - it will answer only if it has something"} 🫧`;
         }
 
         // Continue: run the dead turn again, as the person who asked for it
         // the first time. Their request is in the turn log precisely so this
         // does not depend on a `messages` table a `forget` can empty.
-        const last = deps.turns?.latestInThread(ref.channel, ref.ts);
+        const last = deps.turns?.latestInThread(ref.channel, root);
         if (!last) return "I have no record of a turn in that thread.";
         if (last.outcome === "ok" && !said) {
           return `The last turn there finished fine. \`${prefix} mindful reply <link> <what to ask>\` if you want something new.`;
         }
+        const runAs = isPlaygroundActor(deps.ownerSlackId, actor.slackId) ? actor.slackId : last.slackUserId || actor.slackId;
         const text = said || last.request;
         if (!text.trim()) return "That turn left nothing to run again.";
         await deps.runTurn({
           channelId: ref.channel,
-          threadTs: ref.ts,
-          slackUserId: last.slackUserId || actor.slackId,
+          threadTs: root,
+          // never as the person whose turn this was, when that is the owner and this is a contained turn's actor
+          slackUserId: runAs,
           text,
         });
-        return `running that one again for <@${last.slackUserId || actor.slackId}> 🔁`;
+        return `running that one again for <@${runAs}> 🔁`;
       }
 
       const windowMs = parseWindow(args[0]) ?? 4 * 60 * 60_000;
@@ -609,12 +617,6 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           deadlineAt: w.deadlineAt,
           attempts: w.attempts,
         })),
-        workflows: (deps.workflows?.listActive() ?? []).map((w) => ({
-          channelId: w.channelId,
-          threadTs: w.threadTs,
-          task: w.task,
-          lastTurnAt: w.updatedAt,
-        })),
         stuckWork: await deps.stuckWork?.(),
         done,
         spend: deps.usage?.totals(since) ?? {
@@ -633,7 +635,6 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       // built from ids rather than costing an API call of its own.
       const anchor =
         view.stuck[0] ??
-        view.workflows[0] ??
         view.stuckWork?.tasks.find((t) => t.owner)?.owner ??
         view.stuckWork?.prs.find((p) => p.owner)?.owner;
       const resolved =

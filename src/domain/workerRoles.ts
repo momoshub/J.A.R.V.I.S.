@@ -145,6 +145,24 @@ const NO_REST_WRITES = ["gh api*/git/commits:*", "gh api*/git/trees:*", "gh api*
 /** Global git options in front of the subcommand (`git -c k=v push`, `--git-dir`, `--no-pager`) get past the per-subcommand rules. */
 const GIT_OPTIONS = ["git -*"];
 
+/**
+ * A background worker never drives the owner's screen on its own: a browser test sent keys and
+ * coordinate clicks through `osascript` (System Events, a `click.js` style helper) and `agent-desktop press`
+ * with no target, and closed two of the owner's own tabs. `bin/desktop.ts` is the one way to the screen: it
+ * refuses a key, text or click that names no app or element, so a worker that needs the desktop uses it.
+ * Raw `osascript` and the raw `agent-desktop` binary (any spelling, `bunx`/`npx` too) are denied for every
+ * role, since a worker runs with permission prompts off and only deny rules apply. The wrapper spawns both
+ * as children, which no rule sees, so it is unaffected. Not caught, as with every rule here: `bash -c`, a
+ * script with an `osascript` shebang run directly, `python3` or `bun -e` spawning either driver, and a
+ * `VAR=x agent-desktop ...` assignment (a wildcard for it would also deny `VAR=x desktop.ts agent-desktop ...`).
+ * A targeted `press cmd+w --app ...` through the wrapper passes: closing the owner's tabs rests on the prompt.
+ */
+const NO_OSASCRIPT = denyBash("osascript:*", "*/osascript:*", "env osascript:*", "command osascript:*", "exec osascript:*");
+const NO_RAW_DESKTOP = [
+  ...NO_OSASCRIPT,
+  ...bash("agent-desktop:*", "*/agent-desktop:*", "env agent-desktop:*", "command agent-desktop:*", "exec agent-desktop:*", "bunx agent-desktop:*", "npx agent-desktop:*"),
+];
+
 /** Every way to put a commit, a branch or a merge on the remote or into a checkout the role does not own. */
 const GIT_WRITES = denyBash("git push:*", "git -C * push:*", "git commit:*", "git -C * commit:*", "git add:*", "git -C * add:*", "git merge:*", "git -C * merge:*", "git rebase:*", "git reset:*", "git cherry-pick:*", "git revert:*", "git tag:*", "git stash:*", "git checkout:*", "git switch:*", "git restore:*", "git apply:*", "git am:*");
 const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...denyBash(...GH_API_MUTATIONS.map((m) => `${m}:*`), ...GRAPHQL_WRITES.map((m) => `${m}:*`))];
@@ -162,7 +180,7 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
     allow: withAssignment([...READ_TOOLS, "Edit", "Write", "NotebookEdit", ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
       ...bash("git:*", "gh pr create:*", "gh pr edit:*", "gh pr comment:*", "gh pr review:*", "gh api:*", "bash bin/*", "bin/*", "*/bin/merge-when-green.sh:*", "*/bin/github-app.sh:*"),
     ]),
-    deny: [...RAW_MERGE, ...denyBash("gh auth switch:*", "gh pr close:*")],
+    deny: [...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash("gh auth switch:*", "gh pr close:*")],
   },
   reviewer: {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
@@ -171,7 +189,7 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
       ...githubApp("comment"),
     ]),
     deny: [
-      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
+      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
       ...denyBash("gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr ready:*", "gh issue create:*", "gh issue edit:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],
@@ -183,7 +201,7 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
       ...githubApp("comment"),
     ]),
     deny: [
-      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES), ...NO_RAW_CLAUDE,
+      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES), ...NO_RAW_CLAUDE,
       ...denyBash("gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr review:*", "gh issue create:*", "gh issue edit:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],
@@ -191,7 +209,7 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   investigator: {
     allow: withAssignment([...READ_TOOLS, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...bash("gh api:*")]),
     deny: [
-      "Edit", "Write", "NotebookEdit", ...GIT_WRITES, ...RAW_MERGE, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
+      "Edit", "Write", "NotebookEdit", ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
       ...denyBash("git worktree add:*", "git worktree remove:*", "git -C * worktree add:*", "gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr review:*", "gh pr comment:*", "gh issue create:*", "gh issue edit:*", "gh issue comment:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "comment", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],

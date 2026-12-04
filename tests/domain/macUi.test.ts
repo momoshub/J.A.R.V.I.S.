@@ -54,6 +54,15 @@ describe("macUiRules", () => {
     expect(macUiRules("/x/mac-ui.js")).not.toContain("ONE session drives");
   });
 
+  test("the guide says: test in your own tab, never send keys without a target, no coordinate clicks", () => {
+    const r = macUiRules("/x/mac-ui.js", "/opt/homebrew/bin/agent-desktop", "/x/desktop.ts");
+    expect(r).toContain("a tab or window YOU opened");
+    expect(r).toContain("never reuse, navigate or close one you did not open");
+    expect(r).toContain('press cmd+c --app <app>');
+    expect(r).toContain("every key and typed string names its target");
+    expect(r).toContain("Never click by screen coordinates");
+  });
+
   test("a turn without the helper is not told about a door that is locked", () => {
     const p = buildSystemPrompt({ base: "p", botName: "Jarvis" });
     expect(p).not.toContain("Driving a desktop app");

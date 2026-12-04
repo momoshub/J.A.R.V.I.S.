@@ -59,8 +59,6 @@ export type OrcaQuestionDeps = {
     text: string;
     keepSession?: boolean;
     unprompted?: boolean;
-    /** In a workflow thread, the worker's session answers, not the front. */
-    workerLane?: boolean;
     trigger?: InternalKind;
   }) => Promise<unknown>;
   /** Whether whoever started the worker may still run turns. */
@@ -142,9 +140,6 @@ export const createOrcaQuestionBridge = (deps: OrcaQuestionDeps): OrcaQuestionBr
           keepSession: true,
           // Nobody typed it: the bot started this turn itself.
           unprompted: true,
-          // A workflow's worker started it, and only its session (with full
-          // tools) can run the reply - the front cannot run `orca`.
-          workerLane: true,
           trigger: "orca",
         })
         .then(() => deps.repo.settle(q.id, "delivered", deps.clock()))

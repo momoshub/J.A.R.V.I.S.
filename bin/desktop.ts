@@ -11,6 +11,9 @@
 //
 // Every action ends with `mac-ui.js release-keys`, so no modifier stays held.
 //
+// A press, type or key with no target app or @ref, and an absolute-coordinate mouse command, is refused
+// with exit 2 (see targetProblem in desktopLock.ts): keys must never go to "whatever has focus".
+//
 // Read-only commands (tree, snapshot, screenshot...) skip the lock. A refused
 // action exits 75 (EX_TEMPFAIL) with the holder on stderr.
 //
@@ -26,6 +29,7 @@ import {
   isDesktopFree,
   isReadOnly,
   releasesKeysAfter,
+  targetProblem,
   type DesktopDriver,
   type DesktopLock,
 } from "../src/domain/desktopLock.ts";
@@ -114,6 +118,13 @@ if (!first || !isDesktopDriver(first)) {
 }
 
 const driver = first;
+// A key, text or click with no named app or element lands on whatever has focus: refused before the
+// lock is taken, so a refused call does not hold the screen either.
+const refusal = targetProblem(driver, rest);
+if (refusal) {
+  console.error(`desktop: refused - ${refusal}`);
+  process.exit(2);
+}
 if (!isReadOnly(driver, rest)) {
   const action = `${driver} ${rest.join(" ")}`.slice(0, 120);
   const decision = await withMutex(() => {
