@@ -15,7 +15,7 @@
 # What the bot will call (anything else is refused with `method_not_allowed`):
 #   read   conversations.history, conversations.replies, conversations.info,
 #          conversations.list (public channels), conversations.join (public),
-#          users.info
+#          users.info, usergroups.list
 #   write  chat.postMessage, chat.update, reactions.add,
 #          files.getUploadURLExternal, files.completeUploadExternal
 # A write only works in the channel this turn runs in (`channel_not_allowed`
