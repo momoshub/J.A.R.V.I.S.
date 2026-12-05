@@ -13,7 +13,6 @@ import {
   REVIEW_ROUND_CAP,
   shasIn,
   verdictOf,
-  WORDING_GAP_KINDS,
 } from "../../src/domain/flowAudit.ts";
 import { stampBody } from "../../src/domain/verdictStamp.ts";
 
@@ -146,11 +145,16 @@ describe("computeGaps", () => {
     expect(computeGaps(clean({ items: rounds(4) })).find((g) => g.kind === "round-cap")?.detail).toContain("cap of 3");
   });
 
-  test("only figure gaps are wording; every other gap kind is a real flow gap", () => {
-    expect([...WORDING_GAP_KINDS].sort()).toEqual(["number-not-on-head", "number-without-artifact"]);
-    const gaps = computeGaps(clean({ prBody: "probe: 6 wins", items: [] }));
-    expect(gaps.map((g) => g.kind)).toContain("number-without-artifact");
-    for (const k of ["head-not-reviewed", "push-after-clean-review", "verify-not-head", "ci-not-on-head", "ci-claim-without-run", "round-cap"]) expect(WORDING_GAP_KINDS.has(k)).toBe(false);
+  test("an unbacked or stale probe figure stays a blocking gap: nothing marks a gap as wording", () => {
+    const unbacked = computeGaps(clean({ prBody: "probe: 6 wins", items: [] }));
+    expect(unbacked.map((g) => g.kind)).toContain("number-without-artifact");
+    const stale = computeGaps(clean({ prBody: `probe: 6 wins on ${H1.slice(0, 7)}`, items: [] }));
+    expect(stale.map((g) => g.kind)).toContain("number-not-on-head");
+    const b = buildFlowAuditBrief(clean({ prBody: "probe: 6 wins", items: [] }));
+    expect(b).toContain("[number-without-artifact]");
+    expect(b).not.toContain("does not block]");
+    expect(b).toContain("is never WORDING by default: it blocks");
+    expect(b).toContain("A figure with NO report behind it, or a report on an older sha");
   });
 
   test("gap ids are numbered in order", () => {
@@ -367,12 +371,6 @@ describe("buildFlowAuditBrief", () => {
     expect(brief).toContain("is never WORDING: that is a real flow gap");
     expect(brief).toContain("You audit once, on the final head");
     expect(brief).toContain("review round cap: 3");
-  });
-  test("marks the wording gaps as not blocking", () => {
-    const b = buildFlowAuditBrief(clean({ prBody: "probe: 6 wins", items: [] }));
-    expect(b).toContain("[number-without-artifact, wording: does not block]");
-    expect(b).toContain("[no-review]");
-    expect(b).not.toContain("[no-review, wording");
   });
   test("asks for the table, HEAD, and exactly one VERDICT line", () => {
     expect(brief).toContain("SUPPORTED");
