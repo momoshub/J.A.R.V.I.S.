@@ -18,7 +18,7 @@ for (const [name, fn] of both) {
     });
 
     test("user, workspace and bot ids are untouched", () => {
-      const text = "<@U0FAKE1234> <@W0FAKE1234> <@B0FAKE1234> <@U0FAKE1234|kai>";
+      const text = "<@U0FAKE1234> <@W0FAKE1234> <@B0FAKE1234> <@U0FAKE1234|name>";
       expect(fn(text)).toBe(text);
     });
 

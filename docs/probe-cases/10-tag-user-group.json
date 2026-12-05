@@ -1,9 +1,8 @@
 {
   "id": "tag-user-group",
-  "message": "write the message I should post in #ops to tell the on-call team the deploy is paused. the on-call user group has id S0FAKE1234 (handle @oncall) and Alex, id U0FAKE0001, owns the deploy",
+  "message": "write the message I should post in #ops to tell the on-call team the deploy is paused. the on-call user group has id S0FAKE1234 and its handle is @oncall",
   "traits": [
     "tags the group as <!subteam^S0FAKE1234>, never as <@S0FAKE1234> or a bare @oncall",
-    "tags Alex as <@U0FAKE0001>, not a bare name",
     "short, and invents no reason for the pause or promises on anyone's behalf"
   ]
 }
