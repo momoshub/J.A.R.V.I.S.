@@ -223,6 +223,7 @@ describe("createClaudeCliLlm", () => {
       expect(existsSync(`${rec}.args`)).toBe(false);
     });
 
+    // spawns a fake client and kills its tree: ~0.4s alone, past bun's 5s default under host load
     test("aborting a turn stops its VM by name (killing the client alone leaves it running)", async () => {
       const slow = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\nsleep 5`);
       const killed: string[] = [];
@@ -232,7 +233,7 @@ describe("createClaudeCliLlm", () => {
       await turn.catch(() => undefined);
       expect(killed).toHaveLength(1);
       expect(killed[0]).toMatch(/^jarvis-turn-[0-9a-f-]{36}$/);
-    });
+    }, 20_000);
   });
 
   test("throws on an error result", async () => {
