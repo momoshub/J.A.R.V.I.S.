@@ -1,5 +1,24 @@
+import { logAndIgnore } from "../ignoredError.ts";
 import type { MessageRef } from "../../domain/slackLinks.ts";
 import type { CommandDeps } from "./shared.ts";
+
+/**
+ * Slack's answer for a message link: the thread root, `dead` (Slack says the message or thread is not there, or the port cannot say),
+ * or `unreachable` (the call failed). `linkThreadRoot` folds the last two into "cannot say"; `bug-report` refuses on both, telling them apart.
+ */
+export const lookupThreadRoot = async (
+  deps: Pick<CommandDeps, "slack">,
+  ref: MessageRef,
+): Promise<{ readonly kind: "root"; readonly root: string } | { readonly kind: "dead" } | { readonly kind: "unreachable"; readonly error: unknown }> => {
+  const threadRoot = deps.slack?.threadRoot;
+  if (!threadRoot) return { kind: "unreachable", error: new Error("no Slack thread lookup is wired") };
+  try {
+    const root = await threadRoot(ref.channel, ref.ts);
+    return root ? { kind: "root", root } : { kind: "dead" };
+  } catch (error) {
+    return { kind: "unreachable", error };
+  }
+};
 
 /**
  * The thread root a pasted message link belongs to. A link to a REPLY names the reply's own ts, and carries the root in `thread_ts`
@@ -14,8 +33,9 @@ export const linkThreadRoot = async (
   ref: MessageRef,
 ): Promise<{ readonly root: string } | { readonly refusal: string }> => {
   const given = link.match(/[?&]thread_ts=(\d+\.\d+)/)?.[1];
-  const found = await deps.slack?.threadRoot?.(ref.channel, ref.ts).catch(() => undefined);
-  if (found) return { root: found };
+  const answer = await lookupThreadRoot(deps, ref);
+  if (answer.kind === "root") return { root: answer.root };
+  if (answer.kind === "unreachable" && deps.slack?.threadRoot) logAndIgnore("link thread root lookup")(answer.error);
   const playgroundHere = (deps.playground?.list(deps.clock()) ?? []).some((e) => e.channelId.toUpperCase() === ref.channel.toUpperCase());
   if (playgroundHere) return { refusal: "I cannot tell which thread that link is in, and a playground is live in that channel. Paste the link of the thread's first message." };
   return { root: given ?? ref.ts };
