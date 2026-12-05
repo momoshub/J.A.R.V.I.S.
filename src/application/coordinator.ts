@@ -502,7 +502,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     for (const f of claimFindings(live, dead, now)) {
       const key = f.kind === "duplicate" ? f.key : f.claim.key;
       if (!doneOnce(`claim-${f.kind}`, key, now, f.kind === "duplicate" ? NUDGE_REPEAT_MS : 0)) continue;
-      if (f.kind !== "duplicate") deps.claims.release(f.claim.id, f.kind === "dead" ? "its worker is gone" : "never bound to a writer");
+      if (f.kind !== "duplicate") {
+        deps.claims.release(f.claim.id, f.kind === "dead" ? "its worker is gone" : f.kind === "pr-expired" ? "its PR guard ran out" : "never bound to a writer");
+      }
       await act(findingLine(f, now));
     }
   };
