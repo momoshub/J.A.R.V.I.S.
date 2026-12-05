@@ -819,7 +819,7 @@ const main = async () => {
       lapsedSince: (since) => watches.lapsedSince(since),
       rearm: (w, now) => rearmWatch(watches, w, now),
     },
-    claims: { live: writerClaims.live, release: writerClaims.releaseId },
+    claims: { live: writerClaims.live, release: writerClaims.releaseId, ended: stuckWorkProbe.ended },
     scan: stuckWorkProbe.scan,
     ownPrs: coordinatorPrProbe.scan,
     unanswered: (id, since, before) => messages.endedOnUser(id, since, before, 50),

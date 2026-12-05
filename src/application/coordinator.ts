@@ -178,6 +178,8 @@ export type CoordinatorDeps = {
   readonly claims?: {
     live: () => readonly ClaimFacts[];
     release: (id: number, why: string) => boolean;
+    /** Which of these dispatch ids Orca says ended (completed, failed, stopped, exited, unknown to it). Absent, or a throw: only the scan's dead ones count. */
+    ended?: (dispatchIds: readonly string[]) => Promise<ReadonlySet<string>>;
   };
   /** Dispatched Orca tasks whose worker is gone, and quiet PRs (the stuck-work probe). */
   readonly scan: () => Promise<StuckWork>;
@@ -491,15 +493,20 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   };
 
   /**
-   * The writer claims: a claim whose worker is gone, or that never got one, is released here (the `watch worker` hook
-   * normally does it at the worker's end), and two writers on one job are reported. Each finding is a digest line,
-   * once a day per key and kind; nothing else is said, no turn is needed.
+   * The writer claims: a claim whose worker is gone or finished, or that never got one, is released here (the `watch worker`
+   * hook normally does it at the worker's end, but a watch that fired early on an idle worker is swapped for another and
+   * nothing then ends the claim), and two writers on one job are reported. The scan only sees dispatches still marked
+   * `dispatched`, so the bound dispatch of each live claim is asked of Orca once per tick; Orca unreachable changes nothing.
+   * Each finding is a digest line, once a day per key and kind; nothing else is said, no turn is needed.
    */
   const claimsStep = async (now: number, dead: ReadonlySet<string>): Promise<void> => {
     if (!deps.claims) return;
     const live = deps.claims.live();
     if (live.length > 0) log(`live claims: ${live.map((c) => `${c.key} (${holderLine(c, now)})`).join("; ")}`);
-    for (const f of claimFindings(live, dead, now)) {
+    const ids = [...new Set(live.map((c) => c.dispatchId).filter((d) => d !== "" && !dead.has(d)))];
+    const ended = ids.length > 0 && deps.claims.ended ? await deps.claims.ended(ids).catch(() => undefined) : undefined;
+    const gone = ended && ended.size > 0 ? new Set([...dead, ...ended]) : dead;
+    for (const f of claimFindings(live, gone, now)) {
       const key = f.kind === "duplicate" ? f.key : f.claim.key;
       if (!doneOnce(`claim-${f.kind}`, key, now, f.kind === "duplicate" ? NUDGE_REPEAT_MS : 0)) continue;
       if (f.kind !== "duplicate") deps.claims.release(f.claim.id, f.kind === "dead" ? "its worker is gone" : "never bound to a writer");
