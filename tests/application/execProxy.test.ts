@@ -12,7 +12,7 @@ const roles = seededBook({ commands: [{ name: "worker-ticket", minRole: "admin" 
 const user = (slackId: string, role: UserRole): AllowedUser => ({ slackId, role, displayName: slackId, addedBy: "", createdAt: 0 });
 const people: Record<string, AllowedUser> = { UOWNER: user("UOWNER", "owner"), UPAL: user("UPAL", "pal"), UADMIN: user("UADMIN", "admin") };
 
-type Setup = { workerOk?: (call: { action: string; repo: string }) => boolean };
+type Setup = { workerOk?: (call: { action: string; repo: string }) => boolean; ownHandle?: ExecProxyDeps["ownHandle"] };
 const setup = (opts: Setup = {}) => {
   const ran: { tool: string; argv: readonly string[]; stdin?: string; env?: Record<string, string> }[] = [];
   const audit: { slackUserId: string; command: string; args: string; ok: boolean; result: string }[] = [];
@@ -24,6 +24,7 @@ const setup = (opts: Setup = {}) => {
       (opts.workerOk ?? (() => true))(call)
         ? { ok: true, actor: "UADMIN", channel: "C2", dispatchId: "ctx_1", id: "abcd1234", push: false }
         : { ok: false, reason: "action", message: `this ticket does not grant ${call.action}` },
+    ...(opts.ownHandle ? { ownHandle: opts.ownHandle } : {}),
     users: { get: (id) => people[id] },
     roles,
     allowedOwners: ["momoshub"],
@@ -163,6 +164,33 @@ describe("exec proxy: orca", () => {
     expect(ran[0]?.env).toEqual({ ORCA_TERMINAL_HANDLE: "term_bot" });
     expect((await call({ tool: "orca", argv: ["orchestration", "inbox", "--terminal", "run:run_1"], bearer: "turn-owner", handle: "term_bot" })).ok).toBe(true);
     expect(refused(await call({ tool: "orca", argv: ["orchestration", "inbox", "--terminal", "run:run_1"], bearer: withHandle }))).toContain("tools:orca");
+  });
+
+  test("a turn that brought no handle orchestrates from the bot's own terminal", async () => {
+    const { call, ran } = setup({ ownHandle: async () => "term_bot" });
+    const argv = ["orchestration", "run-create", "--objective", "x"];
+    expect((await call({ tool: "orca", argv, bearer: "turn-owner" })).ok).toBe(true);
+    // a handle that is no handle (a scrubbed or mangled env) falls back the same way
+    expect((await call({ tool: "orca", argv, bearer: "turn-owner", handle: "term_x; rm -rf /" })).ok).toBe(true);
+    expect(ran.map((r) => r.env)).toEqual([{ ORCA_TERMINAL_HANDLE: "term_bot" }, { ORCA_TERMINAL_HANDLE: "term_bot" }]);
+    // `--from` naming the bot's own terminal passes the same check as a handle the turn brought
+    expect((await call({ tool: "orca", argv: ["orchestration", "send", "--from", "term_bot", "--to", "x"], bearer: "turn-owner" })).ok).toBe(true);
+    expect(refused(await call({ tool: "orca", argv: ["orchestration", "send", "--from", "term_other", "--to", "x"], bearer: "turn-owner" }))).toContain("own Orca terminal");
+  });
+
+  test("a handle the turn brought wins over the fallback; a session never gets the bot's terminal", async () => {
+    const { call, ran } = setup({ ownHandle: async () => "term_bot" });
+    await call({ tool: "orca", argv: ["orchestration", "check"], bearer: "turn-owner", handle: "term_mine" });
+    expect(ran[0]?.env).toEqual({ ORCA_TERMINAL_HANDLE: "term_mine" });
+    expect(refused(await call({ tool: "orca", argv: ["orchestration", "check"] }))).toContain("no Orca terminal");
+  });
+
+  test("a fallback that fails or finds nothing leaves the call as it was, not refused", async () => {
+    for (const ownHandle of [async () => undefined, async (): Promise<string | undefined> => { throw new Error("orca exploded"); }]) {
+      const { call, ran } = setup({ ownHandle });
+      expect((await call({ tool: "orca", argv: ["orchestration", "check"], bearer: "turn-owner" })).ok).toBe(true);
+      expect(ran[0]?.env).toEqual({});
+    }
   });
 
   test("a handle that is not a handle is not passed on", async () => {

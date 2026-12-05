@@ -822,12 +822,13 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     }
   };
 
-  // Whatever goes wrong asking for it, the turn still runs - just without it.
+  // Whatever goes wrong asking for it, the turn still runs - without it, and saying so: an inherited
+  // handle from the pane that launched the bot is removed, never borrowed.
   const turnEnv = async (): Promise<Record<string, string | undefined>> => {
     try {
       return config.turnEnv ? await config.turnEnv() : {};
     } catch {
-      return {};
+      return { ORCA_TERMINAL_HANDLE: undefined, ORCA_TERMINAL_STATUS: "unavailable: the turn environment could not be built; use the Agent tool instead of `orca orchestration`" };
     }
   };
 
