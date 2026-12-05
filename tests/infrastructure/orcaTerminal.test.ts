@@ -192,6 +192,14 @@ describe("createOrcaTerminal status", () => {
     expect(await terminal.handle()).toBeUndefined();
   });
 
+  test("Orca down with a handle kept: handed over as unverified, saying Orca gave no answer", async () => {
+    const { terminal, saved } = setup(fakeOrca({ down: true }), "term_kept");
+    const s = await terminal.status();
+    expect(s).toMatchObject({ state: "unverified", handle: "term_kept" });
+    expect(s.note).toContain("Orca did not answer");
+    expect(saved()).toBe("term_kept");
+  });
+
   test("nothing at all says so in the note, so the turn is told instead of finding an empty variable", async () => {
     const { terminal } = setup(fakeOrca({ down: true }));
     const s = await terminal.status();

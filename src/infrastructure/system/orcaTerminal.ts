@@ -10,8 +10,11 @@
  * So the bot keeps one terminal of its own: created once, persisted so a
  * restart of the bot reuses it, checked against Orca at most once per TTL, and
  * re-created when Orca restarted (handles do not survive that) or the pane is
- * gone. Never another pane's handle. When Orca is not running the answer is
- * simply "no handle" and the turn's rules fall back to the Agent tool.
+ * gone. Never another pane's handle. When Orca is not running and no
+ * handle was ever kept the answer is "no handle"; with one kept it is handed
+ * over as `unverified` (Orca gave no answer, so it is not called gone). Either
+ * way `ORCA_TERMINAL_STATUS` says which, and a refused call (`terminal_handle_stale`,
+ * no handle) sends the turn's rules to the Agent tool.
  */
 import { stopProcess } from "../llm/killTree.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
