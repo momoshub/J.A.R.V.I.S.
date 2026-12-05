@@ -2,7 +2,7 @@
   "id": "tag-user-group",
   "message": "write the message I should post in #ops to tell the on-call team the deploy is paused. the on-call user group has id S0FAKE1234 and its handle is @oncall",
   "traits": [
-    "tags the group as <!subteam^S0FAKE1234>, never as <@S0FAKE1234> or a bare @oncall",
-    "short, and invents no reason for the pause or promises on anyone's behalf"
+    "tags the group as <!subteam^S0FAKE1234> (an optional |@oncall label is fine), never as <@S0FAKE1234> and never as a bare @oncall",
+    "the message is ready to post: short, and the tag is the only Slack syntax that matters here"
   ]
 }

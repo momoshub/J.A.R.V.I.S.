@@ -18,7 +18,7 @@ describe("SLACK_FORMAT", () => {
   });
 
   test("a user group is taught as <!subteam^ID>, never <@S...>", () => {
-    expect(SLACK_FORMAT).toContain("a user group is tagged <!subteam^ID>, never <@S...>");
+    expect(SLACK_FORMAT).toContain("a user group is tagged <!subteam^ID>, or <!subteam^ID|@handle> to show its handle, never <@S...>");
   });
 });
 

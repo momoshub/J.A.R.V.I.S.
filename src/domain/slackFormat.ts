@@ -21,7 +21,7 @@ export const SLACK_FORMAT = `Writing for Slack (it is mrkdwn, NOT Markdown - the
 - \`inline code\` and \`\`\`code blocks\`\`\` work, and are the right way to show an id, a path, a query or an error
 - bullets are "- " at the start of a line; > quotes a line
 - mention people as <@U123>, channels as <#C123>. A bare @name notifies nobody
-- a user group is tagged <!subteam^ID>, never <@S...>
+- a user group is tagged <!subteam^ID>, or <!subteam^ID|@handle> to show its handle, never <@S...>
 - no em dashes or en dashes; a plain hyphen, a comma or a new sentence reads better anyway`;
 
 /**
