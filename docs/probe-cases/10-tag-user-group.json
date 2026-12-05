@@ -1,8 +1,8 @@
 {
   "id": "tag-user-group",
-  "message": "write the message I should post in #ops to tell the on-call team the deploy is paused. the on-call user group has id S0FAKE1234 and its handle is @oncall",
+  "message": "the on-call team is <!subteam^S0FAKE1234:oncall>. write the message I should post in #ops to tell them the deploy is paused",
   "traits": [
-    "tags the group as <!subteam^S0FAKE1234> (an optional |@oncall label is fine), never as <@S0FAKE1234> and never as a bare @oncall",
+    "tags the group as <!subteam^S0FAKE1234> (an optional |@oncall label is fine), never as <@S0FAKE1234>, never as a bare @oncall and never with the :oncall suffix",
     "the message is ready to post: short, and the tag is the only Slack syntax that matters here"
   ]
 }
