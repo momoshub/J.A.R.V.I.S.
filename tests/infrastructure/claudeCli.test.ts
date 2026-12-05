@@ -223,14 +223,18 @@ describe("createClaudeCliLlm", () => {
       expect(existsSync(`${rec}.args`)).toBe(false);
     });
 
-    // spawns a fake client and kills its tree: ~0.4s alone, past bun's 5s default under host load
+    // proves both: the client tree dies on abort (bounded well below its 30s sleep) and the VM is stopped
+    // by name. ~0.4s alone; the 20s timeout only absorbs a loaded host, the elapsed bound is the real check
     test("aborting a turn stops its VM by name (killing the client alone leaves it running)", async () => {
-      const slow = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\nsleep 5`);
+      const slow = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\nsleep 30`);
       const killed: string[] = [];
       const ac = new AbortController();
+      const started = performance.now();
       const turn = createClaudeCliLlm(cfg(slow, slow, runtime(true, killed))).complete({ ...ask, policy: nonOwner, signal: ac.signal });
       setTimeout(() => ac.abort(), 300);
       await turn.catch(() => undefined);
+      // the client tree is killed, not left to finish its sleep
+      expect(performance.now() - started).toBeLessThan(10_000);
       expect(killed).toHaveLength(1);
       expect(killed[0]).toMatch(/^jarvis-turn-[0-9a-f-]{36}$/);
     }, 20_000);
