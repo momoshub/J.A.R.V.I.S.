@@ -95,6 +95,31 @@ describe("Slack proxy and the keep-reply marker", () => {
   });
 });
 
+describe("Slack proxy and user-group mentions", () => {
+  const sent = async (method: string, params: Record<string, string>) => {
+    const { proxy, tickets, seen } = setup();
+    const ticket = tickets.issue({ channel: "C0TEST00001", threadTs: "1.1" });
+    await proxy.call({ ticket, method, params: { channel: "C0TEST00001", ...params } });
+    return new URLSearchParams(String(seen[0]!.init.body));
+  };
+
+  test("<@S…> and the inbound :handle become <!subteam^S…> in a post and an update", async () => {
+    expect((await sent("chat.postMessage", { text: "cc <@S0FAKE1234> and <!subteam^S0FAKE5678:fake-team>" })).get("text")).toBe("cc <!subteam^S0FAKE1234> and <!subteam^S0FAKE5678>");
+    expect((await sent("chat.update", { ts: "5.5", text: "<@S0FAKE1234|team>" })).get("text")).toBe("<!subteam^S0FAKE1234|team>");
+    expect((await sent("chat.postMessage", { markdown_text: "<@S0FAKE1234>" })).get("markdown_text")).toBe("<!subteam^S0FAKE1234>");
+  });
+
+  test("text inside blocks is fixed, user ids and code are not touched", async () => {
+    const blocks = [{ type: "section", text: { type: "mrkdwn", text: "<@S0FAKE1234> <@U0FAKE0001> `<@S0FAKE1234>`" } }];
+    const got = await sent("chat.postMessage", { text: "x", blocks: JSON.stringify(blocks) });
+    expect(JSON.parse(got.get("blocks")!)).toEqual([{ type: "section", text: { type: "mrkdwn", text: "<!subteam^S0FAKE1234> <@U0FAKE0001> `<@S0FAKE1234>`" } }]);
+  });
+
+  test("a method that does not post is left alone", async () => {
+    expect((await sent("reactions.add", { name: "eyes", timestamp: "1.1", text: "<@S0FAKE1234>" })).get("text")).toBe("<@S0FAKE1234>");
+  });
+});
+
 describe("Slack proxy", () => {
   test("an allowed call is proxied with the bot's token, which the caller never supplied", async () => {
     const { proxy, tickets, seen } = setup(() => Response.json({ ok: true, messages: [{ ts: "1.1", text: "hello" }] }));

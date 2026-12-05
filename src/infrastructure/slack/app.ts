@@ -319,7 +319,7 @@ const fetchDisplayName = async (client: SlackClient, userId: string): Promise<st
   }
 };
 
-/** How long a `usergroups.list` answer (or a failure of it) is kept: groups are renamed rarely, and a missing scope should not be retried per message. */
+/** How long a `usergroups.list` answer (or a failure of it) is kept: groups are renamed rarely, and a missing scope should not be retried per message. A group created or renamed inside the window stays bare or keeps its old handle until it ends. */
 export const GROUP_NAMES_TTL_MS = 10 * 60 * 1000;
 
 /**

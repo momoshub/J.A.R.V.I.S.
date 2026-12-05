@@ -161,10 +161,11 @@ name_users() {
   for id in $(printf '%s' "$raw" | user_ids); do
     printf '%s\t%s\n' "$id" "$(api users.info "user=$id" | tr -d '\n')" >> "$lookups"
   done
-  if printf '%s' "$raw" | grep -q '<!subteam^'; then
+  if [[ $raw == *'<!subteam^'* ]]; then
     local groups; groups=$(api usergroups.list | tr -d '\n')
     if ! ok "$groups"; then
-      echo "note: usergroups.list failed ($(err "$groups")); user groups stay bare ids (the Slack app needs usergroups:read)" >&2
+      local why; why=$(err "$groups")
+      echo "note: usergroups.list failed (${why:-no answer}); user groups stay bare ids$([ "$why" = missing_scope ] && echo ' (the Slack app needs usergroups:read)')" >&2
     fi
     printf 'GROUPS\t%s\n' "$groups" >> "$lookups"
   fi

@@ -94,6 +94,46 @@ const fixGroupMentions = (text: string): string =>
   text.replace(GROUP_AS_USER, "<!subteam^$1$2>").replace(GROUP_NAMED, "<!subteam^$1$2>");
 
 /**
+ * The group fix on text that nothing else has converted (a post a turn makes
+ * itself through the Slack proxy): code, fenced or inline, is held out first.
+ */
+export const fixGroupMentionsInText = (text: string): string => {
+  if (!text.includes("<@S") && !text.includes("<!subteam^")) return text;
+  const held: string[] = [];
+  const stash = (s: string): string => {
+    held.push(s);
+    return `\u0000${held.length - 1}\u0000`;
+  };
+  const out = fixGroupMentions(text.replace(/```[\s\S]*?```/g, stash).replace(/`[^`\n]*`/g, stash));
+  return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => held[Number(i)] ?? "");
+};
+
+/**
+ * `fixGroupMentionsInText` over the text a `chat.postMessage` / `chat.update`
+ * carries: `text`, `markdown_text`, and every `text` string inside `blocks`
+ * (a JSON string; one that does not parse is sent as it is).
+ */
+export const fixGroupMentionsInCall = (method: string, params: Readonly<Record<string, string>>): Readonly<Record<string, string>> => {
+  if (method !== "chat.postMessage" && method !== "chat.update") return params;
+  const walk = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(walk)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "text" && typeof x === "string" ? fixGroupMentionsInText(x) : walk(x)]))
+        : v;
+  const out: Record<string, string> = { ...params };
+  for (const k of ["text", "markdown_text"]) if (typeof out[k] === "string") out[k] = fixGroupMentionsInText(out[k]!);
+  if (typeof out.blocks === "string" && (out.blocks.includes("<@S") || out.blocks.includes("<!subteam^"))) {
+    try {
+      out.blocks = JSON.stringify(walk(JSON.parse(out.blocks)));
+    } catch {
+      // not JSON: Slack refuses it anyway
+    }
+  }
+  return out;
+};
+
+/**
  * An emphasis run in mrkdwn: `*bold*` or `~strike~`. The opener must not sit
  * against a word character (`2*3*4` is arithmetic), a marker or a backslash,
  * and must not be followed by a space (`a * b`, a `* ` bullet); the closer must
