@@ -334,7 +334,7 @@ describe("createClaudeCliLlm", () => {
     ).toString();
     expect(argv).toContain("--dangerously-skip-permissions");
     const denied = argv.split("--disallowedTools ")[1] ?? "";
-    for (const rule of ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(*github-app.sh pr-create*)"]) expect(denied).toContain(rule);
+    for (const rule of ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(*github-app.sh pr-create*)", "Bash(*github-app.sh pr-edit*)", "Bash(gh api*/pulls -*)", "Bash(gh api*/pulls)", `Bash(*github-app.sh" pr-create*)`, `Bash(*github-app.sh" pr-edit*)`]) expect(denied).toContain(rule);
   });
 
   test("a sandboxed policy is non-interactive: dontAsk + its allow-list, no bypass", async () => {

@@ -24,8 +24,8 @@ import { PERM } from "../../domain/permissions.ts";
 
 /** a ticket reads the SOP, the thread and the code, and may open a PR. */
 const TICKET_TIMEOUT_MS = 900_000;
-/** `gh pr create` or the app helper's `pr-create`, by whatever path or env prefix. */
-const OPENS_PR = /\bgh pr create\b|\bgithub-app\.sh\s+pr-create\b/i;
+/** `gh pr create` or the app helper's `pr-create`, by whatever path or env prefix, the helper's path quoted or not. */
+const OPENS_PR = /\bgh pr create\b|\bgithub-app\.sh["']?\s+pr-create\b/i;
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
 
 /** Publishing reads a file and builds a page; it is not a research task. */
@@ -431,17 +431,25 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       const fixKey = claims && covering.length === 0 ? ticketFixKey(who, now) : undefined;
       const inFlight = covering.map((c) => `${c.key}: ${holderLine(c, now)}`);
       let taken = false;
-      // The PR this run opened, if any: `url` stays undefined when the run never printed it.
-      let opened: { url?: string } | undefined;
-      const sawPr = (command: string, output?: string) => {
+      // The PR this run opened, if any: `url` stays undefined when the run never printed it, and `pending` holds the
+      // ids of the opening commands still without a result (an `in_progress` event comes before the complete or error one).
+      let opened: { url?: string; pending: ReadonlySet<string> } | undefined;
+      const sawPr = (command: string, id: string, output?: string) => {
         if (!OPENS_PR.test(command)) return;
-        opened = { url: PR_URL.exec(output ?? "")?.[0] ?? opened?.url };
+        const url = PR_URL.exec(output ?? "")?.[0] ?? opened?.url;
+        opened = { url, pending: new Set([...(opened?.pending ?? []), id]) };
+      };
+      // An opening command that errored opened nothing: forget it unless a url was already seen (an earlier one succeeded).
+      const sawPrFailed = (id: string) => {
+        if (!opened?.pending.has(id)) return;
+        const pending = new Set([...opened.pending].filter((p) => p !== id));
+        opened = opened.url || pending.size > 0 ? { url: opened.url, pending } : undefined;
       };
       // `complete` has no event stream: the PR url in what the run says is the only sign (a url it merely mentions only holds the claim
       // until the PR TTL, never longer). Only a run that took the claim has a claim to keep.
       const sawPrIn = (out: string) => {
         const url = taken ? PR_URL.exec(out)?.[0] : undefined;
-        if (url) opened = { url };
+        if (url) opened = { url, pending: new Set() };
       };
       // End of the run. A fix that opened a PR keeps its claim, bound to the PR, so a writer started in this thread later is still
       // refused while it is in review (the coordinator's tick ends it after PR_CLAIM_MS); with no PR, or no thread to guard, it is released.
@@ -494,7 +502,10 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
               void reply(line);
             };
             out = await deps.llm.stream(params, (ev) => {
-              if (ev.type === "tool" && ev.status !== "error") sawPr(ev.command ?? ev.title, ev.output);
+              if (ev.type === "tool") {
+                if (ev.status === "error") sawPrFailed(ev.id);
+                else sawPr(ev.command ?? ev.title, ev.id, ev.output);
+              }
               if (ev.type !== "tool" || ev.status !== "complete") return;
               const ran = (ev.command ?? ev.title).toLowerCase();
               if (/mcp: 🔌 [^\n]*notion-create-pages/.test(ran)) announce("📝 created the ticket");

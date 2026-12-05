@@ -147,9 +147,14 @@ const GIT_OPTIONS = ["git -*"];
 
 /**
  * A run that must not open a PR (a ticket whose job already has a writer): the denial is the lever that refuses, it holds
- * next to `--dangerously-skip-permissions`. `gh api` can still POST a pull, as for every role here that only denies `gh pr`.
+ * next to `--dangerously-skip-permissions`. It covers `gh pr create`/`edit`, the app helper's `pr-create` and `pr-edit`
+ * (its path bare or quoted) and a `gh api` POST to `/pulls`. Not caught: a hand-built git push plus web flow, `bash -c`.
  */
-export const NO_NEW_PR: readonly string[] = [...denyBash("gh pr create:*", "gh pr edit:*"), ...githubApp("pr-create")];
+export const NO_NEW_PR: readonly string[] = [
+  ...denyBash("gh pr create:*", "gh pr edit:*", "gh api*/pulls -*", "gh api*/pulls"),
+  ...githubApp("pr-create", "pr-edit"),
+  ...["pr-create", "pr-edit"].flatMap((a) => [`Bash(*github-app.sh" ${a}*)`, `Bash(*github-app.sh' ${a}*)`]),
+];
 
 /**
  * A background worker never drives the owner's screen on its own: a browser test sent keys and

@@ -269,7 +269,10 @@ describe("ticket PR keeps its claim; a ticket in flight cannot open another (bug
   const PR = "https://github.com/acme/acme-api/pull/9";
   const KEY = "branch:ticket-fix/C1-1.1";
   const thread = { channelId: "C1", threadTs: "1.1" };
-  const NO_PR_RULES = ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(*github-app.sh pr-create*)"];
+  const NO_PR_RULES = [
+    "Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(*github-app.sh pr-create*)", "Bash(*github-app.sh pr-edit*)",
+    "Bash(gh api*/pulls -*)", "Bash(gh api*/pulls)", `Bash(*github-app.sh" pr-create*)`, `Bash(*github-app.sh" pr-edit*)`,
+  ];
 
   const setupTicket = () => {
     const { deps, repo, writerClaims, clock } = setup();
@@ -279,8 +282,8 @@ describe("ticket PR keeps its claim; a ticket in flight cannot open another (bug
     deps.toolPolicy = () => ({ skipPermissions: true, disallowedTools: ["mcp__claude_ai_Slack"] });
     return { deps, repo, writerClaims, clock };
   };
-  const toolEvent = (command: string, output: string, status: "in_progress" | "complete" | "error" = "complete"): LlmStreamEvent => ({
-    type: "tool", id: "t1", title: command.slice(0, 20), command, output, status,
+  const toolEvent = (command: string, output: string, status: "in_progress" | "complete" | "error" = "complete", id = "t1"): LlmStreamEvent => ({
+    type: "tool", id, title: command.slice(0, 20), command, output, status,
   });
   /** A brain that streams these events and answers. */
   const streaming = (deps: CommandDeps, events: LlmStreamEvent[], policies: unknown[] = []) => {
@@ -296,7 +299,7 @@ describe("ticket PR keeps its claim; a ticket in flight cannot open another (bug
   const runWithReply = (deps: CommandDeps) => dispatchCommand(deps, actor(), "C1", "ticket the inbox will not load", { fromBrainRun: true, threadTs: "1.1", reply: async () => {} });
 
   test("a streamed `gh pr create` or `bin/github-app.sh pr-create` keeps the claim bound to the PR: a writer is refused and the ticket is covered", async () => {
-    for (const command of [`gh pr create --title x --body y`, `JARVIS_RUN_TICKET_FILE=/t bin/github-app.sh pr-create acme/acme-api --head fix/x`, `/w/bin/github-app.sh pr-create acme/acme-api`]) {
+    for (const command of [`gh pr create --title x --body y`, `JARVIS_RUN_TICKET_FILE=/t bin/github-app.sh pr-create acme/acme-api --head fix/x`, `/w/bin/github-app.sh pr-create acme/acme-api`, `"/w/bin/github-app.sh" pr-create acme/acme-api`, `'/w/bin/github-app.sh' pr-create acme/acme-api`]) {
       const { deps, repo, writerClaims } = setupTicket();
       streaming(deps, [toolEvent(command, `${PR}\n`)]);
       await runWithReply(deps);
@@ -315,10 +318,44 @@ describe("ticket PR keeps its claim; a ticket in flight cannot open another (bug
     await runWithReply(a.deps);
     expect(a.repo.live().map((c) => c.dispatchId)).toEqual(["pr:unknown"]);
 
+    // the real order: the run announces the command (in_progress), then the error arrives under the same id
     const b = setupTicket();
-    streaming(b.deps, [toolEvent("gh pr create --fill", "GraphQL: nope", "error")]);
+    streaming(b.deps, [toolEvent("gh pr create --fill", "", "in_progress"), toolEvent("gh pr create --fill", "GraphQL: nope", "error")]);
     await runWithReply(b.deps);
     expect(b.repo.live()).toHaveLength(0);
+
+    // a lone error (no announcement) opens nothing either
+    const c = setupTicket();
+    streaming(c.deps, [toolEvent("gh pr create --fill", "GraphQL: nope", "error")]);
+    await runWithReply(c.deps);
+    expect(c.repo.live()).toHaveLength(0);
+  });
+
+  test("in_progress -> complete with a url keeps the claim; a later errored retry does not clear a PR already seen; an error under another id clears nothing", async () => {
+    const a = setupTicket();
+    streaming(a.deps, [toolEvent("gh pr create --fill", "", "in_progress"), toolEvent("gh pr create --fill", PR, "complete")]);
+    await runWithReply(a.deps);
+    expect(a.repo.live().map((c) => c.dispatchId)).toEqual([`pr:${PR}`]);
+
+    const b = setupTicket();
+    streaming(b.deps, [
+      toolEvent("gh pr create --fill", "", "in_progress", "t1"),
+      toolEvent("gh pr create --fill", PR, "complete", "t1"),
+      toolEvent("gh pr create --fill", "", "in_progress", "t2"),
+      toolEvent("gh pr create --fill", "already exists", "error", "t2"),
+    ]);
+    await runWithReply(b.deps);
+    expect(b.repo.live().map((c) => c.dispatchId)).toEqual([`pr:${PR}`]);
+
+    // two openings in flight, one errors: the other is still pending, so the claim stays
+    const c = setupTicket();
+    streaming(c.deps, [
+      toolEvent("gh pr create --fill", "", "in_progress", "t1"),
+      toolEvent("gh pr create --fill", "", "in_progress", "t2"),
+      toolEvent("gh pr create --fill", "nope", "error", "t1"),
+    ]);
+    await runWithReply(c.deps);
+    expect(c.repo.live().map((x) => x.dispatchId)).toEqual(["pr:unknown"]);
   });
 
   test("a non-stream run (`complete`, no reply) that names its PR keeps the claim too; one that opens none releases it", async () => {
