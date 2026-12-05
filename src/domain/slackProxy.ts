@@ -43,6 +43,7 @@ const READ_METHODS: ReadonlySet<string> = new Set([
   "conversations.list",
   "conversations.join",
   "users.info",
+  "usergroups.list",
 ]);
 
 /**

@@ -48,6 +48,9 @@ oauth_config:
       - reactions:read
       - reactions:write
       - users:read
+      # Names a tagged user group (`usergroups.list`) for the model, `<!subteam^S…>` -> `<!subteam^S…:handle>`;
+      # without it a group stays a bare id.
+      - usergroups:read
       # The history scopes are needed by the message.channels/groups/mpim events; the
       # *:read ones only by the dashboard Console tab (without them it shows
       # `missing_scope` and the rest works).
