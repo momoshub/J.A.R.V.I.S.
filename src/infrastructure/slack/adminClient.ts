@@ -84,6 +84,7 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
   const footer = (by?: string | null, usage?: FooterUsage | string, trigger?: InternalKind): string | undefined =>
     by === UNSIGNED ? undefined : signature(by, usage, trigger);
   let botUserId: string | undefined;
+  let botAppId: string | undefined;
   let workspace: string | undefined;
 
   const settle = async (channel: string, ts: string, text: string, by?: string): Promise<void> => {
@@ -105,8 +106,9 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
 
   const getBotUserId = async (): Promise<string> => {
     if (botUserId) return botUserId;
-    const auth = (await client.auth.test()) as { user_id?: string };
+    const auth = (await client.auth.test()) as { user_id?: string; bot_id?: string };
     botUserId = auth.user_id ?? "";
+    botAppId = auth.bot_id ?? "";
     return botUserId;
   };
 
@@ -189,6 +191,14 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
   };
 
   return {
+    botId: async () => {
+      try {
+        await getBotUserId();
+        return botAppId || undefined;
+      } catch {
+        return undefined;
+      }
+    },
     botUserId: async () => {
       try {
         return (await getBotUserId()) || undefined;
@@ -301,6 +311,17 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
         broadcast: found.subtype === "thread_broadcast",
         text: found.text ?? "",
       };
+    },
+
+    threadRoot: async (channel, ts) => {
+      // `conversations.replies` answers for a parent and for a reply alike, but ALWAYS starts at the thread's parent: asked about a
+      // reply it returns the parent first (whose thread_ts is its own ts), so matching the reply's ts in the answer misses it.
+      // An unthreaded message comes back as itself, with no thread_ts.
+      const first = (
+        ((await client.conversations.replies({ channel, ts, limit: 1 })) as { messages?: RawMessage[] }).messages ?? []
+      )[0];
+      if (first?.thread_ts) return first.thread_ts;
+      return first?.ts === ts ? ts : undefined;
     },
 
     broadcast: async (channel, ts) => {

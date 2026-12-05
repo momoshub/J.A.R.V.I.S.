@@ -1,5 +1,6 @@
 /** PR review and its settings: quick-review, logsource, review-inbox, github-app, review-policy. */
 
+import { playgroundRefusal } from "../playgroundGuard.ts";
 import { reviewHelp, reviewPrompt } from "../../domain/reviewPrompt.ts";
 import { roundStartText, type ReviewRound } from "../../domain/reviewRounds.ts";
 import {
@@ -97,8 +98,9 @@ export type ReviewRunOptions = {
   identity?: ReviewIdentity;
   /**
    * Run on the asker's own Claude token when there is one and the bot's own
-   * credential when there is not, instead of asking for a token. Only set once
-   * the owner has said yes to exactly that.
+   * credential when there is not, instead of asking for a token. Set once the
+   * owner has said yes to exactly that, or by an auto review when the asker IS the
+   * owner (application/autoReview.ts: the bot's credential on the host is the owner's own).
    */
   botCredentialOk?: boolean;
   /**
@@ -118,6 +120,10 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
   const asApp = identity === "app";
     const { deps, actor, args, prefix, reply, channelId } = ctx;
     if (args.length === 0) return `Which PR? \`${prefix} quick-review <pr-url>\``;
+    // The owner's playground: a review (and every later round the review inbox starts by itself, through `startReview`, outside
+    // `dispatchCommand`) would run on the host and could not post as the app from the container, so none starts in such a thread.
+    const barred = playgroundRefusal(deps, channelId, ctx.threadTs, actor, "a quick review");
+    if (barred) return barred;
     if (!deps.llm) return "My brain is not wired up right now.";
     // A review runs on the caller's own Claude Code credential, never the
     // bot's: it is the long, expensive job, and the usage belongs to whoever
@@ -292,7 +298,7 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
       // round's, never swallowed by this one. Only a review in a thread can be followed: the rounds
       // answer in the same place.
       const followed = new Map<string, string>();
-      // Never one run on the bot's own credential (the owner pressed approve for exactly that run): the
+      // Never one run on the bot's own credential (the owner pressed approve for exactly that run, or the owner asked and has no token): the
       // rounds would carry the owner's identity over and spend the owner's token on reviews nobody approved.
       if (deps.reviewRounds && channelId && ctx.threadTs && urls.length > 0 && !opts.botCredentialOk) {
         for (const url of mine) {

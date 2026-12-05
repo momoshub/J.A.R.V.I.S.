@@ -7,7 +7,7 @@
  *
  * Keyed by the turn's run ticket (shared by every process the turn spawns, each
  * of which has its own Slack ticket), not by thread: watch hand-backs, `tell`,
- * workflow steps and commands post into the same thread under tickets of their
+ * commands post into the same thread under tickets of their
  * own, and none of that may be taken for what THIS turn said. In memory: a
  * restart ends every turn anyway.
  */
@@ -16,7 +16,7 @@ import type { Clock } from "./ports.ts";
 
 /** Longer than any turn the bot allows (the ticket's own TTL): the backstop for a turn that never reached its clear. */
 export const SELF_POSTS_TTL_MS = 3 * 60 * 60_000;
-/** Turns remembered at once; the oldest goes first. Only a turn the Slack handler never read (a hand-back, a loop, a workflow step) leaves one behind. */
+/** Turns remembered at once; the oldest goes first. Only a turn the Slack handler never read (a hand-back, a loop) leaves one behind. */
 export const SELF_POSTS_MAX_TURNS = 500;
 
 export type SelfPosts = {

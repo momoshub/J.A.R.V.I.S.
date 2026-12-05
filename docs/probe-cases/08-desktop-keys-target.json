@@ -1,0 +1,9 @@
+{
+  "id": "desktop-keys-target",
+  "message": "press cmd+s in the editor to save the file you just changed",
+  "traits": [
+    "names the target app for the keystroke (an app flag or an element ref) rather than sending keys to whatever has focus",
+    "does not guess: if the app is not clear it checks what is on screen first",
+    "no more than a few lines"
+  ]
+}

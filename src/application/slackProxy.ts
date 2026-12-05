@@ -15,6 +15,7 @@
  * lets the edit through when its own id wrote it (`isBotMessage`); unreadable,
  * missing or anyone else's, it is refused.
  */
+import { needsThreadLookup } from "../domain/writeTargets.ts";
 import { channelParamOf, checkSlackCall, isAuditedMethod, isSlackFileUrl, type ExtraSlackMethods, type IsNotice } from "../domain/slackProxy.ts";
 import { KEEP_REPLY, stripKeepMarkerFromCall } from "../domain/selfPost.ts";
 import { RELAY_TTL_MS, postedNote, uploadedNote } from "../domain/threadBrief.ts";
@@ -226,15 +227,32 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
     return isBotMessage(message, me);
   };
 
+  /** The `thread_ts` Slack shows for the message at `ts`, or undefined on any error, an empty answer or a message that is in no thread (fail closed). */
+  const threadOf = async (channel: string, ts: string): Promise<string | undefined> => {
+    const answer = await readSlack("conversations.replies", { channel, ts, oldest: ts, latest: ts, inclusive: "true", limit: "10" }).catch(() => undefined);
+    if (!answer?.ok) return undefined;
+    const message = answer.messages?.find((m) => (m as { ts?: unknown }).ts === ts) as { thread_ts?: unknown } | undefined;
+    return typeof message?.thread_ts === "string" && message.thread_ts ? message.thread_ts : undefined;
+  };
+
   return {
     call: async ({ ticket, method, params }) => {
       const resolved = redeem(ticket);
       if (!resolved.ok) return failure(401, ticketError(resolved.reason, resolved.limit));
       const extra = deps.extraMethods?.() ?? [];
+      // A watch's reaction on a reply: only Slack knows which thread the reply is in, so ask before the (pure) policy decides.
+      const reacted = typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {};
+      const reactedChannel = typeof reacted.channel === "string" ? reacted.channel : undefined;
+      const reactedTs = typeof reacted.timestamp === "string" ? reacted.timestamp.trim() : undefined;
+      const grant = resolved.ctx.grant;
+      const reactedThreadTs =
+        method === "reactions.add" && grant && !resolved.ctx.owner && reactedChannel && reactedChannel !== resolved.ctx.channel && reactedTs && needsThreadLookup(grant.targets, method, reactedChannel, { timestamp: reactedTs })
+          ? await threadOf(reactedChannel, reactedTs)
+          : undefined;
       const checked = checkSlackCall(
         method,
         params,
-        { channel: resolved.ctx.channel, threadTs: resolved.ctx.threadTs, owner: resolved.ctx.owner, grant: resolved.ctx.grant },
+        { channel: resolved.ctx.channel, threadTs: resolved.ctx.threadTs, owner: resolved.ctx.owner, grant: resolved.ctx.grant, reactedThreadTs },
         deps.isNotice,
         extra,
       );

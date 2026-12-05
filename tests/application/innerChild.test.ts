@@ -829,14 +829,6 @@ describe("inner child: voice drift", () => {
     expect(posts[0]).toMatchObject({ channel: "CLOG", thread: "4.0" });
     expect(posts[0]?.text).toContain("no reply");
   });
-  test("a workflow thread is never steered", async () => {
-    cursor = now - 100;
-    drifted("The release is on monday");
-    await build({ drift: drift({ workflowActive: () => true }) }).tick();
-    await settle();
-    expect(steers).toHaveLength(0);
-    expect(events.steering()).toHaveLength(0);
-  });
 
   test("a turn that answers after it was written off says nothing more", async () => {
     cursor = now - 100;
@@ -858,7 +850,7 @@ describe("inner child: voice drift", () => {
 
 describe("steerViaRespond", () => {
   const req = { channelId: "C9", threadTs: "5.5", slackUserId: "U1", text: "inner child drift check: x" };
-  const make = (result: { kind: string; text?: string; trigger?: InternalKind }, over: { workflow?: boolean; allowed?: boolean } = {}) => {
+  const make = (result: { kind: string; text?: string; trigger?: InternalKind }, over: { allowed?: boolean } = {}) => {
     const runs: unknown[] = [];
     const posted: { channel: string; text: string; thread: string; trigger?: InternalKind }[] = [];
     const steer = steerViaRespond({
@@ -870,7 +862,6 @@ describe("steerViaRespond", () => {
         posted.push({ channel, text, thread, ...(trigger ? { trigger } : {}) });
         return { ts: "7.7" };
       },
-      workflowActive: () => over.workflow ?? false,
       allowed: () => over.allowed ?? true,
     });
     return { steer, runs, posted };
@@ -904,8 +895,8 @@ describe("steerViaRespond", () => {
     }
   });
 
-  test("a workflow thread or a person no longer allowed is not run at all", async () => {
-    for (const over of [{ workflow: true }, { allowed: false }]) {
+  test("a person no longer allowed is not run at all", async () => {
+    for (const over of [{ allowed: false }]) {
       const { steer, runs, posted } = make({ kind: "reply", text: "x" }, over);
       expect(await steer(req)).toEqual({ text: "" });
       expect(runs).toHaveLength(0);

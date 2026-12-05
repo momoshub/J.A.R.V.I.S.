@@ -32,6 +32,11 @@ const DAY_MS = 24 * 3_600_000;
  */
 export const MAX_DEADLINE_MS = 30 * DAY_MS;
 export const DEFAULT_EVERY_MS = 60_000;
+/**
+ * How often a `watch reply` polls unless told: it is only the fallback now. The Slack event fires the watch the moment the
+ * reply lands (`replyEventHit`); the poll exists for an event Slack never delivered or one missed during a restart.
+ */
+export const REPLY_EVERY_MS = 5 * 60_000;
 export const DEFAULT_DEADLINE_MS = 45 * 60_000;
 /**
  * `watch worker` waits on an Orca worker, which runs for tens of minutes to
@@ -44,7 +49,7 @@ export const DEFAULT_DEADLINE_MS = 45 * 60_000;
  */
 export const WORKER_EVERY_MS = 30_000;
 export const WORKER_DEADLINE_MS = 3 * 60 * 60_000;
-/** Consecutive predicate errors before a watch gives up and says so. */
+/** Consecutive predicate errors (exit 2 and up, 127, a timeout) before a watch gives up and says so. Exit 1 is "not yet" and resets the streak. */
 export const MAX_CONSECUTIVE_ERRORS = 10;
 
 export type WatchState = "waiting" | "fired" | "expired" | "cancelled" | "failed";
@@ -109,6 +114,8 @@ export type BuiltinOptions = {
   readonly afterTs?: string;
   /** `reply` only: wait for this person (or bot) specifically. */
   readonly from?: string;
+  /** `reply` only: the bot's own user id, so the helper never counts the bot's own post as the answer. */
+  readonly botUserId?: string;
   /** Absolute path of the Slack wait helper, for `reply`. */
   readonly slackWaitScript?: string;
   /** `worker` only: the command that runs `bin/orca-worker-wait.ts` (bun + script path). */
@@ -141,8 +148,25 @@ export const watchesWorker = (check: string, dispatchId: string): boolean =>
 /** Single-quote for `sh -c`, so a url with an `&` cannot become two commands. */
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** The url check as watches armed before the exit contract stored it: bare curl, whose exit 7 or 28 is "not up yet". */
+const LEGACY_URL_CHECK = /^curl -sfS --max-time 20 -o \/dev\/null ('(?:[^']|'\\'')*')$/;
+
+/** The curl wrapper of the `url` kind for an already-quoted target. */
+const urlCheck = (quotedTarget: string): string =>
+  `curl -sfS --max-time 20 -o /dev/null ${quotedTarget} 2>/dev/null; c=$?; [ $c -eq 0 ] && exit 0; [ $c -eq 127 ] && exit 127; exit 1`;
+
 /**
- * The shell predicate behind a named kind. Exit 0 means ready.
+ * A stored check as it should run now. A `url` row armed before the exit contract holds bare curl, which would count a
+ * refused connection as broken and fail the watch after ten ticks; it runs wrapped instead, with no migration of the row.
+ */
+export const currentCheck = (check: string): string => {
+  const m = LEGACY_URL_CHECK.exec(check.trim());
+  return m?.[1] ? urlCheck(m[1]) : check;
+};
+
+/**
+ * The shell predicate behind a named kind. Exit 0 means ready, 1 not yet; 2 and up is a broken check (see `MAX_CONSECUTIVE_ERRORS`),
+ * so no kind may use it for a state that is only "not yet".
  *
  * `gh pr checks` exit codes are measured, not guessed: 0 when every check
  * passed, 8 while any is still running, 1 when one failed. Waiting for CI
@@ -179,20 +203,71 @@ export const builtinCheck = (
   }
   if (kind === "url") {
     if (!/^https?:\/\//i.test(target)) return { error: "`watch url` needs an http url" };
-    return { check: `curl -sfS --max-time 20 -o /dev/null ${shellQuote(target)}` };
+    // Only curl missing (127) is broken. Refused, reset, DNS, timeout and HTTP errors are a deploy that is not up yet: exit 1.
+    return { check: urlCheck(shellQuote(target)) };
   }
   // reply
   if (!opts.slackWaitScript) return { error: "I have no way to watch a Slack thread here" };
   if (!opts.channel || !opts.threadTs) return { error: "`watch reply` needs a link to the thread" };
   const args = [opts.channel, opts.threadTs, opts.afterTs ?? "0"];
-  if (opts.from) args.push(opts.from);
+  if (opts.from || opts.botUserId) args.push(opts.from ?? "");
+  if (opts.botUserId) args.push(opts.botUserId);
   return { check: `${opts.slackWaitScript} ${args.map(shellQuote).join(" ")}` };
 };
+
+/**
+ * A reply watch's check with its after-ts (the third argument, as `builtinCheck` wrote it) replaced, so a watch armed again
+ * starts after the message that fired the last one instead of at the moment it was set. Anything that is not such a check is
+ * returned as it was.
+ */
+export const withAfterTs = (check: string, afterTs: string): string => {
+  const quoted = [...check.matchAll(/'(?:[^']|'\\'')*'/g)];
+  const third = quoted[2];
+  if (!afterTs || !/^\d+(\.\d+)?$/.test(afterTs) || third?.index === undefined) return check;
+  return `${check.slice(0, third.index)}${shellQuote(afterTs)}${check.slice(third.index + third[0].length)}`;
+};
+
+/** What Slack's `message` event carries that decides a reply watch. */
+export type ReplyEvent = {
+  readonly user?: string;
+  readonly bot_id?: string;
+  readonly subtype?: string;
+  readonly ts: string;
+  readonly thread_ts?: string;
+  readonly text?: string;
+};
+
+/**
+ * Whether a message event is the answer a waiting reply watch is owed: a reply in its thread (never the root), newer than what it
+ * has already seen, said by the person or bot it asked for (anyone when it named none) and never by the bot itself - its own
+ * post in the thread it waits on is not an answer (27 of 82 fires were exactly that). An edit, a join or any other
+ * subtype is nobody talking.
+ */
+export const replyEventHit = (
+  w: { readonly replyRoot: string; readonly replyFrom: string; readonly replyAfter: string },
+  m: ReplyEvent,
+  /** The bot's own ids: its user id and, when known, its `bot_id`. */
+  own: readonly (string | undefined)[],
+): boolean => {
+  if (m.subtype && m.subtype !== "file_share" && m.subtype !== "bot_message" && m.subtype !== "thread_broadcast") return false;
+  if (!m.thread_ts || m.thread_ts !== w.replyRoot || m.ts === w.replyRoot) return false;
+  if (!(Number(m.ts) > Number(w.replyAfter || 0))) return false;
+  if (own.some((id) => id && (m.user === id || m.bot_id === id))) return false;
+  if (w.replyFrom && m.user !== w.replyFrom && m.bot_id !== w.replyFrom) return false;
+  return true;
+};
+
+/** The first line a fired reply watch prints, in the one shape the poll and the event share: the ts of the message, then what it said. */
+export const replyFiredOutput = (m: Pick<ReplyEvent, "ts" | "text">): string =>
+  `ts=${m.ts} ${(m.text ?? "").slice(0, 300).replace(/\n/g, " ")}`;
+
+/** The ts a fired reply watch printed (`replyFiredOutput`), or undefined for any other output. */
+export const firedReplyTs = (output: string): string | undefined => /^ts=(\d+\.\d+)(?: |$)/.exec(output.trim())?.[1];
 
 export type WatchArgs =
   | {
       readonly ok: true;
-      /** Shell predicate; exit 0 means ready. Empty means a plain timer. */
+      /** Shell predicate; exit 0 means ready, 1 not yet, anything else a broken check. Empty means a plain timer. */
       readonly check: string;
       readonly everyMs: number;
       readonly deadlineMs: number;
@@ -203,6 +278,8 @@ export type WatchArgs =
       readonly target?: string;
       /** `reply` only: the person or bot whose answer is being waited for. */
       readonly from?: string;
+      /** `reply` only: `--after <ts>`, the ts of the message that fired the watch this one follows; only newer replies count. */
+      readonly after?: string;
       /** `worker` only: a worker already known to wait on a person; only its end counts. */
       readonly pastWait?: boolean;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
@@ -230,7 +307,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let head = rest.trim();
   // A leading `--` means the predicate was given and the follow-up was not,
   // which is a watch with nothing to do when it comes good.
-  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|journey|critical|of)\b/i.test(head)) {
+  if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|journey|critical|of|after)\b/i.test(head)) {
     return { ok: false, error: "say what to do once it is ready" };
   }
   const sep = head.indexOf(" -- ");
@@ -247,6 +324,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let target: string | undefined;
   let from: string | undefined;
   let pastWait = false;
+  let after: string | undefined;
   const to: string[] = [];
   let journey: number | undefined;
   let critical = false;
@@ -255,8 +333,10 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
     // Anywhere else it is just a word in the note - "watch the pr" should not
-    // quietly become a pull request watch.
-    if (kept.length === 0 && kind === undefined && asBuiltinKind(w) && words[i + 1]) {
+    // quietly become a pull request watch. And with a shell check given it is
+    // a condition watch whatever the text says: "PR 163 merged, then ... -- <check>"
+    // is a note, not `watch pr 163` (bug #42).
+    if (!check && kept.length === 0 && kind === undefined && asBuiltinKind(w) && words[i + 1]) {
       kind = asBuiltinKind(w);
       target = (words[++i] ?? "").replace(/^<|>$/g, "").split("|")[0];
       continue;
@@ -274,6 +354,12 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     if (kind === "reply" && from === undefined && kept.length === 0 && w === "from" && mention) {
       from = mention[1];
       i++;
+      continue;
+    }
+    if (kind === "reply" && w === "--after") {
+      const ts = /^(\d{9,11}\.\d{1,6})$/.exec(words[++i] ?? "")?.[1];
+      if (!ts) return { ok: false, error: "`--after` needs the ts a fired reply watch printed (`ts=1234567890.123456`)" };
+      after = ts;
       continue;
     }
     if (w === "--critical") {
@@ -316,7 +402,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   // Defaults depend on what is watched, so they land after every word is read.
   deadlineMs ??= kind === "worker" ? WORKER_DEADLINE_MS : DEFAULT_DEADLINE_MS;
   // A short `--until` with no `--every` means "look once at the end", not an error.
-  everyMs ??= Math.min(kind === "worker" ? WORKER_EVERY_MS : DEFAULT_EVERY_MS, deadlineMs);
+  everyMs ??= Math.min(kind === "worker" ? WORKER_EVERY_MS : kind === "reply" ? REPLY_EVERY_MS : DEFAULT_EVERY_MS, deadlineMs);
   if (everyMs < MIN_EVERY_MS) {
     return { ok: false, error: `the fastest I will poll is every ${humanDuration(MIN_EVERY_MS)}` };
   }
@@ -337,6 +423,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(kind ? { kind } : {}),
     ...(target ? { target } : {}),
     ...(from ? { from } : {}),
+    ...(after ? { after } : {}),
     ...(pastWait ? { pastWait } : {}),
     ...(to.length ? { to } : {}),
     ...(journey !== undefined ? { journey } : {}),
@@ -612,7 +699,7 @@ export const readyMessage = (note: string, waited: number, output?: string): str
   return [
     blocked.length ? blockedLead(blocked) : "",
     worker?.lead ??
-      `The thing you were waiting for is ready (after ${humanDuration(waited)}). Carry on with exactly this, and do not start it over:`,
+      `The thing you were waiting for is ready (after ${humanDuration(waited)}, counted from when THIS watch was set - it says nothing about how long any job or run started since has been going; read that job's own status before you quote a time for it). Carry on with exactly this, and do not start it over:`,
     note,
     "",
     worker?.waiting
@@ -626,6 +713,9 @@ export const readyMessage = (note: string, waited: number, output?: string): str
       : "",
     usage
       ? `\nThe worker used ${usageSummary(usage)} (Claude session ${usage.sessionId}). Leave this out of your reply unless someone asked what it cost; \`worker-cost\` has it stored.`
+      : "",
+    firedReplyTs(output ?? "")
+      ? `\nIf you wait for the next reply in this thread, set \`watch reply <link> --after ${firedReplyTs(output ?? "")} ...\`, so nothing said after this message is missed.`
       : "",
     tail ? `\nWhat the check last printed:\n${tail}` : "",
   ]

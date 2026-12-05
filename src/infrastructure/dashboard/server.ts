@@ -2,9 +2,12 @@
  * Admin dashboard server (Bun.serve), bound to loopback.
  *
  * Serves a React single-page app (built to `distDir`) plus a JSON API under
- * `/api`. It is a local, loopback-only tool with no token auth - the only guard
- * on mutations is a same-origin/allow-listed Origin check (CSRF) that needs no
- * user action. Mutations still refuse to touch the owner record.
+ * `/api`. Loopback proves nothing about the caller (a sandboxed turn may reach
+ * the port), so every API route is closed by default: the admin routes need the
+ * shared secret as a bearer (`domain/dashboardAuth.ts`), the routes that carry a
+ * ticket keep their own ticket check, and only `/health` and the static bundle
+ * are open. A POST also passes the same-origin/allow-listed Origin check (CSRF).
+ * Mutations still refuse to touch the owner record.
  */
 import { join, normalize } from "node:path";
 import { describeConnection, isListening, type ConnectionHealth } from "../../domain/connectionHealth.ts";
@@ -29,6 +32,7 @@ import type { StatsRepo } from "../db/statsRepo.ts";
 import type { ThreadSessionRepo } from "../db/threadSessionRepo.ts";
 import { createSlackDirectory } from "../../application/slackDirectory.ts";
 import { createConversationDirectory } from "../../application/conversationDirectory.ts";
+import { bearerOf, routeAuth, secretMatches } from "../../domain/dashboardAuth.ts";
 import { pageReplies } from "../../domain/messagePaging.ts";
 import { createNameResolver } from "../../application/nameResolver.ts";
 import type { SlackProxy } from "../../application/slackProxy.ts";
@@ -46,6 +50,11 @@ export type DashboardConfig = {
   distDir: string;
   /** Extra browser origins allowed to POST (for proxy/tunnel access). */
   allowedOrigins?: readonly string[];
+  /**
+   * The shared secret the admin routes demand (`secret.ts`). Absent means the file could not be read or made:
+   * those routes then refuse everything (fail closed) while the ticket routes and `/health` still answer.
+   */
+  secret?: string;
 };
 
 export type DashboardDeps = {
@@ -290,7 +299,27 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
     o.ok ? Response.json({ ok: true, ...(o.value ?? {}) }) : jsonError(o.error, o.status);
   const ok = (): Response => Response.json({ ok: true });
 
+  /**
+   * The gate in front of every API route (`routeAuth` says which class a route is in). A ticket route is
+   * let through for its own handler to check; a missing, wrong or unavailable secret is the only refusal here.
+   */
+  const refusal = (req: Request, url: URL): Response | undefined => {
+    const auth = routeAuth(req.method, url.pathname);
+    if (auth === "public" || auth === "ticket") return undefined;
+    if (auth === "ticket-or-secret") {
+      const ticket = req.headers.get("x-jarvis-ticket")?.trim() ?? "";
+      if (ticket && deps.learningSource?.(ticket)) return undefined;
+    }
+    if (!config.secret) return jsonError("The dashboard secret is unavailable, so admin endpoints are closed (see the boot log).", 503);
+    if (!secretMatches(bearerOf(req.headers.get("authorization")), config.secret)) {
+      return Response.json({ error: "The dashboard secret is required (Authorization: Bearer <secret>)." }, { status: 401, headers: { "www-authenticate": "Bearer" } });
+    }
+    return undefined;
+  };
+
   const api = async (req: Request, url: URL): Promise<Response> => {
+    const denied = refusal(req, url);
+    if (denied) return denied;
     const q = (name: string) => url.searchParams.get(name);
     if (req.method === "GET") {
       switch (url.pathname) {
@@ -530,7 +559,7 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
           return answer.ok ? Response.json(answer) : jsonError(answer.error, answer.status);
         }
         case "/api/restart": {
-          // Loopback-only like the rest of this API, and deferred by the
+          // Needs the secret (the restart helper reads it from the host's file), and deferred by the
           // handler rather than here: a restart that happens before the
           // response is written is a restart nobody can be told about.
           if (!deps.requestRestart) return jsonError("Self-restart is not configured", 503);

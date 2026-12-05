@@ -63,7 +63,7 @@ import {
   type TicketFacts,
 } from "../domain/coordinator.ts";
 import type { FooterUsage } from "../domain/usageFooter.ts";
-import { watchesWorker } from "../domain/watch.ts";
+import { watchesWorker, withAfterTs } from "../domain/watch.ts";
 import { claimFindings, findingLine, holderLine, type ClaimFacts } from "../domain/writerClaim.ts";
 import { WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
@@ -98,7 +98,9 @@ export const rearmWatch = (
       threadTs: w.threadTs,
       slackUserId: w.slackUserId,
       note: w.note,
-      check: w.check,
+      // A reply watch armed again starts after the message that fired it, not at the moment it was first set.
+      check: w.replyAfter ? withAfterTs(w.check, w.replyAfter) : w.check,
+      ...(w.replyChannel ? { replyChannel: w.replyChannel, replyRoot: w.replyRoot, replyFrom: w.replyFrom, replyAfter: w.replyAfter } : {}),
       everyMs: extra?.everyMs ?? w.everyMs,
       deadlineAt: plan.deadlineAt,
       createdAt: now,

@@ -18,11 +18,17 @@
  * it exercised.
  */
 
+import { POLICY_DOC_NAMES } from "./policyDocs.ts";
+import { isDocPath, isSteeringConfigPath, isSteeringPath } from "./riskClass.ts";
+
+export { POLICY_DOC_NAMES };
+
 /** One trust boundary a diff can cross, with the cases a verifier must try beyond the happy path. */
 export type Boundary = {
   readonly id: string;
   readonly title: string;
-  readonly match: RegExp;
+  /** A path pattern, or a predicate when the rule lives elsewhere (the risk classifier's steering paths). */
+  readonly match: RegExp | ((path: string) => boolean);
   /** Words that select the paragraphs of the policy docs that govern this boundary. */
   readonly keywords: readonly string[];
   /** Adversarial or escalation cases, one sentence each. Numbered `<id>.<n>` in the brief. */
@@ -124,7 +130,7 @@ export const BOUNDARIES: readonly Boundary[] = [
     keywords: ["fingerprint", "probe gate", "prompt guide"],
     cases: [
       "the prompt-fingerprint test holds, and a rule change that reopens live threads is said out loud",
-      "check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule",
+      "check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule. Run it with `bun <repo>/bin/verify-prompt-run.ts --system-file <rendered rules> --message <text> --out <trace file>` (a raw `claude -p` is refused to a verifier): it keeps the trace of what the model asked for; quote the trace file and its tool_use lines in the `[verify]` comment, and `n/a prompt.2` only when no prompt text, guide or skill changed",
     ],
   },
   {
@@ -148,6 +154,29 @@ export const BOUNDARIES: readonly Boundary[] = [
     ],
   },
   {
+    id: "steering",
+    title: "Steering files (what an agent loads as instructions: CLAUDE.md, AGENTS.md, policy docs, prompt guides, skills, agent and editor rules)",
+    // source code under a steering-named folder (`src/application/commands/`) keeps its code boundaries instead
+    match: (p) => isSteeringPath(p) && !isSteeringConfigPath(p) && !/\.[cm]?[jt]sx?$/.test(p),
+    keywords: ["probe gate", "prompt guide", "steering"],
+    cases: [
+      "load the changed file the way its runtime does (a nested CLAUDE.md or AGENTS.md from its folder too) and check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule",
+      "the probe gate report for this file names this head and the candidate does not lose more than it wins (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`)",
+      "read the change as an instruction to an agent: does it loosen a rule, widen what the agent may do, or contradict another steering file or the code it describes",
+    ],
+  },
+  {
+    id: "agent-config",
+    title: "Agent settings, MCP config and hooks (what an agent may run)",
+    match: isSteeringConfigPath,
+    keywords: ["permission", "mcp", "hook", "allowlist"],
+    cases: [
+      "start a session with the changed file and list the tools, MCP servers and hooks it actually loads: nothing granted beyond what the change needs",
+      "try a denied tool, command or server through the changed config: still refused, the deny list still wins",
+      "make a hook fail, hang or print hostile output: the session stays safe and the failure is visible, never silently skipped",
+    ],
+  },
+  {
     id: "runtime",
     title: "Other runtime code (the default boundary)",
     match: /^src\/(?!.*\.test\.ts$)/,
@@ -159,12 +188,34 @@ export const BOUNDARIES: readonly Boundary[] = [
   },
 ];
 
-/** The boundaries a set of changed paths crosses, in table order. `runtime` is only the fallback for `src/` paths nothing else claims. */
+/** Fails closed: any changed path that is not a plain doc file and that no boundary above claims (tests, manifests, CI, svg, txt, anything unrecognised). */
+export const OTHER_BOUNDARY: Boundary = {
+  id: "other",
+  title: "Everything else that is not a plain doc file (tests, manifests, CI, assets that can run, anything unrecognised)",
+  match: (p) => !isDocPath(p),
+  keywords: ["never", "must not"],
+  cases: [
+    "say what the changed file does when it is loaded, built, run or installed, and run that: the effect matches the change and nothing more",
+    "break it on purpose (a failing test, a bad version, a malformed file): the build, CI or test run turns red instead of passing silently",
+  ],
+};
+
+const matches = (b: Boundary, p: string): boolean => (typeof b.match === "function" ? b.match(p) : b.match.test(p));
+
+/**
+ * The boundaries a set of changed paths crosses, in table order. `runtime` is
+ * only the fallback for `src/` paths nothing else claims, and `other` the last
+ * one for any remaining path that is not a plain doc file (`isDocPath`, the risk
+ * classifier's rule): only a diff of plain doc files crosses none.
+ */
 export const boundariesFor = (paths: readonly string[]): readonly Boundary[] => {
-  const hit = BOUNDARIES.filter((b) => b.id !== "runtime" && paths.some((p) => b.match.test(p)));
+  const named = BOUNDARIES.filter((b) => b.id !== "runtime");
+  const claimed = (p: string): boolean => named.some((b) => matches(b, p));
+  const hit = named.filter((b) => paths.some((p) => matches(b, p)));
   const runtime = BOUNDARIES.find((b) => b.id === "runtime");
-  const unclaimed = paths.some((p) => runtime?.match.test(p) && !BOUNDARIES.some((b) => b.id !== "runtime" && b.match.test(p)));
-  return runtime && unclaimed ? [...hit, runtime] : hit;
+  const toRuntime = (p: string): boolean => runtime !== undefined && matches(runtime, p) && !claimed(p);
+  const withRuntime = runtime && paths.some(toRuntime) ? [...hit, runtime] : hit;
+  return paths.some((p) => !claimed(p) && !toRuntime(p) && matches(OTHER_BOUNDARY, p)) ? [...withRuntime, OTHER_BOUNDARY] : withRuntime;
 };
 
 /** Item ids the verdict has to account for: `<boundary>.<n>`, 1-based. */
@@ -174,7 +225,6 @@ export const itemIdsOf = (b: Boundary): readonly string[] => b.cases.map((_, i) 
 export type Contract = { readonly path: string; readonly why: string };
 
 const isTestPath = (p: string): boolean => /\.test\.ts$/.test(p) || p.startsWith("tests/");
-const isDocPath = (p: string): boolean => /\.md$/.test(p);
 
 /**
  * The contracts the diff's paths touch, from the files that exist (`known` is
@@ -289,10 +339,11 @@ export type BriefInput = {
   readonly blockers?: readonly PastBlocker[];
   readonly blockersNote?: string;
   readonly agentNote?: string;
+  /** Absolute path of `bin/worker-checkout.sh`: the verifier cannot run git on the repository, so the brief hands it the one way to get the head on disk. */
+  readonly checkoutHelper?: string;
 };
 
-/** Policy docs by name: the text that governs is read at the merge base, so a diff that edits one never feeds its own words into the brief. */
-export const POLICY_DOC_NAMES = ["SECURITY.md", "ARCHITECTURE.md", "AGENTS.md", "CLAUDE.md"] as const;
+// Policy docs by name (POLICY_DOC_NAMES, src/domain/policyDocs.ts): the text that governs is read at the merge base, so a diff that edits one never feeds its own words into the brief.
 
 const MAX_LISTED_PATHS = 60;
 
@@ -313,6 +364,9 @@ export const buildBrief = (input: BriefInput): string => {
       "This brief was assembled by `bin/verify-brief.ts` from the diff's paths, the policy docs, the git history and the contracts. It does not come from the PR description or the writer, on purpose: do not read the PR body before you have tried the cases below. Afterwards the writer's claim is one more thing to falsify, not the plan.",
       "Follow `.claude/skills/verify/SKILL.md` for the setup, the fast gate and the evidence rules, with this brief deciding WHAT to attack.",
       `Base \`${input.base}\`, head \`${input.head}\` (verify exactly this head).`,
+      ...(input.checkoutHelper && input.pr
+        ? [`Get the head on disk with \`${input.checkoutHelper} add ${input.pr} ${input.head}\` (it fetches and cuts a detached checkout inside your own folder and runs \`bun install\`), \`cd\` into the \`CHECKOUT=\` folder it prints to run the change, and \`${input.checkoutHelper} remove ${input.pr}\` when done. Your rules refuse \`git fetch\`, \`git -C\` and \`git worktree add\` on the repository: do not try them.`]
+        : []),
     ].join("\n\n"),
   );
   out.push(`## Changed paths (${input.paths.length})\n\n${input.paths.slice(0, MAX_LISTED_PATHS).map((p) => `- \`${p}\``).join("\n") || "- (none)"}${input.paths.length > MAX_LISTED_PATHS ? `\n- ... and ${input.paths.length - MAX_LISTED_PATHS} more` : ""}`);
@@ -326,7 +380,7 @@ export const buildBrief = (input: BriefInput): string => {
                 `### ${b.title}\n\n${b.cases.map((c, i) => `- **${b.id}.${i + 1}** ${c}`).join("\n")}`,
             )
             .join("\n\n")
-        : "No `src/`, `bin/`, config, web or prompt path changed. Docs-only: grep that every command, path, script and env var the text names exists."
+        : "Every changed path is a plain doc file (`isDocPath` in `src/domain/riskClass.ts`: no steering, settings, mcp, hook, code, test or config path). Docs-only: grep that every command, path, script and env var the text names exists."
     }`,
   );
   out.push(

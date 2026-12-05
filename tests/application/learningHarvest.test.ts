@@ -385,7 +385,7 @@ describe("a fact goes through the owner's learning approval", () => {
   test("it is stored pending, never injected, and put to the owner with buttons", async () => {
     await review(build(), [fact()]);
     const [l] = learnings.all();
-    expect(l).toMatchObject({ status: "pending", createdBy: HARVEST_SOURCE, content: "The team ships releases on Thursdays, never on Fridays.", scope: [] });
+    expect(l).toMatchObject({ status: "pending", createdBy: HARVEST_SOURCE, content: "the team ships releases on Thursdays, never on Fridays", scope: [] });
     expect(injectedLearnings(learnings)).toEqual([]);
     expect(dms.length).toBe(1);
     expect(dms[0]?.text).toContain("my review of recent conversations");
@@ -398,7 +398,7 @@ describe("a fact goes through the owner's learning approval", () => {
     expect(injectedLearnings(learnings)).toEqual([]);
     const r = await decideLearning(approvalDeps(), l!.id, "approve", OWNER);
     expect(r.kind).toBe("approved");
-    expect(injectedLearnings(learnings)).toEqual(["The team ships releases on Thursdays, never on Fridays."]);
+    expect(injectedLearnings(learnings)).toEqual(["the team ships releases on Thursdays, never on Fridays"]);
   });
 
   test("with the memory adapter, an approved fact is filed in its scope's own note and nowhere else", async () => {

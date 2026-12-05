@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -103,6 +103,137 @@ describe("createClaudeCliLlm", () => {
     const ask = { system: "sys", messages: [{ role: "user" as const, content: "hi" }] };
     expect(await createClaudeCliLlm({ binPath: real }).complete(ask)).toBe("real");
     expect(await createClaudeCliLlm({ binPath: real, seatbelt: { wrapper } }).complete(ask)).toBe(`wrapper bin=${real} nosession=1`);
+  });
+
+  describe("TURN_SANDBOX=container", () => {
+    const work = mkdtempSync(join(tmpdir(), "cc-work-"));
+    const checkout = mkdtempSync(join(tmpdir(), "cc-checkout-"));
+    const ask = { system: "sys", messages: [{ role: "user" as const, content: "hi" }] };
+    const nonOwner = { skipPermissions: false, cwd: work, allowedTools: ["Read"] };
+    /** A fake `container` CLI: records its argv and the credentials it inherited, then answers like claude would. */
+    const fakeContainer = () => {
+      const rec = join(mkdtempSync(join(tmpdir(), "cc-rec-")), "rec");
+      const bin = fakeBin(
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > ${rec}.args\nenv | grep -E '^(CLAUDE_CODE_OAUTH_TOKEN|JARVIS_RUN_TICKET|DASHBOARD_SECRET|SLACK_BOT_TOKEN)=' | sed 's/=.*//' | sort > ${rec}.env\ncat > ${rec}.stdin\necho '{"type":"result","subtype":"success","is_error":false,"result":"in the container"}'`,
+      );
+      return { bin, rec };
+    };
+    const runtime = (up = true, killed: string[] = []) => ({
+      ensure: async () => {
+        if (!up) throw new Error("container sandbox unavailable: the service is down");
+        return "http://192.168.128.1:2010";
+      },
+      brokerUrl: () => (up ? "http://192.168.128.1:2010" : undefined),
+      killTurn: async (name: string) => void killed.push(name),
+      stateDirFor: (key: string) => join(work, "state", key),
+    });
+    const cfg = (bin: string, real: string, rt = runtime()) => ({
+      binPath: real,
+      container: { runtime: rt, bin, image: "jarvis-turn:1", network: "jarvis-turn-net", cpus: 2, memory: "2G", checkout, home: "/Users/bot", stateRoot: join(work, "state") },
+    });
+
+    test("a non-owner turn runs through `container run` on the host-only network, with only its mounts and its login by name", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      process.env.DASHBOARD_SECRET = "dash-secret-value";
+      process.env.SLACK_BOT_TOKEN = "xoxb-value";
+      try {
+        const out = await createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: nonOwner, oauthToken: "login-value", runTicket: "ticket-value" });
+        expect(out).toBe("in the container");
+        const args = readFileSync(`${rec}.args`, "utf8").trim().split("\n");
+        const line = args.join(" ");
+        expect(args[0]).toBe("run");
+        expect(line).toContain("--network jarvis-turn-net");
+        expect(line).toContain(`--mount type=bind,source=${work},target=${work}`);
+        expect(line).toContain(`source=${checkout}/bin,target=${checkout}/bin,readonly`);
+        expect(line).toContain("--cap-drop ALL");
+        expect(args).toContain("jarvis-turn:1");
+        expect(args[args.indexOf("jarvis-turn:1") + 1]).toBe("claude"); // the image's claude, not the host path
+        expect(line).toContain("--strict-mcp-config");
+        expect(line).toContain('{"mcpServers":{}}'); // no host MCP server in a container
+        // credentials are inherited by name: never on the command line
+        for (const secret of ["login-value", "ticket-value", "dash-secret-value", "xoxb-value"]) expect(line).not.toContain(secret);
+        expect(args).toContain("CLAUDE_CODE_OAUTH_TOKEN");
+        expect(args).toContain("JARVIS_RUN_TICKET");
+        // and the client holds the login and ticket only: not the bot's other secrets
+        expect(readFileSync(`${rec}.env`, "utf8").trim().split("\n")).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "JARVIS_RUN_TICKET"]);
+        expect(readFileSync(`${rec}.stdin`, "utf8")).toContain("hi");
+      } finally {
+        delete process.env.DASHBOARD_SECRET;
+        delete process.env.SLACK_BOT_TOKEN;
+      }
+    });
+
+    test("the owner's turn (full access) and a host-login command never go in the container", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const llm = createClaudeCliLlm({ ...cfg(bin, real), cwd: work });
+      expect(await llm.complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(await llm.complete({ ...ask })).toBe("on the host"); // no policy: the adapter default is full access
+      expect(await llm.complete({ ...ask, policy: nonOwner, useHostLogin: true })).toBe("on the host");
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("it fails closed: with the container down a non-owner turn does not run on the host", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\ntouch ${work}/RAN-ON-HOST\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      await expect(createClaudeCliLlm(cfg(bin, real, runtime(false))).complete({ ...ask, policy: nonOwner })).rejects.toThrow(/container sandbox unavailable/);
+      expect(existsSync(join(work, "RAN-ON-HOST"))).toBe(false);
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("a policy that requires the container (the owner's playground) never runs on the host: no container mode, or a host-login spawn, refuses it", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\ntouch ${work}/PLAYGROUND-RAN-ON-HOST\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const required = { ...nonOwner, requireContainer: true };
+      // TURN_SANDBOX is not `container`: the reduced role would otherwise run on the host as if it were contained
+      await expect(createClaudeCliLlm({ binPath: real, cwd: work }).complete({ ...ask, policy: required })).rejects.toThrow(/playground turn refused/);
+      await expect(createClaudeCliLlm({ binPath: real, cwd: work, seatbelt: { wrapper: real } }).complete({ ...ask, policy: required })).rejects.toThrow(/playground turn refused/);
+      // a host-login spawn would not be contained either
+      await expect(createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: required, useHostLogin: true })).rejects.toThrow(/playground turn refused/);
+      expect(existsSync(join(work, "PLAYGROUND-RAN-ON-HOST"))).toBe(false);
+      expect(existsSync(`${rec}.args`)).toBe(false);
+      // with the container on, the same policy runs in it, with the broker and no MCP
+      expect(await createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: required })).toBe("in the container");
+      expect(readFileSync(`${rec}.args`, "utf8")).toContain("--strict-mcp-config");
+    });
+
+    test("a broker outage does not fail a turn that gets no container: the owner's and a host-login turn still spawn on the host", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const down = createClaudeCliLlm({ ...cfg(bin, real, runtime(false)), cwd: work });
+      expect(await down.complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(await down.complete({ ...ask })).toBe("on the host");
+      expect(await down.complete({ ...ask, policy: nonOwner, useHostLogin: true })).toBe("on the host");
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("a turn with no box never asks the runtime to bring the broker up", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin } = fakeContainer();
+      let ensured = 0;
+      const rt = { ...runtime(false), ensure: async () => (ensured++, "http://x") };
+      expect(await createClaudeCliLlm({ ...cfg(bin, real, rt), cwd: work }).complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(ensured).toBe(0);
+    });
+
+    test("a refused mount fails the turn instead of running it: a working folder inside the bot's checkout root", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      await expect(createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: { skipPermissions: false, cwd: checkout } })).rejects.toThrow(/refused mount/);
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("aborting a turn stops its VM by name (killing the client alone leaves it running)", async () => {
+      const slow = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\nsleep 5`);
+      const killed: string[] = [];
+      const ac = new AbortController();
+      const turn = createClaudeCliLlm(cfg(slow, slow, runtime(true, killed))).complete({ ...ask, policy: nonOwner, signal: ac.signal });
+      setTimeout(() => ac.abort(), 300);
+      await turn.catch(() => undefined);
+      expect(killed).toHaveLength(1);
+      expect(killed[0]).toMatch(/^jarvis-turn-[0-9a-f-]{36}$/);
+    });
   });
 
   test("throws on an error result", async () => {
@@ -321,7 +452,7 @@ describe("createClaudeCliLlm", () => {
     const claudeJsonPath = join(dir, "claude.json");
     writeFileSync(claudeJsonPath, JSON.stringify({ mcpServers: { notion: {} } }));
     const bin = fakeBin(
-      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$*]\\"}"`,
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$(printf '%s' "$*" | tr -d '\\"\\\\')]\\"}"`,
     );
     const llm = createClaudeCliLlm({ binPath: bin, claudeJsonPath });
     const out = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], useHostLogin: true });
@@ -402,9 +533,20 @@ describe("createClaudeCliLlm", () => {
     }
   });
 
+  test("the agent guard rides chat turns only, not a command", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$(printf '%s' "$*" | grep -c -- --settings)]\\"}"`,
+    );
+    const llm = createClaudeCliLlm({ binPath: bin, claudeJsonPath: join(tmpdir(), "does-not-exist.json") });
+    const ask = (kind: string) =>
+      llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], bill: { actor: "U1", kind } });
+    expect(await ask("chat")).toBe("[1]");
+    expect(await ask("review")).toBe("[0]");
+  });
+
   test("an unreadable host config leaves MCP config alone instead of loading nothing", async () => {
     const bin = fakeBin(
-      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$*]\\"}"`,
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$(printf '%s' "$*" | tr -d '\\"\\\\')]\\"}"`,
     );
     const llm = createClaudeCliLlm({ binPath: bin, claudeJsonPath: join(tmpdir(), "does-not-exist.json") });
     const out = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }] });

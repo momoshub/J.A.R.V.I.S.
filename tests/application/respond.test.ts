@@ -6,7 +6,6 @@ import { TURN_CONTEXT_OPEN } from "../../src/domain/personality.ts";
 import { respond, type RespondDeps } from "../../src/application/respond.ts";
 import { createThreadQueue } from "../../src/application/threadQueue.ts";
 import { createRunRegistry, cutForRestart, RESTART_STOPPER } from "../../src/application/runRegistry.ts";
-import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts";
 import { createTurnLogRepo } from "../../src/infrastructure/db/turnLogRepo.ts";
 import { createWatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
 import { tellPrompt } from "../../src/domain/tellPrompt.ts";
@@ -98,14 +97,10 @@ describe("respond", () => {
 
   const REVIEW_PR = "https://github.com/o/r/pull/1";
 
-  /** A respond() whose chat brain records that it ran; `workflowThread` puts a live workflow under the thread. */
-  const withBrain = (workflowThread?: string) => {
+  /** A respond() whose chat brain records that it ran. */
+  const withBrain = () => {
     const db = openDatabase(":memory:");
     let t = 1;
-    const workflows = createWorkflowRepo(db);
-    if (workflowThread) {
-      workflows.start({ channelId: "C1", threadTs: workflowThread, sessionId: "s1", task: "the blog", startedBy: OWNER }, 1);
-    }
     const ran = { brain: false };
     const deps: RespondDeps = {
       users: createUserRepo(db),
@@ -114,7 +109,6 @@ describe("respond", () => {
       clock: () => t++,
       ownerSlackId: OWNER,
       contextWindow: 10,
-      workflows,
     };
     return { deps, ran };
   };
@@ -174,7 +168,7 @@ describe("respond", () => {
   });
 
   test("a raw quick-review line from a turn the bot started is dropped", async () => {
-    for (const extra of [{ unprompted: true }, { autoContinue: true }, { workerLane: true }]) {
+    for (const extra of [{ unprompted: true }]) {
       const { deps, ran } = withBrain();
       const res = await respond(deps, { channelId: "C1", slackUserId: OWNER, text: `!quick-review ${REVIEW_PR}`, ...extra });
       expect(res).toEqual({ kind: "ignored" });
@@ -184,23 +178,21 @@ describe("respond", () => {
 
   test("quick-review never starts from anything but a human's tag", async () => {
     const text = `<@UBOT> review ${REVIEW_PR}`;
-    const cases: [string, Partial<Parameters<typeof respond>[1]>, string?][] = [
+    const cases: [string, Partial<Parameters<typeof respond>[1]>][] = [
       ["no tag (a DM without the bot's tag, or a followed thread's reply)", { mentioned: undefined }],
       ["an untagged follow-up", { mentioned: true, following: true }],
       ["a turn the bot started itself", { mentioned: true, unprompted: true }],
       ["a batch of buffered messages", { mentioned: true, batched: true }],
-      ["a workflow step", { mentioned: true, autoContinue: true }],
-      ["a worker's question", { mentioned: true, unprompted: true, workerLane: true }],
-      ["a thread driving a workflow", { mentioned: true, threadTs: "7.7" }, "7.7"],
+      ["a worker's question", { mentioned: true, unprompted: true }],
     ];
-    for (const [why, extra, workflowThread] of cases) {
-      const { deps, ran } = withBrain(workflowThread);
+    for (const [why, extra] of cases) {
+      const { deps, ran } = withBrain();
       const res = await respond(deps, { channelId: "C1", slackUserId: OWNER, text, ...extra });
       // nothing was turned into the command: whatever answered, it was not quick-review
       const answer = res.kind === "reply" ? res.text : "";
       expect(answer, why).not.toContain("caller's own");
       expect(answer, why).not.toContain("Which PR");
-      if (!extra.autoContinue) expect(ran.brain, why).toBe(true);
+      expect(ran.brain, why).toBe(true);
     }
   });
 
@@ -318,6 +310,129 @@ describe("respond", () => {
     // it comes back quietly rather than as "I hit an error": whoever stopped it
     // already knows, and the thread has been told
     expect(await turn).toEqual({ kind: "ignored" });
+  });
+
+  describe("owner interrupt", () => {
+    // a turn that sits on a long tool call until its signal fires, then the next one answers at once
+    const slowThenFast = (): { deps: RespondDeps; started: string[]; killed: string[] } => {
+      const started: string[] = [];
+      const killed: string[] = [];
+      const deps = build({
+        complete: async (p) => {
+          const asked = (p.messages[p.messages.length - 1]?.content ?? "").split(TURN_CONTEXT_OPEN)[0]!;
+          started.push(asked);
+          if (!asked.includes("long job")) return "ok";
+          await new Promise<void>((resolve, reject) => {
+            p.signal?.addEventListener("abort", () => {
+              killed.push(asked);
+              reject(new Error("claude CLI exited with code 143: no output"));
+            });
+            setTimeout(resolve, 300);
+          });
+          return "done";
+        },
+      });
+      deps.threadQueue = createThreadQueue();
+      deps.runs = createRunRegistry();
+      return { deps, started, killed };
+    };
+    const thread = { channelId: "C1", threadTs: "100.1" };
+    // what the Slack intake sets on a message a person typed
+    const typed = (userId: string, text: string, ts: string) => ({ ...thread, slackUserId: userId, text, messageTs: ts, humanMessages: [{ userId, text, messageTs: ts }] });
+
+    test("the owner's message ends the running turn and runs next", async () => {
+      const { deps, started, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      const order = await respond(deps, typed(OWNER, "promote it", "100.2"));
+      expect(order).toEqual({ kind: "reply", text: "ok" });
+      expect(killed).toEqual(["long job"]);
+      expect(started.at(-1)).toContain("promote it");
+      expect(await long).toEqual({ kind: "ignored" });
+    });
+
+    test("another user's message still queues behind the turn", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      deps.users.upsert({ slackId: "U0OTHER0001", role: "executer", displayName: "o", addedBy: "system", createdAt: 1 });
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      const other = await respond(deps, typed("U0OTHER0001", "hello", "100.2"));
+      expect(killed).toEqual([]);
+      expect(other.kind).toBe("reply");
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("with the setting off the owner queues like anyone", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = false;
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, typed(OWNER, "promote it", "100.2"));
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("an empty or mention-only owner message does not end the running turn", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, typed(OWNER, "", "100.2"));
+      await respond(deps, typed(OWNER, "<@UBOT00001>", "100.3"));
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("an owner reaction prompt (no typed marker) neither ends a running turn nor is one that can be ended", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      // the bug-reaction shape: the owner's id, the bot's own text, no humanMessages
+      await respond(deps, { ...thread, slackUserId: OWNER, text: "fix the format of that message", messageTs: "100.2" });
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+      const { deps: d2, killed: k2 } = slowThenFast();
+      d2.ownerInterrupt = true;
+      const reaction = respond(d2, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1" });
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(d2, typed(OWNER, "promote it", "100.2"));
+      expect(k2).toEqual([]);
+      expect(await reaction).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("a member's running turn is not ended by the owner's message", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      deps.users.upsert({ slackId: "U0OTHER0001", role: "executer", displayName: "o", addedBy: "system", createdAt: 1 });
+      const long = respond(deps, typed("U0OTHER0001", "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, typed(OWNER, "promote it", "100.2"));
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("a bot-started running turn is not ended by the owner's message", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, { ...thread, slackUserId: OWNER, text: "long job", messageTs: "100.1", unprompted: true });
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, typed(OWNER, "promote it", "100.2"));
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
+
+    test("a bot-started turn (tell, watch) is not an interrupt", async () => {
+      const { deps, killed } = slowThenFast();
+      deps.ownerInterrupt = true;
+      const long = respond(deps, typed(OWNER, "long job", "100.1"));
+      await new Promise((r) => setTimeout(r, 20));
+      await respond(deps, { ...thread, slackUserId: OWNER, text: "steer", messageTs: "100.2", unprompted: true });
+      expect(killed).toEqual([]);
+      expect(await long).toEqual({ kind: "reply", text: "done" });
+    });
   });
 
   test("a message queued behind a running turn posts nothing, and still runs after it", async () => {
@@ -915,8 +1030,8 @@ describe("a turn started by a watch can actually DO things", () => {
       { ...fired, threadTs: "9.0", messageTs: "9.9" },
     );
     expect(issued).toEqual(["9.9"]);
-    const redeemed = tickets.redeem("TICKET");
-    expect(redeemed.ok && redeemed.ctx.messageTs).toBe("9.9");
+    // the turn is over, so its ticket is too
+    expect(tickets.redeem("TICKET")).toMatchObject({ ok: false, reason: "revoked" });
   });
 
   test("the ticket says the owner started the turn only for their own typed message, and carries what it named", async () => {
@@ -1006,54 +1121,5 @@ describe("a turn started by a watch can actually DO things", () => {
     const { deps, seen } = build2();
     await respond(deps, fired);
     expect(seen[0]?.system).toContain("Waiting for something to finish");
-  });
-});
-
-describe("a workflow worker does not hold a restart open", () => {
-  /** What the registry held while the turn was actually in flight. */
-  const runDuring = async (threadTs: string, withWorkflow: boolean) => {
-    const db = openDatabase(":memory:");
-    let t = 1;
-    const runs = createRunRegistry(() => t);
-    const workflows = createWorkflowRepo(db);
-    if (withWorkflow) {
-      workflows.start({ channelId: "C1", threadTs, sessionId: "s1", task: "the blog", startedBy: OWNER }, 1);
-    }
-    let inFlight: ReturnType<typeof runs.all> = [];
-    const deps: RespondDeps = {
-      users: createUserRepo(db),
-      messages: createMessageRepo(db),
-      // Looked at from inside the call, which is the only moment the run exists
-      llm: { complete: async () => ((inFlight = runs.all()), "done") },
-      clock: () => t++,
-      ownerSlackId: OWNER,
-      contextWindow: 10,
-      runs,
-      workflows,
-    };
-    await respond(deps, {
-      channelId: "C1",
-      slackUserId: OWNER,
-      text: "carry on",
-      threadTs,
-      messageTs: threadTs,
-      viaSlash: false,
-    });
-    return inFlight;
-  };
-
-  test("a turn in a workflow thread is marked background", async () => {
-    // the incident: a worker running nine minutes kept the bot deaf, because
-    // idleness counted it. A cut worker is redelivered on the same session,
-    // so waiting on one only costs everybody else their replies
-    const runs = await runDuring("9.9", true);
-    expect(runs).toHaveLength(1);
-    expect(runs[0]?.background).toBe(true);
-  });
-
-  test("an ordinary thread's turn is not background, and still holds it open", async () => {
-    const runs = await runDuring("8.8", false);
-    expect(runs).toHaveLength(1);
-    expect(runs[0]?.background).toBeUndefined();
   });
 });

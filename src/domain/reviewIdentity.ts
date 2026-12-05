@@ -7,6 +7,11 @@
  * approval is always the human's, whichever way it was asked: an app approving
  * code is not a sign-off anybody agreed to.
  *
+ * Whose Claude token pays is the asker's own. The owner is the one exception:
+ * the bot's credential on the host IS the owner's, so an owner who asked and has
+ * no token of their own is never blocked and never asked to approve their own
+ * request; anybody else with no token waits on the owner's Approve / Reject.
+ *
  * Nothing here talks to GitHub or Slack. It names the identities, builds the
  * keys that make a review run once per PR head, and writes every line the
  * review's Slack thread says.
@@ -110,7 +115,7 @@ export const requestedText = (r: RequestedLine): string =>
 export const alreadyReviewedText = (headSha: string): string =>
   `↩️ \`${headSha.slice(0, 7)}\` already has a review this way - a new push gets its next round by itself`;
 
-/** Why a review waits on the owner instead of running. */
+/** Why a review waits on the owner instead of running. Never raised for the owner's own ask. */
 export type AskReason = "no-token" | "unknown" | "unlinked";
 
 export type AskLine = {

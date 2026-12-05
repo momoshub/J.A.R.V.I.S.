@@ -15,7 +15,7 @@
  *
  * Whether a turn may use this at all is `respond`'s call: only a message a
  * human tagged the bot in, never a turn the bot started itself, a followed
- * thread's untagged reply, a batch, or a thread driving a workflow.
+ * thread's untagged reply or a batch.
  */
 
 const PR_URL = /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;

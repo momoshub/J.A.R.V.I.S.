@@ -30,4 +30,17 @@ describe("bin/flow-audit-brief.ts check", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("UNSUPPORTED or FALSE row");
   });
+
+  test("a CORRECTED row naming its correction exits 0 under clean; a bare CORRECTED exits 1", () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-audit-"));
+    const row = (status: string) => `[flow-audit]\nHEAD: ${SHA}\n| # | Claim | Status |\n|---|---|---|\n| 1 | retracted docs claim | ${status} |\nVERDICT: clean\n`;
+    const ok = join(dir, "corrected.md");
+    writeFileSync(ok, row("CORRECTED by fix round 2"));
+    expect(run("check", "--comment", ok, "--sha", SHA).code).toBe(0);
+    const bare = join(dir, "bare.md");
+    writeFileSync(bare, row("CORRECTED"));
+    const r = run("check", "--comment", bare, "--sha", SHA);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("no recognisable status");
+  });
 });

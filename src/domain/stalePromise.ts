@@ -86,7 +86,6 @@ export type ThreadFacts = {
   readonly now: number;
   readonly minAgeMs: number;
   readonly turnRunning: boolean;
-  readonly workflowActive: boolean;
   readonly watches: number;
   readonly reminders: number;
   readonly liveWorker: boolean;
@@ -104,7 +103,6 @@ export const eligible = (f: ThreadFacts): Eligibility => {
   if (age < f.minAgeMs) return { ok: false, why: "too recent" };
   if (f.nudgedTs === f.lastTs) return { ok: false, why: "already nudged" };
   if (f.turnRunning) return { ok: false, why: "a turn is running" };
-  if (f.workflowActive) return { ok: false, why: "workflow thread" };
   if (f.watches > 0) return { ok: false, why: "a watch is waiting" };
   if (f.reminders > 0) return { ok: false, why: "a reminder is waiting" };
   if (f.liveWorker) return { ok: false, why: "a worker is live" };

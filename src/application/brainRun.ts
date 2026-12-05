@@ -26,9 +26,7 @@
  * `reply` (a picker, a Block Kit card sent straight to Slack, a review on
  * GitHub). Hiding is only about what goes through this bridge. Since a hidden
  * run has a `reply`, the token / secret asks that gate on it still post their
- * buttons: those need the person's hand, so they are meant to show. A
- * `workflow` posts its later steps by itself, so the brain passes `--show` for
- * one - it is always something the person asked for.
+ * buttons: those need the person's hand, so they are meant to show.
  */
 
 import { readableText } from "../domain/blockKit.ts";

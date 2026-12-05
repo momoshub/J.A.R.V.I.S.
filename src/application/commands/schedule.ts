@@ -16,6 +16,8 @@ import { loopOriginText } from "../loops.ts";
 import { channelIdByName, type CommandDef, parseWindow } from "./shared.ts";
 import { coveredBy, describeTarget, MAX_WRITE_TARGETS, normalizeTargets, targetsNamedIn, type WriteTarget } from "../../domain/writeTargets.ts";
 import { PERM } from "../../domain/permissions.ts";
+import { linkThreadRoot } from "./linkRoot.ts";
+import { isPlaygroundActor } from "../../domain/playground.ts";
 import { isOwnerRole, roleNamesWith } from "../../domain/roles.ts";
 
 /** How many watches one fired watch may hand its grant to while they wait: enough for a few things followed at once, not a multiplier. */
@@ -124,7 +126,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       const followed = deps.follows?.isFollowed(target.channel, target.ts)
         ? " Its follow stays saved but is suppressed meanwhile."
         : "";
-      return `${added ? "muted" : "already muted"} - I answer nobody in that thread now, even when tagged, and start nothing from their messages. Only \`${prefix} ...\` commands still run there, so \`${prefix} mute off\` works from inside it. Work I already have bound to the thread (a watch, a loop, a tell, a workflow step) keeps running.${followed} 🔇`;
+      return `${added ? "muted" : "already muted"} - I answer nobody in that thread now, even when tagged, and start nothing from their messages. Only \`${prefix} ...\` commands still run there, so \`${prefix} mute off\` works from inside it. Work I already have bound to the thread (a watch, a loop, a tell) keeps running.${followed} 🔇`;
     },
   },
   {
@@ -138,8 +140,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
     // The confirmation is for the brain, not the thread: it already says what
     // it is waiting for in its own words, and a second notice is just noise.
     quiet: true,
-    usage: "pr|checks|reply|url|worker <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--critical [--of <id>]] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | cancel [<id>] | done <id>",
-    summary: "wait for a PR, CI, a reply, a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow); --critical (owner only) marks a watch that must never stop silently: if its fired turn fails or ends without setting the next one (`watch --critical --of <id> ...`) it is armed again (slower each time) and the owner is DMed once (held until quiet hours end); `watch done <id>` says a critical job is finished",
+    usage: "pr|checks|reply|url|worker <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--after <ts>] [--critical [--of <id>]] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | cancel [<id>] | done <id>",
+    summary: "wait for a PR, CI, a reply (fires the moment it is posted, never on my own post; the poll is a 5 minute fallback), a url or an Orca worker (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow); --critical (owner only) marks a watch that must never stop silently: if its fired turn fails or ends without setting the next one (`watch --critical --of <id> ...`) it is armed again (slower each time) and the owner is DMed once (held until quiet hours end); `watch done <id>` says a critical job is finished",
     run: async ({ can, roles, deps, actor, args, rest, prefix, threadTs, channelId, ownerTurn, watchGrant }) => {
       if (!deps.watches) return "I have nowhere to keep a watch right now.";
       const sub = (args[0] ?? "").toLowerCase();
@@ -224,15 +226,25 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       // A named wait builds its own predicate. The raw `-- <shell>` form still
       // wins if both were given: somebody who wrote a command meant it.
       let check = parsed.check;
+      // A reply watch also names its thread, so the Slack event can fire it the moment the reply lands (the check is the fallback).
+      let reply: { channel: string; root: string; from: string; after: string } | undefined;
       if (!check && parsed.kind) {
         const ref = parsed.kind === "reply" ? parseMessageLink(parsed.target ?? "") : undefined;
+        // A link to a reply names its thread in `thread_ts`; without it the linked message is taken to be the root.
+        const root = ref ? (/[?&]thread_ts=(\d+\.\d+)/.exec(parsed.target ?? "")?.[1] ?? ref.ts) : undefined;
+        // `--after <ts>` is the message that fired the watch this one follows: only newer replies count, so nothing said between that
+        // fire and this watch is lost. It is named, never guessed from the thread (a guess would fire on messages already handled).
+        // Without it only what is said from NOW counts: the thread's existing replies are not an answer to a question asked after them.
+        const nowTs = (now / 1000).toFixed(6);
+        const afterTs = parsed.after && Number(parsed.after) <= Number(nowTs) ? parsed.after : nowTs;
+        const botUserId = ref ? await deps.botUserId?.().catch(() => undefined) : undefined;
+        if (ref && root) reply = { channel: ref.channel, root, from: parsed.from ?? "", after: afterTs };
         const built = builtinCheck(parsed.kind, parsed.target ?? "", {
           slackWaitScript: deps.slackWaitScript,
           channel: ref?.channel,
           threadTs: ref?.ts,
-          // Only what is said from NOW counts; the thread's existing replies
-          // are not an answer to a question asked after them.
-          afterTs: (now / 1000).toFixed(6),
+          afterTs,
+          botUserId,
           from: parsed.from,
           orcaWorkerWait: deps.orcaWorkerWait,
           pastWait: parsed.pastWait,
@@ -240,6 +252,12 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         });
         if ("error" in built) return built.error;
         check = built.check;
+      }
+      // A broken check (a syntax error, a missing file, a helper that cannot read its source) used to sit silent until its
+      // deadline, up to 30 days: refuse it now, with the reason, instead of arming it.
+      if (check && deps.validateCheck) {
+        const why = await deps.validateCheck(check);
+        if (why) return `Not set: this check is broken - ${why}. A check exits 0 when ready, 1 when not yet, and anything else counts as broken.`;
       }
       if (!check && !parsed.kind) {
         // A plain timer, which is allowed - but say so, because "watch" with
@@ -322,6 +340,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           everyMs: parsed.everyMs,
           deadlineAt: Math.min(now + parsed.deadlineMs, chainEnd),
           createdAt: now,
+          ...(reply ? { replyChannel: reply.channel, replyRoot: reply.root, replyFrom: reply.from, replyAfter: reply.after } : {}),
           createdBy,
           writeTargets,
           parentWatchId,
@@ -517,8 +536,12 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
 
       if (sub === "continue" || sub === "retry" || sub === "reply") {
         if (!deps.runTurn) return "I cannot start a turn from here right now.";
-        const ref = parseMessageLink((args[1] ?? "").replace(/^<|>$/g, ""));
+        const mindfulLink = (args[1] ?? "").replace(/^<|>$/g, "");
+        const ref = parseMessageLink(mindfulLink);
         if (!ref) return `Which thread? \`${prefix} mindful ${sub} <thread link>\``;
+        const resolved = await linkThreadRoot(deps, mindfulLink, ref);
+        if ("refusal" in resolved) return resolved.refusal;
+        const root = resolved.root;
         const said = args.slice(2).join(" ").trim();
 
         if (sub === "reply") {
@@ -528,27 +551,29 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           const text =
             said ||
             "Read this thread from the start, then reply only if you have something it needs. If you do not, say nothing.";
-          await deps.runTurn({ channelId: ref.channel, threadTs: ref.ts, slackUserId: actor.slackId, text });
+          await deps.runTurn({ channelId: ref.channel, threadTs: root, slackUserId: actor.slackId, text });
           return `nudged that thread${said ? "" : " - it will answer only if it has something"} 🫧`;
         }
 
         // Continue: run the dead turn again, as the person who asked for it
         // the first time. Their request is in the turn log precisely so this
         // does not depend on a `messages` table a `forget` can empty.
-        const last = deps.turns?.latestInThread(ref.channel, ref.ts);
+        const last = deps.turns?.latestInThread(ref.channel, root);
         if (!last) return "I have no record of a turn in that thread.";
         if (last.outcome === "ok" && !said) {
           return `The last turn there finished fine. \`${prefix} mindful reply <link> <what to ask>\` if you want something new.`;
         }
+        const runAs = isPlaygroundActor(deps.ownerSlackId, actor.slackId) ? actor.slackId : last.slackUserId || actor.slackId;
         const text = said || last.request;
         if (!text.trim()) return "That turn left nothing to run again.";
         await deps.runTurn({
           channelId: ref.channel,
-          threadTs: ref.ts,
-          slackUserId: last.slackUserId || actor.slackId,
+          threadTs: root,
+          // never as the person whose turn this was, when that is the owner and this is a contained turn's actor
+          slackUserId: runAs,
           text,
         });
-        return `running that one again for <@${last.slackUserId || actor.slackId}> 🔁`;
+        return `running that one again for <@${runAs}> 🔁`;
       }
 
       const windowMs = parseWindow(args[0]) ?? 4 * 60 * 60_000;
@@ -592,12 +617,6 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           deadlineAt: w.deadlineAt,
           attempts: w.attempts,
         })),
-        workflows: (deps.workflows?.listActive() ?? []).map((w) => ({
-          channelId: w.channelId,
-          threadTs: w.threadTs,
-          task: w.task,
-          lastTurnAt: w.updatedAt,
-        })),
         stuckWork: await deps.stuckWork?.(),
         done,
         spend: deps.usage?.totals(since) ?? {
@@ -616,7 +635,6 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       // built from ids rather than costing an API call of its own.
       const anchor =
         view.stuck[0] ??
-        view.workflows[0] ??
         view.stuckWork?.tasks.find((t) => t.owner)?.owner ??
         view.stuckWork?.prs.find((p) => p.owner)?.owner;
       const resolved =

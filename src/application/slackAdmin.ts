@@ -136,6 +136,11 @@ export type SlackAdminPort = {
   remove: (channel: string, ts: string) => Promise<void>;
   /** One message by its ts, top-level or inside a thread. */
   lookup?: (channel: string, ts: string) => Promise<SlackMessageRef | undefined>;
+  /**
+   * The thread root a message belongs to: its own ts when it is not in a thread, the parent's ts when it is a reply, undefined when Slack
+   * cannot say. `lookup` cannot answer this: asked about a reply, Slack's thread read starts at the PARENT.
+   */
+  threadRoot?: (channel: string, ts: string) => Promise<string | undefined>;
   /** Turn one of the bot's own thread replies into "also send to channel". */
   broadcast?: (channel: string, ts: string) => Promise<void>;
   /** Take a broadcast reply off the channel and keep it in its thread - same ts. */
@@ -214,6 +219,8 @@ export type SlackAdminPort = {
   addReactions: (channel: string, ts: string, names: readonly string[]) => Promise<number>;
   /** The bot's own Slack user id, so it can recognise itself being tagged. */
   botUserId: () => Promise<string | undefined>;
+  /** The bot's own `bot_id` (`B...`), which a post that carries no `user` (a `bot_message`) is known by. */
+  botId?: () => Promise<string | undefined>;
   /** Resolve Slack display names for a set of user ids (cached, best-effort). */
   resolveNames: (ids: readonly string[]) => Promise<Record<string, string>>;
   /**

@@ -21,6 +21,8 @@ import {
   capReachedMessage,
   gaveUpMessage,
   hitMaxCap,
+  currentCheck,
+  firedReplyTs,
   MAX_CONSECUTIVE_ERRORS,
   readyMessage,
   stoppedDispatchIds,
@@ -45,10 +47,10 @@ import { logAndIgnore } from "./ignoredError.ts";
 
 /** Result of running a watch's predicate. */
 export type CheckResult = {
-  /** Exit code; 0 means ready. */
+  /** Exit code; 0 means ready, 1 not yet. Anything else is reported through `error`. */
   readonly code: number;
   readonly output: string;
-  /** Set when the command could not be run at all. */
+  /** Set when the check is broken: it could not be run, timed out, exited 127, or exited 2 and up (its first stderr line). */
   readonly error?: string;
 };
 
@@ -152,6 +154,12 @@ export const describeCheck = (w: { id: number; check: string }, res: CheckResult
 export type Watcher = {
   /** Check everything that is due. Safe to call on a timer. */
   tick: () => Promise<void>;
+  /**
+   * Fire a waiting watch now, because the thing it waits for was seen without a poll (a Slack event). It goes through the same
+   * settle as the poll (`claim`), so an event and a poll that both saw the reply hand the thread ONE turn: false when the
+   * watch had already ended. `output` is what the check would have printed.
+   */
+  fireNow: (w: Watch, output: string) => boolean;
 };
 
 /**
@@ -328,6 +336,24 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     handBack(w, text, state === "fired" ? onTurnEnd(w) : undefined);
   };
 
+  /**
+   * The one way a predicate-backed watch is settled as fired, whether the poll or an event saw it. The row is settled FIRST and by
+   * `claim`, which only one caller can win: a process that exits mid-way must not find the watch still waiting, and an event
+   * racing a poll must not fire it twice. False when it had already ended (nothing is handed back then).
+   */
+  const settleFired = (w: Watch, output: string): boolean => {
+    if (!deps.watches.claim(w.id, deps.clock(), firedReplyTs(output))) {
+      log(`watch ${w.id} had already fired; dropping the second sighting`);
+      return false;
+    }
+    try {
+      deps.onFired?.(w, output);
+    } catch (e) {
+      log(`watch ${w.id}: keeping what it printed failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return true;
+  };
+
   const one = async (w: Watch): Promise<void> => {
     const now = deps.clock();
     const waited = now - w.createdAt;
@@ -382,7 +408,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
 
     const startedAt = deps.clock();
-    const res = await deps.check(w.check, CHECK_TIMEOUT_MS);
+    const res = await deps.check(currentCheck(w.check), CHECK_TIMEOUT_MS);
     log(describeCheck(w, res, deps.clock() - startedAt));
     // The check can take seconds, and the watch may have been cancelled while
     // it ran - by `watch cancel`, or because the bot stopped that very worker on
@@ -407,16 +433,10 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
 
     if (res.code === 0) {
-      try {
-        deps.onFired?.(w, res.output);
-      } catch (e) {
-        log(`watch ${w.id}: keeping what it printed failed: ${e instanceof Error ? e.message : String(e)}`);
-      }
+      // Lost to an event that fired it first: that one handed the thread its turn, this sighting says nothing.
+      if (!settleFired(w, res.output)) return;
       // A dead worker is said at once, in one line: its hand-back turn queues
       // behind whatever the thread is doing and may be a long way off.
-      // The row is settled FIRST: a process that exits while the line is being
-      // posted must not find the watch still waiting and fire it a second time.
-      deps.watches.settle(w.id, "fired", deps.clock());
       const death = workerDeath(res.output);
       if (death && deps.say) {
         await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
@@ -435,12 +455,19 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       );
       return;
     }
-    // Not ready, not out of time: ask again later. A non-zero exit is the
-    // normal answer here, so it clears the error streak rather than feeding it.
+    // Not ready, not out of time: ask again later. Exit 1 is the normal "not yet"
+    // (2 and up arrives as `res.error` above), so it clears the error streak.
     deps.watches.reschedule(w.id, now + w.everyMs, now);
   };
 
   return {
+    fireNow: (w, output) => {
+      // The poll stops a watch whose setter is no longer allowed; the event must not hand it a turn either (the poll settles it).
+      if (deps.mayRun && !deps.mayRun(w.slackUserId)) return false;
+      if (!settleFired(w, output)) return false;
+      handBack(w, readyMessage(w.note, deps.clock() - w.createdAt, output), onTurnEnd(w));
+      return true;
+    },
     tick: async () => {
       if (running) return;
       running = true;

@@ -19,7 +19,7 @@ const setup = (opts: Setup = {}) => {
   const deps: ExecProxyDeps = {
     clock: () => NOW,
     sessionSecret: () => SECRET,
-    peekTurn: (t) => (t === "turn-owner" ? { actor: "UOWNER", channel: "C1" } : t === "turn-pal" ? { actor: "UPAL", channel: "C1" } : undefined),
+    peekTurn: (t) => (t === "turn-owner" ? { actor: "UOWNER", channel: "C1" } : t === "turn-playground" ? { actor: "UOWNER", channel: "C1", role: "pal" } : t === "turn-pal" ? { actor: "UPAL", channel: "C1" } : undefined),
     redeemWorker: (_t, call) =>
       (opts.workerOk ?? (() => true))(call)
         ? { ok: true, actor: "UADMIN", channel: "C2", dispatchId: "ctx_1", id: "abcd1234", push: false }
@@ -72,6 +72,14 @@ describe("exec proxy: who may write", () => {
     expect(refused(await call({ argv: write }))).toContain("cannot write");
     expect(refused(await call({ argv: ["pr", "review", "1", "--comment", "-b", "x", "-R", "momoshub/x"] }))).toContain("cannot write");
     expect(ran).toEqual([]);
+  });
+
+  test("the owner's playground ticket acts as its reduced role: no GitHub write, no Orca worker, though the actor is the owner", async () => {
+    const { call, ran } = setup();
+    expect((await call({ argv: write, bearer: "turn-owner" })).ok).toBe(true);
+    expect(refused(await call({ argv: write, bearer: "turn-playground" }))).toContain("the pal role may not comment");
+    expect(refused(await call({ tool: "orca", argv: ["orchestration", "worker-start", "--agent", "claude"], bearer: "turn-playground", handle: "term_bot" }))).toContain("tools:orca");
+    expect(ran).toHaveLength(1); // only the owner's own call ran
   });
 
   test("a turn ticket writes as its role allows: the owner may comment, a pal may not", async () => {

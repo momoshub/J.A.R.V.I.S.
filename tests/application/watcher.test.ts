@@ -99,6 +99,40 @@ describe("watcher", () => {
     expect(watches.waiting()[0]?.attempts).toBe(1);
   });
 
+  test("a non-zero exit never fires, whatever the check printed (bug #49)", async () => {
+    const created = add();
+    const w = build(async () => ({ code: 1, output: "completed\nin_progress" }));
+    for (let i = 0; i < 5; i++) {
+      now += EVERY;
+      await w.tick();
+    }
+    expect(turns).toHaveLength(0);
+    expect(watches.get(created.id)?.state).toBe("waiting");
+    now += 10 * EVERY;
+    await w.tick();
+    expect(watches.get(created.id)?.state).toBe("expired");
+  });
+
+  test("the waited time is counted from this watch's own creation, not from an older watch on the thread (bug #49)", async () => {
+    const DAY = 86_400_000;
+    // An older watch on the same thread waited two days and fired; a new one is set right after.
+    const old = watches.add(
+      { channelId: "C1", threadTs: "9.9", slackUserId: "U7", note: "merge", check: "true", everyMs: EVERY, deadlineAt: now + 10 * EVERY, createdAt: now - 2 * DAY },
+      now - 2 * DAY,
+    );
+    expect(watches.get(old.id)?.createdAt).toBe(now - 2 * DAY);
+    watches.claim(old.id, now, "");
+    const fresh = add();
+    const w = build(async () => ({ code: 0, output: "completed" }));
+    now += EVERY;
+    await w.tick();
+
+    expect(watches.get(fresh.id)?.state).toBe("fired");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain("(after 1m,");
+    expect(turns[0]?.text).not.toContain("1d");
+  });
+
   test("ready hands the thread a turn that carries on", async () => {
     const created = add();
     const w = build(async () => ({ code: 0, output: "status\ncompleted" }));
@@ -180,6 +214,47 @@ describe("watcher", () => {
     }
     expect(watches.get(created.id)?.state).toBe("failed");
     expect(turns[0]?.text).toContain("kept failing to run");
+  });
+
+  test("exit 2 and up is a broken check: ten in a row settle the watch as failed and hand back its first stderr line", async () => {
+    const created = add();
+    const w = build(async () => ({ code: 2, output: "", error: "exit 2: thread_not_found" }));
+    for (let i = 0; i < MAX_CONSECUTIVE_ERRORS - 1; i++) {
+      now += EVERY;
+      await w.tick();
+    }
+    expect(watches.get(created.id)?.state).toBe("waiting");
+    expect(turns).toHaveLength(0);
+    now += EVERY;
+    await w.tick();
+    expect(watches.get(created.id)?.state).toBe("failed");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain("kept failing to run");
+    expect(turns[0]?.text).toContain("thread_not_found");
+  });
+
+  test("exit 1 is not yet: it resets the error streak, so broken checks only count when consecutive", async () => {
+    const created = add({ deadlineAt: now + 100 * EVERY });
+    let n = 0;
+    const w = build(async () =>
+      ++n % 10 === 0 ? { code: 1, output: "" } : { code: 2, output: "", error: "exit 2: broken" },
+    );
+    for (let i = 0; i < 25; i++) {
+      now += EVERY;
+      await w.tick();
+    }
+    expect(watches.get(created.id)?.state).toBe("waiting");
+    expect(turns).toHaveLength(0);
+  });
+
+  test("a url watch stored before the exit contract is run wrapped, so a refused connection is not broken", async () => {
+    add({ check: "curl -sfS --max-time 20 -o /dev/null 'https://api.test/'" });
+    const seen: string[] = [];
+    const w = build(async (cmd) => (seen.push(cmd), { code: 1, output: "" }));
+    now += EVERY;
+    await w.tick();
+    expect(seen[0]).toContain("exit 1");
+    expect(seen[0]).toContain("c=$?");
   });
 
   test("a check that errors once and then works is not held against it", async () => {

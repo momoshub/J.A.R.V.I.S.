@@ -38,6 +38,46 @@ export const proposalProblem = (text: string): string | null => {
   return null;
 };
 
+/** Words that open a sentence and are never a name: lowercased when they start a proposed fact. */
+const SENTENCE_STARTERS = new Set(
+  "a an the this that these those when whenever if unless always never use do does don't dont keep make prefer avoid ask answer reply write say send put add check run stop start treat call take give only once after before while for in on at by with without it its they their there here we you your one some any all each every most many not no yes please remember".split(" "),
+);
+
+/** Spans that are not prose (code, links, mentions, bare URLs, entities): left exactly as written. */
+const VERBATIM = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<[^<>\n]*>|\bhttps?:\/\/\S+|&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi;
+
+const lowerStart = (word: string): string => (SENTENCE_STARTERS.has(word.toLowerCase()) ? word.toLowerCase() : word);
+
+/**
+ * A proposed fact in the persona's voice, before the owner is asked: no semicolons
+ * (a comma), no em or en dashes (a comma), sentences start lowercase except "I"
+ * and names, and no trailing dot. Only prose is touched. A name cannot be told
+ * from a plain word, so only the common sentence openers are lowercased and
+ * every other word keeps its case. A fact is the owner's to judge, so nothing
+ * is rejected here: it is the wording that is fixed.
+ */
+export const normalizeProposal = (fact: string): string => {
+  const parts: { text: string; prose: boolean }[] = [];
+  let last = 0;
+  for (const m of fact.matchAll(VERBATIM)) {
+    parts.push({ text: fact.slice(last, m.index), prose: true }, { text: m[0], prose: false });
+    last = (m.index ?? 0) + m[0].length;
+  }
+  parts.push({ text: fact.slice(last), prose: true });
+  const prose = (text: string): string =>
+    text
+      // a dash glued to both sides is a range or a compound (9–5, Mon–Fri), not a clause break
+      .replace(/(\S)[–—](?=\S)/g, "$1-")
+      .replace(/\s*[–—]\s*/g, ", ")
+      .replace(/\s*;\s*/g, ", ")
+      .replace(/(^|[.!?]\s+)([\p{L}']+)/gu, (_, lead: string, word: string) => lead + lowerStart(word))
+      .replace(/,(?:\s*,)+/g, ",")
+      .replace(/\s+,/g, ",");
+  // The comma clean-up stays inside prose parts so a code span or link comes back byte for byte.
+  const joined = parts.map((p) => (p.prose ? prose(p.text) : p.text)).join("");
+  return joined.replace(/^[,\s]+/, "").replace(/[.\s]+$/, "");
+};
+
 /** Button ids. `jv:` like every element of ours, but decided in code, never handed to the model. */
 export const LEARNING_ACTION_PREFIX = "jv:learning:";
 export const LEARNING_APPROVE_ACTION = `${LEARNING_ACTION_PREFIX}approve`;

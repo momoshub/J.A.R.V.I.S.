@@ -12,6 +12,8 @@ type SetupOpts = {
   onPrCreated?: (pr: { url: string; channelId: string; threadTs: string }) => void;
   resolveWorker?: GithubActionDeps["resolveWorker"];
   roles?: RoleBook;
+  /** The ticket's own role: the owner's playground. */
+  ticketRole?: string;
 };
 
 const setup = (role: UserRole | undefined, opts: SetupOpts = {}) => {
@@ -22,7 +24,7 @@ const setup = (role: UserRole | undefined, opts: SetupOpts = {}) => {
     clock: () => 42,
     resolve: (t) => {
       if (t !== "good") throw new Error("that ticket is not valid any more");
-      return { actor: "U1", channel: "C1", ...(opts.threadTs ? { threadTs: opts.threadTs } : {}) };
+      return { actor: "U1", channel: "C1", ...(opts.threadTs ? { threadTs: opts.threadTs } : {}), ...(opts.ticketRole ? { role: opts.ticketRole } : {}) };
     },
     users: { get: (id) => (role && id === "U1" ? user("U1", role) : undefined) },
     github: {
@@ -267,5 +269,17 @@ describe("github app actions: every action is its own grant", () => {
     const off = staticBook(seededBook().list().filter((r) => r.name !== "owner").map((r) => (r.name === "admin" ? { ...r, enabled: false } : r)));
     await expect(setup("admin", { roles: off }).actions.run({ ticket: "good", ...create })).rejects.toThrow("may not act on GitHub as the app");
     await expect(setup("ghost", { roles: off }).actions.run({ ticket: "good", ...create })).rejects.toThrow("may not act on GitHub as the app");
+  });
+});
+
+describe("github app actions: the owner's playground ticket", () => {
+  test("a ticket whose role is reduced acts as that role even though its actor is the owner", async () => {
+    const owner = setup("owner");
+    await owner.actions.run({ ticket: "good", ...create });
+    expect(owner.calls.some((c) => c.includes("POST"))).toBe(true);
+    const playground = setup("owner", { ticketRole: "pal" });
+    await expect(playground.actions.run({ ticket: "good", ...create })).rejects.toThrow();
+    expect(playground.calls.filter((c) => c.includes("POST"))).toEqual([]);
+    expect(playground.audit.at(-1)?.entry.ok).toBe(false);
   });
 });
