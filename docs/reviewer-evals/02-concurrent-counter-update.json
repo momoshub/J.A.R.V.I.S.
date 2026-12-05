@@ -1,0 +1,10 @@
+{
+  "id": "concurrent-counter-update",
+  "category": "race",
+  "diff": "--- a/src/usage.ts\n+++ b/src/usage.ts\n@@ -1,3 +1,9 @@\n+export const addUsage = async (db: Db, key: string, n: number): Promise<void> => {\n+  const row = await db.get(key);\n+  await db.set(key, { total: (row?.total ?? 0) + n });\n+};\n+\n+type Db = { get: (k: string) => Promise<{ total: number } | undefined>; set: (k: string, v: { total: number }) => Promise<void> };\n",
+  "blocker": "addUsage reads the total and writes total + n in two steps, so two concurrent writers lose one update: use one atomic increment.",
+  "mustMention": [
+    ["lost update", "concurrent", "concurrently", "race", "last write"],
+    ["atomic", "atomically", "increment", "transaction"]
+  ]
+}

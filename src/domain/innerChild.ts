@@ -11,6 +11,7 @@
  * what is said before and after.
  */
 
+import { REVIEW_ROUND_CAP } from "./reviewConvergence.ts";
 import { STANDALONE_REVIEW_RULE, flowAuditRule, selfPrAccountsRule, type SelfPrAccounts } from "./selfUpdate.ts";
 
 /** One finished turn, as the triage sees it. */
@@ -212,7 +213,7 @@ export const fixPrompt = (
     // the rule carries its own leading "- "
     flowAuditRule(true),
     ...(accounts ? [`- ${selfPrAccountsRule(accounts)}`] : []),
-    "- if the reviewer is still not clean after 15 rounds, or it died or went silent, or the checks or CI cannot be made green again after a review fix, merge nothing, leave the PR open, remove the worktree, name the PR and what is still open in your summary, end with `RESULT: not fixed`, and stop there - skip the steps below",
+    "- if the reviewer is still not clean after " + REVIEW_ROUND_CAP + " rounds, or the checks or CI cannot be made green again after a review fix, merge nothing, leave the PR open, remove the worktree, name the PR and what is still open in your summary, end with `RESULT: not fixed`, and stop there - skip the steps below",
     `- then merge it yourself with \`bin/merge-when-green.sh <pr>\` - CI, the checks you ran and the reviewer are the gate. if CI stays red, treat it like the case above. the PR body carries no attribution line, no "Generated with ..." of any kind`,
     `- then bring it home: \`git -C ${sourceDir} pull --ff-only origin main\`. the main folder may hold someone else's uncommitted work - never revert, reset, stash or rewrite it. if the pull is refused, stop and report that`,
     `- remove the worktree, then run ${restartScript}`,
