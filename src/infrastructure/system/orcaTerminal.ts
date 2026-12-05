@@ -91,7 +91,9 @@ export const createdHandleOf = (stdout: string): string | undefined => {
 export const createOrcaTerminal = (config: OrcaTerminalConfig): OrcaTerminal => {
   const ttl = config.ttlMs ?? ORCA_HANDLE_TTL_MS;
   const retry = Math.min(ttl, ORCA_RETRY_MS);
-  let known = config.load();
+  // A stored value that is not a terminal handle is never handed to a turn (it ends up in its env verbatim).
+  const stored = config.load();
+  let known = stored && /^term_[\w-]+$/.test(stored) ? stored : undefined;
   let answer: OrcaTerminalStatus | undefined;
   let checkedAt: number | undefined;
   let inflight: Promise<OrcaTerminalStatus> | undefined;

@@ -200,6 +200,13 @@ describe("createOrcaTerminal status", () => {
     expect(saved()).toBe("term_kept");
   });
 
+  test("a stored value that is not a handle is ignored, never put in a turn's env", async () => {
+    const orca = fakeOrca({ next: ["term_new"] });
+    const { terminal } = setup(orca, "term_x\nORCA_TERMINAL_STATUS=owned");
+    expect(await terminal.status()).toMatchObject({ state: "created", handle: "term_new" });
+    expect(orca.calls).toEqual(["terminal create"]);
+  });
+
   test("nothing at all says so in the note, so the turn is told instead of finding an empty variable", async () => {
     const { terminal } = setup(fakeOrca({ down: true }));
     const s = await terminal.status();
