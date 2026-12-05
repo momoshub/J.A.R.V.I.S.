@@ -20,6 +20,7 @@ const setup = (withRunTurn = true) => {
   const deps: CommandDeps = {
     ...base,
     bugReports,
+    slack: { ...base.slack, threadRoot: async (_channel: string, ts: string) => ts } as CommandDeps["slack"],
     clock: () => 1_000_000_000,
     roles: seededBook({ commands: listCommandInfo().map((c) => ({ name: c.name, minRole: c.minRole })) }),
     ...(withRunTurn ? { runTurn: async (req: Turn) => void turns.push(req) } : {}),
