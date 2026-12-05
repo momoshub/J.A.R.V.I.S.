@@ -17,6 +17,7 @@
  */
 import { needsThreadLookup } from "../domain/writeTargets.ts";
 import { channelParamOf, checkSlackCall, isAuditedMethod, isSlackFileUrl, type ExtraSlackMethods, type IsNotice } from "../domain/slackProxy.ts";
+import { fixGroupMentionsInCall } from "../domain/slackFormat.ts";
 import { KEEP_REPLY, stripKeepMarkerFromCall } from "../domain/selfPost.ts";
 import { RELAY_TTL_MS, postedNote, uploadedNote } from "../domain/threadBrief.ts";
 import type { ThreadBriefRepo } from "../infrastructure/db/threadBriefRepo.ts";
@@ -266,7 +267,8 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
         log(`slack proxy refused ${checked.method}: nothing left after the keep-reply marker was removed`);
         return failure(400, "no_text: the message was only the closing-reply marker, which is never posted, so nothing was sent");
       }
-      const sendParams = stripped.params;
+      // a user group written as <@S…> (or carrying the inbound :handle) is fixed here too: a turn's own posts never pass the formatter
+      const sendParams = fixGroupMentionsInCall(checked.method, stripped.params);
       if (checked.ownMessageIn) {
         const { channel, ts } = checked.ownMessageIn;
         if (!(await botWrote(channel, ts))) {

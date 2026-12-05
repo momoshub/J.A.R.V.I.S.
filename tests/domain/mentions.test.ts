@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { annotateMentions, extractMentionIds, hasContent, mentionedId } from "../../src/domain/mentions.ts";
+import { annotateGroups, annotateMentions, extractGroupIds, extractMentionIds, hasContent, mentionedId } from "../../src/domain/mentions.ts";
 
 const names: Record<string, string> = { U0USER00001: "Jarvis", U1: "Kai" };
 const resolve = (id: string) => names[id];
@@ -68,3 +68,27 @@ describe("mentionedId", () => {
   });
 });
 
+
+describe("user groups", () => {
+  const handles: Record<string, string> = { S0FAKE1234: "fake-team" };
+  const group = (id: string) => handles[id];
+
+  test("extractGroupIds collects unique group ids, plain or piped", () => {
+    expect(extractGroupIds("<!subteam^S0FAKE1234> <!subteam^S0FAKE5678|@oncall> <!subteam^S0FAKE1234>")).toEqual(["S0FAKE1234", "S0FAKE5678"]);
+    expect(extractGroupIds("<@U1> <!here>")).toEqual([]);
+  });
+
+  test("annotateGroups names a group like a user: <!subteam^S…:handle>", () => {
+    expect(annotateGroups("cc <!subteam^S0FAKE1234> now", group)).toBe("cc <!subteam^S0FAKE1234:fake-team> now");
+  });
+
+  test("a handle Slack sent is kept when the list has none, and an unknown group is left alone", () => {
+    expect(annotateGroups("<!subteam^S0FAKE5678|@oncall>", group)).toBe("<!subteam^S0FAKE5678:oncall>");
+    expect(annotateGroups("<!subteam^S0FAKE9999>", group)).toBe("<!subteam^S0FAKE9999>");
+  });
+
+  test("an already annotated group and a user mention are untouched", () => {
+    const text = "<!subteam^S0FAKE1234:fake-team> <@U1>";
+    expect(annotateGroups(text, group)).toBe(text);
+  });
+});
