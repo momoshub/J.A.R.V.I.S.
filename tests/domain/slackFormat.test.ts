@@ -16,6 +16,10 @@ describe("SLACK_FORMAT", () => {
     expect(SLACK_FORMAT).toContain("<@U123>");
     expect(SLACK_FORMAT).toContain("A bare @name notifies nobody");
   });
+
+  test("a user group is taught as <!subteam^ID>, never <@S...>", () => {
+    expect(SLACK_FORMAT).toContain("a user group is tagged <!subteam^ID>, never <@S...>");
+  });
 });
 
 describe("SLACK_BREVITY", () => {

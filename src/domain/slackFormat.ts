@@ -21,6 +21,7 @@ export const SLACK_FORMAT = `Writing for Slack (it is mrkdwn, NOT Markdown - the
 - \`inline code\` and \`\`\`code blocks\`\`\` work, and are the right way to show an id, a path, a query or an error
 - bullets are "- " at the start of a line; > quotes a line
 - mention people as <@U123>, channels as <#C123>. A bare @name notifies nobody
+- a user group is tagged <!subteam^ID>, never <@S...>
 - no em dashes or en dashes; a plain hyphen, a comma or a new sentence reads better anyway`;
 
 /**
@@ -62,7 +63,7 @@ export const toMrkdwn = (text: string): string => {
     .replace(/```[\s\S]*?```/g, stash)
     .replace(/`[^`\n]*`/g, stash);
 
-  out = out
+  out = fixGroupMentions(out)
     // **bold** / __bold__ -> *bold*. Non-greedy, and never across a blank line,
     // so an unpaired marker cannot swallow the rest of the message.
     .replace(/\*\*(?!\s)([^\n]*?[^\s*])\*\*/g, "*$1*")
@@ -77,6 +78,20 @@ export const toMrkdwn = (text: string): string => {
 
   return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => held[Number(i)] ?? "");
 };
+
+/**
+ * A user group (id starts with S) written as a user mention, `<@S123>` or
+ * `<@S123|label>`: Slack renders a broken tag and pings nobody. The group form
+ * is `<!subteam^S123>` / `<!subteam^S123|label>`. User (`U`, `W`) and bot (`B`)
+ * ids and an already correct `<!subteam^...>` never match. The inbound side
+ * names a group `<!subteam^S123:handle>` (as it names a user `<@U1:Name>`); that
+ * `:handle` is for the model's eyes only, so it is stripped here before posting.
+ * Callers hold code out first, so this never reaches inside it.
+ */
+const GROUP_AS_USER = /<@(S[A-Z0-9]+)(?::[^<>|\n]*)?(\|[^<>\n]*)?>/g;
+const GROUP_NAMED = /<!subteam\^(S[A-Z0-9]+):[^<>|\n]*(\|[^<>\n]*)?>/g;
+const fixGroupMentions = (text: string): string =>
+  text.replace(GROUP_AS_USER, "<!subteam^$1$2>").replace(GROUP_NAMED, "<!subteam^$1$2>");
 
 /**
  * An emphasis run in mrkdwn: `*bold*` or `~strike~`. The opener must not sit
@@ -107,15 +122,17 @@ export const toSlackMarkdown = (raw: string): string => {
   // written the mrkdwn way (content on the opening line, "...```" closing a
   // line) swallows that first line as its language and never closes.
   const text = normalizeFences(raw);
-  if (!text || (!text.includes("*") && !text.includes("~"))) return text;
+  if (!text || (!text.includes("*") && !text.includes("~") && !text.includes("<@S") && !text.includes("<!subteam^"))) return text;
   const held: string[] = [];
   const stash = (s: string): string => {
     held.push(s);
     return `\u0000${held.length - 1}\u0000`;
   };
-  const out = text
-    .replace(/```[\s\S]*?```/g, stash)
-    .replace(/`[^`\n]*`/g, stash)
+  const out = fixGroupMentions(
+    text
+      .replace(/```[\s\S]*?```/g, stash)
+      .replace(/`[^`\n]*`/g, stash),
+  )
     .replace(/<[^<>\s][^<>\n]*>/g, stash)
     .replace(/\]\([^)\s]*\)/g, stash)
     .replace(BOLD, "**$1**")

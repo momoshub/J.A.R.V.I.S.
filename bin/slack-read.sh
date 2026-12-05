@@ -46,6 +46,12 @@
 # users.info, the message gets a `user_name` field and every mention becomes
 # `<@U…:name>`, the same shape inbound mentions already arrive in. An id that
 # cannot be resolved stays as it is, never guessed.
+#
+# A user-group tag gets the same treatment: Slack sends `<!subteam^S…>` with no
+# handle, so a model reading it guesses a `<@S…>` user mention, which pings
+# nobody. ONE usergroups.list per read (only when a group is tagged) names every
+# group, `<!subteam^S…>` -> `<!subteam^S…:handle>`. Without the usergroups:read
+# scope, or on any failure, the tag stays as it is and the reason goes to stderr.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -155,12 +161,28 @@ name_users() {
   for id in $(printf '%s' "$raw" | user_ids); do
     printf '%s\t%s\n' "$id" "$(api users.info "user=$id" | tr -d '\n')" >> "$lookups"
   done
+  if printf '%s' "$raw" | grep -q '<!subteam^'; then
+    local groups; groups=$(api usergroups.list | tr -d '\n')
+    if ! ok "$groups"; then
+      echo "note: usergroups.list failed ($(err "$groups")); user groups stay bare ids (the Slack app needs usergroups:read)" >&2
+    fi
+    printf 'GROUPS\t%s\n' "$groups" >> "$lookups"
+  fi
   printf '%s' "$raw" | LOOKUPS="$lookups" python3 -c '
 import json, os, re, sys
 raw = sys.stdin.read()
 names = {}
+groups = {}
 for line in open(os.environ["LOOKUPS"], encoding="utf-8").read().splitlines():
     uid, _, body = line.partition("\t")
+    if uid == "GROUPS":
+        try:
+            for g in json.loads(body).get("usergroups") or []:
+                if g.get("id") and g.get("handle"):
+                    groups[g["id"]] = g["handle"]
+        except Exception:
+            pass
+        continue
     try:
         u = json.loads(body).get("user") or {}
     except Exception:
@@ -174,11 +196,15 @@ try:
     def mention(mt):
         uid = mt.group(1)
         return "<@%s:%s>" % (uid, names[uid]) if uid in names else mt.group(0)
+    def group(mt):
+        handle = groups.get(mt.group(1)) or (mt.group(2) or "").lstrip("@").strip()
+        return "<!subteam^%s:%s>" % (mt.group(1), handle) if handle else mt.group(0)
     for m in d.get("messages", []):
         if m.get("user") in names:
             m["user_name"] = names[m["user"]]
         if "text" in m:
             m["text"] = re.sub(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>", mention, m["text"])
+            m["text"] = re.sub(r"<!subteam\^(S[A-Z0-9]+)(?:\|([^>]*))?>", group, m["text"])
     json.dump(d, sys.stdout, ensure_ascii=False)
 except Exception:
     sys.stdout.write(raw)
