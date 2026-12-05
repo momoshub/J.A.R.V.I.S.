@@ -349,4 +349,15 @@ describe("threadRoot reads Slack's real thread shape", () => {
     expect(await answering([]).threadRoot!("C7", REPLY)).toBeUndefined();
     expect(await answering([{ ts: ROOT, text: "other" }]).threadRoot!("C7", REPLY)).toBeUndefined();
   });
+
+  const failing = (err: unknown) =>
+    createSlackAdmin({ conversations: { replies: async () => { throw err; } } } as unknown as WebClient);
+
+  test("Slack saying the thread or message is not there is an answer (undefined); any other failure is rethrown", async () => {
+    for (const code of ["thread_not_found", "message_not_found", "channel_not_found"]) {
+      expect(await failing(Object.assign(new Error(code), { data: { error: code } })).threadRoot!("C7", REPLY)).toBeUndefined();
+    }
+    await expect(failing(Object.assign(new Error("ratelimited"), { data: { error: "ratelimited" } })).threadRoot!("C7", REPLY)).rejects.toThrow("ratelimited");
+    await expect(failing(new Error("socket hang up")).threadRoot!("C7", REPLY)).rejects.toThrow("socket hang up");
+  });
 });
