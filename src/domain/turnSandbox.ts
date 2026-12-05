@@ -75,6 +75,7 @@ export const CONTAINER_PASS_ENV: readonly string[] = [
   "BOT_MCP_ACCESS",
   "BOT_MCP_DENY",
   "ORCA_TERMINAL_HANDLE",
+  "ORCA_TERMINAL_STATUS",
 ];
 
 /** Names no container ever gets, even if a caller asks: the dashboard's shared secret and anything that names the admin surface. */

@@ -666,6 +666,21 @@ describe("createClaudeCliLlm", () => {
     });
   });
 
+  test("a turn whose terminal could not be built is told in ORCA_TERMINAL_STATUS, not left with a silent empty handle", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ORCA_TERMINAL_STATUS]\\"}"`,
+    );
+    const broken = createClaudeCliLlm({
+      binPath: bin,
+      turnEnv: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toContain("unavailable");
+    const ok = createClaudeCliLlm({ binPath: bin, turnEnv: async () => ({ ORCA_TERMINAL_STATUS: "created: term_new" }) });
+    expect(await ok.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[created: term_new]");
+  });
+
   test("every turn carries the bot's own Orca handle, never an inherited one", async () => {
     // a `claude -p` turn is no Orca pane, so `orca orchestration run-create`
     // refused it until the bot handed it a terminal of its own.
@@ -692,6 +707,9 @@ describe("createClaudeCliLlm", () => {
           throw new Error("orca exploded");
         },
       });
+      expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[]");
+      // ...and an inherited handle is still removed rather than borrowed
+      process.env.ORCA_TERMINAL_HANDLE = "term_someone-elses-pane";
       expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[]");
     } finally {
       if (before === undefined) delete process.env.ORCA_TERMINAL_HANDLE;

@@ -626,18 +626,23 @@ const main = async () => {
     : undefined;
   // Subagent, Orca worker and Plan models, read per turn like the role models.
   const agentModels = () => agentModelsOf((kind) => settings.get(modelKey(kind)));
-  const turnEnv = async () => ({
-    ORCA_TERMINAL_HANDLE: await orcaTerminal?.handle(),
-    ...agentModelEnv(agentModels()),
-    // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
-    // loopback URL, no secret: the credential is the per-turn ticket.
-    BOT_SLACK_CALL: slackCallScript,
-    // The code-mode MCP CLI (`bun "$BOT_MCP_CLI" call ...`): a big result goes to a file, not the context.
-    BOT_MCP_CLI: join(import.meta.dir, "..", "bin", "mcp.ts"),
-    JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
-    // The servers kept out of Orca workers and the helper the worker-start prompts run first.
-    ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
-  });
+  const turnEnv = async () => {
+    const orca = await orcaTerminal?.status();
+    return {
+      ORCA_TERMINAL_HANDLE: orca?.handle,
+      // One line on how good the handle is (created anew, unverified, none): an empty handle is never silent.
+      ORCA_TERMINAL_STATUS: orca?.note,
+      ...agentModelEnv(agentModels()),
+      // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
+      // loopback URL, no secret: the credential is the per-turn ticket.
+      BOT_SLACK_CALL: slackCallScript,
+      // The code-mode MCP CLI (`bun "$BOT_MCP_CLI" call ...`): a big result goes to a file, not the context.
+      BOT_MCP_CLI: join(import.meta.dir, "..", "bin", "mcp.ts"),
+      JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
+      // The servers kept out of Orca workers and the helper the worker-start prompts run first.
+      ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
+    };
+  };
   // A turn's environment is the bot's without its secrets. Names only, never values.
   const withheld = scrubSecretEnv(process.env, new Set(config.turnEnvPassthrough)).removed;
   console.log(
@@ -1095,6 +1100,8 @@ const main = async () => {
         },
         peekTurn: peekStanding(commandTickets),
         redeemWorker: workerTickets.redeem,
+        // a turn whose process carries no ORCA_TERMINAL_HANDLE still orchestrates from the bot's own terminal
+        ownHandle: async () => (await orcaTerminal?.status())?.handle,
         users,
         roles,
         allowedOwners: config.githubApp.allowedOwners,
