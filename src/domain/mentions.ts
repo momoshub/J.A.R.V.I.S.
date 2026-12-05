@@ -46,3 +46,23 @@ export const mentionedId = (token: string | undefined): string | undefined => {
 
 /** True if `text` has anything beyond mentions and whitespace. */
 export const hasContent = (text: string): boolean => text.replace(ANY_MENTION, "").trim().length > 0;
+
+/** A user-group tag as Slack sends it, `<!subteam^S123>`, or piped `<!subteam^S123|@handle>` (not an annotated one). */
+const GROUP_TOKEN = /<!subteam\^(S[A-Z0-9]+)(?:\|@?([^<>\n]*))?>/g;
+
+/** Unique user-group ids referenced by `<!subteam^S…>` tags in `text`. */
+export const extractGroupIds = (text: string): string[] => [...new Set([...text.matchAll(GROUP_TOKEN)].map((m) => m[1]!))];
+
+/**
+ * Rewrite each user-group tag to `<!subteam^S…:handle>` using `resolve` (the
+ * handle without `@`), the way a user arrives as `<@U1:Name>`. Slack sends the
+ * tag with no handle, so without this the model sees an unnamed id and guesses a
+ * user mention. A handle Slack did send (`|@handle`) is kept when `resolve` has
+ * none; with neither, the tag is left exactly as it came. The outbound formatter
+ * strips the `:handle` again.
+ */
+export const annotateGroups = (text: string, resolve: (id: string) => string | undefined): string =>
+  text.replace(GROUP_TOKEN, (full, id: string, piped: string | undefined) => {
+    const handle = (resolve(id) ?? piped)?.trim().replace(/^@/, "");
+    return handle ? `<!subteam^${id}:${handle}>` : full;
+  });

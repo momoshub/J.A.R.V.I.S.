@@ -72,7 +72,7 @@ import {
   MENU_VIEW,
   needsArguments,
 } from "../../domain/commandMenu.ts";
-import { annotateMentions, extractMentionIds, hasContent } from "../../domain/mentions.ts";
+import { annotateGroups, annotateMentions, extractGroupIds, extractMentionIds, hasContent } from "../../domain/mentions.ts";
 import { isTimeout } from "../../domain/threadSession.ts";
 import { toMrkdwn } from "../../domain/slackFormat.ts";
 import { MAX_BLOCKS, readableText, toBlockMessage, type Block } from "../../domain/blockKit.ts";
@@ -319,6 +319,27 @@ const fetchDisplayName = async (client: SlackClient, userId: string): Promise<st
   }
 };
 
+/** How long a `usergroups.list` answer (or a failure of it) is kept: groups are renamed rarely, and a missing scope should not be retried per message. A group created or renamed inside the window stays bare or keeps its old handle until it ends. */
+export const GROUP_NAMES_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Handle (without `@`) of every user group, from ONE `usergroups.list`. Never throws: a missing
+ * `usergroups:read` scope or any other failure gives an empty map and says why through `log`, so a
+ * group stays a bare id and no name is guessed.
+ */
+export const fetchGroupHandles = async (client: SlackClient, log: (msg: string) => void): Promise<ReadonlyMap<string, string>> => {
+  try {
+    if (!client.apiCall) return new Map();
+    const res = (await client.apiCall("usergroups.list", {})) as { ok?: boolean; error?: string; usergroups?: { id?: string; handle?: string }[] };
+    if (res.ok === false) throw new Error(res.error ?? "not ok");
+    return new Map((res.usergroups ?? []).flatMap((g) => (g.id && g.handle ? [[g.id, g.handle] as const] : [])));
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    log(`usergroups.list failed (${why}${/missing_scope/.test(why) ? ": the Slack app needs the usergroups:read scope" : ""}); user groups stay bare ids`);
+    return new Map();
+  }
+};
+
 /** The slice of Bolt's slash-command listener args we use. */
 type SlashArgs = {
   command: {
@@ -486,10 +507,21 @@ export const createHandler =
     nameCache.set(id, name);
     return name;
   };
-  // Annotate every `<@ID>` in the text with the resolved name for the model.
+  // User-group handles, one `usergroups.list` kept for GROUP_NAMES_TTL_MS (a failure too).
+  let groups: { at: number; handles: ReadonlyMap<string, string> } | undefined;
+  const groupHandles = async (client: SlackClient): Promise<ReadonlyMap<string, string>> => {
+    if (groups && Date.now() - groups.at < GROUP_NAMES_TTL_MS) return groups.handles;
+    const handles = await fetchGroupHandles(client, log);
+    groups = { at: Date.now(), handles };
+    return handles;
+  };
+  // Annotate every `<@ID>` and `<!subteam^ID>` in the text with the resolved name for the model.
   const annotate = async (client: SlackClient, text: string): Promise<string> => {
     await Promise.all(extractMentionIds(text).map((id) => resolveName(client, id)));
-    return annotateMentions(text, (id) => nameCache.get(id));
+    const named = annotateMentions(text, (id) => nameCache.get(id));
+    if (extractGroupIds(named).length === 0) return named;
+    const handles = await groupHandles(client);
+    return annotateGroups(named, (id) => handles.get(id));
   };
 
   return async (msg: Incoming): Promise<void> => {

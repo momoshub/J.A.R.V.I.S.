@@ -32,9 +32,9 @@ secretGroup = 1
 # silently skips files (U3.../C5... ids)
 
   [[rules.allowlists]]
-  description = "the fake ids the tests use: a role word plus a counter (U0OWNER0001, U0PAL0007, C0TEST0000N, U0NUISANCE), U0123456789, and the user id Slack's own API docs use as their example. Explicit words, so a random real id does not slip through"
+  description = "the fake ids the tests use: a role word plus a counter (U0OWNER0001, U0PAL0007, C0TEST0000N, U0NUISANCE), U0123456789, the user id Slack's own API docs use as their example, and the user/user-group fakes of the group-mention tests (S0FAKE1234, U0FAKE0001, B0FAKE1234). Explicit words, so a random real id does not slip through"
   regexTarget = "secret"
-  regexes = ['''^[UCDGW]0(?:OWNER|PAL|ALEX|TEST|BOT|DEV|USER|REVIEW|EXE|GONE|SNUBBED|ADMIN|TEAM|NUISANCE|OTHER|DM|STRANGE)[0-9N]*$''', '''^U0123456789$''', '''^U024BE7LH$''']
+  regexes = ['''^[UCDGW]0(?:OWNER|PAL|ALEX|TEST|BOT|DEV|USER|REVIEW|EXE|GONE|SNUBBED|ADMIN|TEAM|NUISANCE|OTHER|DM|STRANGE)[0-9N]*$''', '''^U0123456789$''', '''^U024BE7LH$''', '''^[USWB]0FAKE[0-9]+$''']
 
   [[rules.allowlists]]
   description = "this config's own pattern lines (regex, regexes, keywords), which have to spell out what they hunt. Whole lines only: a trailing comment, a description or any other line here is still scanned (by the no-defaults pass, since gitleaks' defaults skip this file)"
