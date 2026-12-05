@@ -619,8 +619,12 @@ A small fix may also get a PR, but never a second one: if a writer already holds
 the job (a claim bound to the same thread, or on a `bug:` / `journey:` / `branch:`
 key the report names) the ticket opens no PR and links the existing worker and PR
 instead, and when it does fix it takes a claim for the run so a writer started
-meanwhile in the same thread is refused (a writer in another thread can still take
-a `bug:` key the report named while the ticket runs).
+meanwhile in the same thread is refused, and keeps that claim after the run when
+it opened a PR (12 hours, or until someone runs `claim release` on it) so a writer
+started while the PR is in review does not open a second one. A run that is not
+allowed a PR is also refused `gh pr create` by its tool policy, not just asked not
+to. A writer in another thread can still take a `bug:` key the report named while
+the ticket runs, and a PR closed by hand keeps its claim until the 12 hours pass.
 
 When the issue is not trivial it adds a short **Risk** section, and that section
 is *measured*: "47 accounts hit this in the last 24h, rising" rather than

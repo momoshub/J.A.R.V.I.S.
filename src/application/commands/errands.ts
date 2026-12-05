@@ -2,6 +2,7 @@
 
 import { notePrompt } from "../../domain/notePrompt.ts";
 import { closePrompt } from "../../domain/closePrompt.ts";
+import { NO_NEW_PR } from "../../domain/workerRoles.ts";
 import {
   canRaiseTickets,
   describeRepoScope,
@@ -13,7 +14,7 @@ import { logSourceOrder } from "../../domain/investigation.ts";
 import { investigatePrompt } from "../../domain/investigatePrompt.ts";
 import { fanoutPrompt } from "../../domain/fanoutPrompt.ts";
 import { readPrompt } from "../../domain/readPrompt.ts";
-import { claimsCoveringTicket, holderLine, ticketFixKey, ticketJobKeys } from "../../domain/writerClaim.ts";
+import { claimsCoveringTicket, holderLine, prClaimRef, ticketFixKey, ticketJobKeys } from "../../domain/writerClaim.ts";
 import { isClaudeAuthError } from "../../domain/threadSession.ts";
 import { parseNoteArgs } from "../../domain/noteTarget.ts";
 import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
@@ -23,6 +24,9 @@ import { PERM } from "../../domain/permissions.ts";
 
 /** a ticket reads the SOP, the thread and the code, and may open a PR. */
 const TICKET_TIMEOUT_MS = 900_000;
+/** `gh pr create` or the app helper's `pr-create`, by whatever path or env prefix. */
+const OPENS_PR = /\bgh pr create\b|\bgithub-app\.sh\s+pr-create\b/i;
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
 
 /** Publishing reads a file and builds a page; it is not a research task. */
 const NOTE_TIMEOUT_MS = 300_000;
@@ -414,7 +418,6 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       // A preset task: full access regardless of who asked, and a long timeout -
       // it reads the SOP, the thread, the code, and may open a PR.
       const full = deps.toolPolicy?.("owner") ?? { skipPermissions: true };
-      const policy = { ...full, timeoutMs: TICKET_TIMEOUT_MS };
       const name = botNameOf(deps);
 
       // One writer per job: a claim held by this thread (a worker bound to it) or on a key the report names means the fix is
@@ -428,10 +431,26 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       const fixKey = claims && covering.length === 0 ? ticketFixKey(who, now) : undefined;
       const inFlight = covering.map((c) => `${c.key}: ${holderLine(c, now)}`);
       let taken = false;
-      const release = () => {
-        if (claims && fixKey && taken) claims.release(fixKey, who, false);
+      // The PR this run opened, if any: `url` stays undefined when the run never printed it.
+      let opened: { url?: string } | undefined;
+      const sawPr = (command: string, output?: string) => {
+        if (!OPENS_PR.test(command)) return;
+        opened = { url: PR_URL.exec(output ?? "")?.[0] ?? opened?.url };
       };
-      // The claim is taken inside the try, so every path out of the run releases it.
+      // `complete` has no event stream: the PR url in what the run says is the only sign (a url it merely mentions only holds the claim
+      // until the PR TTL, never longer). Only a run that took the claim has a claim to keep.
+      const sawPrIn = (out: string) => {
+        const url = taken ? PR_URL.exec(out)?.[0] : undefined;
+        if (url) opened = { url };
+      };
+      // End of the run. A fix that opened a PR keeps its claim, bound to the PR, so a writer started in this thread later is still
+      // refused while it is in review (the coordinator's tick ends it after PR_CLAIM_MS); with no PR, or no thread to guard, it is released.
+      const settle = () => {
+        if (!claims || !fixKey || !taken) return;
+        if (opened && who.threadTs !== "") claims.bind([fixKey], prClaimRef(opened.url), who);
+        else claims.release(fixKey, who, false);
+      };
+      // The claim is taken inside the try, so every path out of the run settles it.
       const takeClaim = () => {
         const r = claims && fixKey ? claims.take([fixKey], { ...who, actor: actor.slackId }, { ticketFix: true }) : undefined;
         taken = r?.ok === true;
@@ -440,6 +459,12 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
 
       try {
         takeClaim();
+        // After the take: a refused take is also "someone holds this", and the run must not be able to open the second PR.
+        const policy = {
+          ...full,
+          timeoutMs: TICKET_TIMEOUT_MS,
+          ...(inFlight.length > 0 ? { disallowedTools: [...new Set([...(full.disallowedTools ?? []), ...NO_NEW_PR])] } : {}),
+        };
         const params = {
           system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, reviewer, inFlight),
           messages: [{ role: "user" as const, content: report }],
@@ -454,6 +479,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         };
         if (!reply) {
           const out = await deps.llm.complete(params);
+          sawPrIn(out);
           return out.trim() || "I could not raise that one.";
         }
 
@@ -468,6 +494,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
               void reply(line);
             };
             out = await deps.llm.stream(params, (ev) => {
+              if (ev.type === "tool" && ev.status !== "error") sawPr(ev.command ?? ev.title, ev.output);
               if (ev.type !== "tool" || ev.status !== "complete") return;
               const ran = (ev.command ?? ev.title).toLowerCase();
               if (/mcp: 🔌 [^\n]*notion-create-pages/.test(ran)) announce("📝 created the ticket");
@@ -476,6 +503,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
             });
           } else {
             out = await deps.llm.complete(params);
+            sawPrIn(out);
           }
         } catch (err) {
           // The known failure mode of running on the host session: it lapsed. Say
@@ -489,7 +517,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         await reply(out.trim() || "I could not raise that one.");
         return "";
       } finally {
-        release();
+        settle();
       }
     },
   },

@@ -113,6 +113,12 @@ const NO_REST_WRITES = ["gh api*/git/commits:*", "gh api*/git/trees:*", "gh api*
 /** Global git options in front of the subcommand (`git -c k=v push`, `--git-dir`, `--no-pager`) get past the per-subcommand rules. */
 const GIT_OPTIONS = ["git -*"];
 
+/**
+ * A run that must not open a PR (a ticket whose job already has a writer): the denial is the lever that refuses, it holds
+ * next to `--dangerously-skip-permissions`. `gh api` can still POST a pull, as for every role here that only denies `gh pr`.
+ */
+export const NO_NEW_PR: readonly string[] = [...denyBash("gh pr create:*", "gh pr edit:*"), ...githubApp("pr-create")];
+
 /** Every way to put a commit, a branch or a merge on the remote or into a checkout the role does not own. */
 const GIT_WRITES = denyBash("git push:*", "git -C * push:*", "git commit:*", "git -C * commit:*", "git add:*", "git -C * add:*", "git merge:*", "git -C * merge:*", "git rebase:*", "git reset:*", "git cherry-pick:*", "git revert:*", "git tag:*", "git stash:*", "git checkout:*", "git switch:*", "git restore:*", "git apply:*", "git am:*");
 const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...denyBash(...GH_API_MUTATIONS.map((m) => `${m}:*`), ...GRAPHQL_WRITES.map((m) => `${m}:*`))];

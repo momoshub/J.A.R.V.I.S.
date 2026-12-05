@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLAIM_MAX_MS,
+  PR_CLAIM_MS,
   PENDING_CLAIM_MS,
   claimFindings,
   claimsCoveringTicket,
   findingLine,
   parseClaimKey,
+  prClaimRef,
   refusalText,
   takeVerdict,
   ticketFixKey,
@@ -80,6 +82,26 @@ describe("claimFindings", () => {
 
   test("a claim older than any worker's life is released even with no verdict on its worker", () => {
     expect(claimFindings([claim()], new Set(), CLAIM_MAX_MS)).toEqual([{ kind: "dead", claim: claim() }]);
+  });
+});
+
+describe("a ticket fix's claim bound to its PR", () => {
+  const pr = (over: Partial<ClaimFacts> = {}) => claim({ key: "branch:ticket-fix/C1-1.1", dispatchId: prClaimRef("https://github.com/a/b/pull/9"), ...over });
+
+  test("it is never stale, never dead and never past a worker's life: only its own bound ends it", () => {
+    expect(prClaimRef(undefined)).toBe("pr:unknown");
+    expect(claimFindings([pr()], new Set(), PR_CLAIM_MS - 1)).toEqual([]);
+    expect(claimFindings([pr()], new Set(["pr:https://github.com/a/b/pull/9"]), PR_CLAIM_MS - 1)).toEqual([]);
+    expect(PR_CLAIM_MS).toBeGreaterThan(PENDING_CLAIM_MS);
+    const f = claimFindings([pr()], new Set(), PR_CLAIM_MS);
+    expect(f).toEqual([{ kind: "pr-expired", claim: pr() }]);
+    expect(findingLine(f[0]!, PR_CLAIM_MS)).toContain("pull/9");
+  });
+
+  test("it still covers the thread, and the holder is worded as a PR, not a worker", () => {
+    expect(claimsCoveringTicket([pr()], { channelId: "C1", threadTs: "1.1" }, [])).toEqual([pr()]);
+    expect(refusalText("branch:ticket-fix/C1-1.1", pr(), 60_000)).toContain("a ticket fix that opened https://github.com/a/b/pull/9");
+    expect(takeVerdict([pr()], { channelId: "C1", threadTs: "1.1" }).ok).toBe(false);
   });
 });
 
