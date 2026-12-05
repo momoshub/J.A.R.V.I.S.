@@ -102,8 +102,8 @@ describe("computeGaps", () => {
 
   test("the round cap, skipped rounds, a fix with no review, a review with no fix", () => {
     const rounds = (n: number): FlowItem[] => Array.from({ length: n }, (_, k) => review(`review-${k + 1}`, k + 1, `2026-01-01T${String(10 + k).padStart(2, "0")}:00:00Z`, H1, "changes"));
-    expect(kinds(clean({ items: rounds(16) }))).toContain("round-cap");
-    expect(kinds(clean({ items: rounds(15) }))).not.toContain("round-cap");
+    expect(kinds(clean({ items: rounds(4) }))).toContain("round-cap");
+    expect(kinds(clean({ items: rounds(3) }))).not.toContain("round-cap");
     expect(kinds(clean({ items: [review("review-3", 3, "2026-01-01T10:00:00Z", H2, "clean")] }))).toContain("round-skipped");
     expect(kinds(clean({ items: [comment("comment-1", "2026-01-01T09:00:00Z", "[fix round 1]\nx", "writer")] }))).toContain("fix-without-review");
     expect(kinds(clean({ items: [review("review-1", 1, "2026-01-01T10:00:00Z", H1, "changes"), review("review-2", 2, "2026-01-01T11:00:00Z", H2, "clean")] }))).toContain("review-without-fix");
@@ -137,11 +137,24 @@ describe("computeGaps", () => {
     expect(kinds(verify)).toContain("verdict-contradicted");
   });
 
-  test("the review round cap is 15", () => {
-    expect(REVIEW_ROUND_CAP).toBe(15);
+  test("the review round cap is 3", () => {
+    expect(REVIEW_ROUND_CAP).toBe(3);
     const rounds = (n: number): FlowItem[] => Array.from({ length: n }, (_, k) => review(`review-${k + 1}`, k + 1, `2026-01-01T${String(10 + k).padStart(2, "0")}:00:00Z`, H1, "changes"));
-    expect(kinds(clean({ items: rounds(16) }))).toContain("round-cap");
-    expect(kinds(clean({ items: rounds(15) }))).not.toContain("round-cap");
+    expect(kinds(clean({ items: rounds(4) }))).toContain("round-cap");
+    expect(kinds(clean({ items: rounds(3) }))).not.toContain("round-cap");
+    expect(computeGaps(clean({ items: rounds(4) })).find((g) => g.kind === "round-cap")?.detail).toContain("cap of 3");
+  });
+
+  test("an unbacked or stale probe figure stays a blocking gap: nothing marks a gap as wording", () => {
+    const unbacked = computeGaps(clean({ prBody: "probe: 6 wins", items: [] }));
+    expect(unbacked.map((g) => g.kind)).toContain("number-without-artifact");
+    const stale = computeGaps(clean({ prBody: `probe: 6 wins on ${H1.slice(0, 7)}`, items: [] }));
+    expect(stale.map((g) => g.kind)).toContain("number-not-on-head");
+    const b = buildFlowAuditBrief(clean({ prBody: "probe: 6 wins", items: [] }));
+    expect(b).toContain("[number-without-artifact]");
+    expect(b).not.toContain("does not block]");
+    expect(b).toContain("is never WORDING by default: it blocks");
+    expect(b).toContain("A figure with NO report behind it, or a report on an older sha");
   });
 
   test("gap ids are numbered in order", () => {
@@ -182,6 +195,18 @@ describe("parseFlowAudit / flowAuditProblem", () => {
       expect(parseFlowAudit(audit())).toEqual({ ok: true, verdict: "clean", sha: H2 });
       expect(parseFlowAudit(`${audit()}trailing words`)).toMatchObject({ ok: false });
     });
+  });
+
+  test("a WORDING row does not block a clean audit; a FALSE or UNSUPPORTED one beside it still does", () => {
+    const wording = audit({ status: "SUPPORTED", extra: "| 2 | PR body says 7 tests | pr-body | the run shows 9 | WORDING |\n" });
+    expect(parseFlowAudit(wording)).toEqual({ ok: true, verdict: "clean", sha: H2 });
+    expect(flowAuditProblem(wording, H2)).toBeUndefined();
+    expect(flowAuditProblem(audit({ status: "WORDING" }), H2)).toBeUndefined();
+    expect(flowAuditProblem(audit({ extra: "| 2 | a doc sentence | pr | x | **WORDING** |\n" }), H2)).toBeUndefined();
+    for (const bad of ["FALSE", "UNSUPPORTED"]) expect(flowAuditProblem(audit({ extra: `| 2 | a | pr | x | WORDING |\n| 3 | b | pr | x | ${bad} |\n` }), H2)).toContain("UNSUPPORTED or FALSE row");
+    // a WORDING that is only part of a longer cell is no status
+    expect(parseFlowAudit(audit({ extra: "| 2 | a | pr | x | WORDING only |\n" }))).toMatchObject({ ok: false });
+    expect(claimRows("| 2 | x | WORDING |").map((r) => r.status)).toEqual(["WORDING"]);
   });
 
   test("two VERDICT lines are rejected, whichever order", () => {
@@ -339,6 +364,14 @@ describe("buildFlowAuditBrief", () => {
     expect(brief).toContain("a.ts | 2 +-");
     expect(brief).toContain("### AGENTS.md");
   });
+  test("tells the auditor wording never blocks, a real flow gap does, and the audit runs once", () => {
+    expect(brief).toContain("WORDING (see below)");
+    expect(brief).toContain("It never blocks the merge");
+    expect(brief).toContain("so the writer collects them into one follow-up fix, not a new review round");
+    expect(brief).toContain("is never WORDING: that is a real flow gap");
+    expect(brief).toContain("You audit once, on the final head");
+    expect(brief).toContain("review round cap: 3");
+  });
   test("asks for the table, HEAD, and exactly one VERDICT line", () => {
     expect(brief).toContain("SUPPORTED");
     expect(brief).toContain("UNSUPPORTED");
@@ -346,7 +379,7 @@ describe("buildFlowAuditBrief", () => {
     expect(brief).toContain("History alone never blocks the merge");
     expect(brief).toContain("VERDICT: bullshit found");
     expect(brief).toContain("no other line of the comment is a VERDICT line");
-    expect(brief).toContain("every row is SUPPORTED or CORRECTED");
+    expect(brief).toContain("every row is SUPPORTED, CORRECTED or WORDING");
     expect(brief).not.toContain("every row is SUPPORTED and");
     expect(brief).toContain("is for you to establish from the record");
   });
