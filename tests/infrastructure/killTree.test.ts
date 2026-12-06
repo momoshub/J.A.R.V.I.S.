@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { killTree, stopProcess } from "../../src/infrastructure/llm/killTree.ts";
+import { killTree, releasable, stopProcess, trackGroup } from "../../src/infrastructure/llm/killTree.ts";
 
 const alive = (pid: number): boolean => {
   try {
@@ -67,5 +67,57 @@ describe("stopProcess", () => {
     await Bun.sleep(1200);
 
     expect(alive(pid)).toBe(false);
+  });
+});
+
+describe("bug #60: a stop that races the client's own forks", () => {
+  const pgrepAll = (pattern: string): number[] =>
+    new TextDecoder()
+      .decode(Bun.spawnSync({ cmd: ["pgrep", "-f", pattern], stdout: "pipe", stderr: "ignore" }).stdout)
+      .split("\n")
+      .map((l) => Number(l.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+
+  test("a detached client dies with everything it forked, even a stop sent the instant it spawned", async () => {
+    // measured before the fix: `sh -c "sleep N; true"` stopped 0-3 ms after spawn left the sleep orphaned on init,
+    // holding the turn's pipes, in ~20% of runs
+    for (let i = 0; i < 10; i++) {
+      const proc = Bun.spawn({ cmd: ["sh", "-c", "sleep 31702; true"], stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
+      trackGroup(proc);
+      stopProcess(proc, 300);
+      await Bun.sleep(i % 2 ? 0 : 5);
+    }
+    await Bun.sleep(900);
+    expect(pgrepAll("sleep 31702")).toEqual([]);
+  });
+
+  test("the hard kill sweeps the group after the leader is already gone", async () => {
+    // the leader dies on SIGTERM, its child ignores it and is reparented: only the group still names it
+    const proc = Bun.spawn({
+      cmd: ["sh", "-c", "(trap '' TERM; sleep 31703) & wait"],
+      stdout: "ignore",
+      stderr: "ignore",
+      detached: true,
+    });
+    trackGroup(proc);
+    await Bun.sleep(300);
+    expect(pgrepAll("sleep 31703").length).toBeGreaterThan(0);
+    stopProcess(proc, 300);
+    await Bun.sleep(900);
+    expect(pgrepAll("sleep 31703")).toEqual([]);
+  });
+
+  test("a stream the holder keeps open is let go once released", async () => {
+    const proc = Bun.spawn({ cmd: ["sh", "-c", "sleep 31704 & wait"], stdout: "pipe", stderr: "ignore", detached: true });
+    await Bun.sleep(200);
+    process.kill(proc.pid!, "SIGKILL"); // the leader only: the sleep keeps the pipe
+    let release!: () => void;
+    const out = new Response(releasable(proc.stdout, new Promise<void>((r) => (release = r)))).text();
+    setTimeout(release, 100);
+    const t0 = performance.now();
+    expect(await out).toBe("");
+    expect(await proc.exited).toBe(137);
+    expect(performance.now() - t0).toBeLessThan(2000);
+    process.kill(-proc.pid!, "SIGKILL");
   });
 });

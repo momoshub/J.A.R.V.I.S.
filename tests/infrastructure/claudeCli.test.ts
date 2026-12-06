@@ -235,6 +235,30 @@ describe("createClaudeCliLlm", () => {
     });
   });
 
+  describe("bug #60: an aborted turn settles even when a descendant holds the pipe", () => {
+    const ask = { system: "s", messages: [{ role: "user" as const, content: "hi" }] };
+    const clients = {
+      "plain sleep": "#!/usr/bin/env bash\ncat >/dev/null\nsleep 30",
+      "a grandchild that outlives its parent": "#!/usr/bin/env bash\ncat >/dev/null\n(trap '' TERM; sleep 30) &\nwait",
+    };
+    for (const [name, script] of Object.entries(clients)) {
+      for (const delay of [0, 300]) {
+        for (const mode of ["complete", "stream"] as const) {
+          test(`${mode}: ${name}, aborted after ${delay}ms`, async () => {
+            const bin = fakeBin(script);
+            const llm = createClaudeCliLlm({ binPath: bin, timeoutMs: 60_000 });
+            const ac = new AbortController();
+            const t0 = performance.now();
+            const turn = mode === "complete" ? llm.complete({ ...ask, signal: ac.signal }) : llm.stream!({ ...ask, signal: ac.signal }, () => {});
+            setTimeout(() => ac.abort(), delay);
+            await turn.catch(() => undefined);
+            expect(performance.now() - t0).toBeLessThan(10_000);
+          }, 20_000);
+        }
+      }
+    }
+  });
+
   test("throws on an error result", async () => {
     const bin = fakeBin(
       `#!/usr/bin/env bash\ncat > /dev/null\necho '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}'`,
