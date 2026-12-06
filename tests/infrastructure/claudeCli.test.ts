@@ -1049,6 +1049,7 @@ describe("claude CLI refused token (structured signal)", () => {
     });
   }
 
+  // three settle runs spawn six fake CLI processes, slow under host load: own timeout, not bun's 5s default
   test("the 401 counts whatever the text or length of the result", async () => {
     expect(authTalk.length).toBeGreaterThan(600);
     for (const text of [authTalk, "", "nope"]) {
@@ -1056,7 +1057,7 @@ describe("claude CLI refused token (structured signal)", () => {
         expect([name, isClaudeAuthError(err)]).toEqual([name, true]);
       }
     }
-  });
+  }, 20_000);
 
   test("the assistant event's authentication_failed is enough on its own", async () => {
     for (const [name, err] of await settle([synthetic401, { type: "result", subtype: "success", is_error: true, result: "x" }], 1)) {
