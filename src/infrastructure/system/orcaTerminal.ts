@@ -10,8 +10,11 @@
  * So the bot keeps one terminal of its own: created once, persisted so a
  * restart of the bot reuses it, checked against Orca at most once per TTL, and
  * re-created when Orca restarted (handles do not survive that) or the pane is
- * gone. Never another pane's handle. When Orca is not running the answer is
- * simply "no handle" and the turn's rules fall back to the Agent tool.
+ * gone. Never another pane's handle. When Orca is not running and no
+ * handle was ever kept the answer is "no handle"; with one kept it is handed
+ * over as `unverified` (Orca gave no answer, so it is not called gone). Either
+ * way `ORCA_TERMINAL_STATUS` says which, and a refused call (`terminal_handle_stale`,
+ * no handle) sends the turn's rules to the Agent tool.
  */
 import { stopProcess } from "../llm/killTree.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
@@ -32,13 +35,28 @@ export type OrcaTerminalConfig = {
   log?: (line: string) => void;
 };
 
+/**
+ * What a turn is told about its terminal: the handle it gets (if any) and one
+ * line saying how good it is, so an empty handle is never silent.
+ */
+export type OrcaTerminalStatus = {
+  /** `live` Orca confirmed it, `created` it was gone and a new one was made, `unverified` Orca gave no answer so the kept one is handed over, `unavailable` there is none. */
+  state: "live" | "created" | "unverified" | "unavailable";
+  handle?: string;
+  note: string;
+};
+
 export type OrcaTerminal = {
-  /** The live handle, or undefined when Orca is not reachable. Never throws. */
+  /** The confirmed handle (live or just created), or undefined when Orca is not reachable. Never throws. */
   handle: () => Promise<string | undefined>;
+  /** Like `handle`, but a kept handle Orca was too slow to confirm is still handed over, with a note saying so. Never throws. */
+  status: () => Promise<OrcaTerminalStatus>;
 };
 
 export const ORCA_TERMINAL_TITLE = "jarvis-orchestrator";
 export const ORCA_HANDLE_TTL_MS = 60_000;
+/** How long "no confirmed handle" is believed: short, so one slow `show` does not cost every turn of the next minute its terminal. */
+export const ORCA_RETRY_MS = 5_000;
 export const ORCA_CALL_TIMEOUT_MS = 5_000;
 
 type ShowResult = { ok?: boolean; result?: { terminal?: { handle?: unknown; orphaned?: unknown } } };
@@ -72,51 +90,70 @@ export const createdHandleOf = (stdout: string): string | undefined => {
 
 export const createOrcaTerminal = (config: OrcaTerminalConfig): OrcaTerminal => {
   const ttl = config.ttlMs ?? ORCA_HANDLE_TTL_MS;
-  let known = config.load();
-  let answer: string | undefined;
+  const retry = Math.min(ttl, ORCA_RETRY_MS);
+  // A stored value that is not a terminal handle is never handed to a turn (it ends up in its env verbatim).
+  const stored = config.load();
+  let known = stored && /^term_[\w-]+$/.test(stored) ? stored : undefined;
+  let answer: OrcaTerminalStatus | undefined;
   let checkedAt: number | undefined;
-  let inflight: Promise<string | undefined> | undefined;
+  let inflight: Promise<OrcaTerminalStatus> | undefined;
   let failing = false;
 
-  const settle = async (): Promise<string | undefined> => {
-    if (known) {
-      const shown = await config.run(["terminal", "show", "--terminal", known, "--json"]);
-      const state = handleState(shown.stdout, known);
-      if (state === "live" && shown.code === 0) return known;
+  const settle = async (): Promise<OrcaTerminalStatus> => {
+    const kept = known;
+    if (kept) {
+      const shown = await config.run(["terminal", "show", "--terminal", kept, "--json"]);
+      const state = handleState(shown.stdout, kept);
+      if (state === "live" && shown.code === 0) return { state: "live", handle: kept, note: `live: ${kept}` };
       // No answer is not "gone": creating a second pane over a live one that
       // was only slow to answer would leak it.
-      if (state === "unknown") return undefined;
+      if (state === "unknown") {
+        return { state: "unverified", handle: kept, note: `unverified: Orca did not answer, using the kept terminal ${kept}; if orca says terminal_handle_stale, Orca restarted under it` };
+      }
     }
     const made = await config.run([
       "terminal", "create", "--worktree", config.worktree, "--title", ORCA_TERMINAL_TITLE, "--json",
     ]);
     const handle = made.code === 0 ? createdHandleOf(made.stdout) : undefined;
     // Not reachable: keep the old handle, it is still good if Orca was only busy.
-    if (!handle) return undefined;
+    if (!handle) return { state: "unavailable", note: "unavailable: Orca is not running or refused to open the bot's terminal; use the Agent tool instead of `orca orchestration`" };
     known = handle;
     config.save(handle);
     config.log?.(`[orca] own terminal ${handle}`);
-    return handle;
+    return { state: "created", handle, note: kept ? `created: the kept terminal ${kept} was gone (Orca restarted or the pane was closed), replaced by ${handle}` : `created: ${handle}` };
   };
 
-  const handle = (): Promise<string | undefined> => {
-    if (checkedAt !== undefined && config.now() - checkedAt < ttl) return Promise.resolve(answer);
+  const status = (): Promise<OrcaTerminalStatus> => {
+    if (checkedAt !== undefined && answer) {
+      const age = config.now() - checkedAt;
+      const good = answer.state === "live" || answer.state === "created";
+      if (age < (good ? ttl : retry)) return Promise.resolve(answer);
+    }
     // Turns that start together share one check rather than each creating a pane.
     inflight ??= settle()
-      .catch(ignoreQuietly("orca terminal check"))
-      .then((h) => {
+      .catch((e: unknown): OrcaTerminalStatus => {
+        ignoreQuietly("orca terminal check")(e);
+        return { state: "unavailable", note: "unavailable: checking the bot's Orca terminal failed; use the Agent tool instead of `orca orchestration`" };
+      })
+      .then((s) => {
         // Said once when it stops working, not on every check while it is down.
-        if (!h && !failing) config.log?.("[orca] no terminal of my own (Orca not running, or it refused the worktree); turns get no ORCA_TERMINAL_HANDLE");
-        failing = !h;
-        answer = h;
+        const confirmed = s.state === "live" || s.state === "created";
+        if (!confirmed && !failing) config.log?.(`[orca] no confirmed terminal of my own (${s.state}); turns get ${s.handle ? "the kept handle, unverified" : "no ORCA_TERMINAL_HANDLE"}`);
+        failing = !confirmed;
+        answer = s;
         checkedAt = config.now();
         inflight = undefined;
-        return h;
+        return s;
       });
     return inflight;
   };
 
-  return { handle };
+  const handle = async (): Promise<string | undefined> => {
+    const s = await status();
+    return s.state === "live" || s.state === "created" ? s.handle : undefined;
+  };
+
+  return { handle, status };
 };
 
 /** `orca <args>` on the host, bounded so a hung runtime cannot hold a turn. */
