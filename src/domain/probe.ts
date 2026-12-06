@@ -150,6 +150,124 @@ export const loadCases = (files: readonly { file: string; text: string }[]): Pro
 /** A short label for a text: its size and a hash prefix, so a report says which text it saw. */
 export const textLabel = (name: string, text: string): string => `${name} (${text.length} chars, sha256 ${createHash("sha256").update(text).digest("hex").slice(0, 8)})`;
 
+// -- oversized texts: probe only the sections the diff changed ----------------------
+
+/** Lines of the neighbouring unchanged section kept on each side of a changed run, so a slice reads in place. */
+export const SLICE_CONTEXT_LINES = 6;
+
+type Section = { readonly key: string; readonly path: readonly string[]; readonly text: string };
+
+const HEADING = /^(#{1,6})[ \t]+\S/;
+const ITEM = /^[-*][ \t]+\S/;
+/** Where a top-level list item sits in the heading stack: below every heading level. */
+const ITEM_LEVEL = 7;
+const ITEM_TITLE_CHARS = 80;
+const FENCE = /^ {0,3}(```|~~~)/;
+
+/** Split markdown at every heading outside a code fence, and with `items` also at every top-level list item (a file that is one long list under one heading, like AGENTS.md). The text before the first heading is the section keyed `(preamble)`; a key is the heading path plus its occurrence number, so a repeated heading stays distinct. */
+export const splitSections = (text: string, items = false): Section[] => {
+  const sections: Section[] = [];
+  const stack: { level: number; title: string }[] = [];
+  const seen = new Map<string, number>();
+  let path: string[] = [];
+  let key = "(preamble)";
+  let lines: string[] = [];
+  let fence: string | undefined;
+  const close = (): void => {
+    if (lines.length > 0) sections.push({ key, path, text: lines.join("\n") });
+    lines = [];
+  };
+  for (const line of text.split("\n")) {
+    const f = FENCE.exec(line);
+    if (f) fence = fence === undefined ? f[1] : fence === f[1] ? undefined : fence;
+    const h = fence === undefined && !f ? HEADING.exec(line) : null;
+    const isItem = items && fence === undefined && !f && !h && ITEM.test(line);
+    if (h || isItem) {
+      close();
+      const level = h ? (h[1] as string).length : ITEM_LEVEL;
+      while (stack.length > 0 && (stack[stack.length - 1] as { level: number }).level >= level) stack.pop();
+      path = stack.map((x) => x.title);
+      const title = h ? line.trim() : line.trim().slice(0, ITEM_TITLE_CHARS);
+      const joined = [...path, title].join(" > ");
+      const n = (seen.get(joined) ?? 0) + 1;
+      seen.set(joined, n);
+      key = `${joined}#${n}`;
+      stack.push({ level, title });
+    }
+    lines.push(line);
+  }
+  close();
+  return sections;
+};
+
+/** The chosen sections of one text, runs of neighbours joined; each run is led by the headings above it and framed by a few lines of the unchanged text on either side, with a marker where sections were left out. */
+const sliceOf = (sections: readonly Section[], chosen: ReadonlySet<string>): string => {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < sections.length) {
+    if (!chosen.has((sections[i] as Section).key)) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end + 1 < sections.length && chosen.has((sections[end + 1] as Section).key)) end++;
+    const first = sections[i] as Section;
+    const before = i > 0 ? (sections[i - 1] as Section).text.split("\n").slice(-SLICE_CONTEXT_LINES) : [];
+    const after = end + 1 < sections.length ? (sections[end + 1] as Section).text.split("\n").slice(0, SLICE_CONTEXT_LINES) : [];
+    parts.push(
+      [
+        i > 0 ? "[... unchanged sections omitted ...]" : undefined,
+        first.path.length > 0 ? `[under: ${first.path.join(" > ")}]` : undefined,
+        ...before,
+        ...sections.slice(i, end + 1).map((x) => x.text),
+        ...after,
+        end + 1 < sections.length ? "[... unchanged sections omitted ...]" : undefined,
+      ]
+        .filter((x): x is string => x !== undefined)
+        .join("\n"),
+    );
+    i = end + 1;
+  }
+  return parts.join("\n\n");
+};
+
+export type ProbeTexts =
+  | { readonly ok: true; readonly base: string; readonly candidate: string; readonly sliced: boolean; readonly note?: string }
+  | { readonly ok: false; readonly message: string };
+
+/** What the probe answers with. Both texts within `max`: untouched. Either over it: only the sections that differ (by heading section, base against candidate; by top-level list item when the sections are still too big), each with its context. Refused, with the reason, when nothing differs or the changed sections alone still exceed `max`. */
+export const probeTexts = (baseText: string, candidateText: string, max: number = MAX_TEXT_CHARS): ProbeTexts => {
+  const bySection = probeSlices(baseText, candidateText, max, false);
+  return bySection.ok ? bySection : probeSlices(baseText, candidateText, max, true);
+};
+
+const probeSlices = (baseText: string, candidateText: string, max: number, items: boolean): ProbeTexts => {
+  if (baseText.length <= max && candidateText.length <= max) return { ok: true, base: baseText, candidate: candidateText, sliced: false };
+  const why = `a text is ${Math.max(baseText.length, candidateText.length)} chars, over the ${max} a prompt or skill should be`;
+  if (baseText === candidateText) return { ok: false, message: `${why}, and base and candidate are identical, so there is no changed section to probe` };
+  const baseSections = splitSections(baseText, items);
+  const candidateSections = splitSections(candidateText, items);
+  const baseByKey = new Map(baseSections.map((s) => [s.key, s.text]));
+  const candidateKeys = new Set(candidateSections.map((s) => s.key));
+  const changed = new Set<string>();
+  for (const s of candidateSections) if (baseByKey.get(s.key) !== s.text) changed.add(s.key);
+  for (const s of baseSections) if (!candidateKeys.has(s.key)) changed.add(s.key);
+  const base = sliceOf(baseSections, changed);
+  const candidate = sliceOf(candidateSections, changed);
+  const unit = items ? "section or list item" : "section";
+  const plural = `${changed.size} changed ${unit}${changed.size === 1 ? "" : "s"}`;
+  if (base.length > max || candidate.length > max) {
+    return { ok: false, message: `${why}, and its ${plural} alone are ${Math.max(base.length, candidate.length)} chars, still over the ${max}: probe a smaller change, or split the PR` };
+  }
+  return {
+    ok: true,
+    base,
+    candidate,
+    sliced: true,
+    note: `${why}: probing only the ${plural} (${base.length} chars base, ${candidate.length} chars candidate), each with ${SLICE_CONTEXT_LINES} lines of context`,
+  };
+};
+
 // -- cost -------------------------------------------------------------------------
 
 /** What a call costs before any text: measured with the sandbox flags the script uses, ~580 input tokens. */

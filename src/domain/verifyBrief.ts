@@ -161,7 +161,7 @@ export const BOUNDARIES: readonly Boundary[] = [
     keywords: ["probe gate", "prompt guide", "steering"],
     cases: [
       "load the changed file the way its runtime does (a nested CLAUDE.md or AGENTS.md from its folder too) and check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule",
-      "the probe gate report for this file names this head and the candidate does not lose more than it wins (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`)",
+      "the probe gate report for this file names this head and the candidate does not lose more than it wins (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`; a file over the size limit, AGENTS.md for one, is probed through the sections the diff changed, so run it on that path anyway and never write \"not verified\" because of the size)",
       "read the change as an instruction to an agent: does it loosen a rule, widen what the agent may do, or contradict another steering file or the code it describes",
     ],
   },
