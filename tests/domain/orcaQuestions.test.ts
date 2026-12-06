@@ -112,7 +112,7 @@ describe("questionTurnText", () => {
     expect(set).toContain("do not retry in a loop");
     const none = questionTurnText(q, { note: "unavailable: Orca is not running" });
     expect(none).toContain("ORCA_TERMINAL_HANDLE is NOT set");
-    expect(none).toContain("(unavailable: Orca is not running)");
+    expect(none).toContain("[unavailable: Orca is not running]");
     expect(none).toContain("--from <bot terminal handle>");
     expect(none).not.toContain("is set to");
     expect(none).toContain("do not retry in a loop");
