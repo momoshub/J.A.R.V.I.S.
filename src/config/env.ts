@@ -92,6 +92,8 @@ const schema = z
     SANDBOX_TOOLS: z.string().optional(),
     CLAUDE_CWD: z.string().optional(),
     CLAUDE_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+    // How long the CLI may live on after the model ended its turn before the turn settles without it (bug #62).
+    CLAUDE_RESULT_GRACE_MS: z.coerce.number().int().positive().default(60_000),
     // Orca worktree (selector) the bot opens its own terminal in, the sender its
     // turns orchestrate from. Orca must know the folder (`orca repo list`).
     // Blank is `path:~/Workspaces`, `off` turns it off.
@@ -403,6 +405,7 @@ export type AppConfig = {
   sandboxTools: string[];
   claudeCwd?: string;
   claudeTimeoutMs: number;
+  claudeResultGraceMs: number;
   /** Where the bot's own Orca terminal is created; undefined is off. */
   orcaTerminalWorktree?: string;
   anthropicApiKey?: string;
@@ -520,6 +523,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     sandboxTools: parseList(env.SANDBOX_TOOLS),
     claudeCwd: env.CLAUDE_CWD,
     claudeTimeoutMs: env.CLAUDE_TIMEOUT_MS,
+    claudeResultGraceMs: env.CLAUDE_RESULT_GRACE_MS,
     ...(env.ORCA_TERMINAL_WORKTREE?.trim() === "off"
       ? {}
       : { orcaTerminalWorktree: env.ORCA_TERMINAL_WORKTREE?.trim() || `path:${join(homedir(), "Workspaces")}` }),

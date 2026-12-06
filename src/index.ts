@@ -248,6 +248,7 @@ const buildLlm = (
         skipPermissions: config.claudeSkipPermissions,
         cwd,
         timeoutMs: config.claudeTimeoutMs,
+        resultGraceMs: config.claudeResultGraceMs,
         onUsage,
         onToolTrace,
         turnEnv,
