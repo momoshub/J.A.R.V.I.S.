@@ -129,7 +129,7 @@ export type TurnTerminal = { readonly handle?: string; readonly note?: string };
  */
 const senderLine = (t: TurnTerminal): string =>
   t.handle
-    ? `(ORCA_TERMINAL_HANDLE is set to \`${t.handle}\` in this turn's env, so no --from; if reply fails with \`no_active_sender_terminal\`, add \`--from ${t.handle}\` once; if it still fails, do not retry in a loop: say so in one line and stop)`
+    ? `(ORCA_TERMINAL_HANDLE is set to \`${t.handle}\` in this turn's env, so no --from; run the reply exactly once, and never repeat a reply that returned a messageId; only if it fails with \`no_active_sender_terminal\`, add \`--from ${t.handle}\` once; if it still fails, do not retry in a loop: say so in one line and stop; once it is sent, tell the thread in one line what was asked and answered)`
     : `(ORCA_TERMINAL_HANDLE is NOT set in this turn's env${t.note ? ` [${t.note}]` : ""}; if reply fails with \`no_active_sender_terminal\`, add \`--from <bot terminal handle>\` once if you have that handle, otherwise do not retry in a loop: say in one line that the question could not be answered from this turn)`;
 
 /**

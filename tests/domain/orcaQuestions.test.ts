@@ -108,6 +108,10 @@ describe("questionTurnText", () => {
     expect(set).toContain("ORCA_TERMINAL_HANDLE is set to `term_bot`");
     expect(set).toContain("add `--from term_bot`");
     expect(set).not.toContain("is NOT set");
+    // the reply goes out once: a sent reply is never repeated, and the thread hears one line about it
+    expect(set).toContain("run the reply exactly once");
+    expect(set).toContain("never repeat a reply that returned a messageId");
+    expect(set).toContain("tell the thread in one line what was asked and answered");
     // both branches end in a stop, never a retry loop
     expect(set).toContain("do not retry in a loop");
     const none = questionTurnText(q, { note: "unavailable: Orca is not running" });
