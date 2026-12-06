@@ -1287,6 +1287,23 @@ describe("createClaudeCliLlm.stream", () => {
     expect(cut).toEqual([["the agent"]]);
   });
 
+  test("a subagent's own steps after the result do not keep the turn open", async () => {
+    // the resumed background agent keeps working after the answer: its steps are not a new round of the main agent
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-subagent-"));
+    const path = join(dir, "claude");
+    const ev = (o: unknown) => `echo '${JSON.stringify(o)}'`;
+    writeFileSync(
+      path,
+      `#!/usr/bin/env bash\ncat > /dev/null\n${ev({ type: "result", subtype: "success", is_error: false, result: "answered" })}\nsleep 0.1\n${ev({ type: "assistant", parent_tool_use_id: "toolu_sub", message: { content: [] } })}\nsleep 30\n`,
+    );
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, resultGraceMs: 400, timeoutMs: 60_000 });
+    const t0 = Date.now();
+    const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(final).toBe("answered");
+  });
+
   test("a later round within the grace still adds its text", async () => {
     const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-rounds-"));
     const path = join(dir, "claude");

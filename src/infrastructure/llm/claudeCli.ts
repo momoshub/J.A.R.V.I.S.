@@ -504,10 +504,10 @@ type OwnerTicket = { token: string; end: () => void };
 const ownerTicketFor = (config: ClaudeCliConfig, bill: BillingContext | undefined, policy: ToolPolicy | undefined, oauthToken?: string, useHostLogin?: boolean): OwnerTicket | undefined =>
   oauthToken || useHostLogin || !skipsPermissions(config, policy) ? undefined : config.ownerTicket?.(bill);
 
-/** How long an owner turn skips the host login after it was refused, so each turn does not pay a failed spawn. */
 /** How long a run may linger after the model ended its turn before the turn settles without it. */
 export const RESULT_GRACE_MS = 60_000;
 
+/** How long an owner turn skips the host login after it was refused, so each turn does not pay a failed spawn. */
 export const OWNER_FALLBACK_COOLDOWN_MS = 10 * 60_000;
 
 /** The activity line written when the host login was refused and the turn went on with the bot's token. */
@@ -1216,8 +1216,9 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
         }
         armSettle();
       }
-      // A new round after the answer is real activity: the process is not just lingering.
-      if (resultEvent && (e.type === "stream_event" || e.type === "assistant" || e.type === "user")) disarmSettle();
+      // A new round of the MAIN agent after the answer is real activity; a subagent's own steps (the resumed background
+      // agent working on) are exactly the lingering the grace is for.
+      if (resultEvent && typeof e.parent_tool_use_id !== "string" && (e.type === "stream_event" || e.type === "assistant" || e.type === "user")) disarmSettle();
     };
 
     const reader = procOut.getReader();
