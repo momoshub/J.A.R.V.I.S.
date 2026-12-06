@@ -86,7 +86,7 @@ import { createTurnRunner } from "./application/turnRunner.ts";
 import { expirePendingLoops, type LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
 import { createCheckValidator, createShellCheck } from "./infrastructure/system/shellCheck.ts";
-import { createOrcaCli, createOrcaTerminal } from "./infrastructure/system/orcaTerminal.ts";
+import { createOrcaCli, createOrcaTerminal, orcaTurnEnv } from "./infrastructure/system/orcaTerminal.ts";
 import { createOrcaProbe } from "./infrastructure/system/orcaProbe.ts";
 import { measureWorker, runDispatches } from "./infrastructure/system/workerTranscript.ts";
 import { createWorkerUsageRepo } from "./infrastructure/db/workerUsageRepo.ts";
@@ -635,9 +635,7 @@ const main = async () => {
   const turnEnv = async () => {
     const orca = await orcaTerminal?.status();
     return {
-      ORCA_TERMINAL_HANDLE: orca?.handle,
-      // One line on how good the handle is (created anew, unverified, none): an empty handle is never silent.
-      ORCA_TERMINAL_STATUS: orca?.note,
+      ...orcaTurnEnv(orca),
       ...agentModelEnv(agentModels()),
       // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
       // loopback URL, no secret: the credential is the per-turn ticket.
@@ -1458,6 +1456,11 @@ const main = async () => {
         clock,
         orca: createOrcaCli(),
         ready: async () => !!(await orcaTerminal.handle()),
+        // the status `turnEnv` would hand a turn started now: a hint as of delivery, the spawn reads it again later
+        terminal: async () => {
+          const env = orcaTurnEnv(await orcaTerminal.status());
+          return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
+        },
         runTurn: deps.runTurn!,
         mayRun: (id) => id === config.ownerSlackId || !!users.get(id),
         log: (msg) => console.error(`[orca-questions] ${msg}`),
