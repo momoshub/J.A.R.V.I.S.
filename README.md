@@ -1121,7 +1121,7 @@ bot links every worker to the Slack thread whose turn started it (a chat
 turn; a GitHub App turn has no thread and is not linked), reads each such
 Run's mailbox every 30 seconds, and puts any question still waiting to that
 thread as a turn opening with `[orca question]`. The turn answers it with
-`orca orchestration reply` (its text says whether the bot's terminal handle is really in the turn's env, and names the `--from` fallback) from what the thread knows, or picks the safe
+`orca orchestration reply` (its text says whether the bot's terminal handle is really in the turn's env, and names the `--from` fallback; with a handle it says to send the reply exactly once and never repeat one that returned a messageId) from what the thread knows, or picks the safe
 option and says so; it never waits on the thread. Each question is delivered
 once, a delivery a restart cut is retried while the question is still open,
 and an answered question or a finished worker gets no turn.
