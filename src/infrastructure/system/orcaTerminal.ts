@@ -55,7 +55,8 @@ export type OrcaTerminal = {
 
 /**
  * The two variables every turn's env carries about the bot's terminal. The one place that decides them: `turnEnv` in `index.ts`
- * spawns with it and the `[orca question]` turn's prompt is worded from it, so the text never says "set" about an env that is not.
+ * spawns with it and the `[orca question]` turn's prompt is worded from it. The prompt reads it at delivery and the spawn reads the
+ * status again later, so the text is a hint as of delivery, not a guarantee about the spawned env.
  */
 export const orcaTurnEnv = (status: OrcaTerminalStatus | undefined): { ORCA_TERMINAL_HANDLE: string | undefined; ORCA_TERMINAL_STATUS: string | undefined } => ({
   ORCA_TERMINAL_HANDLE: status?.handle,

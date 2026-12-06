@@ -1450,7 +1450,7 @@ const main = async () => {
         clock,
         orca: createOrcaCli(),
         ready: async () => !!(await orcaTerminal.handle()),
-        // the same status `turnEnv` hands the turn, so the prompt says what its env holds
+        // the status `turnEnv` would hand a turn started now: a hint as of delivery, the spawn reads it again later
         terminal: async () => {
           const env = orcaTurnEnv(await orcaTerminal.status());
           return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
