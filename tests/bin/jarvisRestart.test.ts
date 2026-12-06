@@ -55,6 +55,8 @@ const run = (args: string[], failOn = "", env: Record<string, string> = {}) =>
       JARVIS_REPO: repo,
       JARVIS_RELEASES_DIR: join(dir, "releases"),
       DASHBOARD_SECRET_PATH: secretFile,
+      JARVIS_RESTART_DIR: join(dir, "state"),
+      JARVIS_RESTART_FOREGROUND: "1",
       FAIL_ON: failOn,
       ...env,
     },
@@ -266,5 +268,86 @@ describe("bin/jarvis-restart.sh under the release supervisor", () => {
     expect(res.exitCode).toBe(0);
     expect(calls()).toEqual(["bun run typecheck @repo", "bun test @repo", "bun run build:web @repo", "curl"]);
     expect(current()).toBeUndefined();
+  });
+});
+
+describe("bin/jarvis-restart.sh detached", () => {
+  // a turn that ends SIGTERMs its process group; the helper must have left it by then
+  const detachedEnv = (extra: Record<string, string> = {}) => ({
+    PATH: `${shims}:/usr/bin:/bin`,
+    HOME: process.env.HOME ?? "",
+    JARVIS_REPO: repo,
+    JARVIS_RELEASES_DIR: join(dir, "releases"),
+    DASHBOARD_SECRET_PATH: secretFile,
+    JARVIS_RESTART_DIR: join(dir, "state"),
+    ...extra,
+  });
+  const until = async (ok: () => boolean, ms = 20_000) => {
+    const end = Date.now() + ms;
+    while (!ok() && Date.now() < end) await Bun.sleep(100);
+    return ok();
+  };
+
+  test("returns at once with the log path, and the child outlives a SIGTERM/SIGHUP to the parent's process group", async () => {
+    // a slow typecheck stands in for the real one; the marker proves it ran to the end
+    const marker = join(dir, "typecheck.done");
+    writeFileSync(
+      join(shims, "bun"),
+      `#!/usr/bin/env bash
+if [ "$1" = "-e" ]; then echo '{"reason":"x"}'; exit 0; fi
+echo "bun $* @$(basename "$PWD")" >> "${log}"
+[ "$*" = "run typecheck" ] && { sleep 3; touch "${marker}"; }
+exit 0
+`,
+    );
+    // the wrapper is a process group leader of its own, like a turn's Bash tool, and stays
+    // alive after the helper returned, so the group can still be signalled
+    const turn = Bun.spawn(["bash", "-c", `bash "${script}"; echo done > "${dir}/returned"; sleep 30`], {
+      env: detachedEnv(),
+      stdout: Bun.file(join(dir, "turn.out")),
+      stderr: Bun.file(join(dir, "turn.err")),
+      detached: true,
+    });
+    const started = Date.now();
+    try {
+      expect(await until(() => existsSync(join(dir, "returned")), 2_500)).toBe(true);
+      expect(Date.now() - started).toBeLessThan(2_500);
+      const logPath = join(dir, "state", "restart.log");
+      expect(readFileSync(join(dir, "turn.out"), "utf8")).toContain(logPath);
+      expect(existsSync(marker)).toBe(false); // still typechecking
+
+      process.kill(-turn.pid, "SIGHUP");
+      process.kill(-turn.pid, "SIGTERM");
+      await turn.exited;
+
+      expect(await until(() => existsSync(marker))).toBe(true);
+      expect(await until(() => readFileSync(logPath, "utf8").includes("== exit 0"))).toBe(true);
+      expect(calls()).toEqual(["bun run typecheck @repo", "bun test @repo", "bun run build:web @repo", "curl"]);
+      expect(existsSync(join(dir, "state", "restart.lock"))).toBe(false);
+    } finally {
+      try {
+        process.kill(-turn.pid, "SIGKILL");
+      } catch {}
+    }
+  });
+
+  test("a red check shows in the log as a non-zero exit, and a second run is refused while one is alive", async () => {
+    const state = join(dir, "state");
+    mkdirSync(join(state, "restart.lock"), { recursive: true });
+    writeFileSync(join(state, "restart.lock", "pid"), `${process.pid}\n`);
+    const refused = Bun.spawnSync(["bash", script], { env: detachedEnv() });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.toString()).toContain("already running");
+    expect(calls()).toEqual([]);
+
+    // a lock whose pid is gone is stale: the next run takes it over
+    writeFileSync(join(state, "restart.lock", "pid"), "999999\n");
+    const res = Bun.spawnSync(["bash", script], { env: detachedEnv({ FAIL_ON: "run typecheck" }) });
+    expect(res.exitCode).toBe(0);
+    const logPath = join(state, "restart.log");
+    expect(await until(() => existsSync(logPath) && readFileSync(logPath, "utf8").includes("== exit "))).toBe(true);
+    expect(readFileSync(logPath, "utf8")).toContain("REFUSING TO RESTART: typecheck failed");
+    expect(readFileSync(logPath, "utf8")).toContain("== exit 1");
+    expect(calls()).toEqual(["bun run typecheck @repo"]);
   });
 });

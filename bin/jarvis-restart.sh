@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 # Verify the bot's own source, then ask it to restart into the change.
 #
-#   jarvis-restart.sh [--check-only]
+#   jarvis-restart.sh [--check-only] [--foreground]
+#
+# It returns AT ONCE: typecheck + tests + the dashboard build take minutes, and a
+# turn's Bash tool backgrounds anything past two minutes and SIGTERMs it when the
+# turn ends - the checks died mid-way and no restart happened. So the helper
+# re-runs itself in its own session (perl POSIX::setsid: macOS has no setsid
+# binary; a new session is out of reach of a SIGTERM/SIGHUP sent to the turn's
+# process group), stdin from /dev/null, everything written to a fixed log, and
+# prints that log path. The outcome (every step, then "== exit N") is read from the
+# log. A lock (restart.lock, pid inside) refuses a second run while one is alive.
+# --foreground (or JARVIS_RESTART_FOREGROUND=1) keeps the old synchronous run: it
+# is what the detached child itself does, and what the tests use.
+# JARVIS_RESTART_DIR holds the log and the lock (default ~/.jarvis/restart).
 #
 # The restart is NOT done here. A `launchctl kickstart` from inside a turn kills
 # the turn that asked for it, so the reply never lands. Instead this asks the
@@ -25,6 +37,55 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+STATE_DIR=${JARVIS_RESTART_DIR:-$HOME/.jarvis/restart}
+LOG="$STATE_DIR/restart.log"
+LOCK="$STATE_DIR/restart.lock"
+
+foreground=${JARVIS_RESTART_FOREGROUND:-}
+args=()
+for a in "$@"; do
+  if [ "$a" = "--foreground" ]; then foreground=1; else args+=("$a"); fi
+done
+set -- ${args[@]+"${args[@]}"}
+
+if [ -z "$foreground" ]; then
+  mkdir -p "$STATE_DIR" || { echo "cannot create $STATE_DIR" >&2; exit 2; }
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    other=$(cat "$LOCK/pid" 2>/dev/null || true)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+      echo "a restart is already running (pid $other); its log: $LOG" >&2
+      exit 1
+    fi
+    # stale: the run that held it is gone (or never got to write its pid)
+    rm -rf "$LOCK"
+    mkdir "$LOCK" 2>/dev/null || { echo "a restart is already starting; its log: $LOG" >&2; exit 1; }
+  fi
+  : > "$LOG"
+  export JARVIS_RESTART_FOREGROUND=1 JARVIS_RESTART_LOCK="$LOCK"
+  if command -v perl >/dev/null 2>&1; then
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' bash "$0" ${1+"$@"} </dev/null >>"$LOG" 2>&1 &
+  else
+    nohup bash "$0" ${1+"$@"} </dev/null >>"$LOG" 2>&1 &
+  fi
+  child=$!
+  disown "$child" 2>/dev/null || true
+  echo "$child" > "$LOCK/pid"
+  # return only once the child runs in its own session (it marks that as its first act): a
+  # SIGTERM to the turn's group right after this returns must not catch it before setsid
+  for _ in $(seq 1 150); do
+    [ -e "$LOCK/started" ] && break
+    kill -0 "$child" 2>/dev/null || break
+    sleep 0.1
+  done
+  echo "restart helper running detached (pid $child); it returns now, read the outcome from the log (ends with '== exit N'): $LOG"
+  exit 0
+fi
+
+if [ -n "${JARVIS_RESTART_LOCK:-}" ]; then
+  : > "$JARVIS_RESTART_LOCK/started"
+  trap 'code=$?; rm -rf "$JARVIS_RESTART_LOCK"; echo "== exit $code"' EXIT
+fi
+
 REPO=${JARVIS_SOURCE_REPO:-${JARVIS_REPO:-$(cd "$(dirname "$0")/.." && pwd)}}
 PORT=${DASHBOARD_PORT:-2002}
 RELEASES=${JARVIS_RELEASES_DIR:-$HOME/.jarvis/releases}
