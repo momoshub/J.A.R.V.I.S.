@@ -20,6 +20,10 @@
 // an empty temp folder as cwd, and an environment cut down to what the CLI needs to log
 // in. It measures how the model WRITES to a message, not what it does with tools.
 //
+// A text over MAX_TEXT_CHARS (AGENTS.md is) is not refused: only the heading sections that differ
+// between base and candidate are probed, each with a few lines of context (`probeTexts`). It is
+// refused, with the reason, only when those sections alone are still over the limit.
+//
 // Exit: 0 report written (or dry run), 1 the run could not finish, 2 usage.
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +36,6 @@ import {
   formatEstimate,
   judgePrompt,
   loadCases,
-  MAX_TEXT_CHARS,
   type Outcome,
   outcomeOf,
   type PairResult,
@@ -40,6 +43,7 @@ import {
   parseProbeArgs,
   parseVerdict,
   PROBE_USAGE,
+  probeTexts,
   textLabel,
 } from "../src/domain/probe.ts";
 
@@ -70,7 +74,6 @@ if (options.help) {
 const checked = (label: string, text: string): string => {
   if (text.trim() === "") return fail(`${label} is empty`);
   if (text.includes("\0")) return fail(`${label} is binary, not a prompt or skill text`);
-  if (text.length > MAX_TEXT_CHARS) return fail(`${label} is ${text.length} chars, over the ${MAX_TEXT_CHARS} a prompt or skill should be`);
   return text;
 };
 
@@ -89,20 +92,30 @@ const gitShow = (ref: string, path: string): string => {
   return checked(`${path} at ${ref}`, new TextDecoder().decode(proc.stdout));
 };
 
-let baseText: string;
-let candidateText: string;
+let fullBase: string;
+let fullCandidate: string;
 let baseName: string;
 let candidateName: string;
 if (options.path !== undefined) {
-  candidateText = readText(options.path);
-  baseText = gitShow(options.baseRef, options.path);
+  fullCandidate = readText(options.path);
+  fullBase = gitShow(options.baseRef, options.path);
   baseName = `${options.path}@${options.baseRef}`;
   candidateName = `${options.path} (working copy)`;
 } else {
-  baseText = readText(options.baseFile as string);
-  candidateText = readText(options.candidateFile as string);
+  fullBase = readText(options.baseFile as string);
+  fullCandidate = readText(options.candidateFile as string);
   baseName = basename(options.baseFile as string);
   candidateName = basename(options.candidateFile as string);
+}
+
+// A text over the size limit (AGENTS.md on main is) is probed through the sections that differ, not refused.
+const texts = ((r) => (r.ok ? r : fail(r.message)))(probeTexts(fullBase, fullCandidate));
+const baseText = texts.base;
+const candidateText = texts.candidate;
+if (texts.sliced) {
+  baseName += " (changed sections)";
+  candidateName += " (changed sections)";
+  console.log(`note: ${texts.note}`);
 }
 
 let caseFiles: string[] = [];

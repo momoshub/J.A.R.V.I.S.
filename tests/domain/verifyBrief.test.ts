@@ -278,6 +278,13 @@ describe("a steering, settings or mcp change is never docs-only for the verifier
     expect(brief([".claude/settings.json"])).toContain("tools, MCP servers and hooks");
   });
 
+  test("steering.2 tells the verifier an oversized file is probed by section, so it is never not-verified for its size", () => {
+    const steering = brief(["AGENTS.md"]);
+    expect(steering).toContain("probed through the sections the diff changed");
+    expect(steering).toContain("never write \"not verified\" because of the size");
+    expect(steering).toMatch(/\*\*steering\.2\*\*[^\n]*probe-harness\.ts --path/);
+  });
+
   test("only a diff of plain doc files is docs-only; any other path owes at least one case", () => {
     for (const p of ["README.md", "docs/setup.md", "docs/a.png", "LICENSE"]) {
       expect(isDocPath(p)).toBe(true);

@@ -55,6 +55,25 @@ describe("bin/probe-harness.ts", () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain("cannot read cases");
   });
+  describe("a text over the size limit", () => {
+    const big = (edit: (i: number) => string) => Array.from({ length: 100 }, (_, i) => `## Section ${i}\n${edit(i).repeat(2_600)}\n`).join("\n");
+    test("one changed section is probed alone instead of refused", () => {
+      writeFileSync(join(dir, "big-base.md"), big(() => "a"));
+      writeFileSync(join(dir, "big-cand.md"), big((i) => (i === 50 ? "b" : "a")));
+      const r = run("--base", "big-base.md", "--candidate", "big-cand.md", "--cases", cases, "--dry-run");
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("probing only the 1 changed section");
+      expect(r.out).toContain("(changed sections)");
+      expect(r.out).not.toMatch(/\(2\d\d\d\d\d chars/);
+    });
+    test("changes that are still over the limit are refused with a message", () => {
+      writeFileSync(join(dir, "big-base.md"), big(() => "a"));
+      writeFileSync(join(dir, "big-cand.md"), big(() => "b"));
+      const r = run("--base", "big-base.md", "--candidate", "big-cand.md", "--cases", cases, "--dry-run");
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("changed sections alone are");
+    });
+  });
   test("--path reads the base from git at a ref", () => {
     // its own throwaway repo: the suite also runs inside a release folder (a `git archive` export, no .git)
     const repo = join(dir, "gitrepo");
