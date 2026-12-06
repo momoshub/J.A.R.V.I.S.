@@ -254,8 +254,18 @@ const probeSlices = (baseText: string, candidateText: string, max: number, items
   const changed = new Set<string>();
   for (const s of candidateSections) if (baseByKey.get(s.key) !== s.text) changed.add(s.key);
   for (const s of baseSections) if (!candidateKeys.has(s.key)) changed.add(s.key);
-  const base = sliceOf(baseSections, changed);
-  const candidate = sliceOf(candidateSections, changed);
+  // A section only one side has (added or removed) leaves the other slice with nothing to show: both sides keep the unchanged sections next to it, so the two slices share the same anchors.
+  const baseKeys = new Set(baseSections.map((s) => s.key));
+  const chosen = new Set(changed);
+  for (const sections of [baseSections, candidateSections]) {
+    sections.forEach((s, i) => {
+      if (!changed.has(s.key) || (baseKeys.has(s.key) && candidateKeys.has(s.key))) return;
+      for (const near of [sections[i - 1], sections[i + 1]]) if (near && !changed.has(near.key)) chosen.add(near.key);
+    });
+  }
+  const base = sliceOf(baseSections, chosen);
+  const candidate = sliceOf(candidateSections, chosen);
+  if (base.trim() === "" || candidate.trim() === "") return { ok: false, message: `${why}, and one side has nothing left once only the changed parts are kept, so there is nothing to compare` };
   const unit = items ? "section or list item" : "section";
   const plural = `${changed.size} changed ${unit}${changed.size === 1 ? "" : "s"}`;
   if (base.length > max || candidate.length > max) {
