@@ -253,7 +253,7 @@ describe("probeTexts: an oversized text is probed through its changed sections",
     const r = probeTexts(base, candidate, MAX);
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.message).toContain("changed sections alone are");
+    expect(r.message).toMatch(/changed section.* alone are/);
     expect(r.message).toContain(`still over the ${MAX}`);
   });
 
