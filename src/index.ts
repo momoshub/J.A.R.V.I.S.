@@ -110,6 +110,7 @@ import { loadBotProfile } from "./application/botProfile.ts";
 import { seedOwner } from "./infrastructure/db/seed.ts";
 import { createAnthropicLlm } from "./infrastructure/llm/anthropic.ts";
 import { createClaudeCliLlm, type ClaudeCliConfig } from "./infrastructure/llm/claudeCli.ts";
+import { sweepStrayGroups } from "./infrastructure/llm/killTree.ts";
 import { WebClient } from "@slack/web-api";
 import { createSlackApp } from "./infrastructure/slack/app.ts";
 import { createWhisperTranscriber } from "./infrastructure/system/whisper.ts";
@@ -279,6 +280,10 @@ const WATCH_TICK_MS = 10_000;
 
 const main = async () => {
   const config = loadConfig();
+  // Turn clients lead their own process groups, so a bot that died hard (SIGKILL, crash) leaves them running: reap them
+  // before anything redelivers their turns, or the same request runs twice.
+  const strays = sweepStrayGroups();
+  if (strays.length > 0) console.log(`killed ${strays.length} turn process group(s) left by a previous process`);
 
   // A moved database is filled from its old place once, before anything opens it.
   // With a source configured, a missing one throws rather than start empty.

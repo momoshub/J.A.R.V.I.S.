@@ -36,7 +36,7 @@ import { isNoiseTool, redactPaths, redactSecrets } from "../../domain/toolVisibi
 import { scrubSecretEnv } from "../../domain/turnEnv.ts";
 import { containerRunArgs, containerTurnEnv, safeStateKey, turnMounts, turnSandboxFor } from "../../domain/turnSandbox.ts";
 import { TURN_NAME_PREFIX, worktreeOf, type ContainerRuntime } from "../system/containerRuntime.ts";
-import { stopProcess } from "./killTree.ts";
+import { PIPE_RELEASE_MS, releasable, stopProcess, trackGroup } from "./killTree.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
 import { turnMcpEnv } from "../../domain/mcpCodeMode.ts";
 import { DEFAULT_MCP_SCHEMA_CACHE_DIR, NO_CLAUDEAI_CONNECTORS_ENV, SLACK_CONNECTOR_SERVER, createClaudeJsonReader, mcpConfigFor } from "./mcpConfig.ts";
@@ -678,6 +678,8 @@ const spawnClaude = (
     stdin: Buffer.from(prompt),
     stdout: "pipe",
     stderr: "pipe",
+    // Its own process group, so a stop reaches every process the turn started (`killTree.ts`, bug #60).
+    detached: true,
     // a container turn's folder is mounted, the client itself runs where the bot does
     cwd: box ? undefined : policy?.cwd ?? config.cwd,
     // The environment is the bot's MINUS its secrets (`hostLoginEnv`): the turn's
@@ -692,9 +694,15 @@ const spawnClaude = (
     // session, and an inherited id from a parent turn must not leak into it.
     env: spawnEnv,
   });
+  trackGroup(proc);
+  // A pipe a stray descendant still holds never reaches EOF: after a stop the turn lets go of its streams instead of
+  // waiting for that process to finish by itself.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
   // Killing the `container run` client leaves its VM running (measured): a stop also stops the VM by name.
   const stopTurn = (): void => {
     stopProcess(proc);
+    setTimeout(release, PIPE_RELEASE_MS).unref?.();
     if (box && containerName) void box.runtime.killTurn(containerName);
   };
   // Stopping kills the whole TREE, not just the CLI: the model's shell commands
@@ -716,7 +724,7 @@ const spawnClaude = (
   // The Slack ticket belongs to this process alone.
   if (slackTicket) void proc.exited.then(() => slackTicket.end());
   if (ownerTicket) void proc.exited.then(() => ownerTicket.end());
-  return proc;
+  return { proc, stdout: releasable(proc.stdout, released), stderr: releasable(proc.stderr, released) };
 };
 
 /** The PreToolUse hook that refuses a foreground Agent call doing a writer's, PR's or CI's work (`domain/agentGuard.ts`). */
@@ -872,10 +880,10 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     const { system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const proc = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      new Response(procOut).text(),
+      new Response(procErr).text(),
       proc.exited,
     ]);
     // A refused token can arrive on a failing exit, so its structured 401 is read first.
@@ -925,8 +933,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   const runStreamingOnce = async ({ system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const proc = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
-    const stderrPromise = new Response(proc.stderr).text();
+    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const stderrPromise = new Response(procErr).text();
 
     /**
      * Emit to the caller without ever letting it break the read loop.
@@ -1167,7 +1175,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
       }
     };
 
-    const reader = proc.stdout.getReader();
+    const reader = procOut.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     const consume = (chunk: string): void => {
