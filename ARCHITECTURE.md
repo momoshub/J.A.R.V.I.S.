@@ -207,6 +207,7 @@ no classes.
   thread is handed back a turn, and a row left from a process that died with its
   work (restart, drain cut, crash) is claimed at boot before the inbox starts and
   reported later (a thread already running a turn is told but not handed a second).
+  A streamed run settles `CLAUDE_RESULT_GRACE_MS` after the model's `result` even when the CLI lives on (a resumed background agent): the answer is delivered at the `result`, the CLI is stopped and what it still listed is reported through `cutOff`, so a lingering process never holds the thread queue or the inbox row (bug #62).
   A death is reported once (the row is claimed), and a cut-off with no row says nothing. `watch worker` polls every 30s and posts a dead worker's
   line before its hand-back turn. A worker the bot stops on purpose is no death:
   a turn's `worker-stop` (`onBashCommand`, told by the CLI adapter before the
