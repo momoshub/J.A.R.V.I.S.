@@ -108,11 +108,14 @@ describe("questionTurnText", () => {
     expect(set).toContain("ORCA_TERMINAL_HANDLE is set to `term_bot`");
     expect(set).toContain("add `--from term_bot`");
     expect(set).not.toContain("is NOT set");
+    // both branches end in a stop, never a retry loop
+    expect(set).toContain("do not retry in a loop");
     const none = questionTurnText(q, { note: "unavailable: Orca is not running" });
     expect(none).toContain("ORCA_TERMINAL_HANDLE is NOT set");
     expect(none).toContain("(unavailable: Orca is not running)");
     expect(none).toContain("--from <bot terminal handle>");
     expect(none).not.toContain("is set to");
+    expect(none).toContain("do not retry in a loop");
     // no terminal information at all is the same as no handle, never a claim that it is set
     expect(questionTurnText(q)).toContain("is NOT set");
   });

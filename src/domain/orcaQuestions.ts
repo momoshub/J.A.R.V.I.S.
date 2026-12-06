@@ -129,7 +129,7 @@ export type TurnTerminal = { readonly handle?: string; readonly note?: string };
  */
 const senderLine = (t: TurnTerminal): string =>
   t.handle
-    ? `ORCA_TERMINAL_HANDLE is set to \`${t.handle}\` in this turn's env, so \`--from\` is normally not needed. If \`orca\` still fails with \`no_active_sender_terminal\`, run \`echo "$ORCA_TERMINAL_HANDLE"\` and add \`--from ${t.handle}\` to the same command.`
+    ? `ORCA_TERMINAL_HANDLE is set to \`${t.handle}\` in this turn's env, so \`--from\` is normally not needed. If \`orca\` fails with \`no_active_sender_terminal\`, add \`--from ${t.handle}\` to the same command, once. If that fails too, do not retry in a loop: say in one line that the reply could not be sent and why.`
     : `ORCA_TERMINAL_HANDLE is NOT set in this turn's env${t.note ? ` (${t.note})` : ""}, so the bot's Orca terminal handle is unknown here. Try the reply as written; if it fails with \`no_active_sender_terminal\`, add \`--from <bot terminal handle>\` when you have that handle, and if you have none do not retry in a loop: say in one line that the worker's question could not be answered from this turn.`;
 
 /**
