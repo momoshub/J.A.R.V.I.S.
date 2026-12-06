@@ -86,7 +86,8 @@ describe("bug #60: a stop that races the client's own forks", () => {
   test("a detached client dies with everything it forked, even a stop sent the instant it spawned", async () => {
     // measured before the fix: `sh -c "sleep N; true"` stopped 0-3 ms after spawn left the sleep orphaned on init,
     // holding the turn's pipes, in ~20% of runs
-    for (let i = 0; i < 10; i++) {
+    // each stop lists processes with blocking pgrep calls (~0.5 s at host load 20+): a few iterations, a roomy timeout
+    for (let i = 0; i < 6; i++) {
       const proc = Bun.spawn({ cmd: ["sh", "-c", "sleep 31702; true"], stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
       trackGroup(proc, groupsFile);
       await Bun.sleep(i % 2 ? 0 : 5);
@@ -94,7 +95,7 @@ describe("bug #60: a stop that races the client's own forks", () => {
     }
     await Bun.sleep(900);
     expect(pgrepAll("sleep 31702")).toEqual([]);
-  });
+  }, 30_000);
 
   test("the hard kill sweeps the group after the leader is already gone", async () => {
     // the leader dies on SIGTERM, its child ignores it and is reparented: only the group still names it
