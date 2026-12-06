@@ -229,6 +229,24 @@ describe("probeTexts: an oversized text is probed through its changed sections",
     expect(removed.candidate).not.toContain("fresh rule");
   });
 
+  test("an added or removed item leaves both slices non-empty and sharing the neighbouring text", () => {
+    const item = (n: number) => `- **Fact ${n}**: ${"x ".repeat(300)}`;
+    const facts = Array.from({ length: 40 }, (_, i) => item(i));
+    const withNew = [...facts.slice(0, 20), "- **New rule**: always lead with the answer.", ...facts.slice(20)];
+    const text = (l: string[]) => `# Key facts\n${l.join("\n")}\n`;
+    for (const [base, cand] of [[text(facts), text(withNew)], [text(withNew), text(facts)]] as const) {
+      const r = probeTexts(base, cand, MAX);
+      if (!r.ok) throw new Error(r.message);
+      expect(r.base.length).toBeGreaterThan(0);
+      expect(r.candidate.length).toBeGreaterThan(0);
+      for (const side of [r.base, r.candidate]) {
+        expect(side).toContain("**Fact 19**");
+        expect(side).toContain("**Fact 20**");
+      }
+      expect([r.base, r.candidate].filter((x) => x.includes("**New rule**"))).toHaveLength(1);
+    }
+  });
+
   test("a heading inside a code fence does not split a section; a repeated heading stays distinct", () => {
     const text = "# A\n```\n## not a heading\n```\n## Same\none\n## Same\ntwo\n";
     expect(splitSections(text).map((s) => s.key)).toEqual(["# A#1", "# A > ## Same#1", "# A > ## Same#2"]);
