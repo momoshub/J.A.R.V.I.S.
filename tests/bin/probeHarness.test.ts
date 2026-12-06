@@ -71,7 +71,7 @@ describe("bin/probe-harness.ts", () => {
       writeFileSync(join(dir, "big-cand.md"), big(() => "b"));
       const r = run("--base", "big-base.md", "--candidate", "big-cand.md", "--cases", cases, "--dry-run");
       expect(r.code).toBe(1);
-      expect(r.err).toContain("changed sections alone are");
+      expect(r.err).toMatch(/changed section.* alone are \d+ chars, still over the 200000/);
     });
   });
   test("--path reads the base from git at a ref", () => {

@@ -161,6 +161,8 @@ const HEADING = /^(#{1,6})[ \t]+\S/;
 const ITEM = /^[-*][ \t]+\S/;
 /** Where a top-level list item sits in the heading stack: below every heading level. */
 const ITEM_LEVEL = 7;
+/** An item is identified by its bold lead (`- **Title**`) when it has one, so an edit to its body is a change to that item, not a removal plus an addition. */
+const ITEM_LEAD = /^[-*][ \t]+\*\*[^*]{1,80}\*\*/;
 const ITEM_TITLE_CHARS = 80;
 const FENCE = /^ {0,3}(```|~~~)/;
 
@@ -187,7 +189,7 @@ export const splitSections = (text: string, items = false): Section[] => {
       const level = h ? (h[1] as string).length : ITEM_LEVEL;
       while (stack.length > 0 && (stack[stack.length - 1] as { level: number }).level >= level) stack.pop();
       path = stack.map((x) => x.title);
-      const title = h ? line.trim() : line.trim().slice(0, ITEM_TITLE_CHARS);
+      const title = h ? line.trim() : (ITEM_LEAD.exec(line)?.[0] ?? line.trim().slice(0, ITEM_TITLE_CHARS));
       const joined = [...path, title].join(" > ");
       const n = (seen.get(joined) ?? 0) + 1;
       seen.set(joined, n);
