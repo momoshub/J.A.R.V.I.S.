@@ -101,6 +101,22 @@ describe("questionTurnText", () => {
     expect(text).toContain("pick the safe option");
   });
 
+  test("the sender line follows the real env: set with a handle, plainly not set without one", () => {
+    const [q] = questionsIn(mailbox([question()]), "run_ba4d4d4f68dc") ?? [];
+    if (!q) throw new Error("no question");
+    const set = questionTurnText(q, { handle: "term_bot", note: "live: term_bot" });
+    expect(set).toContain("ORCA_TERMINAL_HANDLE is set to `term_bot`");
+    expect(set).toContain("add `--from term_bot`");
+    expect(set).not.toContain("is NOT set");
+    const none = questionTurnText(q, { note: "unavailable: Orca is not running" });
+    expect(none).toContain("ORCA_TERMINAL_HANDLE is NOT set");
+    expect(none).toContain("(unavailable: Orca is not running)");
+    expect(none).toContain("--from <bot terminal handle>");
+    expect(none).not.toContain("is set to");
+    // no terminal information at all is the same as no handle, never a claim that it is set
+    expect(questionTurnText(q)).toContain("is NOT set");
+  });
+
   test("a huge question is clipped", () => {
     const text = questionTurnText({ id: "m", runId: "r", dispatchId: "d", taskId: "", question: "x".repeat(QUESTION_CHARS + 50), options: [] });
     expect(text).toContain("[clipped 50 chars]");

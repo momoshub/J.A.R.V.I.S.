@@ -53,6 +53,16 @@ export type OrcaTerminal = {
   status: () => Promise<OrcaTerminalStatus>;
 };
 
+/**
+ * The two variables every turn's env carries about the bot's terminal. The one place that decides them: `turnEnv` in `index.ts`
+ * spawns with it and the `[orca question]` turn's prompt is worded from it, so the text never says "set" about an env that is not.
+ */
+export const orcaTurnEnv = (status: OrcaTerminalStatus | undefined): { ORCA_TERMINAL_HANDLE: string | undefined; ORCA_TERMINAL_STATUS: string | undefined } => ({
+  ORCA_TERMINAL_HANDLE: status?.handle,
+  // One line on how good the handle is (created anew, unverified, none): an empty handle is never silent.
+  ORCA_TERMINAL_STATUS: status?.note,
+});
+
 export const ORCA_TERMINAL_TITLE = "jarvis-orchestrator";
 export const ORCA_HANDLE_TTL_MS = 60_000;
 /** How long "no confirmed handle" is believed: short, so one slow `show` does not cost every turn of the next minute its terminal. */

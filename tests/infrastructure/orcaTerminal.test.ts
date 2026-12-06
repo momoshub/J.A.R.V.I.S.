@@ -4,6 +4,7 @@ import {
   createOrcaCli,
   createOrcaTerminal,
   handleState,
+  orcaTurnEnv,
   ORCA_CALL_TIMEOUT_MS,
   type OrcaRun,
 } from "../../src/infrastructure/system/orcaTerminal.ts";
@@ -249,5 +250,15 @@ describe("createOrcaCli", () => {
   test("returns the exit code and stdout", async () => {
     const run = createOrcaCli("/bin/echo");
     expect(await run(["hello"])).toEqual({ code: 0, stdout: "hello\n" });
+  });
+});
+
+describe("orcaTurnEnv", () => {
+  test("hands a turn the handle and the status line of the same answer", () => {
+    expect(orcaTurnEnv({ state: "live", handle: "term_a", note: "live: term_a" })).toEqual({ ORCA_TERMINAL_HANDLE: "term_a", ORCA_TERMINAL_STATUS: "live: term_a" });
+  });
+  test("no handle is explicit, with the reason, never a missing status", () => {
+    expect(orcaTurnEnv({ state: "unavailable", note: "unavailable: x" })).toEqual({ ORCA_TERMINAL_HANDLE: undefined, ORCA_TERMINAL_STATUS: "unavailable: x" });
+    expect(orcaTurnEnv(undefined).ORCA_TERMINAL_HANDLE).toBeUndefined();
   });
 });
