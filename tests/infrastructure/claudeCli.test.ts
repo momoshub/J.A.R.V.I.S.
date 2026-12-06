@@ -236,6 +236,16 @@ describe("createClaudeCliLlm", () => {
   });
 
   describe("bug #60: an aborted turn settles even when a descendant holds the pipe", () => {
+    test("a signal that is already aborted before the call still settles in time", async () => {
+      const bin = fakeBin("#!/usr/bin/env bash\ncat >/dev/null\n(trap '' TERM; sleep 30) &\nwait");
+      const llm = createClaudeCliLlm({ binPath: bin, timeoutMs: 60_000 });
+      const ac = new AbortController();
+      ac.abort();
+      const t0 = performance.now();
+      await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], signal: ac.signal }).catch(() => undefined);
+      expect(performance.now() - t0).toBeLessThan(10_000);
+    }, 20_000);
+
     const ask = { system: "s", messages: [{ role: "user" as const, content: "hi" }] };
     const clients = {
       "plain sleep": "#!/usr/bin/env bash\ncat >/dev/null\nsleep 30",

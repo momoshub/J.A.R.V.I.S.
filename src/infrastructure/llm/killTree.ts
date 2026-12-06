@@ -1,3 +1,7 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
 /**
  * Kill a process AND everything it started.
  *
@@ -32,15 +36,81 @@
 /** Pids that lead their own process group (spawned `detached`): their whole group is signalled, not just the walk. */
 const groups = new Set<number>();
 
-/** Register a `detached` spawn as a group leader; it is forgotten once it has exited. */
-export const trackGroup = (proc: { pid?: number; exited: Promise<number> }): void => {
+/** How long a finished group stays registered: a hard kill can still sweep orphans that outlived their leader. */
+const GROUP_RETENTION_MS = 60_000;
+
+/** Live groups, kept on disk so a bot that died without running its `exit` hook (SIGKILL, crash, OOM) can reap them on boot. */
+export const GROUPS_FILE = join(homedir(), ".jarvis", "turn-groups.json");
+
+type GroupEntry = { readonly pgid: number; readonly spawnedAt: number };
+
+const readGroups = (file: string): GroupEntry[] => {
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    return Array.isArray(raw) ? raw.filter((e): e is GroupEntry => !!e && Number.isInteger((e as GroupEntry).pgid) && typeof (e as GroupEntry).spawnedAt === "number") : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeGroups = (file: string, entries: readonly GroupEntry[]): void => {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(entries));
+  } catch {
+    // a registry that cannot be written costs the boot sweep, never the turn
+  }
+};
+
+/** Register a `detached` spawn as a group leader; it is forgotten a while after it has exited. */
+export const trackGroup = (proc: { pid?: number; exited: Promise<number> }, file = GROUPS_FILE): void => {
   const pid = proc.pid;
   if (!pid) return;
   groups.add(pid);
+  writeGroups(file, [...readGroups(file).filter((e) => e.pgid !== pid), { pgid: pid, spawnedAt: Date.now() }]);
   void proc.exited.then(() => {
-    // The group can outlive its leader (orphans): keep the entry a little, so a hard kill can still sweep it.
-    setTimeout(() => groups.delete(pid), 2 * KILL_GRACE_MS).unref?.();
+    setTimeout(() => {
+      groups.delete(pid);
+      writeGroups(file, readGroups(file).filter((e) => e.pgid !== pid));
+    }, GROUP_RETENTION_MS).unref?.();
   });
+};
+
+/** `[pid, pgid, start time in ms]` of every process (ps `lstart` is whole seconds). Empty on any failure. */
+const processTable = (): { pid: number; pgid: number; started: number }[] => {
+  try {
+    const out = Bun.spawnSync({ cmd: ["ps", "-axo", "pid=,pgid=,lstart="], stdout: "pipe", stderr: "ignore", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
+    return new TextDecoder()
+      .decode(out.stdout)
+      .split("\n")
+      .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
+      .filter((m): m is RegExpMatchArray => !!m)
+      .map((m) => ({ pid: Number(m[1]), pgid: Number(m[2]), started: Date.parse(`${m[3]!} UTC`) }));
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Boot: SIGKILL every turn group a previous bot left behind. A detached client is no longer in the bot's own group, so
+ * launchd does not reap it when the bot dies hard, and the redelivered turn would run beside it. A recorded pgid is only
+ * trusted when its leader is gone or was started when the entry says (a pid reused since is not ours to kill).
+ * Returns the groups it killed.
+ */
+export const sweepStrayGroups = (file = GROUPS_FILE): number[] => {
+  const entries = readGroups(file);
+  if (entries.length === 0) return [];
+  const table = processTable();
+  const killed: number[] = [];
+  for (const { pgid, spawnedAt } of entries) {
+    if (!table.some((p) => p.pgid === pgid)) continue;
+    const leader = table.find((p) => p.pid === pgid);
+    // lstart has 1 s resolution
+    if (leader && Math.abs(leader.started - spawnedAt) > 3_000) continue;
+    if (signalGroup(pgid, "SIGKILL")) killed.push(pgid);
+  }
+  writeGroups(file, []);
+  return killed;
 };
 
 // A detached client no longer gets the terminal's or launchd's group-wide signal when the bot goes down.
@@ -104,7 +174,7 @@ export const killTree = (pid: number, signal: NodeJS.Signals = "SIGTERM"): void 
   // The group first, then the walk for anything that left it (setsid) and for callers with no group of their own.
   if (lead) signalGroup(pid, signal);
   // Deepest first.
-  for (const d of descendants.reverse()) send(d, signal);
+  for (const d of [...descendants].reverse()) send(d, signal);
   send(pid, signal);
   // A SIGTERM waits behind SIGSTOP: let them all run so they can see it (SIGKILL needs no help, CONT on a corpse is harmless).
   for (const d of descendants) send(d, "SIGCONT");
@@ -116,7 +186,7 @@ export const killTree = (pid: number, signal: NodeJS.Signals = "SIGTERM"): void 
 export const KILL_GRACE_MS = 5_000;
 
 /** How long after a stop a turn's stdout/stderr are given to close by themselves before they are let go of. */
-export const PIPE_RELEASE_MS = 1_000;
+export const PIPE_RELEASE_MS = 3_000;
 
 /**
  * Stop a spawned process properly: ask, then insist.

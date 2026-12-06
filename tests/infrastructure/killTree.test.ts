@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { killTree, releasable, stopProcess, trackGroup } from "../../src/infrastructure/llm/killTree.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { killTree, releasable, stopProcess, sweepStrayGroups, trackGroup } from "../../src/infrastructure/llm/killTree.ts";
 
 const alive = (pid: number): boolean => {
   try {
@@ -70,6 +73,8 @@ describe("stopProcess", () => {
   });
 });
 
+const groupsFile = join(mkdtempSync(join(tmpdir(), "jarvis-groups-")), "turn-groups.json");
+
 describe("bug #60: a stop that races the client's own forks", () => {
   const pgrepAll = (pattern: string): number[] =>
     new TextDecoder()
@@ -83,9 +88,9 @@ describe("bug #60: a stop that races the client's own forks", () => {
     // holding the turn's pipes, in ~20% of runs
     for (let i = 0; i < 10; i++) {
       const proc = Bun.spawn({ cmd: ["sh", "-c", "sleep 31702; true"], stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
-      trackGroup(proc);
-      stopProcess(proc, 300);
+      trackGroup(proc, groupsFile);
       await Bun.sleep(i % 2 ? 0 : 5);
+      stopProcess(proc, 300);
     }
     await Bun.sleep(900);
     expect(pgrepAll("sleep 31702")).toEqual([]);
@@ -99,7 +104,7 @@ describe("bug #60: a stop that races the client's own forks", () => {
       stderr: "ignore",
       detached: true,
     });
-    trackGroup(proc);
+    trackGroup(proc, groupsFile);
     await Bun.sleep(300);
     expect(pgrepAll("sleep 31703").length).toBeGreaterThan(0);
     stopProcess(proc, 300);
@@ -119,5 +124,39 @@ describe("bug #60: a stop that races the client's own forks", () => {
     expect(await proc.exited).toBe(137);
     expect(performance.now() - t0).toBeLessThan(2000);
     process.kill(-proc.pid!, "SIGKILL");
+  });
+});
+
+describe("bug #60: a bot that dies hard does not leave turn clients behind", () => {
+  const pgrep = (pattern: string): number[] =>
+    new TextDecoder()
+      .decode(Bun.spawnSync({ cmd: ["pgrep", "-f", pattern], stdout: "pipe", stderr: "ignore" }).stdout)
+      .split("\n")
+      .map((l) => Number(l.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0);
+
+  test("the boot sweep kills a group whose bot was SIGKILLed (no exit hook ran)", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "jarvis-groups-")), "turn-groups.json");
+    const script = `import { trackGroup } from ${JSON.stringify(join(import.meta.dir, "../../src/infrastructure/llm/killTree.ts"))};
+      const p = Bun.spawn({ cmd: ["sh", "-c", "sleep " + (31700 + 5) + "; true"], stdout: "ignore", stderr: "ignore", detached: true });
+      trackGroup(p, ${JSON.stringify(file)}); console.log("up"); setInterval(() => {}, 1000);`;
+    const bot = Bun.spawn({ cmd: ["bun", "-e", script], stdout: "pipe", stderr: "ignore" });
+    await bot.stdout.getReader().read();
+    await Bun.sleep(200);
+    expect(pgrep("sleep 31705").length).toBeGreaterThan(0);
+    bot.kill("SIGKILL");
+    await bot.exited;
+    await Bun.sleep(200);
+    expect(pgrep("sleep 31705").length).toBeGreaterThan(0); // survived its bot: the hole the sweep closes
+    expect(sweepStrayGroups(file).length).toBe(1);
+    await Bun.sleep(300);
+    expect(pgrep("sleep 31705")).toEqual([]);
+  });
+
+  test("the sweep leaves alone a pgid whose leader was started at another time (a reused pid)", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "jarvis-groups-")), "turn-groups.json");
+    // this test process's own group, recorded as if spawned a day ago
+    require("node:fs").writeFileSync(file, JSON.stringify([{ pgid: process.pid, spawnedAt: Date.now() - 86_400_000 }]));
+    expect(sweepStrayGroups(file)).toEqual([]);
   });
 });
