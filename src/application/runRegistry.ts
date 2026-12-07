@@ -14,7 +14,6 @@
  */
 
 import { sessionThreadKey } from "../domain/agentSession.ts";
-import { frontKeyOf } from "../domain/workflowFront.ts";
 
 /**
  * `stopping` is its own state because a stop is a REQUEST, not an event. The
@@ -40,12 +39,10 @@ export type TrackedRun = {
   readonly messageTs?: string;
   readonly startedAt: number;
   /**
-   * A long job nobody is sitting watching - a workflow worker carrying on by
-   * itself. It is still a run, and still stoppable, but it must not be able to
-   * hold a restart open: it gets cut and redelivered on the same session, so
-   * waiting for it only buys deafness.
+   * The owner typed the message that started it (`respond`). Only such a turn is ended by the owner's next
+   * message (`OWNER_INTERRUPT`): a member's turn and a bot-started one (tell, watch hand-back, loop, nudge) keep running.
    */
-  readonly background?: boolean;
+  readonly ownerTyped?: boolean;
   /**
    * The gateway inbox row that started it, if any. A turn started while a
    * restart waits runs on a budget, and past it the row is cut: this is how
@@ -135,18 +132,12 @@ type Entry = { run: TrackedRun; abort: AbortController };
 
 const CUT_ROWS_TTL_MS = 60 * 60_000;
 
-const FRONT_SUFFIX = frontKeyOf("");
-
-/** A run's thread key without the workflow front's lane suffix. */
-const baseKeyOf = (key: string): string => (key.endsWith(FRONT_SUFFIX) ? key.slice(0, -FRONT_SUFFIX.length) : key);
-
 export const createRunRegistry = (clock: () => number = () => Date.now()): RunRegistry => {
   const byId = new Map<string, Entry>();
-  // Threads whose agent session a streamed reply put in `processing`, by base
-  // key (both lanes of a workflow thread share one session). Whichever run ends
-  // with nothing else live in the thread idles it, so it never depends on the
-  // LAST run having opened a stream of its own: a queued turn that stays quiet,
-  // or a workflow worker step that never goes through the Slack handler.
+  // Threads whose agent session a streamed reply put in `processing`, by key.
+  // Whichever run ends with nothing else live in the thread idles it, so it
+  // never depends on the LAST run having opened a stream of its own: a queued
+  // turn that stays quiet.
   const processing = new Map<string, { channelId: string; threadTs: string }>();
   let idle: (channelId: string, threadTs: string) => void = () => {};
   // Rows a restart's cut covered, with the run that carried them. Kept past the
@@ -155,7 +146,7 @@ export const createRunRegistry = (clock: () => number = () => Date.now()): RunRe
 
   const settle = (base: string): void => {
     const mark = processing.get(base);
-    if (!mark || [...byId.values()].some((e) => baseKeyOf(e.run.key) === base)) return;
+    if (!mark || [...byId.values()].some((e) => e.run.key === base)) return;
     processing.delete(base);
     idle(mark.channelId, mark.threadTs);
   };
@@ -199,7 +190,7 @@ export const createRunRegistry = (clock: () => number = () => Date.now()): RunRe
         },
         done: () => {
           byId.delete(run.id);
-          settle(baseKeyOf(run.key));
+          settle(run.key);
         },
       };
     },
@@ -223,7 +214,7 @@ export const createRunRegistry = (clock: () => number = () => Date.now()): RunRe
       const entry = [...byId.values()].find((e) => e.run.channelId === channelId && e.run.messageTs === messageTs);
       if (!entry) return false;
       entry.run.streams = [...(entry.run.streams ?? []), streamTs];
-      processing.set(baseKeyOf(entry.run.key), { channelId, threadTs: entry.run.threadTs ?? messageTs });
+      processing.set(entry.run.key, { channelId, threadTs: entry.run.threadTs ?? messageTs });
       return true;
     },
     onSessionIdle: (fn) => {
@@ -269,6 +260,9 @@ export type RunPressOutcome =
 
 /** Who a restart's cut is recorded as, in place of a Slack id. */
 export const RESTART_STOPPER = "restart";
+
+/** The `by` of a stop that an owner's message made, so it is told apart from a person pressing stop. */
+export const OWNER_INTERRUPT_STOPPER = "owner-interrupt";
 
 /**
  * Cut the turns an inbox row started, because it ran past its budget while a
@@ -343,7 +337,7 @@ export const createRestartCutter = (
 /**
  * Whether the work from before a restart was asked for is done: no inbox row
  * claimed before it is still in flight, and no foreground turn that started
- * before it is running or queued. Background (workflow) turns never count.
+ * before it is running or queued.
  */
 export const drainSettled = (runs: RunRegistry, unbudgetedInFlight: number, drainStartedAt: number): boolean =>
-  unbudgetedInFlight === 0 && !runs.all().some((r) => !r.background && r.startedAt < drainStartedAt);
+  unbudgetedInFlight === 0 && !runs.all().some((r) => r.startedAt < drainStartedAt);

@@ -15,6 +15,8 @@ import {
   requiredItemsOf,
   reviewBlockers,
 } from "../../src/domain/verifyBrief.ts";
+import { isDocPath } from "../../src/domain/riskClass.ts";
+import { STEERING_PATHS } from "../support/steeringPaths.ts";
 
 const known = [
   "src/application/commandTickets.ts",
@@ -35,7 +37,9 @@ describe("boundariesFor", () => {
     expect(ids(["bin/merge-when-green.sh"])).toEqual(["pipeline", "script"]);
     expect(ids(["src/application/commands/chat.ts"])).toEqual(["command"]);
     expect(ids(["src/domain/somethingNew.ts"])).toEqual(["runtime"]);
-    expect(ids(["README.md", "tests/domain/x.test.ts"])).toEqual([]);
+    expect(ids(["README.md", "docs/a.png"])).toEqual([]);
+    // fail closed: a path that is not a plain doc file and that no boundary claims still owes the verifier a case
+    expect(ids(["README.md", "tests/domain/x.test.ts"])).toEqual(["other"]);
   });
 
   test("every boundary has at least one adversarial case", () => {
@@ -117,6 +121,16 @@ describe("buildBrief", () => {
     docs: [{ name: "ARCHITECTURE.md", text: "## Runtime\n\n- **Commands.** `commandTickets` mints a one-turn ticket.\n" }],
     history: [{ sha: "a".repeat(40), subject: "Merge pull request #9 from o/fix/ticket", files: ["src/application/commandTickets.ts", "tests/application/commandTickets.test.ts"] }],
   };
+
+  test("hands the verifier the checkout helper with the PR and the exact head, since it cannot run git on the repository", () => {
+    const helper = "/repo/bin/worker-checkout.sh";
+    const text = buildBrief({ ...base, pr: 12, checkoutHelper: helper });
+    expect(text).toContain(`${helper} add 12 ${"f".repeat(40)}`);
+    expect(text).toContain(`${helper} remove 12`);
+    expect(text).toContain("CHECKOUT=");
+    expect(buildBrief({ ...base, pr: 12 })).not.toContain("worker-checkout");
+    expect(buildBrief({ ...base, checkoutHelper: helper })).not.toContain("worker-checkout");
+  });
 
   test("is deterministic and carries boundaries, policy, history, contracts and the required ids", () => {
     const a = buildBrief({ ...base, pr: 12 });
@@ -240,5 +254,39 @@ describe("parseVerifyBriefArgs", () => {
     expect(() => parseVerifyBriefArgs([])).toThrow();
     expect(parseVerifyBriefArgs(["help"])).toEqual({ cmd: "help" });
     expect(parseVerifyBriefArgs(["--help"])).toEqual({ cmd: "help" });
+  });
+});
+
+describe("a steering, settings or mcp change is never docs-only for the verifier (round 21, review 6099635143)", () => {
+  const brief = (paths: string[]) => buildBrief({ base: "b".repeat(40), head: "a".repeat(40), paths, history: [], known: [], docs: [], blockers: [] });
+
+  test("every steering path crosses a boundary, and its brief has required items and no docs-only line", () => {
+    for (const p of STEERING_PATHS) {
+      expect([p, boundariesFor([p]).length > 0]).toEqual([p, true]);
+      const b = brief([p]);
+      expect([p, b.includes("Docs-only")]).toEqual([p, false]);
+      expect([p, (requiredItemsOf(b) ?? []).length > 0]).toEqual([p, true]);
+    }
+  });
+
+  test("an instruction file is checked by what the model does and by its probe report; settings, mcp config and hooks by what they grant", () => {
+    for (const p of ["AGENTS.md", "my app/CLAUDE.md", "data/prompt-guides/self-fix-1.md", ".cursor/rules/a.md", "SECURITY.md"]) expect([p, boundariesFor([p]).some((x) => x.id === "steering")]).toEqual([p, true]);
+    for (const p of [".claude/settings.json", "a b/.mcp.json", "hooks/pre-commit", ".husky/pre-push"]) expect([p, boundariesFor([p]).some((x) => x.id === "agent-config")]).toEqual([p, true]);
+    const steering = brief(["AGENTS.md"]);
+    expect(steering).toContain("`tool_use`");
+    expect(steering).toContain("probe");
+    expect(brief([".claude/settings.json"])).toContain("tools, MCP servers and hooks");
+  });
+
+  test("only a diff of plain doc files is docs-only; any other path owes at least one case", () => {
+    for (const p of ["README.md", "docs/setup.md", "docs/a.png", "LICENSE"]) {
+      expect(isDocPath(p)).toBe(true);
+      expect([p, brief([p]).includes("Docs-only")]).toEqual([p, true]);
+    }
+    for (const p of ["tests/domain/x.test.ts", "package.json", ".github/workflows/ci.yml", "docs/logo.svg", "docs/notes.txt", "e2e/a.ts", "Makefile"]) {
+      expect(isDocPath(p)).toBe(false);
+      expect([p, boundariesFor([p]).length > 0]).toEqual([p, true]);
+      expect([p, brief([p]).includes("Docs-only")]).toEqual([p, false]);
+    }
   });
 });

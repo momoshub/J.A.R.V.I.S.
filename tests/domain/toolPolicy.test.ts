@@ -3,7 +3,6 @@ import { builtinRoles } from "../../src/domain/roleSeed.ts";
 import { staticBook } from "../../src/domain/roles.ts";
 import type { UserRole } from "../../src/domain/types.ts";
 import {
-  FRONT_DENY,
   isFullAccess,
   READ_ONLY_REDIRECT_DENY,
   SHELL_ESCAPE_DENY,
@@ -599,14 +598,6 @@ describe("the shell is gated by the caller's role", () => {
     const p = toolPolicyFor("owner", { ...opts, sandboxTools: ["Read"] });
     expect(p.skipPermissions).toBe(true);
     expect(p.allowedTools).toBeUndefined();
-  });
-});
-
-describe("the workflow front", () => {
-  test("FRONT_DENY fences the shell whatever role started the workflow", () => {
-    expect(FRONT_DENY).toEqual(expect.arrayContaining([...SHELL_ESCAPE_DENY, ...READ_ONLY_REDIRECT_DENY, "Read(~/.config/jarvis/**)"]));
-    // an owner's own policy carries none of them, which is why the front adds them
-    expect(toolPolicyFor("owner", opts).disallowedTools ?? []).not.toContain("Bash(*>*)");
   });
 });
 

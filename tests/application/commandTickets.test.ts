@@ -4,6 +4,10 @@ import {
   refusalMessage,
   TICKET_TTL_MS,
   TICKET_USES,
+  ticketUser,
+  bridgeUser,
+  peekStanding,
+  redeemStanding,
 } from "../../src/application/commandTickets.ts";
 
 const at = (t: { now: number }) => () => t.now;
@@ -172,5 +176,111 @@ describe("commandTickets.peek", () => {
     expect(tickets.peek("nope")).toMatchObject({ ok: false, reason: "unknown" });
     t.now = TICKET_TTL_MS + 1;
     expect(tickets.peek(token)).toMatchObject({ ok: false, reason: "expired" });
+  });
+
+  test("a revoked ticket refuses as revoked, distinct from expired, unknown and spent", () => {
+    const t = { now: 0 };
+    let n = 0;
+    const tickets = createCommandTickets(at(t), () => `tk${++n}`, 1);
+    const token = tickets.issue({ actor: "Upal", channel: "C1" });
+    tickets.revoke(token);
+    expect(tickets.redeem(token)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek(token)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek("nope")).toMatchObject({ ok: false, reason: "unknown" });
+    // a revoked ticket that was already spent still says revoked
+    const spent = tickets.issue({ actor: "Upal", channel: "C1" });
+    tickets.redeem(spent);
+    tickets.revoke(spent);
+    expect(tickets.redeem(spent)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(refusalMessage("revoked", 1)).toContain("already ended");
+    expect(refusalMessage("revoked", 1)).not.toBe(refusalMessage("expired", 1));
+    expect(refusalMessage("revoked", 1)).not.toBe(refusalMessage("spent", 1));
+  });
+
+  test("revoking one ticket leaves the others, and revoking twice or an unknown token is harmless", () => {
+    let n = 0;
+    const tickets = createCommandTickets(() => 0, () => `tk${++n}`);
+    const a = tickets.issue({ actor: "A", channel: "C1" });
+    const b = tickets.issue({ actor: "B", channel: "C1" });
+    tickets.revoke(a);
+    tickets.revoke(a);
+    tickets.revoke("nope");
+    expect(tickets.redeem(a)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.redeem(b)).toMatchObject({ ok: true });
+  });
+
+  test("revokeAll ends every live ticket; later ones still work", () => {
+    let n = 0;
+    const tickets = createCommandTickets(() => 0, () => `tk${++n}`);
+    const a = tickets.issue({ actor: "A", channel: "C1" });
+    const b = tickets.issue({ actor: "B", channel: "C1" });
+    tickets.revokeAll();
+    expect(tickets.peek(a)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek(b)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.peek(tickets.issue({ actor: "C", channel: "C1" }))).toMatchObject({ ok: true });
+  });
+
+  test("the record of a revoked token is dropped once its expiry passes", () => {
+    const t = { now: 0 };
+    let n = 0;
+    const tickets = createCommandTickets(at(t), () => `tk${++n}`);
+    const token = tickets.issue({ actor: "A", channel: "C1" });
+    tickets.revoke(token);
+    t.now = TICKET_TTL_MS + 1;
+    tickets.issue({ actor: "B", channel: "C1" }); // sweeps
+    expect(tickets.peek(token)).toMatchObject({ ok: false, reason: "unknown" });
+  });
+});
+
+describe("a ticket that acts as a reduced role (the owner's playground)", () => {
+  test("the role comes back from redeem and peek, and a plain ticket carries none", () => {
+    const tickets = createCommandTickets(at({ now: 1000 }), () => "tk");
+    const plain = tickets.issue({ actor: "Uowner", channel: "C1" });
+    expect(tickets.peek(plain).ok && tickets.peek(plain)).toMatchObject({ ctx: { actor: "Uowner" } });
+    const p = tickets.peek(plain);
+    expect(p.ok && "role" in p.ctx).toBe(false);
+    const reduced = createCommandTickets(at({ now: 1000 }), () => "tk2");
+    const token = reduced.issue({ actor: "Uowner", channel: "C1", role: "pal" });
+    const r = reduced.redeem(token);
+    expect(r.ok && r.ctx.role).toBe("pal");
+    const q = reduced.peek(token);
+    expect(q.ok && q.ctx.role).toBe("pal");
+  });
+
+  test("ticketUser applies the ticket's role to the stored user and never widens it", () => {
+    const owner = { slackId: "Uowner", role: "owner", displayName: "Kai" };
+    expect(ticketUser(owner, "pal")).toEqual({ ...owner, role: "pal" });
+    expect(ticketUser(owner, undefined)).toBe(owner);
+    expect(ticketUser(undefined, "pal")).toBeUndefined();
+  });
+});
+
+describe("what the bridges read from a playground ticket (the wiring of index.ts)", () => {
+  const issue = (role?: string) => {
+    const tickets = createCommandTickets(at({ now: 1000 }), () => "tk");
+    return { tickets, token: tickets.issue({ actor: "Uowner", channel: "C1", threadTs: "9.9", ...(role ? { role } : {}) }) };
+  };
+
+  test("the exec proxy's standing carries the ticket's role, and none for a plain ticket", () => {
+    const reduced = issue("pal");
+    expect(peekStanding(reduced.tickets)(reduced.token)).toEqual({ actor: "Uowner", channel: "C1", role: "pal" });
+    const plain = issue();
+    expect(peekStanding(plain.tickets)(plain.token)).toEqual({ actor: "Uowner", channel: "C1" });
+    expect(peekStanding(plain.tickets)("nope")).toBeUndefined();
+  });
+
+  test("the GitHub App actions' standing carries the role and the thread; a refused ticket throws its reason", () => {
+    const reduced = issue("pal");
+    expect(redeemStanding(reduced.tickets)(reduced.token)).toEqual({ actor: "Uowner", channel: "C1", threadTs: "9.9", role: "pal" });
+    expect(() => redeemStanding(reduced.tickets)("nope")).toThrow("not valid any more");
+  });
+
+  test("a command from a playground turn runs as the reduced role under an id that is not the owner's; a plain ticket is untouched", () => {
+    const owner = { slackId: "U0OWNER", role: "owner", displayName: "Kai" };
+    const reduced = bridgeUser(owner, { role: "pal" });
+    expect(reduced.role).toBe("pal");
+    expect(reduced.slackId).not.toBe("U0OWNER");
+    expect(reduced.displayName).toBe("Kai");
+    expect(bridgeUser(owner, {})).toBe(owner);
   });
 });

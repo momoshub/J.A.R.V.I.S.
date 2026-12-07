@@ -26,7 +26,7 @@ const facts = (over: Partial<BlockerFacts> = {}): BlockerFacts => ({
 
 const watch = (over: Partial<Watch> = {}): Watch => ({
   id: 1, channelId: "C1", threadTs: "1.1", slackUserId: OWNER, note: "n", check: "bun x/orca-worker-wait.ts 'ctx_w1'", everyMs: 30_000,
-  deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, critical: false, alert: "", successorOf: 0, ...over,
+  deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, critical: false, alert: "", successorOf: 0, replyChannel: "", replyRoot: "", replyFrom: "", replyAfter: "", ...over,
 });
 
 const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
@@ -787,12 +787,12 @@ describe("blockers: a low-risk non-prod one is approved by the coordinator, not 
 });
 
 describe("writer claims on the tick", () => {
-  const withClaims = () => {
+  const withClaims = (ended?: (ids: readonly string[]) => Promise<ReadonlySet<string>>) => {
     const db = new Database(":memory:");
     migrate(db);
     const claims = createWriterClaimRepo(db);
     const s = setup(NOON, {
-      claims: { live: claims.live, release: (id, why) => claims.release(id, why, NOON) },
+      claims: { live: claims.live, release: (id, why) => claims.release(id, why, NOON), ...(ended ? { ended } : {}) },
     });
     return { s, claims };
   };
@@ -810,6 +810,33 @@ describe("writer claims on the tick", () => {
     await s.coordinator.tick();
     expect(claims.live().map((c) => c.key)).toEqual(["bug:24"]);
     expect(s.posts[0]!.text).toContain("released the claim on bug:23: its worker ctx_dead is gone");
+  });
+
+  test("a claim whose dispatch Orca says completed is released, and only the ids still unknown are asked, once", async () => {
+    const asked: (readonly string[])[] = [];
+    const { s, claims } = withClaims(async (ids) => {
+      asked.push(ids);
+      return new Set(ids.filter((d) => d === "ctx_done"));
+    });
+    take(claims, "bug:29", "ctx_done");
+    take(claims, "bug:30", "ctx_running");
+    take(claims, "bug:31", "ctx_dead");
+    take(claims, "bug:32", "", NOON - 60_000);
+    s.set.scan({ tasks: [{ taskId: "t1", dispatchId: "ctx_dead", title: "fix", why: "worker gone" }], prs: [] } as never);
+    await s.coordinator.tick();
+    expect(claims.live().map((c) => c.key)).toEqual(["bug:30", "bug:32"]);
+    expect(asked).toEqual([["ctx_done", "ctx_running"]]);
+    expect(s.posts[0]!.text).toContain("released the claim on bug:29: its worker ctx_done is gone");
+  });
+
+  test("Orca unreachable (the check throws) releases nothing and the tick goes on", async () => {
+    const { s, claims } = withClaims(async () => {
+      throw new Error("orca down");
+    });
+    take(claims, "bug:33", "ctx_a");
+    take(claims, "bug:34", "", NOON - HOUR_MS);
+    await s.coordinator.tick();
+    expect(claims.live().map((c) => c.key)).toEqual(["bug:33"]);
   });
 
   test("a claim never bound to a writer is released once it is old enough", async () => {

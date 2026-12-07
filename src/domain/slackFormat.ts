@@ -21,6 +21,7 @@ export const SLACK_FORMAT = `Writing for Slack (it is mrkdwn, NOT Markdown - the
 - \`inline code\` and \`\`\`code blocks\`\`\` work, and are the right way to show an id, a path, a query or an error
 - bullets are "- " at the start of a line; > quotes a line
 - mention people as <@U123>, channels as <#C123>. A bare @name notifies nobody
+- a user group is tagged <!subteam^ID>, or <!subteam^ID|@handle> to show its handle, never <@S...>
 - no em dashes or en dashes; a plain hyphen, a comma or a new sentence reads better anyway`;
 
 /**
@@ -62,7 +63,7 @@ export const toMrkdwn = (text: string): string => {
     .replace(/```[\s\S]*?```/g, stash)
     .replace(/`[^`\n]*`/g, stash);
 
-  out = out
+  out = fixGroupMentions(out)
     // **bold** / __bold__ -> *bold*. Non-greedy, and never across a blank line,
     // so an unpaired marker cannot swallow the rest of the message.
     .replace(/\*\*(?!\s)([^\n]*?[^\s*])\*\*/g, "*$1*")
@@ -76,6 +77,60 @@ export const toMrkdwn = (text: string): string => {
     .replace(/^([ \t]*)[*+][ \t]+/gm, "$1- ");
 
   return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => held[Number(i)] ?? "");
+};
+
+/**
+ * A user group (id starts with S) written as a user mention, `<@S123>` or
+ * `<@S123|label>`: Slack renders a broken tag and pings nobody. The group form
+ * is `<!subteam^S123>` / `<!subteam^S123|label>`. User (`U`, `W`) and bot (`B`)
+ * ids and an already correct `<!subteam^...>` never match. The inbound side
+ * names a group `<!subteam^S123:handle>` (as it names a user `<@U1:Name>`); that
+ * `:handle` is for the model's eyes only, so it is stripped here before posting.
+ * Callers hold code out first, so this never reaches inside it.
+ */
+const GROUP_AS_USER = /<@(S[A-Z0-9]+)(?::[^<>|\n]*)?(\|[^<>\n]*)?>/g;
+const GROUP_NAMED = /<!subteam\^(S[A-Z0-9]+):[^<>|\n]*(\|[^<>\n]*)?>/g;
+const fixGroupMentions = (text: string): string =>
+  text.replace(GROUP_AS_USER, "<!subteam^$1$2>").replace(GROUP_NAMED, "<!subteam^$1$2>");
+
+/**
+ * The group fix on text that nothing else has converted (a post a turn makes
+ * itself through the Slack proxy): code, fenced or inline, is held out first.
+ */
+export const fixGroupMentionsInText = (text: string): string => {
+  if (!text.includes("<@S") && !text.includes("<!subteam^")) return text;
+  const held: string[] = [];
+  const stash = (s: string): string => {
+    held.push(s);
+    return `\u0000${held.length - 1}\u0000`;
+  };
+  const out = fixGroupMentions(text.replace(/```[\s\S]*?```/g, stash).replace(/`[^`\n]*`/g, stash));
+  return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => held[Number(i)] ?? "");
+};
+
+/**
+ * `fixGroupMentionsInText` over the text a `chat.postMessage` / `chat.update`
+ * carries: `text`, `markdown_text`, and every `text` string inside `blocks`
+ * (a JSON string; one that does not parse is sent as it is).
+ */
+export const fixGroupMentionsInCall = (method: string, params: Readonly<Record<string, string>>): Readonly<Record<string, string>> => {
+  if (method !== "chat.postMessage" && method !== "chat.update") return params;
+  const walk = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(walk)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "text" && typeof x === "string" ? fixGroupMentionsInText(x) : walk(x)]))
+        : v;
+  const out: Record<string, string> = { ...params };
+  for (const k of ["text", "markdown_text"]) if (typeof out[k] === "string") out[k] = fixGroupMentionsInText(out[k]!);
+  if (typeof out.blocks === "string" && (out.blocks.includes("<@S") || out.blocks.includes("<!subteam^"))) {
+    try {
+      out.blocks = JSON.stringify(walk(JSON.parse(out.blocks)));
+    } catch {
+      // not JSON: Slack refuses it anyway
+    }
+  }
+  return out;
 };
 
 /**
@@ -107,15 +162,17 @@ export const toSlackMarkdown = (raw: string): string => {
   // written the mrkdwn way (content on the opening line, "...```" closing a
   // line) swallows that first line as its language and never closes.
   const text = normalizeFences(raw);
-  if (!text || (!text.includes("*") && !text.includes("~"))) return text;
+  if (!text || (!text.includes("*") && !text.includes("~") && !text.includes("<@S") && !text.includes("<!subteam^"))) return text;
   const held: string[] = [];
   const stash = (s: string): string => {
     held.push(s);
     return `\u0000${held.length - 1}\u0000`;
   };
-  const out = text
-    .replace(/```[\s\S]*?```/g, stash)
-    .replace(/`[^`\n]*`/g, stash)
+  const out = fixGroupMentions(
+    text
+      .replace(/```[\s\S]*?```/g, stash)
+      .replace(/`[^`\n]*`/g, stash),
+  )
     .replace(/<[^<>\s][^<>\n]*>/g, stash)
     .replace(/\]\([^)\s]*\)/g, stash)
     .replace(BOLD, "**$1**")

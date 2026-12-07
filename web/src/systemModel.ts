@@ -79,7 +79,7 @@ export const NODES: SysNode[] = [
     about: "SQLite: allowlist and roles, stored turns, sessions, watches, reminders, loops, usage, the memory adapter.",
     files: ["src/infrastructure/db/", "src/infrastructure/adapter/adapterStore.ts"] },
   { id: "timers", label: "timers", sub: "watch, remind, loop, announcements", kind: "timer", x: 470, y: 560,
-    about: "Work outside any turn: watches, reminders, loops (recurring prompts, fired as turns into the creator's DM), the review inbox poll (it only announces a GitHub review request, it never reviews), the Orca question bridge, workflow continues, the offline alarm, the stuck-work sweep (dead Orca workers and quiet PRs, DMed to the owner), the stale-promise sweep (steers a thread whose last bot message promised work nothing is doing). None holds a session while it waits.",
+    about: "Work outside any turn: watches, reminders, loops (recurring prompts, fired as turns into the creator's DM), the review inbox poll (it only announces a GitHub review request, it never reviews), the Orca question bridge, the offline alarm, the stuck-work sweep (dead Orca workers and quiet PRs, DMed to the owner), the stale-promise sweep (steers a thread whose last bot message promised work nothing is doing). None holds a session while it waits.",
     files: ["src/application/watcher.ts", "src/application/reminders.ts", "src/application/loops.ts", "src/application/reviewInbox.ts", "src/application/orcaQuestions.ts", "src/application/offlineAlarm.ts", "src/application/stuckSweeper.ts", "src/application/stalePromiseSweep.ts", "src/application/coordinator.ts"] },
   { id: "github", label: "GitHub", sub: "PRs, issues, Actions", kind: "external", x: 470, y: 70,
     about: "Review requests are polled once a minute by the timers and only announced in Slack. Mentions of the GitHub App arrive as webhooks through Tailscale Funnel.",
@@ -180,12 +180,12 @@ export const FLOWS: Flow[] = [
   {
     id: "review",
     title: "A quick review, asked for",
-    blurb: "Only a person asks for one: the bot is tagged with review or approve and a PR, or the command is typed. Never a thread, a workflow, a hand-back or a GitHub request.",
+    blurb: "Only a person asks for one: the bot is tagged with review or approve and a PR, or the command is typed. Never a thread, a hand-back or a GitHub request.",
     steps: [
       { from: "slack", to: "gateway", note: "A person tags the bot: review <pr-url> or approve <pr-url> (the same ask). Nothing else starts one - a GitHub review request is only announced by the timers." },
       { from: "gateway", to: "inbox", note: "Stored, then acked, as for every message." },
       { from: "inbox", to: "receiver", note: "It arrives as an app_mention, the only event that can carry the ask." },
-      { from: "receiver", to: "respond", note: "Marked as tagged by a person. A turn the bot started, an untagged reply, a batch, a workflow step or a thread with a workflow running is never read as the ask." },
+      { from: "receiver", to: "respond", note: "Marked as tagged by a person. A turn the bot started, an untagged reply, a batch is never read as the ask." },
       { from: "respond", to: "commands", note: "Rewritten to the quick-review command, not a chat turn. The brain's own run bridge refuses it." },
       { at: "commands", note: "Commands are not queued: no wait behind a running turn, and no thread session to resume. Any allowlisted role may run it (pal and up)." },
       { from: "commands", to: "llm", note: "A preset full-access brain; a review runs on the bot's own login, like every turn." },

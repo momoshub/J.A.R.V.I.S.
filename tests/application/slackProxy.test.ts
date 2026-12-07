@@ -95,6 +95,31 @@ describe("Slack proxy and the keep-reply marker", () => {
   });
 });
 
+describe("Slack proxy and user-group mentions", () => {
+  const sent = async (method: string, params: Record<string, string>) => {
+    const { proxy, tickets, seen } = setup();
+    const ticket = tickets.issue({ channel: "C0TEST00001", threadTs: "1.1" });
+    await proxy.call({ ticket, method, params: { channel: "C0TEST00001", ...params } });
+    return new URLSearchParams(String(seen[0]!.init.body));
+  };
+
+  test("<@S…> and the inbound :handle become <!subteam^S…> in a post and an update", async () => {
+    expect((await sent("chat.postMessage", { text: "cc <@S0FAKE1234> and <!subteam^S0FAKE5678:fake-team>" })).get("text")).toBe("cc <!subteam^S0FAKE1234> and <!subteam^S0FAKE5678>");
+    expect((await sent("chat.update", { ts: "5.5", text: "<@S0FAKE1234|team>" })).get("text")).toBe("<!subteam^S0FAKE1234|team>");
+    expect((await sent("chat.postMessage", { markdown_text: "<@S0FAKE1234>" })).get("markdown_text")).toBe("<!subteam^S0FAKE1234>");
+  });
+
+  test("text inside blocks is fixed, user ids and code are not touched", async () => {
+    const blocks = [{ type: "section", text: { type: "mrkdwn", text: "<@S0FAKE1234> <@U0FAKE0001> `<@S0FAKE1234>`" } }];
+    const got = await sent("chat.postMessage", { text: "x", blocks: JSON.stringify(blocks) });
+    expect(JSON.parse(got.get("blocks")!)).toEqual([{ type: "section", text: { type: "mrkdwn", text: "<!subteam^S0FAKE1234> <@U0FAKE0001> `<@S0FAKE1234>`" } }]);
+  });
+
+  test("a method that does not post is left alone", async () => {
+    expect((await sent("reactions.add", { name: "eyes", timestamp: "1.1", text: "<@S0FAKE1234>" })).get("text")).toBe("<@S0FAKE1234>");
+  });
+});
+
 describe("Slack proxy", () => {
   test("an allowed call is proxied with the bot's token, which the caller never supplied", async () => {
     const { proxy, tickets, seen } = setup(() => Response.json({ ok: true, messages: [{ ts: "1.1", text: "hello" }] }));
@@ -572,5 +597,52 @@ describe("Slack proxy and the owner's extra methods", () => {
     expect((await proxy.call({ ticket: member, method: "conversations.setTopic", params: { channel: "C0OTHER0001", topic: "x" } })).status).toBe(403);
     expect((await proxy.call({ ticket: member, method: "reactions.add", params: { channel: "C0OTHER0001", name: "eyes", timestamp: "5.5" } })).status).toBe(403);
     expect(seen).toHaveLength(2);
+  });
+});
+
+describe("a watch's reaction on a reply in a granted thread", () => {
+  const ROOT = "1787122692.303399";
+  const REPLY = "1787122700.000100";
+  const grant = { watchId: 7, createdBy: "UOWNER", targets: [{ channel: "C0TEAM00001", threadTs: ROOT }] };
+  const react = (proxy: ReturnType<typeof setup>["proxy"], ticket: string, timestamp: string) =>
+    proxy.call({ ticket, method: "reactions.add", params: { channel: "C0TEAM00001", timestamp, name: "eyes" } });
+  const repliesAnswer = (message: Record<string, unknown>) => (url: string) =>
+    url.endsWith("conversations.replies") ? Response.json({ ok: true, messages: [message] }) : Response.json({ ok: true });
+  const issue = (tickets: ReturnType<typeof setup>["tickets"]) => tickets.issue({ channel: "C0OTHER0001", threadTs: "1.1", grant });
+  const lookups = (seen: Seen[]) => seen.filter((s) => s.url.endsWith("conversations.replies"));
+
+  test("a reply Slack shows in the granted thread is reacted to", async () => {
+    const { proxy, tickets, seen } = setup(repliesAnswer({ ts: REPLY, thread_ts: ROOT }));
+    const answer = await react(proxy, issue(tickets), REPLY);
+    expect(answer.status).toBe(200);
+    expect(lookups(seen)).toHaveLength(1);
+    expect(seen.at(-1)?.url.endsWith("reactions.add")).toBe(true);
+  });
+
+  test("a reply of another thread is refused", async () => {
+    const { proxy, tickets, seen } = setup(repliesAnswer({ ts: REPLY, thread_ts: "1700000000.000100" }));
+    const answer = await react(proxy, issue(tickets), REPLY);
+    expect(answer.status).toBe(403);
+    expect(seen.some((s) => s.url.endsWith("reactions.add"))).toBe(false);
+  });
+
+  test("a message in no thread is refused", async () => {
+    const { proxy, tickets, seen } = setup(repliesAnswer({ ts: REPLY }));
+    expect((await react(proxy, issue(tickets), REPLY)).status).toBe(403);
+    expect(seen.some((s) => s.url.endsWith("reactions.add"))).toBe(false);
+  });
+
+  test("a lookup that errors, or answers not ok, is refused", async () => {
+    for (const answer of [() => new Response("boom", { status: 500 }), () => Response.json({ ok: false, error: "thread_not_found" }), () => { throw new Error("down"); }]) {
+      const { proxy, tickets, seen } = setup(answer);
+      expect((await react(proxy, issue(tickets), REPLY)).status).toBe(403);
+      expect(seen.some((s) => s.url.endsWith("reactions.add"))).toBe(false);
+    }
+  });
+
+  test("the thread's root keeps working without a lookup", async () => {
+    const { proxy, tickets, seen } = setup();
+    expect((await react(proxy, issue(tickets), ROOT)).status).toBe(200);
+    expect(lookups(seen)).toHaveLength(0);
   });
 });

@@ -13,8 +13,6 @@ describe("coalesceKind", () => {
   test("everything the bot started, or that carries its own rules, runs alone", () => {
     for (const odd of [
       { unprompted: true },
-      { autoContinue: true },
-      { workerLane: true },
       { trigger: "watch" },
       { following: true },
       { batched: true },

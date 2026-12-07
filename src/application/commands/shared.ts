@@ -50,7 +50,7 @@ import type { LearningApprovalDeps } from "../learningApproval.ts";
 import type { StuckWork } from "../../domain/stuckWork.ts";
 import type { FollowRepo } from "../../infrastructure/db/followRepo.ts";
 import type { MuteRepo } from "../../infrastructure/db/muteRepo.ts";
-import type { WorkflowRepo } from "../../infrastructure/db/workflowRepo.ts";
+import type { PlaygroundRepo } from "../../infrastructure/db/playgroundRepo.ts";
 import type { CommandApprovalRepo } from "../../infrastructure/db/commandApprovalRepo.ts";
 import type { CloudwatchDeps } from "../cloudwatch.ts";
 import { SETTING_KEYS, type SettingsRepo } from "../../infrastructure/db/settingsRepo.ts";
@@ -68,6 +68,9 @@ export type ReviewApp = {
   /** A token for one repository, revoked by `revoke` when the review ends. Throws when the app is not installed there. */
   mintToken: (repo: string) => Promise<{ token: string; revoke: () => Promise<void> }>;
 };
+
+/** The playground repo plus the check that the container is really there (see `CommandDeps.playground`). */
+export type PlaygroundPort = PlaygroundRepo & { ready: () => Promise<string | undefined> };
 
 export type CommandDeps = {
   users: UserRepo;
@@ -88,6 +91,8 @@ export type CommandDeps = {
   artifactScript?: string;
   /** Absolute path of the "has anything new been said" helper, for `watch reply`. */
   slackWaitScript?: string;
+  /** The bot's own Slack user id, so a `watch reply` never counts the bot's own post as the answer. */
+  botUserId?: () => Promise<string | undefined>;
   /** Why a shell check may not be armed (`sh -n` and one dry run), or `undefined` when it may; absent skips the check. */
   validateCheck?: (cmd: string) => Promise<string | undefined>;
   /** The command that runs `bin/orca-worker-wait.ts` (bun + script), for `watch worker`. */
@@ -132,6 +137,11 @@ export type CommandDeps = {
   follows?: FollowRepo;
   /** Threads it was told to stay out of, even when tagged. */
   mutes?: MuteRepo;
+  /**
+   * The owner's playground threads, for `playground`; `handleMessage` reads the same repo. `ready` is why a playground cannot
+   * start now (the container mode is off, or its service is down), or undefined when it can: `on` never switches on without it.
+   */
+  playground?: PlaygroundPort;
   /** Reminders people asked for, posted on a timer outside any turn. */
   reminders?: ReminderRepo;
   /** The bot's own record of its work, for the `journey` command. */
@@ -171,27 +181,17 @@ export type CommandDeps = {
     text: string;
     /** Resume the thread's session even if its rules changed since. */
     keepSession?: boolean;
-    /** A workflow step the bot started itself, not a human message. */
-    autoContinue?: boolean;
     /** Started by the bot, nobody typed it. */
     unprompted?: boolean;
     /** What the bot's own sender is, for the reply's footer. */
     trigger?: InternalKind;
   }) => Promise<unknown>;
-  /** Timer for a workflow's next step; injected so tests need not wait. */
-  continueTimer?: (fn: () => void, ms: number) => void;
-  /** Failed workflow steps in a row, per workflow id, so a failure is retried once. */
-  stepFailures?: Map<number, number>;
   /** Slack Web API operations, for the power tools (bomb, reply). */
   slack?: SlackAdminPort;
   /** GitHub actions the bot takes itself - the up-front approve in `quick-review`. */
   github?: GitHubPort;
   /** CI gate of `quick-review`: look at the checks first, watch a running CI. Absent: no CI gate. */
   ciGate?: CiGate;
-  /** Long-running workflow sessions bound to a thread. */
-  workflows?: WorkflowRepo;
-  /** Fresh CLI session id for a new workflow; injected for deterministic tests. */
-  newSessionId?: () => string;
   /** CloudWatch Logs Insights, for `cloudwatch`: the AWS port, the audit repo, the Confirm flow. */
   cloudwatch?: CloudwatchDeps;
   /** Commands parked for approval once a limited role runs out of allowance. */
@@ -218,7 +218,7 @@ export type CommandDeps = {
   runs?: RunRegistry;
   /** What a thread's turns left running outside their own process, for `stop`. */
   backgroundAgents?: BackgroundAgentsPort;
-  /** Per-thread turn queue; a workflow's first step takes its place in it. */
+  /** Per-thread turn queue. */
   threadQueue?: ThreadQueue;
   /** One review per PR at a time, across every `quick-review` ask. */
   reviewGuard?: ReviewGuard;

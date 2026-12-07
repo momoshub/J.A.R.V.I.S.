@@ -29,8 +29,16 @@ const refusedWith = (input: GateInput, part: string) => {
 };
 
 describe("touchesRuntime", () => {
-  test("docs, skills, guides, dashboard UI and .env.example are not runtime", () => {
-    expect(touchesRuntime(["README.md", "docs/a.png", "web/src/App.tsx", ".claude/skills/verify/SKILL.md", "data/prompt-guides/x.md", ".env.example"])).toBe(false);
+  test("only plain doc files outside the steering paths are not runtime", () => {
+    expect(touchesRuntime(["README.md", "docs/a.png", "docs/a.md", "docs/spec.pdf", "LICENSE", "docs/probe-reports/pr137-1.md"])).toBe(false);
+  });
+  test("steering files fail closed: skills, guides, instruction files, settings, mcp config and hooks are runtime, as are dashboard UI and .env.example", () => {
+    for (const f of [".claude/skills/verify/SKILL.md", "data/prompt-guides/x.md", "CLAUDE.md", "AGENTS.md", "sub/agents.md", ".claude/settings.json", ".mcp.json", "data/adapter-mirror/skills/x/SKILL.md", "docs/probe-cases/1.json", "SECURITY.md", "ARCHITECTURE.md", "web/src/App.tsx", ".env.example"]) {
+      expect([f, touchesRuntime(["README.md", f])]).toEqual([f, true]);
+    }
+  });
+  test("a docs/ folder exempts only files that cannot run: an svg, txt or mdx there is runtime", () => {
+    for (const f of ["docs/logo.svg", "docs/notes.txt", "docs/page.mdx", "docs/requirements.txt"]) expect(touchesRuntime(["README.md", f])).toBe(true);
   });
   test("anything else is: source, scripts, CI, tests, config", () => {
     for (const f of ["src/a.ts", "bin/merge-when-green.sh", ".github/workflows/ci.yml", "tests/a.test.ts", "package.json"]) expect(touchesRuntime(["README.md", f])).toBe(true);

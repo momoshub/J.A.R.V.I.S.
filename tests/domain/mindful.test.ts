@@ -6,7 +6,6 @@ const base: MindfulView = {
   now: NOW,
   live: [],
   stuck: [],
-  workflows: [],
   done: { ok: 0, failed: 0, stopped: 0 },
   spend: {
     runs: 0,

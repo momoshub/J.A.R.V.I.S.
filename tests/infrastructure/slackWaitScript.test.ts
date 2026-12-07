@@ -96,6 +96,31 @@ describe("slack-wait.sh on a long thread", () => {
     expect(r.stdout).toContain("message 120");
   });
 
+  test("it prints the ts of the message that fired it, for the next watch to start after", async () => {
+    const r = await wait(thread(300, 290), ["C1", "1000.000001", "1249.000001", "UHUMAN0001"]);
+    expect(r.stdout.trim()).toBe("ts=1289.000001 message 290");
+  });
+
+  test("the bot's own post is never the answer, with or without a from-user", async () => {
+    // messages 1..289 are the bot's (UBOT0000001), the person speaks at 290
+    const anyone = await wait(thread(300, 290), ["C1", "1000.000001", "1249.000001", "", "UBOT0000001"]);
+    expect(anyone.code).toBe(0);
+    expect(anyone.stdout).toContain("message 290");
+    const onlyBot = await wait(thread(300, 10_000), ["C1", "1000.000001", "1249.000001", "", "UBOT0000001"]);
+    expect(onlyBot.code).toBe(1);
+    expect(onlyBot.stdout).toBe("");
+  });
+
+  test("a post known only by the bot's own bot_id is not the answer; own ids may be a comma list", async () => {
+    const msgs: Msg[] = [
+      { user: "", bot_id: "B0OWN", ts: "1001.000001", text: "mine", thread_ts: "1000.000001" } as Msg,
+      { user: "UHUMAN0001", ts: "1002.000001", text: "answer", thread_ts: "1000.000001" },
+    ];
+    const r = await wait(msgs, ["C1", "1000.000001", "1000.500000", "", "UBOT0000001,B0OWN"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout.trim()).toBe("ts=1002.000001 answer");
+  });
+
   test("nothing new after the anchor is exit 1", async () => {
     const r = await wait(thread(300, 10_000), ["C1", "1000.000001", "1299.000001", "UHUMAN0001"]);
     expect(r.code).toBe(1);

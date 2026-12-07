@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -102,6 +102,173 @@ describe("createClaudeCliLlm", () => {
     const ask = { system: "sys", messages: [{ role: "user" as const, content: "hi" }] };
     expect(await createClaudeCliLlm({ binPath: real }).complete(ask)).toBe("real");
     expect(await createClaudeCliLlm({ binPath: real, seatbelt: { wrapper } }).complete(ask)).toBe(`wrapper bin=${real} nosession=1`);
+  });
+
+  describe("TURN_SANDBOX=container", () => {
+    const work = mkdtempSync(join(tmpdir(), "cc-work-"));
+    const checkout = mkdtempSync(join(tmpdir(), "cc-checkout-"));
+    const ask = { system: "sys", messages: [{ role: "user" as const, content: "hi" }] };
+    const nonOwner = { skipPermissions: false, cwd: work, allowedTools: ["Read"] };
+    /** A fake `container` CLI: records its argv and the credentials it inherited, then answers like claude would. */
+    const fakeContainer = () => {
+      const rec = join(mkdtempSync(join(tmpdir(), "cc-rec-")), "rec");
+      const bin = fakeBin(
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > ${rec}.args\nenv | grep -E '^(CLAUDE_CODE_OAUTH_TOKEN|JARVIS_RUN_TICKET|DASHBOARD_SECRET|SLACK_BOT_TOKEN)=' | sed 's/=.*//' | sort > ${rec}.env\ncat > ${rec}.stdin\necho '{"type":"result","subtype":"success","is_error":false,"result":"in the container"}'`,
+      );
+      return { bin, rec };
+    };
+    const runtime = (up = true, killed: string[] = []) => ({
+      ensure: async () => {
+        if (!up) throw new Error("container sandbox unavailable: the service is down");
+        return "http://192.168.128.1:2010";
+      },
+      brokerUrl: () => (up ? "http://192.168.128.1:2010" : undefined),
+      killTurn: async (name: string) => void killed.push(name),
+      stateDirFor: (key: string) => join(work, "state", key),
+    });
+    const cfg = (bin: string, real: string, rt = runtime()) => ({
+      binPath: real,
+      container: { runtime: rt, bin, image: "jarvis-turn:1", network: "jarvis-turn-net", cpus: 2, memory: "2G", checkout, home: "/Users/bot", stateRoot: join(work, "state") },
+    });
+
+    test("a non-owner turn runs through `container run` on the host-only network, with only its mounts and its login by name", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      process.env.DASHBOARD_SECRET = "dash-secret-value";
+      process.env.SLACK_BOT_TOKEN = "xoxb-value";
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "login-value"; // the bot's own login
+      try {
+        const out = await createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: nonOwner, runTicket: "ticket-value" });
+        expect(out).toBe("in the container");
+        const args = readFileSync(`${rec}.args`, "utf8").trim().split("\n");
+        const line = args.join(" ");
+        expect(args[0]).toBe("run");
+        expect(line).toContain("--network jarvis-turn-net");
+        expect(line).toContain(`--mount type=bind,source=${work},target=${work}`);
+        expect(line).toContain(`source=${checkout}/bin,target=${checkout}/bin,readonly`);
+        expect(line).toContain("--cap-drop ALL");
+        expect(args).toContain("jarvis-turn:1");
+        expect(args[args.indexOf("jarvis-turn:1") + 1]).toBe("claude"); // the image's claude, not the host path
+        expect(line).toContain("--strict-mcp-config");
+        expect(line).toContain('{"mcpServers":{}}'); // no host MCP server in a container
+        // credentials are inherited by name: never on the command line
+        for (const secret of ["login-value", "ticket-value", "dash-secret-value", "xoxb-value"]) expect(line).not.toContain(secret);
+        expect(args).toContain("CLAUDE_CODE_OAUTH_TOKEN");
+        expect(args).toContain("JARVIS_RUN_TICKET");
+        // and the client holds the login and ticket only: not the bot's other secrets
+        expect(readFileSync(`${rec}.env`, "utf8").trim().split("\n")).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "JARVIS_RUN_TICKET"]);
+        expect(readFileSync(`${rec}.stdin`, "utf8")).toContain("hi");
+      } finally {
+        delete process.env.DASHBOARD_SECRET;
+        delete process.env.SLACK_BOT_TOKEN;
+        delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      }
+    });
+
+    test("the owner's turn (full access) and a host-login command never go in the container", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const llm = createClaudeCliLlm({ ...cfg(bin, real), cwd: work });
+      expect(await llm.complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(await llm.complete({ ...ask })).toBe("on the host"); // no policy: the adapter default is full access
+      expect(await llm.complete({ ...ask, policy: nonOwner, useHostLogin: true })).toBe("on the host");
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("it fails closed: with the container down a non-owner turn does not run on the host", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\ntouch ${work}/RAN-ON-HOST\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      await expect(createClaudeCliLlm(cfg(bin, real, runtime(false))).complete({ ...ask, policy: nonOwner })).rejects.toThrow(/container sandbox unavailable/);
+      expect(existsSync(join(work, "RAN-ON-HOST"))).toBe(false);
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("a policy that requires the container (the owner's playground) never runs on the host: no container mode, or a host-login spawn, refuses it", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\ntouch ${work}/PLAYGROUND-RAN-ON-HOST\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const required = { ...nonOwner, requireContainer: true };
+      // TURN_SANDBOX is not `container`: the reduced role would otherwise run on the host as if it were contained
+      await expect(createClaudeCliLlm({ binPath: real, cwd: work }).complete({ ...ask, policy: required })).rejects.toThrow(/playground turn refused/);
+      await expect(createClaudeCliLlm({ binPath: real, cwd: work, seatbelt: { wrapper: real } }).complete({ ...ask, policy: required })).rejects.toThrow(/playground turn refused/);
+      // a host-login spawn would not be contained either
+      await expect(createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: required, useHostLogin: true })).rejects.toThrow(/playground turn refused/);
+      expect(existsSync(join(work, "PLAYGROUND-RAN-ON-HOST"))).toBe(false);
+      expect(existsSync(`${rec}.args`)).toBe(false);
+      // with the container on, the same policy runs in it, with the broker and no MCP
+      expect(await createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: required })).toBe("in the container");
+      expect(readFileSync(`${rec}.args`, "utf8")).toContain("--strict-mcp-config");
+    });
+
+    test("a broker outage does not fail a turn that gets no container: the owner's and a host-login turn still spawn on the host", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      const down = createClaudeCliLlm({ ...cfg(bin, real, runtime(false)), cwd: work });
+      expect(await down.complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(await down.complete({ ...ask })).toBe("on the host");
+      expect(await down.complete({ ...ask, policy: nonOwner, useHostLogin: true })).toBe("on the host");
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("a turn with no box never asks the runtime to bring the broker up", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin } = fakeContainer();
+      let ensured = 0;
+      const rt = { ...runtime(false), ensure: async () => (ensured++, "http://x") };
+      expect(await createClaudeCliLlm({ ...cfg(bin, real, rt), cwd: work }).complete({ ...ask, policy: { skipPermissions: true, cwd: work } })).toBe("on the host");
+      expect(ensured).toBe(0);
+    });
+
+    test("a refused mount fails the turn instead of running it: a working folder inside the bot's checkout root", async () => {
+      const real = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"on the host"}'`);
+      const { bin, rec } = fakeContainer();
+      await expect(createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: { skipPermissions: false, cwd: checkout } })).rejects.toThrow(/refused mount/);
+      expect(existsSync(`${rec}.args`)).toBe(false);
+    });
+
+    test("aborting a turn stops its VM by name (killing the client alone leaves it running)", async () => {
+      const slow = fakeBin(`#!/usr/bin/env bash\ncat >/dev/null\nsleep 5`);
+      const killed: string[] = [];
+      const ac = new AbortController();
+      const turn = createClaudeCliLlm(cfg(slow, slow, runtime(true, killed))).complete({ ...ask, policy: nonOwner, signal: ac.signal });
+      setTimeout(() => ac.abort(), 300);
+      await turn.catch(() => undefined);
+      expect(killed).toHaveLength(1);
+      expect(killed[0]).toMatch(/^jarvis-turn-[0-9a-f-]{36}$/);
+    });
+  });
+
+  describe("bug #60: an aborted turn settles even when a descendant holds the pipe", () => {
+    test("a signal that is already aborted before the call still settles in time", async () => {
+      const bin = fakeBin("#!/usr/bin/env bash\ncat >/dev/null\n(trap '' TERM; sleep 30) &\nwait");
+      const llm = createClaudeCliLlm({ binPath: bin, timeoutMs: 60_000 });
+      const ac = new AbortController();
+      ac.abort();
+      const t0 = performance.now();
+      await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], signal: ac.signal }).catch(() => undefined);
+      expect(performance.now() - t0).toBeLessThan(10_000);
+    }, 20_000);
+
+    const ask = { system: "s", messages: [{ role: "user" as const, content: "hi" }] };
+    const clients = {
+      "plain sleep": "#!/usr/bin/env bash\ncat >/dev/null\nsleep 30",
+      "a grandchild that outlives its parent": "#!/usr/bin/env bash\ncat >/dev/null\n(trap '' TERM; sleep 30) &\nwait",
+    };
+    for (const [name, script] of Object.entries(clients)) {
+      for (const delay of [0, 300]) {
+        for (const mode of ["complete", "stream"] as const) {
+          test(`${mode}: ${name}, aborted after ${delay}ms`, async () => {
+            const bin = fakeBin(script);
+            const llm = createClaudeCliLlm({ binPath: bin, timeoutMs: 60_000 });
+            const ac = new AbortController();
+            const t0 = performance.now();
+            const turn = mode === "complete" ? llm.complete({ ...ask, signal: ac.signal }) : llm.stream!({ ...ask, signal: ac.signal }, () => {});
+            setTimeout(() => ac.abort(), delay);
+            await turn.catch(() => undefined);
+            expect(performance.now() - t0).toBeLessThan(10_000);
+          }, 20_000);
+        }
+      }
+    }
   });
 
   test("throws on an error result", async () => {
@@ -282,7 +449,7 @@ describe("createClaudeCliLlm", () => {
     const claudeJsonPath = join(dir, "claude.json");
     writeFileSync(claudeJsonPath, JSON.stringify({ mcpServers: { notion: {} } }));
     const bin = fakeBin(
-      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$*]\\"}"`,
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$(printf '%s' "$*" | tr -d '\\"\\\\')]\\"}"`,
     );
     const llm = createClaudeCliLlm({ binPath: bin, claudeJsonPath });
     const out = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], useHostLogin: true });
@@ -362,9 +529,20 @@ describe("createClaudeCliLlm", () => {
     }
   });
 
+  test("the agent guard rides chat turns only, not a command", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$(printf '%s' "$*" | grep -c -- --settings)]\\"}"`,
+    );
+    const llm = createClaudeCliLlm({ binPath: bin, claudeJsonPath: join(tmpdir(), "does-not-exist.json") });
+    const ask = (kind: string) =>
+      llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], bill: { actor: "U1", kind } });
+    expect(await ask("chat")).toBe("[1]");
+    expect(await ask("review")).toBe("[0]");
+  });
+
   test("an unreadable host config leaves MCP config alone instead of loading nothing", async () => {
     const bin = fakeBin(
-      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$*]\\"}"`,
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ENABLE_CLAUDEAI_MCP_SERVERS][$(printf '%s' "$*" | tr -d '\\"\\\\')]\\"}"`,
     );
     const llm = createClaudeCliLlm({ binPath: bin, claudeJsonPath: join(tmpdir(), "does-not-exist.json") });
     const out = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }] });
@@ -491,6 +669,21 @@ describe("createClaudeCliLlm", () => {
     });
   });
 
+  test("a turn whose terminal could not be built is told in ORCA_TERMINAL_STATUS, not left with a silent empty handle", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ORCA_TERMINAL_STATUS]\\"}"`,
+    );
+    const broken = createClaudeCliLlm({
+      binPath: bin,
+      turnEnv: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toContain("unavailable");
+    const ok = createClaudeCliLlm({ binPath: bin, turnEnv: async () => ({ ORCA_TERMINAL_STATUS: "created: term_new" }) });
+    expect(await ok.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[created: term_new]");
+  });
+
   test("every turn carries the bot's own Orca handle, never an inherited one", async () => {
     // a `claude -p` turn is no Orca pane, so `orca orchestration run-create`
     // refused it until the bot handed it a terminal of its own.
@@ -517,6 +710,9 @@ describe("createClaudeCliLlm", () => {
           throw new Error("orca exploded");
         },
       });
+      expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[]");
+      // ...and an inherited handle is still removed rather than borrowed
+      process.env.ORCA_TERMINAL_HANDLE = "term_someone-elses-pane";
       expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[]");
     } finally {
       if (before === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
@@ -856,6 +1052,7 @@ describe("claude CLI refused token (structured signal)", () => {
     });
   }
 
+  // three settle runs spawn six fake CLI processes, slow under host load: own timeout, not bun's 5s default
   test("the 401 counts whatever the text or length of the result", async () => {
     expect(authTalk.length).toBeGreaterThan(600);
     for (const text of [authTalk, "", "nope"]) {
@@ -863,7 +1060,7 @@ describe("claude CLI refused token (structured signal)", () => {
         expect([name, isClaudeAuthError(err)]).toEqual([name, true]);
       }
     }
-  });
+  }, 20_000);
 
   test("the assistant event's authentication_failed is enough on its own", async () => {
     for (const [name, err] of await settle([synthetic401, { type: "result", subtype: "success", is_error: true, result: "x" }], 1)) {
@@ -1012,6 +1209,94 @@ describe("createClaudeCliLlm.stream", () => {
     const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
     const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
     expect(final).toBe("the answer to your question\n\nthe PR is up\n\nCI is green");
+  });
+
+  test("the answer is delivered at the result even when the stream never carried it", async () => {
+    // bug #62: the end_turn answer reached the sink only through stream events; a round without them delivered nothing
+    const events = [{ type: "result", subtype: "success", is_error: false, result: "the answer" }];
+    const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
+    const deltas: string[] = [];
+    await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, (e) => {
+      if (e.type === "text") deltas.push(e.delta);
+    });
+    expect(deltas.join("")).toBe("the answer");
+  });
+
+  test("an errored result is never delivered as the answer", async () => {
+    const events = [{ type: "result", subtype: "error_during_execution", is_error: true, result: "boom" }];
+    const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
+    const deltas: string[] = [];
+    await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, (e) => {
+      if (e.type === "text") deltas.push(e.delta);
+    }).catch(() => undefined);
+    expect(deltas).toEqual([]);
+  });
+
+  test("a CLI kept alive by a background process settles after its result and reports what it cut off", async () => {
+    // bug #62: the resumed background agent kept the process alive, so the turn never finalized
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-linger-"));
+    const path = join(dir, "claude");
+    const ev = (o: unknown) => `echo '${JSON.stringify(o)}'`;
+    writeFileSync(
+      path,
+      `#!/usr/bin/env bash\ncat > /dev/null\n${ev({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "a1", description: "the agent" }] })}\n${ev({ type: "result", subtype: "success", is_error: false, result: "answered" })}\nsleep 30\n`,
+    );
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, resultGraceMs: 300, timeoutMs: 60_000 });
+    const events: LlmStreamEvent[] = [];
+    const cut: string[][] = [];
+    const t0 = Date.now();
+    const final = await llm.stream!(
+      { system: "s", messages: [{ role: "user", content: "hi" }], onBackgroundCutOff: (t) => cut.push([...t]) },
+      (e) => events.push(e),
+    );
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(final).toBe("answered");
+    expect(events.some((e) => e.type === "aborted")).toBe(false);
+    expect(cut).toEqual([["the agent"]]);
+  });
+
+  test("a subagent's own steps after the result do not keep the turn open", async () => {
+    // the resumed background agent keeps working after the answer: its steps are not a new round of the main agent
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-subagent-"));
+    const path = join(dir, "claude");
+    const ev = (o: unknown) => `echo '${JSON.stringify(o)}'`;
+    writeFileSync(
+      path,
+      `#!/usr/bin/env bash\ncat > /dev/null\n${ev({ type: "result", subtype: "success", is_error: false, result: "answered" })}\nsleep 0.1\n${ev({ type: "assistant", parent_tool_use_id: "toolu_sub", message: { content: [] } })}\nsleep 30\n`,
+    );
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, resultGraceMs: 400, timeoutMs: 60_000 });
+    const t0 = Date.now();
+    const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(final).toBe("answered");
+  });
+
+  test("a later round within the grace still adds its text", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-rounds-"));
+    const path = join(dir, "claude");
+    const ev = (o: unknown) => `echo '${JSON.stringify(o)}'`;
+    writeFileSync(
+      path,
+      `#!/usr/bin/env bash\ncat > /dev/null\n${ev({ type: "result", subtype: "success", is_error: false, result: "first" })}\nsleep 0.3\n${ev({ type: "stream_event", event: { type: "message_start" } })}\nsleep 0.3\n${ev({ type: "result", subtype: "success", is_error: false, result: "second" })}\nsleep 30\n`,
+    );
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, resultGraceMs: 1500, timeoutMs: 60_000 });
+    const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
+    expect(final).toBe("first\n\nsecond");
+  });
+
+  test("a CLI killed from outside while a background process holds its pipe still settles the turn", async () => {
+    // bug #62: a SIGTERM of the CLI left the turn open because a descendant kept stdout from reaching EOF
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-killed-"));
+    const path = join(dir, "claude");
+    writeFileSync(path, `#!/usr/bin/env bash\ncat > /dev/null\n(sleep 30) &\nkill -TERM $$\nsleep 5\n`);
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, timeoutMs: 60_000 });
+    const t0 = Date.now();
+    await expect(llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {})).rejects.toThrow(/exited with code/);
+    expect(Date.now() - t0).toBeLessThan(15_000);
   });
 
   test("a round that repeats the last result is not said twice", async () => {

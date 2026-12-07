@@ -1,5 +1,6 @@
 /** PR review and its settings: quick-review, logsource, review-inbox, github-app, review-policy. */
 
+import { playgroundRefusal } from "../playgroundGuard.ts";
 import { reviewHelp, reviewPrompt } from "../../domain/reviewPrompt.ts";
 import { roundStartText, type ReviewRound } from "../../domain/reviewRounds.ts";
 import {
@@ -120,6 +121,10 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
   const asApp = identity === "app";
     const { deps, actor, args, prefix, reply, channelId } = ctx;
     if (args.length === 0) return `Which PR? \`${prefix} quick-review <pr-url>\``;
+    // The owner's playground: a review (and every later round the review inbox starts by itself, through `startReview`, outside
+    // `dispatchCommand`) would run on the host and could not post as the app from the container, so none starts in such a thread.
+    const barred = playgroundRefusal(deps, channelId, ctx.threadTs, actor, "a quick review");
+    if (barred) return barred;
     if (!deps.llm) return "My brain is not wired up right now.";
     // A policy asked for on the line itself, for this run only. Pulled out
     // first so it reaches neither the url parser nor the free-text note.
@@ -550,7 +555,7 @@ export const REVIEW_COMMANDS: readonly CommandDef[] = [
         const target = args[2]?.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/)?.[1];
         const current = settings.get(githubLinkKey(login));
         // Yourself is anyone's call; somebody else's is an admin's, since it
-        // decides whose token a review runs on.
+        // decides who a review runs as.
         if ((target && target !== actor.slackId) || (current && current !== actor.slackId)) {
           if (!admin) return "That links someone else - only someone who manages settings can do that.";
         }

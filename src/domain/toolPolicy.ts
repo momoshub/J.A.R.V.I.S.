@@ -32,6 +32,11 @@ export type ToolPolicy = {
   timeoutMs?: number;
   /** Model for this call, overriding the adapter default. */
   model?: string;
+  /**
+   * The turn must run in the container sandbox or not at all (the owner's playground): if it would land anywhere else
+   * (`TURN_SANDBOX` is not `container`, a host-login spawn) the spawn is refused, never run on the host as if contained.
+   */
+  requireContainer?: boolean;
 };
 
 /**
@@ -125,16 +130,6 @@ export const SHELL_ESCAPE_DENY: readonly string[] = [
  * body has one far more often than a model needs a redirect.
  */
 export const READ_ONLY_REDIRECT_DENY: readonly string[] = ["Bash(*>*)"];
-
-/**
- * Denials for the workflow front, which runs `PAL_TOOLS` whatever the role: the
- * ones its own role's policy may not carry (an owner's has none).
- */
-export const FRONT_DENY: readonly string[] = [
-  ...SHELL_ESCAPE_DENY,
-  ...READ_ONLY_REDIRECT_DENY,
-  "Read(~/.config/jarvis/**)", "Read(**/.env)",
-];
 
 /**
  * Denied to EVERY role, full access included.

@@ -14,12 +14,15 @@ import {
   fingerprintOf,
   linkIsThread,
   parseReport,
+  rootLink,
   routeBugReport,
   settledByAgentText,
 } from "../../domain/bugReport.ts";
 import { coordinatorName } from "../../domain/coordinator.ts";
 import { SIGNATURES } from "../../domain/messageFooter.ts";
 import { logAndIgnore } from "../ignoredError.ts";
+import { parseMessageLink } from "../../domain/slackLinks.ts";
+import { lookupThreadRoot } from "./linkRoot.ts";
 import { type CommandDef } from "./shared.ts";
 
 export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
@@ -29,7 +32,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
     internal: true,
     minRole: "pal",
     usage:
-      '--thread <slack link> --issue "<what is wrong>" --summary "<the cause>" --plan "<how to fix>" [--owner-asked] [--reversible] [--data-write] [--schema-change] [--secret-iam] [--touches-access] [--prod]',
+      '--thread <slack link of the thread root> --issue "<what is wrong>" --summary "<the cause>" --plan "<how to fix>" [--owner-asked] [--reversible] [--data-write] [--schema-change] [--secret-iam] [--touches-access] [--prod]',
     summary: "tell the owner about a bug in myself; the coordinator approves the small ones, the rest wait for the owner's button",
     run: async ({ deps, actor, channelId, threadTs, messageTs, ownerTurn, rest, prefix }) => {
       const repo = deps.bugReports;
@@ -107,8 +110,24 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
 
       const read = parseReport(rest);
       if (!read.ok) return `${read.error}. \`${prefix} bug-report --thread <link> --issue "..." --summary "..." --plan "..."\``;
-      const input = read.input;
       const claims = read.claims;
+      // The link is asked of Slack before anything is stored or sent: a link to a message that is not there (a stream or placeholder ts
+      // that was replaced) is dead for the owner, so it is refused, and one that names a reply is turned into its thread root's link.
+      // Slack unreachable fails closed: the DM goes through the same Slack, a retry costs the turn one command, and a dead link stored
+      // once is a report the owner can never open (and that the 24h dedupe then blocks the corrected one from replacing).
+      const ref = parseMessageLink(read.input.thread);
+      if (!ref) return `\`--thread\` is the Slack link of the thread (or DM) where the bug showed. \`${prefix} bug-report --thread <link> --issue "..." --summary "..." --plan "..."\``;
+      const found = await lookupThreadRoot(deps, ref);
+      if (found.kind === "dead") {
+        return "That `--thread` link points at a Slack message that does not exist (a streamed or placeholder message that was replaced, or a wrong ts), so the owner could not open it. Nothing was stored or sent. Pass the real link of the thread's first message and run it again.";
+      }
+      if (found.kind === "unreachable") {
+        logAndIgnore("bug report thread link check")(found.error);
+        return "I could not check that `--thread` link with Slack right now, so the bug report was not stored or sent. Run it again in a moment.";
+      }
+      const thread = rootLink(read.input.thread, found.root);
+      if (!thread) return "I could not turn that `--thread` link into the thread's own link. Nothing was stored or sent. Pass the real link of the thread's first message.";
+      const input = { ...read.input, thread };
       const fingerprint = fingerprintOf(input);
       const since = now - DEDUPE_MS;
       const twin = repo.recent(fingerprint, since);

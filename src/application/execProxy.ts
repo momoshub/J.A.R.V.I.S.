@@ -14,6 +14,7 @@
  * the writes its role holds, and may use Orca only if the role holds `tools:orca`.
  * Every call is audited (what, never the text) and a refusal says why.
  */
+import { ticketUser } from "./commandTickets.ts";
 import { isAllowedOwner } from "../domain/githubApp.ts";
 import { classifyGh, classifyOrca, type Classified, type Need } from "../domain/proxyPolicy.ts";
 import { can, type RoleBook } from "../domain/roles.ts";
@@ -48,12 +49,17 @@ export type ExecProxyDeps = {
   /** The session secret, read fresh each call (the file may be created after boot); undefined when there is none. */
   sessionSecret: () => string | undefined;
   /** Who a turn ticket runs as, without spending a use; throws or returns undefined when it is not valid. */
-  peekTurn: (token: string) => { actor: string; channel: string } | undefined;
+  peekTurn: (token: string) => { actor: string; channel: string; role?: string } | undefined;
   redeemWorker: (token: string, call: { action: string; repo: string }) => WorkerRedeem;
   users: { get: (slackId: string) => AllowedUser | undefined };
   roles: RoleBook;
   allowedOwners: readonly string[];
   audit: Pick<CommandLogRepo, "add">;
+  /**
+   * The bot's own Orca terminal, for a turn whose process did not carry `ORCA_TERMINAL_HANDLE` (a spawn path that missed it,
+   * a sub agent that scrubbed its env): without it `run-create` / `worker-start` fail with `no_active_sender_terminal`.
+   */
+  ownHandle?: () => Promise<string | undefined>;
   /** Runs the real command with the bot's credentials. */
   run: (tool: "gh" | "orca", argv: readonly string[], opts: { stdin?: string; env?: Record<string, string> }) => Promise<CommandRun>;
 };
@@ -76,6 +82,15 @@ const namedTerminals = (argv: readonly string[]): string[] => {
     if (m) out.push(m[1] ?? argv[i + 1] ?? "");
   }
   return out;
+};
+
+/** The bot's own terminal, or undefined: asking must never fail the call. */
+const ownHandleOf = async (deps: Pick<ExecProxyDeps, "ownHandle">): Promise<string | undefined> => {
+  try {
+    return await deps.ownHandle?.();
+  } catch {
+    return undefined;
+  }
 };
 
 export const createExecProxy = (deps: ExecProxyDeps): { handle: (req: ExecRequest) => Promise<ExecResult> } => {
@@ -108,14 +123,15 @@ export const createExecProxy = (deps: ExecProxyDeps): { handle: (req: ExecReques
       if (need.kind === "write" && !can(deps.roles, user.role, githubPerm(need.action))) return { status: 403, error: `the role that minted this ticket may not ${need.action}` };
       return { kind: "worker", actor: redeemed.actor, channel: redeemed.channel, user, id: redeemed.id, dispatchId: redeemed.dispatchId };
     }
-    let turn: { actor: string; channel: string } | undefined;
+    let turn: { actor: string; channel: string; role?: string } | undefined;
     try {
       turn = deps.peekTurn(bearer);
     } catch {
       turn = undefined;
     }
     if (!turn) return { status: 403, error: "that ticket is not valid any more" };
-    const user = deps.users.get(turn.actor);
+    // a playground turn acts as its reduced role, not the owner it was started by
+    const user = ticketUser(deps.users.get(turn.actor), turn.role);
     if (!user) return { status: 403, error: "whoever asked is not on the access list" };
     if (need.kind === "write" && !can(deps.roles, user.role, githubPerm(need.action))) return { status: 403, error: `the ${user.role} role may not ${need.action} on GitHub (needs \`${githubPerm(need.action)}\`)` };
     if (need.kind === "orca" && !can(deps.roles, user.role, PERM.orca)) return { status: 403, error: `the ${user.role} role may not use Orca (needs \`${PERM.orca}\`)` };
@@ -159,7 +175,9 @@ export const createExecProxy = (deps: ExecProxyDeps): { handle: (req: ExecReques
       const env: Record<string, string> = {};
       if (classified.tool === "orca") {
         // A session's terminal is the one it was minted with; only a turn (the bot's own terminal) names its own.
-        const handle = who.kind === "session" ? who.handle : req.handle;
+        // A turn that did not bring a usable handle (a spawn path that missed it) is the bot's own terminal's: never empty.
+        const sent = req.handle && /^term_[\w-]+$/.test(req.handle) ? req.handle : undefined;
+        const handle = who.kind === "session" ? who.handle : sent ?? (who.kind === "turn" ? await ownHandleOf(deps) : undefined);
         if (handle && /^term_[\w-]+$/.test(handle)) env.ORCA_TERMINAL_HANDLE = handle;
         // Reading or speaking as another terminal is not for a caller to choose.
         if (who.kind === "session" && classified.argv.some((a) => /^--(run|all|dispatch|task)(=|$)/.test(a))) {

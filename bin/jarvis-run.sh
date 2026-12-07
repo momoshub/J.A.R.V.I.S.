@@ -13,7 +13,7 @@
 # That is the whole point. A thread holds one long-lived CLI session, so the
 # model's context accumulates every system prompt it has ever been handed - and
 # when the ticket was printed in those prompts, the model would sooner or later
-# type an old one. Tickets expire, are spent, and die with a restart, so a
+# type an old one. Tickets expire, are spent, end with their turn, and die with a restart, so a
 # resumed session would reach a point where every command came back "that ticket
 # is not valid any more" and nothing could fix it from inside the conversation.
 # The environment of a process cannot be stale: it was set when this turn began.

@@ -74,7 +74,7 @@ export type LlmUsage = {
 export type BillingContext = {
   /** Slack id of the person whose request this is. */
   readonly actor: string;
-  /** `chat`, `workflow`, or the command's name. */
+  /** `chat`, or the command's name. */
   readonly kind: string;
   readonly channel?: string;
   /** Thread the run belongs to, so its tool calls land in that thread's log. */

@@ -156,7 +156,6 @@ describe("migration: existing deny policies and floors keep working with zero be
     // `review` was renamed quick-review: the stored denial follows it
     expect(can(book, "executer", commandPerm("quick-review"))).toBe(false);
     expect(can(book, "executer", commandPerm("ping"))).toBe(true);
-    expect(can(book, "executer", commandPerm("workflow"))).toBe(true);
     expect(repo.book.get("executer")?.deniedTools).toEqual(["Bash(rm:*)"]);
     expect(can(book, "executer", mcpPerm("db-ro"))).toBe(false);
     expect(can(book, "executer", mcpPerm("legacy-server"))).toBe(false);

@@ -25,6 +25,7 @@ import {
   questionTurnText,
   workerLinksIn,
   type OrcaQuestion,
+  type TurnTerminal,
 } from "../domain/orcaQuestions.ts";
 import { bashCommand, orcaWorkerLiveness, runsOrcaWorkerStart } from "../domain/threadBackground.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
@@ -51,6 +52,8 @@ export type OrcaQuestionDeps = {
   orca: OrcaCall;
   /** Whether the bot has its own Orca terminal now; without one a turn cannot reply. */
   ready: () => Promise<boolean>;
+  /** What a turn started now gets as `ORCA_TERMINAL_HANDLE` / `ORCA_TERMINAL_STATUS`; the prompt is worded from it. Never throws. */
+  terminal?: () => Promise<TurnTerminal>;
   /** Start the question turn in the thread. Resolves when the turn is done. */
   runTurn: (req: {
     channelId: string;
@@ -59,8 +62,6 @@ export type OrcaQuestionDeps = {
     text: string;
     keepSession?: boolean;
     unprompted?: boolean;
-    /** In a workflow thread, the worker's session answers, not the front. */
-    workerLane?: boolean;
     trigger?: InternalKind;
   }) => Promise<unknown>;
   /** Whether whoever started the worker may still run turns. */
@@ -128,25 +129,34 @@ export const createOrcaQuestionBridge = (deps: OrcaQuestionDeps): OrcaQuestionBr
     return orcaWorkerLiveness(shown.stdout) === "gone" ? "closed" : "waiting";
   };
 
+  /** The terminal the turn's env will carry; a lookup that fails is "none", never a lost question. */
+  const terminalNow = async (): Promise<TurnTerminal> => {
+    try {
+      return (await deps.terminal?.()) ?? {};
+    } catch (e) {
+      log(`could not read the bot's Orca terminal for a question turn: ${message(e)}`);
+      return {};
+    }
+  };
+
   const deliver = (q: OrcaQuestion, thread: { channelId: string; threadTs: string; slackUserId: string }): void => {
     inFlight.add(q.id);
     const done = (): void => void inFlight.delete(q.id);
     try {
-      void deps
-        .runTurn({
-          channelId: thread.channelId,
-          threadTs: thread.threadTs,
-          slackUserId: thread.slackUserId,
-          text: questionTurnText(q),
-          // The session that started the worker holds the context to answer with.
-          keepSession: true,
-          // Nobody typed it: the bot started this turn itself.
-          unprompted: true,
-          // A workflow's worker started it, and only its session (with full
-          // tools) can run the reply - the front cannot run `orca`.
-          workerLane: true,
-          trigger: "orca",
-        })
+      void terminalNow()
+        .then((terminal) =>
+          deps.runTurn({
+            channelId: thread.channelId,
+            threadTs: thread.threadTs,
+            slackUserId: thread.slackUserId,
+            text: questionTurnText(q, terminal),
+            // The session that started the worker holds the context to answer with.
+            keepSession: true,
+            // Nobody typed it: the bot started this turn itself.
+            unprompted: true,
+            trigger: "orca",
+          }),
+        )
         .then(() => deps.repo.settle(q.id, "delivered", deps.clock()))
         // Left `delivering`: the next tick tries again while it is still unanswered.
         .catch((e) => log(`question ${q.id} could not start its turn: ${message(e)}`))

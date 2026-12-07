@@ -27,7 +27,7 @@ describe("reviewRequestIn", () => {
     expect(reviewRequestIn(`<@U1> approve ${PR} and ${other} and ${PR}`)).toBe(`quick-review ${PR} ${other}`);
   });
 
-  test("talk stays talk - running a review spends the asker's own credential", () => {
+  test("talk stays talk - running a review is a real run", () => {
     expect(reviewRequestIn(`<@U1> what did you think of ${PR}`)).toBeUndefined();
     expect(reviewRequestIn("<@U1> review my standup notes")).toBeUndefined(); // no PR
     expect(reviewRequestIn(`<@U1> reviewer on ${PR}?`)).toBeUndefined(); // reviewer != review

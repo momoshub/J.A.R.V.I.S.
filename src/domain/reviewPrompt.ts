@@ -194,7 +194,7 @@ ${SLACK_FORMAT}
  *
  * It exists because the question used to cost a review: asked to explain itself,
  * the bot ran `quick-review help` and spent minutes reviewing a pull request named
- * "help" on the asker's own credential.
+ * "help" on the bot's login.
  *
  * `full` prints the real system prompt instead of the summary. It is not a
  * secret - it is in this repository - and seeing it is the honest answer to

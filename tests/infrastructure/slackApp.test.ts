@@ -316,46 +316,6 @@ describe("createHandler agent session status", () => {
     ]);
   });
 
-  test("a front turn streams while a worker step is live: the session is idled when the worker step ends", async () => {
-    const runs = createRunRegistry();
-    const b = build({
-      llm: streamingLlm("on it", [{ type: "text", delta: "on it" }]),
-      streamUpdates: true,
-      runs,
-    });
-    // The worker step: tracked on the thread's own key, never through createHandler.
-    const worker = runs.track({
-      id: "w1",
-      key: "C1:100.5",
-      channelId: "C1",
-      threadTs: "100.5",
-      actor: OWNER,
-      what: "step 1",
-      startedAt: 1,
-      background: true,
-    });
-    worker.running();
-    // The front's reply, on the front lane (a workflow thread's person message).
-    const front = runs.track({
-      id: "f1",
-      key: "C1:100.5:front",
-      channelId: "C1",
-      threadTs: "100.5",
-      actor: OWNER,
-      messageTs: "100.7",
-      what: "status?",
-      startedAt: 2,
-    });
-    front.running();
-    runs.streamOpened("C1", "100.7", "222.2");
-    front.done();
-    expect(idled(b.apiCalls)).toHaveLength(0); // the worker is still going
-    worker.done();
-    expect(idled(b.apiCalls)).toEqual([
-      { method: "agents.sessions.setStatus", args: { channel_id: "C1", thread_ts: "100.5", status: "active" } },
-    ]);
-  });
-
   test("a setStatus failure does not fail the turn", async () => {
     const { handle, msg, said } = build({
       llm: streamingLlm("hello there", [{ type: "text", delta: "hello there" }]),

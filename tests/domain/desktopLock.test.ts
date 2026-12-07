@@ -6,6 +6,7 @@ import {
   isDesktopFree,
   isReadOnly,
   releasesKeysAfter,
+  targetProblem,
 } from "../../src/domain/desktopLock.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -98,5 +99,90 @@ describe("modifier keys never stay held", () => {
     expect(src).toContain("kCGEventSourceStatePrivate");
     expect(src).toMatch(/finally \{\s*releaseModifiers\(\);/);
     expect(src).toContain("cmd === 'release-keys'");
+  });
+});
+
+describe("targetProblem", () => {
+  test("agent-desktop press with no app is refused, with the flag to pass", () => {
+    // the incident: `press ...` with no target went to whatever app had focus
+    expect(targetProblem("agent-desktop", ["press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["press", "cmd+w", "--headed"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["press", "cmd+w", "--app"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["press", "cmd+w", "--app", "--headed"])).not.toBeNull();
+  });
+
+  test("a press that names its app or window passes", () => {
+    expect(targetProblem("agent-desktop", ["press", "return", "--app", "Brave Browser"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["--app=Brave Browser", "press", "return"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["press", "return", "--window-id", "w12"])).toBeNull();
+  });
+
+  test("agent-desktop type needs an @ref", () => {
+    expect(targetProblem("agent-desktop", ["type", "hello"])).toContain("@<ref>");
+    expect(targetProblem("agent-desktop", ["type", "@s1:e4", "hello"])).toBeNull();
+  });
+
+  test("mac-ui type and key need the app first; its other commands are not judged here", () => {
+    expect(targetProblem("mac-ui", ["key"])).toContain("needs the app");
+    expect(targetProblem("mac-ui", ["key", "--cmd", "return"])).not.toBeNull();
+    expect(targetProblem("mac-ui", ["type"])).not.toBeNull();
+    expect(targetProblem("mac-ui", ["key", "Brave Browser", "return"])).toBeNull();
+    expect(targetProblem("mac-ui", ["type", "Brave Browser", "hi"])).toBeNull();
+    expect(targetProblem("mac-ui", ["click", "Brave Browser", "Save"])).toBeNull();
+    expect(targetProblem("mac-ui", ["release-keys"])).toBeNull();
+  });
+
+  test("coordinate mouse commands are refused, ref clicks and reads are not", () => {
+    for (const c of ["mouse-click", "mouse-move", "mouse-down", "mouse-up", "mouse-wheel"]) {
+      expect(targetProblem("agent-desktop", [c, "--x", "10", "--y", "20"])).toContain("@<ref>");
+    }
+    expect(targetProblem("agent-desktop", ["click", "@s1:e3"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["snapshot", "--app", "Brave Browser"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["launch", "Brave Browser"])).toBeNull();
+  });
+
+  test("a global option with a value in front of the subcommand does not hide it", () => {
+    // review round 1: `--session s1 press cmd+w` read "s1" as the subcommand and passed
+    expect(targetProblem("agent-desktop", ["--session", "s1", "press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["--trace", "/tmp/t", "--agent-id", "a", "type", "hello"])).toContain("@<ref>");
+    expect(targetProblem("agent-desktop", ["--session", "s1", "mouse-click", "--xy", "1,2"])).toContain("coordinate");
+    expect(targetProblem("agent-desktop", ["--session", "s1", "press", "return", "--app", "Brave Browser"])).toBeNull();
+    expect(isReadOnly("agent-desktop", ["--session", "s1", "snapshot", "--app", "Brave Browser"])).toBe(true);
+    expect(isReadOnly("agent-desktop", ["--session", "s1", "press", "cmd+w"])).toBe(false);
+  });
+
+  test("batch and mcp run other commands behind the check, so they are refused", () => {
+    expect(targetProblem("agent-desktop", ["batch", '[{"command":"press","args":{"combo":"cmd+w"}}]'])).toContain("batch");
+    expect(targetProblem("agent-desktop", ["--session", "s", "mcp"])).toContain("mcp");
+  });
+
+  test("any screen point is refused, on drag and hover too, in both flag forms", () => {
+    expect(targetProblem("agent-desktop", ["drag", "--from-xy", "1,2", "--to-xy", "3,4", "--headed"])).toContain("--from-xy");
+    expect(targetProblem("agent-desktop", ["drag", "--from-xy=-1,2", "--to", "@s:e1"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["hover", "--xy", "5,6", "--headed"])).toContain("--xy");
+    expect(targetProblem("agent-desktop", ["hover", "--xy=5,6"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["drag", "--from", "@s:e1", "--to", "@s:e2", "--headed"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["hover", "@s:e1", "--headed"])).toBeNull();
+  });
+
+  test("type needs the ref as its first argument, not anywhere", () => {
+    expect(targetProblem("agent-desktop", ["type", "hello", "@bob"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["--session", "s", "type", "@s1:e4", "hello"])).toBeNull();
+  });
+
+  test("a clustered short flag that takes a value does not hide the command (review round 2)", () => {
+    expect(targetProblem("agent-desktop", ["-vw", "zz", "press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["-w", "x", "press", "cmd+w"])).toContain("--app");
+    expect(targetProblem("agent-desktop", ["-vw", "x", "mouse-click", "--xy", "1,2"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["-vw", "x", "press", "return", "--app", "Brave Browser"])).toBeNull();
+  });
+
+  test("an unknown subcommand, or a command name ahead of it, is refused rather than guessed", () => {
+    expect(targetProblem("agent-desktop", ["-x", "zz", "press", "cmd+w"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["--future-flag", "press", "press", "cmd+w"])).not.toBeNull();
+    expect(targetProblem("agent-desktop", ["frobnicate"])).toContain("cannot tell");
+    expect(targetProblem("agent-desktop", ["skills", "get", "desktop"])).toBeNull();
+    expect(targetProblem("agent-desktop", ["--version"])).toBeNull();
+    expect(targetProblem("agent-desktop", [])).toBeNull();
   });
 });

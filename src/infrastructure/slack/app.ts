@@ -31,7 +31,6 @@ import { HARVEST_ACTION_PREFIX } from "../../domain/harvest.ts";
 import { decideSkillDraftPress, draftPressNotice } from "../../application/learningHarvest.ts";
 import { CODE_ACTION_PREFIX } from "../../domain/cloudwatch.ts";
 import { forHowLong, mayStopRun } from "../../domain/runControl.ts";
-import { frontKeyOf } from "../../domain/workflowFront.ts";
 import { streamsToClose } from "../../application/runRegistry.ts";
 import {
   AGENT_SESSION_STOPPED,
@@ -64,7 +63,7 @@ import {
   MENU_VIEW,
   needsArguments,
 } from "../../domain/commandMenu.ts";
-import { annotateMentions, extractMentionIds, hasContent } from "../../domain/mentions.ts";
+import { annotateGroups, annotateMentions, extractGroupIds, extractMentionIds, hasContent } from "../../domain/mentions.ts";
 import { isTimeout } from "../../domain/threadSession.ts";
 import { toMrkdwn } from "../../domain/slackFormat.ts";
 import { MAX_BLOCKS, readableText, toBlockMessage, type Block } from "../../domain/blockKit.ts";
@@ -196,6 +195,8 @@ export type SlackAppConfig = {
 };
 
 type Deps = RespondDeps & {
+  /** Every channel message, first of all (before the mute check): fires the `watch reply` rows waiting on its thread. */
+  onMessage?: (m: { channel: string; ts: string; thread_ts?: string; user?: string; bot_id?: string; subtype?: string; text?: string }) => Promise<unknown>;
   /** Optional logger override, mostly for tests. */
   log?: (msg: string) => void;
   /** Modals the brain stored, opened by a `jv:modal:<id>` button. */
@@ -272,7 +273,7 @@ export const threadKeyOf = (m: { ts: string; thread_ts?: string }): string => m.
  * dropped before anything starts: no turn, no reaction, no placeholder. A
  * known command is let through so `mute off` works from inside the thread.
  * Only person-originated intake asks: the bot's own work (a watch handing the
- * thread back, a loop, a tell, a workflow step) never passes through here.
+ * thread back, a loop, a tell) never passes through here.
  */
 export const mutedAway = (
   mutes: Pick<MuteRepo, "isMuted"> | undefined,
@@ -306,6 +307,27 @@ const fetchDisplayName = async (client: SlackClient, userId: string): Promise<st
     return p?.display_name || p?.real_name || res.user?.real_name || undefined;
   } catch {
     return undefined;
+  }
+};
+
+/** How long a `usergroups.list` answer (or a failure of it) is kept: groups are renamed rarely, and a missing scope should not be retried per message. A group created or renamed inside the window stays bare or keeps its old handle until it ends. */
+export const GROUP_NAMES_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Handle (without `@`) of every user group, from ONE `usergroups.list`. Never throws: a missing
+ * `usergroups:read` scope or any other failure gives an empty map and says why through `log`, so a
+ * group stays a bare id and no name is guessed.
+ */
+export const fetchGroupHandles = async (client: SlackClient, log: (msg: string) => void): Promise<ReadonlyMap<string, string>> => {
+  try {
+    if (!client.apiCall) return new Map();
+    const res = (await client.apiCall("usergroups.list", {})) as { ok?: boolean; error?: string; usergroups?: { id?: string; handle?: string }[] };
+    if (res.ok === false) throw new Error(res.error ?? "not ok");
+    return new Map((res.usergroups ?? []).flatMap((g) => (g.id && g.handle ? [[g.id, g.handle] as const] : [])));
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    log(`usergroups.list failed (${why}${/missing_scope/.test(why) ? ": the Slack app needs the usergroups:read scope" : ""}); user groups stay bare ids`);
+    return new Map();
   }
 };
 
@@ -476,10 +498,21 @@ export const createHandler =
     nameCache.set(id, name);
     return name;
   };
-  // Annotate every `<@ID>` in the text with the resolved name for the model.
+  // User-group handles, one `usergroups.list` kept for GROUP_NAMES_TTL_MS (a failure too).
+  let groups: { at: number; handles: ReadonlyMap<string, string> } | undefined;
+  const groupHandles = async (client: SlackClient): Promise<ReadonlyMap<string, string>> => {
+    if (groups && Date.now() - groups.at < GROUP_NAMES_TTL_MS) return groups.handles;
+    const handles = await fetchGroupHandles(client, log);
+    groups = { at: Date.now(), handles };
+    return handles;
+  };
+  // Annotate every `<@ID>` and `<!subteam^ID>` in the text with the resolved name for the model.
   const annotate = async (client: SlackClient, text: string): Promise<string> => {
     await Promise.all(extractMentionIds(text).map((id) => resolveName(client, id)));
-    return annotateMentions(text, (id) => nameCache.get(id));
+    const named = annotateMentions(text, (id) => nameCache.get(id));
+    if (extractGroupIds(named).length === 0) return named;
+    const handles = await groupHandles(client);
+    return annotateGroups(named, (id) => handles.get(id));
   };
 
   return async (msg: Incoming): Promise<void> => {
@@ -855,7 +888,7 @@ export const createHandler =
       // A turn reaped for running long is not a bug, and saying "I hit an error"
       // invites the same question again rather than a narrower one.
       const text = isTimeout(err)
-        ? "that one ran past my time limit for a single turn, so I lost it. it usually means I was digging through a lot - ask me again with a narrower scope, or run it as a `workflow` which has no such limit"
+        ? "that one ran past my time limit for a single turn, so I lost it. it usually means I was digging through a lot - ask me again with a narrower scope, or hand it to an Orca worker, which has no such limit"
         : "Sorry, I hit an error handling that. Please try again in a moment.";
       await msg
         .say({ ...signedText(text, footerLine(SIGNATURES.jarvis)), thread_ts: msg.threadTs })
@@ -1344,7 +1377,7 @@ export const createSessionStopHandler =
     // still writing into them), not the session - and is told so, privately.
     const user = decideAccess(plan.by, deps.ownerSlackId, deps.users.get);
     const mayStopOthers = user.allowed && can(bookOf(deps), user.user.role, PERM.stopAny);
-    const running = [deps.runs?.current(plan.key), deps.runs?.current(frontKeyOf(plan.key))].filter((r) => r !== undefined);
+    const running = [deps.runs?.current(plan.key)].filter((r) => r !== undefined);
     const refused = running.find((r) => !mayStopRun(r, plan.by, mayStopOthers));
     if (refused) {
       const link = logChannel ? await deps.slack?.permalink?.(plan.channel, plan.threadTs).catch(logAndIgnore("stop log permalink")) : undefined;
@@ -1363,11 +1396,7 @@ export const createSessionStopHandler =
       return;
     }
 
-    // In a workflow thread the button is drawn on the front's streamed reply,
-    // but the work is the worker's step on the thread's own key: stop both.
-    const worker = deps.runs?.stopThread(plan.key, plan.by);
-    const front = deps.runs?.stopThread(frontKeyOf(plan.key), plan.by);
-    const stopped = worker ?? front;
+    const stopped = deps.runs?.stopThread(plan.key, plan.by);
 
     // Only the streams of what was stopped (or of nothing): a queued
     // message's reply is in the same session, and Slack names it too.
@@ -1388,9 +1417,7 @@ export const createSessionStopHandler =
     // stopped is still going in the thread (a queued turn): the run this press
     // just stopped stays in the registry as `stopping` until its turn unwinds,
     // so it must not hold the session open.
-    const live = [...(deps.runs?.inThread(plan.key) ?? []), ...(deps.runs?.inThread(frontKeyOf(plan.key)) ?? [])].filter(
-      (r) => r.state !== "stopping",
-    );
+    const live = (deps.runs?.inThread(plan.key) ?? []).filter((r) => r.state !== "stopping");
     if (mayIdleSession(live.length)) await idleSession(api, plan.channel, plan.threadTs, log);
 
     // Nothing goes into the thread: Slack's UI already showed the presser it
@@ -1427,7 +1454,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
     ? new App({ token: config.botToken, receiver: config.inbox as never })
     : new App({ token: config.botToken, appToken: config.appToken, socketMode: true });
   // Whichever run of a thread ends last idles its agent session, whatever kind
-  // of run it was (chat turn, queued turn, workflow worker step).
+  // of run it was (chat turn, queued turn).
   deps.runs?.onSessionIdle((channel, threadTs) => {
     void idleSession(app.client as unknown as Pick<SlackClient, "apiCall">, channel, threadTs, log);
   });
@@ -2177,6 +2204,9 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
 
   app.message(async ({ message, client, say, context }) => {
     const m = message as RawMessage & { channel: string; ts: string };
+    // A reply watch is owed its answer whether or not the bot may talk in the thread, so this comes before the mute check and
+    // before any decision about handling the message at all. Never awaited into the message's own path: it must not delay or break it.
+    if (deps.onMessage) void deps.onMessage(m).catch(ignoreQuietly("reply watch event"));
     // A bot's message counts as a person's only when its id is allowlisted and
     // it carries a user that is not the bot itself; the bot's own id is needed
     // for that, so an unknown one leaves every bot message dropped.

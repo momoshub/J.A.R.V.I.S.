@@ -125,6 +125,19 @@ export const fingerprintOf = (i: BugReportInput): string =>
   `${i.thread.split("?")[0]}|${i.issue.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()}`;
 
 /**
+ * The permalink of a thread's root message, on the workspace host of the link the report was typed with:
+ * `https://<workspace>/archives/<channel>/p<root ts without the dot>`, no query. A reply link, a root link and a link with
+ * `thread_ts` / `cid` all become the same string once Slack has named the root, so the stored link, the DM and the fingerprint agree.
+ * undefined when `link` is not a message link or `root` is not a Slack ts.
+ */
+export const rootLink = (link: string, root: string): string | undefined => {
+  const m = /^(https:\/\/[\w.-]+\.slack\.com)\/archives\/([A-Z0-9]+)\/p\d+/.exec(link);
+  const ts = /^(\d+)\.(\d{6})$/.exec(root);
+  if (!m?.[1] || !m[2] || !ts?.[1] || !ts[2]) return undefined;
+  return `${m[1]}/archives/${m[2]}/p${ts[1]}${ts[2]}`;
+};
+
+/**
  * The channel and thread root a report's Slack link points at: `thread_ts` when
  * the link carries one (a reply), else the linked message's own ts. undefined
  * when it is not a message link.

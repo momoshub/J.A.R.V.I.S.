@@ -7,6 +7,10 @@
  * approval is always the human's, whichever way it was asked: an app approving
  * code is not a sign-off anybody agreed to.
  *
+ * The review runs on the bot's own Claude login, as the asker when the GitHub
+ * login is linked to a known person; anybody else waits on the owner's
+ * Approve / Reject.
+ *
  * Nothing here talks to GitHub or Slack. It names the identities, builds the
  * keys that make a review run once per PR head, and writes every line the
  * review's Slack thread says.

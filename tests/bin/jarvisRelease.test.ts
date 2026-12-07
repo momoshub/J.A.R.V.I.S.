@@ -108,6 +108,16 @@ describe("bin/jarvis-release.sh prepare / activate", () => {
     expect(calls()).toEqual([`bun install --frozen-lockfile @${sha}`]);
   });
 
+  test("prepare also installs the dashboard's own dependencies when the commit has a web/ folder (bun test boots the real router)", () => {
+    mkdirSync(join(src, "web"));
+    writeFileSync(join(src, "web", "package.json"), "{}\n");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "web");
+    const withWeb = git("rev-parse", "HEAD");
+    expect(run(["prepare", withWeb]).exitCode).toBe(0);
+    expect(calls()).toEqual([`bun install --frozen-lockfile @${withWeb}`, "bun install --frozen-lockfile @web"]);
+  });
+
   test("a folder is built from the commit, so an uncommitted edit in the checkout is not in it", () => {
     writeFileSync(join(src, "src", "index.ts"), "// dirty\n");
     run(["prepare", sha]);

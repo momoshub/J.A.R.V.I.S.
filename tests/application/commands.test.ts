@@ -6,7 +6,6 @@ import { createWatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
 import { createMuteRepo } from "../../src/infrastructure/db/muteRepo.ts";
 import { createFollowRepo } from "../../src/infrastructure/db/followRepo.ts";
 import { createReminderRepo } from "../../src/infrastructure/db/reminderRepo.ts";
-import { createWorkflowRepo } from "../../src/infrastructure/db/workflowRepo.ts";
 import { DEFAULT_SNUB_REPLY } from "../../src/domain/snub.ts";
 import { createReviewGuard } from "../../src/application/reviewGuard.ts";
 import { commandLineOf, dispatchCommand, listCommandInfo, type CommandDeps } from "../../src/application/commands.ts";
@@ -79,6 +78,12 @@ describe("dispatchCommand", () => {
 
   test("unknown command is reported", async () => {
     expect(await dispatchCommand(build(), actor(), "C1", "frobnicate")).toContain("do not recognise");
+  });
+
+  test("the removed workflow command (and its wf alias) is an unknown command", async () => {
+    for (const line of ["workflow fix the build", "wf fix the build", "workflow stop", "workflow status"]) {
+      expect(await dispatchCommand(build(), actor(), "C1", line, { threadTs: "1700000000.000001" }), line).toContain("do not recognise");
+    }
   });
 
   test("a near miss is named instead of sending them to read the list", async () => {
@@ -446,6 +451,31 @@ describe("dispatchCommand", () => {
     const [w] = watches.waiting();
     expect(w?.check).toContain("/x/slack-wait.sh 'C7' '1793700990.971739'");
     expect(w?.check).toContain("'U2'");
+  });
+
+  test("watch reply names its thread for the Slack event, skips the bot's own post and starts after the ts it is told", async () => {
+    const deps = { ...build(), slackWaitScript: "/x/slack-wait.sh", botUserId: async () => "UBOT" };
+    const watches = createWatchRepo(db);
+    const link = "https://x.slack.com/archives/C7/p1793700990971739";
+    await dispatchCommand({ ...deps, watches, clock: () => 1_793_800_000_000 }, actor(), "C1", `watch reply ${link} use what they say`, { threadTs: "9.9" });
+    const [first] = watches.waiting();
+    expect([first?.replyChannel, first?.replyRoot, first?.replyFrom]).toEqual(["C7", "1793700990.971739", ""]);
+    expect(first?.check).toMatch(/slack-wait.sh 'C7' '1793700990.971739' '\d+\.\d+' '' 'UBOT'$/);
+    expect(first?.replyAfter).not.toBe("");
+    // an instruction typed after a fire does not become the answer: without --after only what is said from now counts
+    watches.claim(first!.id, Date.now(), "1793701000.000500");
+    await dispatchCommand({ ...deps, watches, clock: () => 1_793_800_000_000 }, actor(), "C1", `watch reply ${link} use what they say`, { threadTs: "9.9" });
+    const [plain] = watches.waiting();
+    expect(plain?.replyAfter).toBe("1793800000.000000");
+    // the fired turn names the message that fired, and the next watch starts after exactly that
+    watches.cancel(plain!.id, 1);
+    await dispatchCommand({ ...deps, watches, clock: () => 1_793_800_000_000 }, actor(), "C1", `watch reply ${link} --after 1793701000.000500 use what they say`, { threadTs: "9.9" });
+    const [next] = watches.waiting();
+    expect(next?.replyAfter).toBe("1793701000.000500");
+    expect(next?.check).toContain("'C7' '1793700990.971739' '1793701000.000500' '' 'UBOT'");
+    // a link to a reply in a thread names the thread, not the reply
+    await dispatchCommand({ ...deps, watches, clock: () => 1_793_800_000_000 }, actor(), "C1", `watch reply ${link}?thread_ts=1793700000.000100&cid=C7 do it`, { threadTs: "9.9" });
+    expect(watches.waitingReply("C7", "1793700000.000100")).toHaveLength(1);
   });
 
   test("a broken shell check is refused at creation with the reason, and no watch is set", async () => {
@@ -1149,65 +1179,6 @@ describe("dispatchCommand", () => {
     expect(ran[0]?.text).toContain("Do NOT acknowledge");
     expect(ran[0]?.text).toContain("NO_REPLY");
     // nothing is posted in the target thread
-    expect(slackCalls.posts).toHaveLength(0);
-  });
-
-  test("tell into a workflow thread goes straight to the worker, posting nothing there", async () => {
-    const ran: { text: string }[] = [];
-    const timers: (() => void)[] = [];
-    const base = build();
-    const workflows = createWorkflowRepo(db);
-    const w = workflows.start(
-      { channelId: "C0TEST00001", threadTs: "1787122692.303399", sessionId: "s1", task: "blog", startedBy: OWNER },
-      1,
-    );
-    const deps: CommandDeps = {
-      ...base,
-      workflows,
-      runTurn: async (r) => void ran.push(r),
-      continueTimer: (fn) => void timers.push(fn),
-    };
-    const out = await dispatchCommand(deps, actor(), "C1", `tell ${LINK} fix the hero`, { threadTs: "1700000000.000001" });
-    // the worker was idle, so a step is started for it, carrying the note
-    expect(out).toContain("starts now");
-    expect(workflows.get(w.id)?.steers.map((x) => x.text)).toEqual(["fix the hero"]);
-    expect(workflows.get(w.id)?.continueAs).toBe(OWNER);
-    expect(timers).toHaveLength(1);
-    // no echo in the thread, and no front turn
-    expect(slackCalls.posts).toHaveLength(0);
-    expect(ran).toHaveLength(0);
-
-    // a second note while that step is pending just waits for it
-    const again = await dispatchCommand(deps, actor(), "C1", `tell ${LINK} and the footer`, { threadTs: "1700000000.000001" });
-    expect(again).toContain("next step");
-    expect(timers).toHaveLength(1);
-    expect(workflows.get(w.id)?.steers).toHaveLength(2);
-  });
-
-  test("tell falls back to the silent steer turn when the workflow ended meanwhile", async () => {
-    const ran: { text: string; unprompted?: boolean }[] = [];
-    const base = build();
-    const workflows = createWorkflowRepo(db);
-    const w = workflows.start(
-      { channelId: "C0TEST00001", threadTs: "1787122692.303399", sessionId: "s1", task: "blog", startedBy: OWNER },
-      1,
-    );
-    // the lookup still sees it active, then it ends before the steer lands
-    const stale: typeof workflows = {
-      ...workflows,
-      activeFor: (c, t) => {
-        const found = workflows.activeFor(c, t);
-        if (found) workflows.stop(w.id, 2);
-        return found;
-      },
-    };
-    const deps: CommandDeps = { ...base, workflows: stale, runTurn: async (r) => void ran.push(r) };
-    const out = await dispatchCommand(deps, actor(), "C1", `tell ${LINK} fix the hero`, { threadTs: "1700000000.000001" });
-    expect(out).toContain("nothing posted there");
-    expect(ran).toHaveLength(1);
-    expect(ran[0]?.text).toContain("[tell from another thread]");
-    expect(ran[0]?.text).toContain("fix the hero");
-    expect(ran[0]?.unprompted).toBe(true);
     expect(slackCalls.posts).toHaveLength(0);
   });
 

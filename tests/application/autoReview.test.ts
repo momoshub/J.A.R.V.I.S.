@@ -405,3 +405,27 @@ describe("what others do on the PR", () => {
     expect(review.recover()).toBe(1);
   });
 });
+
+describe("the owner asked", () => {
+  beforeEach(() => {
+    links.set("github_login:owner-gh", OWNER);
+  });
+
+  test("runs at once on the bot's login and asks nobody", async () => {
+    expect(await make().request(ask({ requester: "owner-gh" }))).toBe("started");
+    await settle();
+    expect(asks).toHaveLength(0);
+    expect(started).toHaveLength(1);
+    expect(started[0]?.actor.slackId).toBe(OWNER);
+    expect(started[0]?.ownerApproved).toBe(false);
+    expect(runs.find("acme/web#7", "abcdef1234567", "app")?.state).toBe("done");
+  });
+
+  test("a login matched to the owner by name only, not linked, is still asked", async () => {
+    links.clear();
+    const review = make({ identity: { settings: { get: (k) => links.get(k) }, users: { list: () => people }, githubName: async () => "Owner" } });
+    expect(await review.request(ask({ requester: "evil" }))).toBe("asked");
+    expect(started).toHaveLength(0);
+    expect(runs.find("acme/web#7", "abcdef1234567", "app")).toMatchObject({ askReason: "unlinked" });
+  });
+});

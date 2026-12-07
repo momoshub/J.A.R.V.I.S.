@@ -119,17 +119,30 @@ const clip = (text: string): string =>
 /** The tag a question turn opens with, so the thread and the prompt can tell it apart. */
 export const ORCA_QUESTION_TAG = "[orca question]";
 
+/** What the turn's env will carry about the bot's Orca terminal: `ORCA_TERMINAL_HANDLE` (if any) and `ORCA_TERMINAL_STATUS`. */
+export type TurnTerminal = { readonly handle?: string; readonly note?: string };
+
+/**
+ * How the turn is told to name its sender. Said from the env the turn really gets (`orcaTurnEnv`), never assumed: a handle
+ * in the env means "no --from", and the explicit `--from` stays as the fallback, since it works even when the Bash tool shows
+ * no ORCA_* variable. No handle means the env has none, and the text says so instead of claiming it is set.
+ */
+const senderLine = (t: TurnTerminal): string =>
+  t.handle
+    ? `(ORCA_TERMINAL_HANDLE is set to \`${t.handle}\` in this turn's env, so no --from; run the reply exactly once, and never repeat a reply that returned a messageId; only if it fails with \`no_active_sender_terminal\`, add \`--from ${t.handle}\` once; if it still fails, do not retry in a loop: say so in one line and stop; once it is sent, tell the thread in one line what was asked and answered)`
+    : `(ORCA_TERMINAL_HANDLE is NOT set in this turn's env${t.note ? ` [${t.note}]` : ""}; if reply fails with \`no_active_sender_terminal\`, add \`--from <bot terminal handle>\` once if you have that handle, otherwise do not retry in a loop: say in one line that the question could not be answered from this turn)`;
+
 /**
  * The turn that puts a question to the thread. It must end in a reply: the
  * worker waits on nothing else, and nobody else is reading. So it never asks
  * the thread and waits - it answers from what the thread knows, or picks the
  * safe option and says so.
  */
-export const questionTurnText = (q: OrcaQuestion): string => {
+export const questionTurnText = (q: OrcaQuestion, terminal: TurnTerminal = {}): string => {
   const options = q.options.length > 0 ? `\nOptions it offered: ${q.options.join(" | ")}` : "";
   return `${ORCA_QUESTION_TAG} An Orca worker this thread started is blocked on a question to you (question \`${q.id}\`, run \`${q.runId}\`, dispatch \`${q.dispatchId}\`${q.taskId ? `, task \`${q.taskId}\`` : ""}). It asked:
 
 ${clip(q.question)}${options}
 
-Answer it now, from what this thread already knows: \`orca orchestration reply --id ${q.id} --run ${q.runId} --body "<answer>"\` (ORCA_TERMINAL_HANDLE is already set, so no --from; for a long answer pass --body "$(cat <<'EOF' ... EOF)"). That reply is the only way the worker hears you, and it waits until you send one. Do not ask the thread and wait for an answer - nobody may come. If the thread does not settle it, pick the safe option, reply with that, and say so. If reply says it is already answered (\`duplicate\` / \`answer_conflict\`) or the dispatch is no longer active, say that in one line and stop. Then tell the thread in one short line what the worker asked and what you answered.`;
+Answer it now, from what this thread already knows: \`orca orchestration reply --id ${q.id} --run ${q.runId} --body "<answer>"\` (for a long answer pass --body "$(cat <<'EOF' ... EOF)"). ${senderLine(terminal)} That reply is the only way the worker hears you, and it waits until you send one. Do not ask the thread and wait - nobody may come. If the thread does not settle it, pick the safe option, reply with that, and say so. If reply says it is already answered (\`duplicate\` / \`answer_conflict\`) or the dispatch is no longer active, say that in one line and stop. Then tell the thread in one short line what the worker asked and what you answered.`;
 };

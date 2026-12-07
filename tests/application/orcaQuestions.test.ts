@@ -6,6 +6,7 @@ import {
   type OrcaQuestionDeps,
 } from "../../src/application/orcaQuestions.ts";
 import type { BillingContext } from "../../src/application/ports.ts";
+import { orcaTurnEnv } from "../../src/infrastructure/system/orcaTerminal.ts";
 import { openDatabase, type DbClient } from "../../src/infrastructure/db/client.ts";
 import { createOrcaQuestionRepo, type OrcaQuestionRepo } from "../../src/infrastructure/db/orcaQuestionRepo.ts";
 
@@ -33,7 +34,7 @@ let runBox: string;
 let workerBox: string;
 let workerShow: string;
 let calls: string[][];
-let turns: { channelId: string; threadTs: string; slackUserId: string; text: string; keepSession?: boolean; unprompted?: boolean; workerLane?: boolean }[];
+let turns: { channelId: string; threadTs: string; slackUserId: string; text: string; keepSession?: boolean; unprompted?: boolean }[];
 
 const build = (over: Partial<OrcaQuestionDeps> = {}) =>
   createOrcaQuestionBridge({
@@ -101,7 +102,7 @@ describe("tick", () => {
     await b.tick();
     await flush();
     expect(turns).toHaveLength(1);
-    expect(turns[0]).toMatchObject({ ...THREAD, keepSession: true, unprompted: true, workerLane: true });
+    expect(turns[0]).toMatchObject({ ...THREAD, keepSession: true, unprompted: true });
     expect(turns[0]?.text).toContain(`orca orchestration reply --id msg_q1 --run ${RUN}`);
     expect(repo.question("msg_q1")?.state).toBe("delivered");
     now += ORCA_QUESTION_POLL_MS;
@@ -196,6 +197,38 @@ describe("tick", () => {
   test("without its own Orca terminal it reads nothing, since no turn could reply", async () => {
     await build({ ready: async () => false }).tick();
     expect(calls).toHaveLength(0);
+  });
+
+  test("the question turn's prompt carries the handle its env carries, from the same status turnEnv uses", async () => {
+    const status = { state: "live" as const, handle: "term_bot", note: "live: term_bot" };
+    await build({
+      terminal: async () => {
+        const env = orcaTurnEnv(status);
+        return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
+      },
+    }).tick();
+    await flush();
+    expect(orcaTurnEnv(status).ORCA_TERMINAL_HANDLE).toBe("term_bot");
+    expect(turns[0]?.text).toContain("ORCA_TERMINAL_HANDLE is set to `term_bot`");
+    expect(turns[0]?.text).toContain("--from term_bot");
+  });
+
+  test("when the env has no handle the prompt says so plainly and gives the --from fallback", async () => {
+    const env = orcaTurnEnv({ state: "unavailable", note: "unavailable: Orca is not running" });
+    expect(env.ORCA_TERMINAL_HANDLE).toBeUndefined();
+    await build({ terminal: async () => ({ handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS }) }).tick();
+    await flush();
+    expect(turns[0]?.text).toContain("ORCA_TERMINAL_HANDLE is NOT set");
+    expect(turns[0]?.text).toContain("unavailable: Orca is not running");
+    expect(turns[0]?.text).toContain("--from <bot terminal handle>");
+    expect(turns[0]?.text).not.toContain("already set");
+  });
+
+  test("a terminal lookup that throws still delivers the question, worded as no handle", async () => {
+    await build({ terminal: async () => Promise.reject(new Error("boom")) }).tick();
+    await flush();
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain("ORCA_TERMINAL_HANDLE is NOT set");
   });
 
   test("a worker whose own launch was not seen still finds the thread through its Run", async () => {

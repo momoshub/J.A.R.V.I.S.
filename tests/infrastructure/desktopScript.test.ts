@@ -31,9 +31,24 @@ const run = async (session: string, args: string[], path = `${dir}:${process.env
 };
 
 describe("bin/desktop.ts", () => {
+  test("a press with no target app is refused (exit 2) and never reaches the driver or the lock", async () => {
+    const a = await run("s1", ["agent-desktop", "press", "cmd+w"]);
+    expect(a.code).toBe(2);
+    expect(a.stderr).toContain("--app");
+    expect(a.stdout).not.toContain("ran");
+    // the refused call took no lock, so another session is not blocked by it
+    expect((await run("s2", ["agent-desktop", "click", "@e3"])).code).toBe(0);
+  });
+
+  test("a type with no @ref and a coordinate click are refused too", async () => {
+    expect((await run("s1", ["agent-desktop", "type", "hello"])).code).toBe(2);
+    expect((await run("s1", ["agent-desktop", "mouse-click", "--x", "1", "--y", "2"])).code).toBe(2);
+    expect((await run("s1", ["mac-ui", "key"])).code).toBe(2);
+  });
+
   test("the key release after an action never fails it, even with no osascript on the host", async () => {
     // only the fake driver and bun on PATH: no osascript to release keys with
-    const a = await run("s1", ["agent-desktop", "press", "cmd+a"], `${dir}:${dirname(process.execPath)}`);
+    const a = await run("s1", ["agent-desktop", "press", "cmd+a", "--app", "Brave Browser"], `${dir}:${dirname(process.execPath)}`);
     expect(a.code).toBe(0);
     expect(a.stdout).toContain("ran press cmd+a");
   });

@@ -11,7 +11,7 @@
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { loadConfig, modelLabel, WORKER_TICKET_DIR, type AppConfig } from "./config/env.ts";
 import { isSilenceNote } from "./domain/silence.ts";
 import { openDatabase } from "./infrastructure/db/client.ts";
@@ -55,6 +55,7 @@ import { createStatusMessageRepo } from "./infrastructure/db/statusMessageRepo.t
 import { sweepStatusMessages } from "./infrastructure/slack/statusMessage.ts";
 import { createKitViewRepo } from "./infrastructure/db/kitViewRepo.ts";
 import { CHECK_TIMEOUT_MS, createWatcher } from "./application/watcher.ts";
+import { createReplyWatchEvent } from "./application/replyWatch.ts";
 import { createBackgroundWatch } from "./application/backgroundWatch.ts";
 import { createBackgroundJobRepo } from "./infrastructure/db/backgroundJobRepo.ts";
 import { createReviewGuard } from "./application/reviewGuard.ts";
@@ -84,7 +85,7 @@ import { createTurnRunner } from "./application/turnRunner.ts";
 import { expirePendingLoops, type LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
 import { createCheckValidator, createShellCheck } from "./infrastructure/system/shellCheck.ts";
-import { createOrcaCli, createOrcaTerminal } from "./infrastructure/system/orcaTerminal.ts";
+import { createOrcaCli, createOrcaTerminal, orcaTurnEnv } from "./infrastructure/system/orcaTerminal.ts";
 import { createOrcaProbe } from "./infrastructure/system/orcaProbe.ts";
 import { measureWorker, runDispatches } from "./infrastructure/system/workerTranscript.ts";
 import { createWorkerUsageRepo } from "./infrastructure/db/workerUsageRepo.ts";
@@ -93,10 +94,7 @@ import { keepWorkerUsage } from "./application/workerCost.ts";
 /** `worker-read` / `worker-show` can be slow on a big transcript; the 5s default is too tight. */
 const WORKER_USAGE_ORCA_TIMEOUT_MS = 15_000;
 
-import { createWorkflowRepo } from "./infrastructure/db/workflowRepo.ts";
-import { resumeContinues } from "./application/workflowContinue.ts";
 import { SIGNATURES, hostOffsetMin } from "./domain/messageFooter.ts";
-import { WORKER_BILL_KIND } from "./application/workflow.ts";
 import { createAccessRequestRepo } from "./infrastructure/db/accessRequestRepo.ts";
 import { createCommandApprovalRepo } from "./infrastructure/db/commandApprovalRepo.ts";
 import { createCloudwatchRepo } from "./infrastructure/db/cloudwatchRepo.ts";
@@ -111,6 +109,7 @@ import { loadBotProfile } from "./application/botProfile.ts";
 import { seedOwner } from "./infrastructure/db/seed.ts";
 import { createAnthropicLlm } from "./infrastructure/llm/anthropic.ts";
 import { createClaudeCliLlm, type ClaudeCliConfig } from "./infrastructure/llm/claudeCli.ts";
+import { sweepStrayGroups } from "./infrastructure/llm/killTree.ts";
 import { WebClient } from "@slack/web-api";
 import { createSlackApp } from "./infrastructure/slack/app.ts";
 import { createWhisperTranscriber } from "./infrastructure/system/whisper.ts";
@@ -139,9 +138,11 @@ import { readLegacyPolicies } from "./infrastructure/db/rolePolicyRepo.ts";
 import { commandPerm } from "./domain/permissions.ts";
 import { can as roleCan } from "./domain/roles.ts";
 import { logSourceOrder } from "./domain/investigation.ts";
+import { describeDashboardSecret, loadDashboardSecret } from "./infrastructure/dashboard/secret.ts";
 import { createDashboard } from "./infrastructure/dashboard/server.ts";
 import { createExecProxy } from "./application/execProxy.ts";
 import { createExecRunner } from "./infrastructure/system/execProxyRunner.ts";
+import { createContainerRuntime, type ContainerRuntime } from "./infrastructure/system/containerRuntime.ts";
 import { runForBrain } from "./application/brainRun.ts";
 import { dispatchCommand, isQuietCommand, listCommandInfo, startReview } from "./application/commands.ts";
 import type { ReviewApp } from "./application/commands/shared.ts";
@@ -150,7 +151,8 @@ import { createReviewRunRepo } from "./infrastructure/db/reviewRunRepo.ts";
 import { createReviewRoundRepo } from "./infrastructure/db/reviewRoundRepo.ts";
 import { createReviewRounds, type ReviewRounds } from "./application/reviewRounds.ts";
 import { DEFAULT_ROUND_LIMITS } from "./domain/reviewRounds.ts";
-import { createCommandTickets, refusalMessage } from "./application/commandTickets.ts";
+import { bridgeUser, createCommandTickets, peekStanding, redeemStanding, refusalMessage } from "./application/commandTickets.ts";
+import { createPlaygroundRepo } from "./infrastructure/db/playgroundRepo.ts";
 import { createSlackTickets, slackTicketContext } from "./application/slackTickets.ts";
 import { createOwnerTickets, ownerTicketWanted } from "./application/ownerTickets.ts";
 import { createNoticeLookup } from "./infrastructure/db/noticeLookup.ts";
@@ -167,7 +169,7 @@ import { createWorkerTicketFiles } from "./infrastructure/system/workerTicketFil
 import { createActivityLog } from "./infrastructure/logger.ts";
 import type { CommandLogRepo } from "./infrastructure/db/commandLogRepo.ts";
 import type { LlmPort, ToolTraceSink, UsageSink } from "./application/ports.ts";
-import { createToolTraceLog, readTraceCalls } from "./infrastructure/llm/toolTraceLog.ts";
+import { createToolTraceLog } from "./infrastructure/llm/toolTraceLog.ts";
 import { createBackgroundAgents, defaultRunner } from "./infrastructure/llm/backgroundAgents.ts";
 import { recordedOwners, recordPrThread } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
@@ -194,6 +196,20 @@ const ensureDir = (path: string): string => {
   return path;
 };
 
+/** The one container runtime of this process (`TURN_SANDBOX=container`), made on first use. */
+let sharedContainerRuntime: ContainerRuntime | undefined;
+const containerRuntimeFor = (config: AppConfig): ContainerRuntime => {
+  sharedContainerRuntime ??= createContainerRuntime({
+    bin: config.turnSandbox.bin,
+    image: config.turnSandbox.image,
+    network: config.turnSandbox.network,
+    brokerPort: config.turnSandbox.brokerPort,
+    dashboardPort: config.dashboardPort,
+    stateRoot: config.turnSandbox.stateDir,
+  });
+  return sharedContainerRuntime;
+};
+
 // TODO(split): move buildLlm to src/infrastructure/llm/buildLlm.ts
 /** Pick the brain based on config: the local Claude Code CLI or the API. */
 const buildLlm = (
@@ -211,10 +227,27 @@ const buildLlm = (
         binPath: config.claudeBin,
         // SEATBELT=on: every turn, whatever its role, starts through the wrapper (docs: README "Seatbelt").
         ...(config.seatbelt.enabled ? { seatbelt: { wrapper: join(import.meta.dir, "..", "bin", "sandboxed-claude.sh") } } : {}),
+        // TURN_SANDBOX=container: non-owner turns run in their own Apple `container` VM (docs: SECURITY.md "Container sandbox").
+        ...(config.turnSandbox.mode === "container"
+          ? {
+              container: {
+                runtime: containerRuntimeFor(config),
+                bin: config.turnSandbox.bin,
+                image: config.turnSandbox.image,
+                network: config.turnSandbox.network,
+                cpus: config.turnSandbox.cpus,
+                memory: config.turnSandbox.memory,
+                checkout: join(import.meta.dir, ".."),
+                home: homedir(),
+                stateRoot: config.turnSandbox.stateDir,
+              },
+            }
+          : {}),
         model: config.claudeModel,
         skipPermissions: config.claudeSkipPermissions,
         cwd,
         timeoutMs: config.claudeTimeoutMs,
+        resultGraceMs: config.claudeResultGraceMs,
         onUsage,
         onToolTrace,
         turnEnv,
@@ -247,6 +280,10 @@ const WATCH_TICK_MS = 10_000;
 
 const main = async () => {
   const config = loadConfig();
+  // Turn clients lead their own process groups, so a bot that died hard (SIGKILL, crash) leaves them running: reap them
+  // before anything redelivers their turns, or the same request runs twice.
+  const strays = sweepStrayGroups();
+  if (strays.length > 0) console.log(`killed ${strays.length} turn process group(s) left by a previous process`);
 
   // A moved database is filled from its old place once, before anything opens it.
   // With a source configured, a missing one throws rather than start empty.
@@ -284,6 +321,7 @@ const main = async () => {
   const loops = createLoopRepo(db);
   const follows = createFollowRepo(db);
   const mutes = createMuteRepo(db);
+  const playgroundRepo = createPlaygroundRepo(db);
   const statusMessages = createStatusMessageRepo(db);
   const kitViews = createKitViewRepo(db);
   const adapterDeps = () => ({
@@ -355,7 +393,6 @@ const main = async () => {
       activity.line(`WARNING: WORKER_MCP_DENY names no user-scope MCP server in ~/.claude.json (it excludes nothing): ${unknown.join(", ")}`);
     }
   }
-  const workflows = createWorkflowRepo(db);
   // One CLI session per Slack thread, so a follow-up keeps the context the last
   // turn built instead of starting the conversation over.
   const threadSessions = createThreadSessionRepo(db);
@@ -593,18 +630,21 @@ const main = async () => {
     : undefined;
   // Subagent, Orca worker and Plan models, read per turn like the role models.
   const agentModels = () => agentModelsOf((kind) => settings.get(modelKey(kind)));
-  const turnEnv = async () => ({
-    ORCA_TERMINAL_HANDLE: await orcaTerminal?.handle(),
-    ...agentModelEnv(agentModels()),
-    // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
-    // loopback URL, no secret: the credential is the per-turn ticket.
-    BOT_SLACK_CALL: slackCallScript,
-    // The code-mode MCP CLI (`bun "$BOT_MCP_CLI" call ...`): a big result goes to a file, not the context.
-    BOT_MCP_CLI: join(import.meta.dir, "..", "bin", "mcp.ts"),
-    JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
-    // The servers kept out of Orca workers and the helper the worker-start prompts run first.
-    ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
-  });
+  const turnEnv = async () => {
+    const orca = await orcaTerminal?.status();
+    return {
+      ...orcaTurnEnv(orca),
+      ...agentModelEnv(agentModels()),
+      // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
+      // loopback URL, no secret: the credential is the per-turn ticket.
+      BOT_SLACK_CALL: slackCallScript,
+      // The code-mode MCP CLI (`bun "$BOT_MCP_CLI" call ...`): a big result goes to a file, not the context.
+      BOT_MCP_CLI: join(import.meta.dir, "..", "bin", "mcp.ts"),
+      JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
+      // The servers kept out of Orca workers and the helper the worker-start prompts run first.
+      ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
+    };
+  };
   // A turn's environment is the bot's without its secrets. Names only, never values.
   const withheld = scrubSecretEnv(process.env, new Set(config.turnEnvPassthrough)).removed;
   console.log(
@@ -786,7 +826,7 @@ const main = async () => {
       lapsedSince: (since) => watches.lapsedSince(since),
       rearm: (w, now) => rearmWatch(watches, w, now),
     },
-    claims: { live: writerClaims.live, release: writerClaims.releaseId },
+    claims: { live: writerClaims.live, release: writerClaims.releaseId, ended: stuckWorkProbe.ended },
     scan: stuckWorkProbe.scan,
     ownPrs: coordinatorPrProbe.scan,
     unanswered: (id, since, before) => messages.endedOnUser(id, since, before, 50),
@@ -822,6 +862,19 @@ const main = async () => {
     watches,
     follows,
     mutes,
+    // The owner's playground threads: `playground` writes them, a turn in one runs contained as a reduced role.
+    playground: {
+      ...playgroundRepo,
+      ready: async () => {
+        if (config.turnSandbox.mode !== "container") return `TURN_SANDBOX is \`${config.turnSandbox.mode}\`, not \`container\`: there is no container sandbox to play in.`;
+        try {
+          await containerRuntimeFor(config).ensure();
+          return undefined;
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      },
+    },
     reminders,
     journeys,
     bugReports,
@@ -845,6 +898,11 @@ const main = async () => {
     loopApproval,
     learningApproval,
     slackWaitScript,
+    // the bot's user id and bot id, comma separated: either one marks a post as its own
+    botUserId: async () => {
+      const ids = [await slackAdmin.botUserId(), await slackAdmin.botId?.()].filter(Boolean);
+      return ids.length ? ids.join(",") : undefined;
+    },
     orcaWorkerWait,
     validateCheck: validateWatchCheck,
     workerTickets,
@@ -880,19 +938,13 @@ const main = async () => {
     github,
     reviewApp,
     ciGate,
-    // Long tasks driven from a thread, each holding its own CLI session.
-    workflows,
-    // Failed worker steps in a row, so a timed-out step is retried once.
-    stepFailures: new Map<number, number>(),
-    // The worker's recent tool calls, from the per-thread trace, for the front's digest.
-    workerCalls: (channelId: string, threadTs: string, limit: number) =>
-      readTraceCalls(join(config.logDir, "threads"), channelId, threadTs, WORKER_BILL_KIND, limit),
     threadSessions,
     briefs,
     // One turn at a time per thread. Two messages a few minutes apart used to
     // run at once, doing the same work twice - two branches, two PRs - and
     // resuming the same CLI session from two processes while they did it.
     threadQueue: createThreadQueue(),
+    ownerInterrupt: config.ownerInterrupt,
     // Handles on the turns in flight, so one can be stopped from a button or
     // `stop` instead of being waited out.
     runs,
@@ -974,7 +1026,7 @@ const main = async () => {
   // Exit, and let launchd bring us back. Deferred so the reply that asked
   // for it has landed, and held until no turn is running anywhere.
   // Set once a restart is asked for. From then on timers that start turns
-  // hold and pending workflow steps stay on their rows for the next process.
+  // hold.
   // New messages are still read, each on a short budget, until the turns from
   // before the request have finished; then the inbox is not read either.
   let draining = false;
@@ -1010,9 +1062,10 @@ const main = async () => {
       // on the same session by the next process, so waiting on one buys
       // nothing and costs everybody else their replies for up to the cap.
       isIdle: () =>
-        runs.all().filter((r) => !r.background).length === 0 && (slackApp?.inFlight() ?? 0) === 0,
+        runs.all().length === 0 && (slackApp?.inFlight() ?? 0) === 0,
       exit: () => {
         console.log("Restarting on request ...");
+        commandTickets.revokeAll();
         process.exit(0);
       },
       schedule: (fn, ms) => {
@@ -1034,7 +1087,8 @@ const main = async () => {
   // TODO(split): move dashboard wiring to src/application/dashboardWiring.ts
   // The exec proxy for sandboxed callers' `gh` and `orca` shims (SEATBELT=on). It needs no GitHub App:
   // it runs the real `gh` with the bot's own login, so it is built whenever the seatbelt is on.
-  const execProxy = config.seatbelt.enabled
+  // A container turn's `gh` and `orca` shims use the same proxy, through the broker.
+  const execProxy = config.seatbelt.enabled || config.turnSandbox.mode === "container"
     ? createExecProxy({
         clock,
         sessionSecret: () => {
@@ -1044,11 +1098,10 @@ const main = async () => {
             return undefined;
           }
         },
-        peekTurn: (token) => {
-          const r = commandTickets.peek(token);
-          return r.ok ? { actor: r.ctx.actor, channel: r.ctx.channel } : undefined;
-        },
+        peekTurn: peekStanding(commandTickets),
         redeemWorker: workerTickets.redeem,
+        // a turn whose process carries no ORCA_TERMINAL_HANDLE still orchestrates from the bot's own terminal
+        ownHandle: async () => (await orcaTerminal?.status())?.handle,
         users,
         roles,
         allowedOwners: config.githubApp.allowedOwners,
@@ -1057,11 +1110,28 @@ const main = async () => {
       })
     : undefined;
   console.log(`[seatbelt] ${config.seatbelt.enabled ? "on: turns start through bin/sandboxed-claude.sh, the exec proxy serves gh and orca" : "off"}`);
+  if (config.turnSandbox.mode === "container") {
+    // Bring the host-only network, its keeper and the broker up now, and repair them while running (the keeper dies with the container service). A turn that finds it down fails closed.
+    const runtime = containerRuntimeFor(config);
+    const bringUp = () =>
+      runtime.ensure().then(
+        (url) => console.log(`[turn-sandbox] container: non-owner turns run in ${config.turnSandbox.image}, broker ${url}`),
+        (e: unknown) => console.error(`[turn-sandbox] container sandbox is DOWN, non-owner turns will fail until it is up: ${e instanceof Error ? e.message : String(e)}`),
+      );
+    void bringUp();
+    setInterval(() => void runtime.ensure().catch(() => undefined), 30_000).unref?.();
+  } else {
+    console.log(`[turn-sandbox] ${config.turnSandbox.mode}`);
+  }
   // Set once the GitHub App is wired below; the dashboard reaches it through this.
   let githubApp: GithubApp | undefined;
   let githubActions: GithubActions | undefined;
+  // Every admin endpoint stands on this file; without it they refuse (fail closed) and the boot log says why.
+  const dashboardSecret = loadDashboardSecret(config.dashboardSecretPath);
+  console.log(describeDashboardSecret(dashboardSecret, config.dashboardSecretPath));
   const dashboard = createDashboard(
     {
+      ...(dashboardSecret.ok ? { secret: dashboardSecret.secret } : {}),
       port: config.dashboardPort,
       ownerSlackId: config.ownerSlackId,
       model: modelLabel(config),
@@ -1137,8 +1207,10 @@ const main = async () => {
         const resolved = commandTickets.redeem(ticket);
         if (!resolved.ok) throw new Error(refusalMessage(resolved.reason, resolved.limit));
         const ctx = resolved.ctx;
-        const user = users.get(ctx.actor);
-        if (!user) throw new Error("whoever asked is not on the access list");
+        const stored = users.get(ctx.actor);
+        if (!stored) throw new Error("whoever asked is not on the access list");
+        // The owner's playground: the reduced role and an id no owner comparison matches (`bridgeUser`).
+        const user = bridgeUser(stored, ctx);
 
         // `fromBrainRun` is what lets `worker-ticket` mint: it exists only on this path, after a turn ticket redeemed.
         const opts = {
@@ -1232,7 +1304,7 @@ const main = async () => {
                   const text = drainNotice(
                     {
                       reason: drainReason,
-                      running: runs.all().filter((r) => !r.background).length,
+                      running: runs.all().length,
                       deadlineMs: drainDeadlineMs,
                     },
                     links,
@@ -1262,6 +1334,15 @@ const main = async () => {
     },
     {
       ...deps,
+      // A reply in a thread a `watch reply` waits on fires it at once; the poll is only the fallback. `watcher` is built below, and
+      // no event arrives before the app starts.
+      onMessage: createReplyWatchEvent({
+        watches,
+        fire: (w, output) => watcher.fireNow(w, output),
+        botUserId: () => slackAdmin.botUserId(),
+        botId: async () => slackAdmin.botId?.(),
+        log: (msg) => console.error(`[watch] ${msg}`),
+      }),
       statusMessages,
       kitViews,
       log: activity.line,
@@ -1371,6 +1452,11 @@ const main = async () => {
         clock,
         orca: createOrcaCli(),
         ready: async () => !!(await orcaTerminal.handle()),
+        // the status `turnEnv` would hand a turn started now: a hint as of delivery, the spawn reads it again later
+        terminal: async () => {
+          const env = orcaTurnEnv(await orcaTerminal.status());
+          return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
+        },
         runTurn: deps.runTurn!,
         mayRun: (id) => id === config.ownerSlackId || !!users.get(id),
         log: (msg) => console.error(`[orca-questions] ${msg}`),
@@ -1522,11 +1608,7 @@ const main = async () => {
     githubApp = app;
     githubActions = createGithubActions({
       clock,
-      resolve: (ticket) => {
-        const resolved = commandTickets.redeem(ticket);
-        if (!resolved.ok) throw new Error(refusalMessage(resolved.reason, resolved.limit));
-        return { actor: resolved.ctx.actor, channel: resolved.ctx.channel, ...(resolved.ctx.threadTs ? { threadTs: resolved.ctx.threadTs } : {}) };
-      },
+      resolve: redeemStanding(commandTickets),
       resolveWorker: workerTickets.redeem,
       renewWorker: workerTickets.renewSelf,
       onPrCreated: ({ url, channelId, threadTs }) =>
@@ -1564,9 +1646,6 @@ const main = async () => {
   if (pendingReminders > 0) console.log(`[remind] ${pendingReminders} reminder(s) waiting from before the restart`);
   const pendingLoops = loops.active().length;
   if (pendingLoops > 0) console.log(`[loop] ${pendingLoops} loop(s) scheduled from before the restart`);
-  // Workflows a restart caught between two steps carry on where they were.
-  const resumed = resumeContinues(deps, 15_000);
-  if (resumed > 0) console.log(`[workflow] resuming ${resumed} workflow(s) that were mid-way between steps`);
   const waiting = watches.waiting().length;
   if (waiting > 0) console.log(`[watch] carrying on with ${waiting} watch(es) from before the restart`);
   // The inner child: watches the bot's own turns and fixes the bot in its
@@ -1628,7 +1707,6 @@ const main = async () => {
         return v || logChannel();
       },
       replies: (channel, threadTs) => slackAdmin.replies(channel, threadTs),
-      workflowActive: (channel, threadTs) => !!workflows.activeFor(channel, threadTs),
       steer: steerViaRespond({
         run: ({ channelId, threadTs, slackUserId, text }) =>
           respond(deps, {
@@ -1645,8 +1723,7 @@ const main = async () => {
           }),
         post: (channel, text, threadTs, trigger) =>
           slackAdmin.post(channel, text, threadTs, SIGNATURES.innerChild, undefined, trigger),
-        workflowActive: (channel, threadTs) => !!workflows.activeFor(channel, threadTs),
-        allowed: (id) => decideAccess(id, config.ownerSlackId, users.get).allowed,
+          allowed: (id) => decideAccess(id, config.ownerSlackId, users.get).allowed,
       }),
       activity: (event, data) => activity.event(event, data),
     },
@@ -1765,8 +1842,7 @@ const main = async () => {
           threads: messages.endedOnBot,
           replies: (channel, threadTs) => slackAdmin.replies(channel, threadTs),
           turnRunning: (channel, threadTs) => runs.inThread(sessionThreadKey(channel, threadTs)).length > 0,
-          workflowActive: (channel, threadTs) => !!workflows.activeFor(channel, threadTs),
-          watches: watches.waitingAt,
+              watches: watches.waitingAt,
           reminders: reminders.waitingAt,
           liveWorker: async (channelId, threadTs) => (await deps.backgroundAgents?.liveForThread?.({ channelId, threadTs })) ?? false,
           // A cheap yes/no from the pal model (Haiku by default), no tools. A failed
@@ -1851,6 +1927,8 @@ const main = async () => {
     // seconds before the next process re-arms, and no notice for a shutdown.
     // `jarvis-restart.sh` exits without it, and the next process cancels the leftover.
     await offlineAlarm?.disarm();
+    // Every turn's run ticket ends with the process, so a copy cannot be used while the turns are being cut.
+    commandTickets.revokeAll();
     dashboard.stop();
     webhookServer?.stop();
     await slack.stop();

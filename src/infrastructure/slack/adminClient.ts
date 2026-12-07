@@ -61,6 +61,9 @@ const toMember = (m: RawMember): SlackMember => ({
 const MENTION = (botId: string) => new RegExp(`<@${botId}(?:\\|[^>]+)?>`);
 
 /** Recency is enriched via one history call per conversation; keep it bounded. */
+/** Slack errors that mean the message, its thread or its channel is not there (a dead link), as opposed to Slack being unreachable. */
+const DEAD_MESSAGE_ERRORS: ReadonlySet<string> = new Set(["thread_not_found", "message_not_found", "channel_not_found"]);
+
 const RECENCY_CAP = 15;
 const RECENCY_CONCURRENCY = 4;
 /** A thread is read up to this many pages of this size (a runaway guard: 2000 replies). */
@@ -84,6 +87,7 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
   const footer = (by?: string | null, usage?: FooterUsage | string, trigger?: InternalKind): string | undefined =>
     by === UNSIGNED ? undefined : signature(by, usage, trigger);
   let botUserId: string | undefined;
+  let botAppId: string | undefined;
   let workspace: string | undefined;
 
   const settle = async (channel: string, ts: string, text: string, by?: string): Promise<void> => {
@@ -105,8 +109,9 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
 
   const getBotUserId = async (): Promise<string> => {
     if (botUserId) return botUserId;
-    const auth = (await client.auth.test()) as { user_id?: string };
+    const auth = (await client.auth.test()) as { user_id?: string; bot_id?: string };
     botUserId = auth.user_id ?? "";
+    botAppId = auth.bot_id ?? "";
     return botUserId;
   };
 
@@ -189,6 +194,14 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
   };
 
   return {
+    botId: async () => {
+      try {
+        await getBotUserId();
+        return botAppId || undefined;
+      } catch {
+        return undefined;
+      }
+    },
     botUserId: async () => {
       try {
         return (await getBotUserId()) || undefined;
@@ -301,6 +314,24 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
         broadcast: found.subtype === "thread_broadcast",
         text: found.text ?? "",
       };
+    },
+
+    threadRoot: async (channel, ts) => {
+      // `conversations.replies` answers for a parent and for a reply alike, but ALWAYS starts at the thread's parent: asked about a
+      // reply it returns the parent first (whose thread_ts is its own ts), so matching the reply's ts in the answer misses it.
+      // An unthreaded message comes back as itself, with no thread_ts.
+      // Slack saying the message or its thread is not there is an answer (undefined); any other failure is Slack being unreachable and
+      // is rethrown, so a caller can tell a dead link from a transient error.
+      let messages: RawMessage[];
+      try {
+        messages = ((await client.conversations.replies({ channel, ts, limit: 1 })) as { messages?: RawMessage[] }).messages ?? [];
+      } catch (e) {
+        if (DEAD_MESSAGE_ERRORS.has((e as { data?: { error?: string } }).data?.error ?? "")) return undefined;
+        throw e;
+      }
+      const first = messages[0];
+      if (first?.thread_ts) return first.thread_ts;
+      return first?.ts === ts ? ts : undefined;
     },
 
     broadcast: async (channel, ts) => {

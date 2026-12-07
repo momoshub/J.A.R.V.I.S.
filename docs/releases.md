@@ -33,7 +33,7 @@ The checkout (`JARVIS_SOURCE_REPO`) stays the home of everything that is not
 code: `.env`, the databases, `data/`, `logs/`, and the place where the self-fix
 flow pulls and the restart helper runs. A release folder never holds state.
 
-**Restart** (`jarvis-restart.sh`, unchanged for the caller): export HEAD into
+**Restart** (`jarvis-restart.sh`, which now returns at once and runs the steps below detached, outcome in `~/.jarvis/restart/restart.log`): export HEAD into
 `<root>/<sha>`, install, then typecheck, tests and the dashboard build INSIDE
 that folder. Any of them red refuses (exit 1) and `current` does not move, so
 the running bot is exactly what it was. All green: `current` points at the new
