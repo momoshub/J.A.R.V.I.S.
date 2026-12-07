@@ -1915,7 +1915,7 @@ bun bin/probe-harness.ts --base old/SKILL.md --candidate new/SKILL.md --runs 3 -
 | `--base <file>` + `--candidate <file>` | - | two texts instead of `--path` |
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
-| `--max-cases <n>` | 5 (max 10) | cases used, in file-name order |
+| `--max-cases <n>` | 5 (max 12) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
 | `--dry-run` | off | print the plan and estimate, call nothing |
