@@ -1707,6 +1707,37 @@ describe("usageOf", () => {
     });
   });
 
+  describe("the model is the one the turn was asked to run on", () => {
+    const withUsage = (modelUsage: Record<string, unknown>) => ({ ...REAL_RESULT, modelUsage });
+
+    test("a subagent's opus listed first does not hide the requested sonnet", () => {
+      const r = withUsage({ "claude-opus-5-5": { outputTokens: 10 }, "claude-sonnet-5-5": { outputTokens: 500 } });
+      expect(usageOf(r, "sonnet")?.model).toBe("claude-sonnet-5-5");
+    });
+
+    test("a resumed thread keeps the new requested model even when the old one has more tokens", () => {
+      const r = withUsage({ "claude-opus-5-5": { outputTokens: 90000 }, "claude-sonnet-5-5": { outputTokens: 40 } });
+      expect(usageOf(r, "sonnet")?.model).toBe("claude-sonnet-5-5");
+    });
+
+    test("an exact id matches, whatever the case", () => {
+      const r = withUsage({ "claude-opus-5-5": {}, "claude-sonnet-5-5": {} });
+      expect(usageOf(r, "claude-sonnet-5-5")?.model).toBe("claude-sonnet-5-5");
+      expect(usageOf(r, "SONNET")?.model).toBe("claude-sonnet-5-5");
+    });
+
+    test("no key matches -> the first key", () => {
+      const r = withUsage({ "claude-opus-5-5": {}, "claude-sonnet-5-5": {} });
+      expect(usageOf(r, "haiku")?.model).toBe("claude-opus-5-5");
+    });
+
+    test("nothing requested -> the first key", () => {
+      const r = withUsage({ "claude-opus-5-5": {}, "claude-sonnet-5-5": {} });
+      expect(usageOf(r)?.model).toBe("claude-opus-5-5");
+      expect(usageOf(r, "")?.model).toBe("claude-opus-5-5");
+    });
+  });
+
   test("a line with no usage on it is not a run worth recording", () => {
     expect(usageOf({ type: "result", result: "hi" })).toBeUndefined();
   });

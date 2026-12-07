@@ -463,12 +463,6 @@ type ResultUsage = {
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 /**
- * What a finished run consumed, or undefined when the line carries no usage at
- * all. The model name comes from `modelUsage`, whose single key is the model
- * that actually served the run - which is not always the one that was asked
- * for, and the difference is the whole point of recording it.
- */
-/**
  * What the thread is told when a run ended with background work still going.
  * Names each task so whoever asked knows what to have picked back up.
  */
@@ -478,12 +472,32 @@ export const backgroundCutOffNotice = (tasks: readonly string[]): string => {
   return `_heads up: my run ended while ${what} still going, so it stopped before finishing: ${names}. ask me to pick it up again_`;
 };
 
-export const usageOf = (result: Record<string, unknown>): LlmUsage | undefined => {
+/**
+ * The `modelUsage` key that names the model the turn was asked to run on: the
+ * requested id exactly, else the key containing the requested alias
+ * (`sonnet` -> `claude-sonnet-5-5`), else the first key. `modelUsage` can list
+ * a subagent's model (a plan agent on opus) or an older model of a resumed
+ * thread first, so its order says nothing about what the turn ran on, and
+ * token counts would stick to the old model after a switch.
+ */
+const modelKeyOf = (keys: readonly string[], requested?: string): string => {
+  const want = requested?.trim().toLowerCase();
+  const hit = want ? keys.find((k) => k.toLowerCase() === want) ?? keys.find((k) => k.toLowerCase().includes(want)) : undefined;
+  return hit ?? keys[0] ?? "";
+};
+
+/**
+ * What a finished run consumed, or undefined when the line carries no usage at
+ * all. The model name comes from `modelUsage`: the key of the model the turn
+ * was asked for (`requested`, the `--model` value), the first key when that is
+ * not given or matches none.
+ */
+export const usageOf = (result: Record<string, unknown>, requested?: string): LlmUsage | undefined => {
   const r = result as ResultUsage;
   if (!r.usage && r.total_cost_usd === undefined) return undefined;
   const u = r.usage ?? {};
   return {
-    model: Object.keys(r.modelUsage ?? {})[0] ?? "",
+    model: modelKeyOf(Object.keys(r.modelUsage ?? {}), requested),
     inputTokens: num(u.input_tokens),
     outputTokens: num(u.output_tokens),
     cacheReadTokens: num(u.cache_read_input_tokens),
@@ -525,6 +539,9 @@ const withOwnerDenials = (policy?: ToolPolicy): ToolPolicy => ({
 
 export const payerOf = (useHostLogin?: boolean): UsagePayer => (useHostLogin ? "host" : "bot");
 
+/** The model a turn is asked to run on: the policy's, else the adapter's. */
+const requestedModel = (config: ClaudeCliConfig, policy?: ToolPolicy): string | undefined => policy?.model ?? config.model;
+
 const buildArgs = (
   config: ClaudeCliConfig,
   stream: boolean,
@@ -536,7 +553,7 @@ const buildArgs = (
     : ["-p", "--output-format", "json"];
   // A policy may name its own model - a cheaper one for roles whose chat does
   // not warrant the expensive default.
-  const model = policy?.model ?? config.model;
+  const model = requestedModel(config, policy);
   if (model) args.push("--model", model);
   const agents = config.agents?.();
   if (agents && Object.keys(agents).length > 0) args.push("--agents", JSON.stringify(agents));
@@ -849,9 +866,10 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     result: Record<string, unknown>,
     useHostLogin: boolean | undefined,
     bill: LlmCompleteParams["bill"],
+    requested?: string,
   ): void => {
     if (!config.onUsage) return;
-    const usage = usageOf(result);
+    const usage = usageOf(result, requested);
     if (!usage) return;
     // Accounting must never be able to take a turn down with it.
     try {
@@ -920,8 +938,9 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     } catch {
       throw new Error(`claude CLI returned non-JSON output: ${stdout.slice(0, 500)}`);
     }
-    report(parsed as Record<string, unknown>, useHostLogin || !!ownerTicket, bill);
-    tell(onUsage, usageOf(parsed as Record<string, unknown>));
+    const requested = requestedModel(config, policy);
+    report(parsed as Record<string, unknown>, useHostLogin || !!ownerTicket, bill, requested);
+    tell(onUsage, usageOf(parsed as Record<string, unknown>, requested));
     if (parsed.is_error || parsed.subtype !== "success") {
       throw new Error(`claude CLI error (${parsed.subtype ?? "unknown"}): ${parsed.result ?? ""}`);
     }
@@ -1182,9 +1201,10 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
       } else if (e.type === "result") {
         // Recorded even when the run errored: a turn that burned nine minutes
         // and then failed cost exactly as much as one that worked.
-        report(e, useHostLogin || !!ownerTicket, bill);
+        const requested = requestedModel(config, policy);
+        report(e, useHostLogin || !!ownerTicket, bill, requested);
         // Also handed to the renderer, which puts it under the reply.
-        const u = usageOf(e);
+        const u = usageOf(e, requested);
         if (u) emit({ type: "usage", usage: u });
         tell(onUsage, u);
         // One run can end more than once. A background agent that reports after
