@@ -4,8 +4,10 @@
  * worker ends (the same `watch worker` hook that revokes its ticket) or, if that never fired, by the tick.
  */
 import {
+  isTicketFixKey,
   refusalText,
   takeVerdict,
+  ticketFixInThread,
   type ClaimFacts,
   type Claimant,
 } from "../domain/writerClaim.ts";
@@ -15,7 +17,7 @@ import type { Clock } from "./ports.ts";
 
 export type WriterClaims = {
   /** Take every key or none: the refusal names the first holder. */
-  take: (keys: readonly string[], who: Claimant & { actor: string }) => { ok: true } | { ok: false; error: string };
+  take: (keys: readonly string[], who: Claimant & { actor: string }, opts?: { readonly ticketFix?: boolean }) => { ok: true } | { ok: false; error: string };
   /** After `worker-start`: bind the keys this thread holds to the dispatch it printed. */
   bind: (keys: readonly string[], dispatchId: string, who: Claimant) => { ok: true } | { ok: false; error: string };
   /** The holder's own thread, or the owner (`force`), ends a claim before its worker did. */
@@ -29,12 +31,26 @@ export type WriterClaims = {
 export const createWriterClaims = (clock: Clock, repo: WriterClaimRepo): WriterClaims => {
   const inThread = (c: ClaimFacts, who: Claimant): boolean => c.channelId === who.channelId && c.threadTs === who.threadTs;
   return {
-    take: (keys, who) => {
+    take: (keys, who, opts) => {
       const now = clock();
+      // The ticket's own fix is a claim like any other, but it guards the whole thread: a writer started there while it runs,
+      // on whatever key, would open the second PR, and nobody but the ticket takes its key.
+      if (!opts?.ticketFix) {
+        const reserved = keys.find(isTicketFixKey);
+        if (reserved) return { ok: false, error: `${reserved} is the ticket command's own claim: it is taken by \`ticket\`, never by hand.` };
+        const fix = ticketFixInThread(repo.live(), who);
+        if (fix) return { ok: false, error: refusalText(fix.key, fix, now) };
+      }
       const verdicts = keys.map((key) => {
         const live = repo.liveOfKey(key);
         return { key, live, verdict: takeVerdict(live, who) };
       });
+      // The ticket's own claim is never refreshed: a live holder of the key is another ticket run in this thread, and refusing it
+      // sends that run to the "already fixing" prompt, and keeps one run from releasing the row another is still guarding with.
+      if (opts?.ticketFix) {
+        const held = verdicts.find((v) => v.live[0]);
+        if (held?.live[0]) return { ok: false, error: refusalText(held.key, held.live[0], now) };
+      }
       for (const v of verdicts) if (!v.verdict.ok) return { ok: false, error: refusalText(v.key, v.verdict.holder, now) };
       for (const v of verdicts) {
         if (v.verdict.ok && v.verdict.refresh && v.live[0]) repo.refresh(v.live[0].id, now);

@@ -102,6 +102,8 @@ export const ticketPrompt = (
   /** Where it was reported, so the ticket can quote the real conversation. */
   context?: { channelId?: string; threadTs?: string; reporter?: string },
   reviewer?: Reviewer,
+  /** Holders (`holderLine`) of a claim that already covers this job: a writer or another fix is on it, so no PR from here. */
+  inFlight: readonly string[] = [],
 ): string => {
   const scope = sources.repoScope ?? { orgs: [], repos: [] };
   const who = reviewer?.name?.trim() || reviewer?.login || botName;
@@ -163,7 +165,9 @@ Fetch the tracker's schema too, so every field you set is a real option with a r
    Having no \`mcp__\` Slack tool is NOT the same as having no way to post. You have the helper and a shell.
 
 8. A small fix, and only a small fix, also gets a PR.${
-    !canOpenPrs(scope)
+    inFlight.length > 0
+      ? `\n   Do NOT open a PR: someone is already fixing this (${inFlight.join("; ")}). Two PRs for one job is the failure this rule exists for. Put that worker (its dispatch id and thread) in the ticket description, look for its PR (\`gh pr list --search\` on the repos above, newest first) and link it if it exists, and say in your report that the ticket is linked to the existing fix instead of a new PR.`
+      : !canOpenPrs(scope)
       ? `\n   No repositories are configured for this, so do NOT open a PR. Raise the ticket and stop.`
       : `\n   You may open one in ${describeRepoScope(scope)} - and nowhere else.${
           scope.orgs.length > 0
@@ -189,6 +193,7 @@ ${SLACK_FORMAT}
    🎫 <ticket url|TICKET-ID - short name> · Bug · P2 · *Pod* / POC
    one line: why that pod, or what the headline risk number is
    🔧 <pr url|repo#123> - review from <@U123>
+   (when a fix is already in flight, instead: 🔗 linked to the fix already in progress - <its pr url, or the worker's dispatch id>)
 
    The ticket already contains the description, the risk and the routing. Nobody needs it twice. If something genuinely needs saying that does not fit - a gap you could not fill, a priority that does not match the risk - add one more line and stop.
    Never paste the ticket body, never restate the report back at them, and never describe what you did step by step.`;

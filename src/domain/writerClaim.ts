@@ -18,6 +18,16 @@ export type ClaimKind = (typeof CLAIM_KINDS)[number];
 export const PENDING_CLAIM_MS = 30 * 60_000;
 /** A claim no tick or hook ended is never held longer than a worker ticket can live. */
 export const CLAIM_MAX_MS = 24 * HOUR_MS;
+/**
+ * A ticket fix that opened a PR keeps its claim (bound to `pr:<url>`) for this long from the claim being taken, so the writer
+ * started later in the thread is still refused while the PR is in review. Nothing reads the PR's state (the coordinator's PR
+ * probe sees only the bot's own repo), so this is the whole bound; `claim release` ends it earlier.
+ */
+export const PR_CLAIM_MS = 12 * HOUR_MS;
+const PR_CLAIM_PREFIX = "pr:";
+/** What a ticket fix's claim is bound to once its run opened a PR: the PR's url, or `unknown` when the run never printed it. */
+export const prClaimRef = (url: string | undefined): string => `${PR_CLAIM_PREFIX}${url ?? "unknown"}`;
+const isPrClaim = (c: ClaimFacts): boolean => c.dispatchId.startsWith(PR_CLAIM_PREFIX);
 
 /** `bug:23`, `journey:7`, `branch:fix/x`: the one spelling of a job's key, or undefined when it is none of them. */
 export const parseClaimKey = (raw: string): string | undefined => {
@@ -46,7 +56,7 @@ const sameThread = (c: ClaimFacts, who: Claimant): boolean => c.channelId === wh
 
 /** Where a claim's thread is, in words. */
 export const holderLine = (c: ClaimFacts, now: number): string =>
-  `${c.dispatchId ? `worker ${c.dispatchId}` : "a writer not started yet"}, thread ${c.channelId}${c.threadTs ? ` ${c.threadTs}` : ""}, claimed ${Math.max(1, Math.round((now - c.createdAt) / 60_000))}m ago`;
+  `${isPrClaim(c) ? `a ticket fix that opened ${c.dispatchId.slice(PR_CLAIM_PREFIX.length)}` : c.dispatchId ? `worker ${c.dispatchId}` : "a writer not started yet"}, thread ${c.channelId}${c.threadTs ? ` ${c.threadTs}` : ""}, claimed ${Math.max(1, Math.round((now - c.createdAt) / 60_000))}m ago`;
 
 export type TakeVerdict =
   | { readonly ok: true; readonly refresh: boolean }
@@ -69,6 +79,8 @@ export type ClaimFinding =
   | { readonly kind: "dead"; readonly claim: ClaimFacts }
   /** Taken, never bound: the writer never started. */
   | { readonly kind: "stale"; readonly claim: ClaimFacts }
+  /** A ticket fix's claim whose PR outlived `PR_CLAIM_MS`: released, the PR is no longer guarded. */
+  | { readonly kind: "pr-expired"; readonly claim: ClaimFacts }
   /** More than one live claim on one key: two writers on one job. */
   | { readonly kind: "duplicate"; readonly key: string; readonly claims: readonly ClaimFacts[] };
 
@@ -78,7 +90,10 @@ export const claimFindings = (live: readonly ClaimFacts[], dead: ReadonlySet<str
   const byKey = new Map<string, ClaimFacts[]>();
   for (const c of live) {
     byKey.set(c.key, [...(byKey.get(c.key) ?? []), c]);
-    if (c.dispatchId && dead.has(c.dispatchId)) out.push({ kind: "dead", claim: c });
+    // Bound to a PR, not a worker: no dispatch to find dead and never "unbound", only its own bound.
+    if (isPrClaim(c)) {
+      if (now - c.createdAt >= PR_CLAIM_MS) out.push({ kind: "pr-expired", claim: c });
+    } else if (c.dispatchId && dead.has(c.dispatchId)) out.push({ kind: "dead", claim: c });
     else if (!c.dispatchId && now - c.createdAt >= PENDING_CLAIM_MS) out.push({ kind: "stale", claim: c });
     else if (now - c.createdAt >= CLAIM_MAX_MS) out.push({ kind: "dead", claim: c });
   }
@@ -89,9 +104,41 @@ export const claimFindings = (live: readonly ClaimFacts[], dead: ReadonlySet<str
 export const findingLine = (f: ClaimFinding, now: number): string =>
   f.kind === "duplicate"
     ? `two writers on ${f.key}: ${f.claims.map((c) => holderLine(c, now)).join("; ")}`
-    : f.kind === "dead"
+    : f.kind === "pr-expired"
+      ? `released the claim on ${f.claim.key}: its ticket fix's PR (${f.claim.dispatchId.slice(PR_CLAIM_PREFIX.length)}) was guarded for ${PR_CLAIM_MS / HOUR_MS}h, so a writer may start in that thread again`
+      : f.kind === "dead"
       ? `released the claim on ${f.claim.key}: its worker ${f.claim.dispatchId} is gone`
       : `released the claim on ${f.claim.key}: no writer was ever started for it`;
 
 export const refusalText = (key: string, holder: ClaimFacts, now: number): string =>
   `${key} is held by ${holderLine(holder, now)}. Do not start a second writer for it: follow that one (its dispatch id and thread are above), or ask the owner to release it.`;
+
+/** The job keys a ticket report names outright: `bug:29`, `bug #29`, `journey:7`, `branch:fix/x`. */
+export const ticketJobKeys = (report: string): string[] => {
+  const keys: string[] = [];
+  const add = (k: string | undefined) => {
+    if (k && !keys.includes(k)) keys.push(k);
+  };
+  for (const m of report.matchAll(/\b(bug|journey|branch):\s?#?([\w./-]+)/gi)) add(parseClaimKey(`${m[1]}:${(m[2] ?? "").replace(/[.]+$/, "")}`));
+  for (const m of report.matchAll(/\b(bug|journey)\s+#(\d+)\b/gi)) add(parseClaimKey(`${m[1]}:${m[2]}`));
+  return keys;
+};
+
+/**
+ * The claims that already cover a ticket's job: every live claim held by the ticket's own thread (a writer bound to it, or
+ * a ticket fix already running there), and any claim on a key the report names. A ticket with no thread matches on keys alone.
+ */
+export const claimsCoveringTicket = (live: readonly ClaimFacts[], who: Claimant, keys: readonly string[]): ClaimFacts[] =>
+  live.filter((c) => (who.threadTs !== "" && sameThread(c, who)) || keys.includes(c.key));
+
+/** The key a ticket's own fix takes: one per thread (or, unthreaded, per run), so a second ticket or a writer sees it held. */
+export const ticketFixKey = (who: Claimant, now: number): string =>
+  `branch:${`ticket-fix/${who.channelId}-${who.threadTs || now}`.replace(/[^\w./-]/g, "-").replace(/\.\.+/g, ".")}`;
+
+const TICKET_FIX_PREFIX = "branch:ticket-fix/";
+/** Only the `ticket` command's own fix takes or holds these: a writer is never handed one, nor lets one be refreshed. */
+export const isTicketFixKey = (key: string): boolean => key.startsWith(TICKET_FIX_PREFIX);
+
+/** The ticket fix running in the claimant's thread, if any: a writer started there would be the second PR. */
+export const ticketFixInThread = (live: readonly ClaimFacts[], who: Claimant): ClaimFacts | undefined =>
+  who.threadTs === "" ? undefined : live.find((c) => isTicketFixKey(c.key) && sameThread(c, who));

@@ -269,8 +269,10 @@ no classes.
   one writer per job (`bug:<id>`, `journey:<id>`, `branch:<name>`), taken before
   `worker-start`, refused for a second claimant with the holder's dispatch id and
   thread, released when the worker ends or dies, with dead and duplicate ones
-  reported in the digest. See "The coordinator sweeps" and "One writer per job"
-  in CLAUDE.md.
+  reported in the digest. The `ticket` command checks them too: a claim held by its
+  thread or on a key its report names means no fix PR from the ticket (it links the
+  existing worker), otherwise its own fix takes a claim for the run that refuses any writer in the same thread, and keeps it (bound to the PR, ended by a 12 h bound or `claim release`) when the run opened a PR. A ticket run with a claim in flight is also denied `gh pr create` / `gh pr edit` / `github-app.sh pr-create` by its tool policy. See "The
+  coordinator sweeps" and "One writer per job" in CLAUDE.md.
 - **Followed threads: debounce and gate.** An untagged message in a thread the bot
   follows (the `asked` and `own-thread` routes; tagged messages, DMs, one-on-one
   threads and command lines skip all of this) is not a turn yet. `app.ts` hands it
@@ -395,7 +397,7 @@ No I/O, no frameworks. Just data shapes and functions of their inputs.
 - `voiceMessage.ts` (domain), `voiceTranscript.ts` (application), `infrastructure/system/whisper.ts` - a voice message (an audio clip, no text) starts a turn: the clip is fetched with the bot token, converted by ffmpeg and transcribed by local whisper.cpp, and the transcript becomes the message text with a note to reply in text plus a spoken clip; a failure becomes a note in the text, never a dropped clip
 - `bugReport.ts` - the internal `bug-report` command's pure parts: flag parsing, the Slack-link check, the fingerprint that dedupes, the owner's DM text, the `jv:bug-report:` button ids (the prefix is code-handled: `application/bugReportApproval.ts` decides a press, owner only, on the stored notice channel/ts, and only an approve starts the fix turn; the agent may approve in a turn the owner's own message started, with an audit DM carrying a Reject button), and `routeBugReport`, the pure rule by which the coordinator approves the small ones (the owner's own ask in that thread, or a low-risk own-source fix from the owner's conversation)
 - `lowRisk.ts` - the words (role, permission, auth, ticket, token, secret, approval, prod...) that keep a bug report or a coordinator blocker out of the approve-it-myself lane
-- `writerClaim.ts` - one writer per job: the `bug:` / `journey:` / `branch:` key grammar, who may take a claim, what a tick finds (dead, never bound, two on one key)
+- `writerClaim.ts` - one writer per job: the `bug:` / `journey:` / `branch:` key grammar, who may take a claim, what a tick finds (dead, never bound, a ticket fix's PR claim past its bound, two on one key)
 - `coordinator.ts` - the coordinator's pure rules: quiet hours and the owner's day, what a journey or worker ticket needs, own PRs from `gh`, urgent / low-risk / the prod self-fix rule, the non-prod self-approval rule, how a blocker is routed, the digest and the turn's text
 - `journey.ts` - the bot's own work log: statuses, flag parsing for the internal `journey` command (run only by the brain's own turn, never typed), the one-line and help text
 - `watch.ts`, `reminder.ts`, `loop.ts`, `selfUpdate.ts`, `runControl.ts`, `threadBackground.ts`, `backgroundJobs.ts` - waits, reminders, draining restart, stopping a turn and the background agents its thread started

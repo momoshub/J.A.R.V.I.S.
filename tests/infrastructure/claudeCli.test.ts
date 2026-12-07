@@ -14,6 +14,7 @@ import {
   usageOf,
 } from "../../src/infrastructure/llm/claudeCli.ts";
 import { isClaudeAuthError } from "../../src/domain/threadSession.ts";
+import { NO_NEW_PR } from "../../src/domain/workerRoles.ts";
 import type { PromptMessage } from "../../src/domain/types.ts";
 import type { BillingContext, LlmStreamEvent, ToolTrace, ToolTraceSink } from "../../src/application/ports.ts";
 
@@ -356,6 +357,20 @@ describe("createClaudeCliLlm", () => {
       policy: { skipPermissions: true, disallowedTools: ["mcp__claude_ai_Slack"] },
     });
     expect(out).toBe("both");
+  });
+
+  test("the no-new-PR denial of a ticket run becomes --disallowedTools at full access", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\nR=$(printf %s "$*" | base64 | tr -d '\\n')\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$R\\"}"`,
+    );
+    const llm = createClaudeCliLlm({ binPath: bin });
+    const argv = Buffer.from(
+      await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], policy: { skipPermissions: true, disallowedTools: [...NO_NEW_PR] } }),
+      "base64",
+    ).toString();
+    expect(argv).toContain("--dangerously-skip-permissions");
+    const denied = argv.split("--disallowedTools ")[1] ?? "";
+    for (const rule of ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(*github-app.sh pr-create*)", "Bash(*github-app.sh pr-edit*)", "Bash(gh api*/pulls -*)", "Bash(gh api*/pulls)", `Bash(*github-app.sh" pr-create*)`, `Bash(*github-app.sh" pr-edit*)`]) expect(denied).toContain(rule);
   });
 
   test("a sandboxed policy is non-interactive: dontAsk + its allow-list, no bypass", async () => {
