@@ -3,7 +3,7 @@ import {
   capText,
   DEFAULT_ROUND_LIMITS,
   nextStep,
-  noRoundTokenText,
+  noRoundActorText,
   roundStartText,
   type FollowState,
   type RoundLimits,
@@ -116,9 +116,9 @@ describe("thread lines", () => {
     expect(capText("https://github.com/o/r/pull/1", 5, B, "asking for a review again")).toContain("asking for a review again starts over");
   });
 
-  test("the no-token line says whose token is missing", () => {
-    const t = noRoundTokenText("https://github.com/o/r/pull/1", 3, B, "<@U1>");
+  test("the no-actor line says who is gone from the access list", () => {
+    const t = noRoundActorText("https://github.com/o/r/pull/1", 3, B, "<@U1>");
     expect(t).toContain("round 3");
-    expect(t).toContain("<@U1> has no Claude Code token on file");
+    expect(t).toContain("<@U1> is not on the access list any more");
   });
 });

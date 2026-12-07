@@ -52,7 +52,7 @@ describe("quick-review leaves the PR followed for rounds", () => {
     expect(reported).toEqual([]);
   });
 
-  test("a run on the bot's own credential (the owner pressed approve for it) is not followed: rounds would spend the owner's token", async () => {
+  test("a run the owner approved for an unknown asker is not followed: rounds would carry the owner's identity over", async () => {
     const { deps, reported } = setup();
     const lines: string[] = [];
     await startReview(deps, {
@@ -61,12 +61,12 @@ describe("quick-review leaves the PR followed for rounds", () => {
       threadTs: "111.1",
       url: PR,
       identity: "human",
-      botCredentialOk: true,
+      ownerApproved: true,
       reply: async (t) => void lines.push(t),
     });
     expect(lines).toContain("the review");
     expect(reported).toEqual([]);
-    // the same run on the asker's own token is followed
+    // the same run as a known asker is followed
     await startReview(deps, { actor: actor(), channelId: "C1", threadTs: "111.1", url: PR, identity: "human", reply: async () => {} });
     expect(reported).toHaveLength(1);
   });

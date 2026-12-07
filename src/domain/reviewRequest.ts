@@ -3,11 +3,10 @@
  *
  * `quick-review <url>` typed with the command prefix runs the command; the same
  * thing said to the bot as a mention used to go to the chat brain, which would
- * talk about the review instead of running one - and, once reviews needed the
- * caller's own token, explain the token instead of offering the box that takes
- * it. The person asking cannot tell the two paths apart, so this closes the gap.
+ * talk about the review instead of running one - The person asking
+ * cannot tell the two paths apart, so this closes the gap.
  *
- * Deliberately narrow, because a review spends the asker's own credential and
+ * Deliberately narrow, because a review is the long, expensive job and
  * must never start by itself: the message has to open with the mention (the bot
  * was spoken to), the first word after it has to be `review` or `approve` (both
  * mean the same quick review - there is no approval without one), and it has to

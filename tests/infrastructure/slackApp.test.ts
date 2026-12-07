@@ -692,7 +692,8 @@ describe("createHandler streaming truth table", () => {
   test("a spoken review runs the command only for a message that tagged the bot", async () => {
     const PR = "https://github.com/o/r/pull/1";
     let brainRan = 0;
-    const llm: LlmPort = { complete: async () => (brainRan++, "chat answer") };
+    // the quick-review brain is told apart by its prompt: it is not the chat brain
+    const llm: LlmPort = { complete: async (p) => (p.system.includes("doing a real code review") || brainRan++, "chat answer") };
     const tagged = build({ llm, streamUpdates: false });
     await tagged.handle({ ...tagged.msg(`<@UBOT> review ${PR}`), mentioned: true });
     expect(brainRan).toBe(0); // quick-review took it, not the chat brain

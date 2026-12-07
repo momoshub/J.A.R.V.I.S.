@@ -498,11 +498,11 @@ type OwnerTicket = { token: string; end: () => void };
 
 /**
  * The owner ticket for this run, or undefined. Only a full-access turn, on the bot's own credential, started by the owner's own
- * message (the config's call decides that from the bot's record): a caller's token or a preset host-login run has its own
+ * message (the config's call decides that from the bot's record): a preset host-login run has its own
  * credential already, and a restricted turn has nothing to gain from every connector loading.
  */
-const ownerTicketFor = (config: ClaudeCliConfig, bill: BillingContext | undefined, policy: ToolPolicy | undefined, oauthToken?: string, useHostLogin?: boolean): OwnerTicket | undefined =>
-  oauthToken || useHostLogin || !skipsPermissions(config, policy) ? undefined : config.ownerTicket?.(bill);
+const ownerTicketFor = (config: ClaudeCliConfig, bill: BillingContext | undefined, policy: ToolPolicy | undefined, useHostLogin?: boolean): OwnerTicket | undefined =>
+  useHostLogin || !skipsPermissions(config, policy) ? undefined : config.ownerTicket?.(bill);
 
 /** How long a run may linger after the model ended its turn before the turn settles without it. */
 export const RESULT_GRACE_MS = 60_000;
@@ -523,8 +523,7 @@ const withOwnerDenials = (policy?: ToolPolicy): ToolPolicy => ({
   disallowedTools: [...new Set([...(policy?.disallowedTools ?? []), SLACK_CONNECTOR_SERVER])],
 });
 
-export const payerOf = (oauthToken?: string, useHostLogin?: boolean): UsagePayer =>
-  oauthToken ? "caller" : useHostLogin ? "host" : "bot";
+export const payerOf = (useHostLogin?: boolean): UsagePayer => (useHostLogin ? "host" : "bot");
 
 const buildArgs = (
   config: ClaudeCliConfig,
@@ -593,7 +592,6 @@ const spawnClaude = (
   args: string[],
   prompt: string,
   policy?: ToolPolicy,
-  oauthToken?: string,
   useHostLogin?: boolean,
   signal?: AbortSignal,
   runTicket?: string,
@@ -625,7 +623,7 @@ const spawnClaude = (
   ];
   // The environment the turn would have had: in the container only an allow-list of it crosses.
   const turnEnvFull: Record<string, string | undefined> = {
-    ...hostLoginEnv(oauthToken, useHostLogin, config.envPassthrough, !!ownerTicket),
+    ...hostLoginEnv(useHostLogin, config.envPassthrough, !!ownerTicket),
     ...extraEnv,
     // A turn's proxy standing is its ticket (and its role), never a bare session: the wrapper must not mint one.
     ...(config.seatbelt ? { JARVIS_CLAUDE_BIN: config.binPath ?? "claude", SEATBELT_NO_SESSION: "1" } : {}),
@@ -694,14 +692,11 @@ const spawnClaude = (
     // The environment is the bot's MINUS its secrets (`hostLoginEnv`): the turn's
     // Bash tool is driven by a model that reads untrusted text, so a token in
     // here is one curl from leaving. Slack goes through the ticket below instead.
-    // A caller's own token replaces the bot's for this spawn only: the CLI honours
-    // CLAUDE_CODE_OAUTH_TOKEN over any login on the host, so the turn is billed to
-    // them and runs with their account's access.
     // The session id lets a turn recognise its own process: a long turn that
     // lists processes otherwise finds `claude -p --resume <id>` working in its
     // repo and reports itself as a second writer. A one-shot run has no
     // session, and an inherited id from a parent turn must not leak into it.
-    env: spawnEnv,
+env: spawnEnv,
   });
   trackGroup(proc);
   // A pipe a stray descendant still holds never reaches EOF: after a stop the turn lets go of its streams instead of
@@ -798,7 +793,6 @@ const connectorArgs = (config: ClaudeCliConfig, policy?: ToolPolicy, useHostLogi
  * treated the same way: it runs on the host login, so its claude.ai connectors load.
  */
 const hostLoginEnv = (
-  oauthToken?: string,
   useHostLogin?: boolean,
   passthrough: readonly string[] = [],
   ownerAccess?: boolean,
@@ -815,7 +809,6 @@ const hostLoginEnv = (
   }
   // The account's claude.ai connectors are never wanted in a bot turn.
   Object.assign(env, NO_CLAUDEAI_CONNECTORS_ENV);
-  if (oauthToken) env.CLAUDE_CODE_OAUTH_TOKEN = oauthToken;
   return env;
 };
 
@@ -829,8 +822,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   let hostLoginRefusedUntil = 0;
 
   /** The owner ticket for a run, unless the host login was refused moments ago. */
-  const ticketFor = (bill: BillingContext | undefined, policy: ToolPolicy | undefined, oauthToken?: string, useHostLogin?: boolean): OwnerTicket | undefined =>
-    now() < hostLoginRefusedUntil ? undefined : ownerTicketFor(config, bill, policy, oauthToken, useHostLogin);
+  const ticketFor = (bill: BillingContext | undefined, policy: ToolPolicy | undefined, useHostLogin?: boolean): OwnerTicket | undefined =>
+    now() < hostLoginRefusedUntil ? undefined : ownerTicketFor(config, bill, policy, useHostLogin);
 
   /** An owner spawn was refused (its ticket ended with the process): remember it for a while and say so once. */
   const hostLoginRefused = (): void => {
@@ -854,7 +847,6 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
 
   const report = (
     result: Record<string, unknown>,
-    oauthToken: string | undefined,
     useHostLogin: boolean | undefined,
     bill: LlmCompleteParams["bill"],
   ): void => {
@@ -863,7 +855,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     if (!usage) return;
     // Accounting must never be able to take a turn down with it.
     try {
-      config.onUsage(usage, payerOf(oauthToken, useHostLogin), bill);
+      config.onUsage(usage, payerOf(useHostLogin), bill);
     } catch {
       // nothing here is worth the answer
     }
@@ -889,10 +881,10 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   };
 
   const completeOneShot = async (params: LlmCompleteParams, asOwner = true): Promise<string> => {
-    const { system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
-    const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
+    const { system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
+    const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(procOut).text(),
       new Response(procErr).text(),
@@ -928,7 +920,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     } catch {
       throw new Error(`claude CLI returned non-JSON output: ${stdout.slice(0, 500)}`);
     }
-    report(parsed as Record<string, unknown>, oauthToken, useHostLogin || !!ownerTicket, bill);
+    report(parsed as Record<string, unknown>, useHostLogin || !!ownerTicket, bill);
     tell(onUsage, usageOf(parsed as Record<string, unknown>));
     if (parsed.is_error || parsed.subtype !== "success") {
       throw new Error(`claude CLI error (${parsed.subtype ?? "unknown"}): ${parsed.result ?? ""}`);
@@ -942,10 +934,10 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
    * output carries only the final answer, so a run made that way left no
    * record of what it ran.
    */
-  const runStreamingOnce = async ({ system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
-    const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
+  const runStreamingOnce = async ({ system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
+    const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const stderrPromise = new Response(procErr).text();
 
     /**
@@ -1190,7 +1182,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
       } else if (e.type === "result") {
         // Recorded even when the run errored: a turn that burned nine minutes
         // and then failed cost exactly as much as one that worked.
-        report(e, oauthToken, useHostLogin || !!ownerTicket, bill);
+        report(e, useHostLogin || !!ownerTicket, bill);
         // Also handed to the renderer, which puts it under the reply.
         const u = usageOf(e);
         if (u) emit({ type: "usage", usage: u });

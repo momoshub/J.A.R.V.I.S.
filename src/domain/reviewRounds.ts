@@ -96,9 +96,9 @@ const short = (sha: string): string => sha.slice(0, 7);
 export const capText = (url: string, maxRounds: number, head: string, ask: string): string =>
   `🔁 ${url} got ${maxRounds} rounds and has a new push (\`${short(head)}\`) - I stop following it here. ${ask} starts over`;
 
-/** The one line when a round cannot run because nobody can pay for it. */
-export const noRoundTokenText = (url: string, round: number, head: string, who: string): string =>
-  `🔑 round ${round} of ${url} (\`${short(head)}\`) did not run - ${who} has no Claude Code token on file, and a review only ever runs on the asker's own`;
+/** The one line when a round cannot run because the person it runs as is no longer on the access list. */
+export const noRoundActorText = (url: string, round: number, head: string, who: string): string =>
+  `⏭️ round ${round} of ${url} (\`${short(head)}\`) did not run - ${who} is not on the access list any more, so there is nobody to run it as`;
 
 /** The line that opens a round in the thread. */
 export const roundStartText = (url: string, r: ReviewRound): string =>

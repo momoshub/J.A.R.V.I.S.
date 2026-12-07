@@ -1,8 +1,7 @@
-/** Runs, sessions and credentials: stop, session, token, 2fa, review-agents. */
+/** Runs, sessions and credentials: stop, session, 2fa, review-agents. */
 
 import { cancelWorkerWatches } from "../watcher.ts";
 import { asAgentCap, DEFAULT_REVIEW_AGENTS, REVIEW_AGENT_CEILING } from "../../domain/reviewPrompt.ts";
-import { tokenHint } from "../../domain/claudeToken.ts";
 import { encodeTotpRequest, TOTP_ACTION } from "../totp.ts";
 import { normaliseLabel, secondsLeft, totpCode } from "../../domain/totp.ts";
 import { tierOf } from "../../domain/threadSession.ts";
@@ -10,7 +9,7 @@ import { mayStopRun, stillStoppingNotice, stopRefusal, stoppedNotice } from "../
 import { NOTHING_IN_BACKGROUND, stopReply } from "../../domain/threadBackground.ts";
 import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
 import { SIGNATURES } from "../../domain/messageFooter.ts";
-import { type Context, type CommandDef, askForToken, since, reviewAgentsOf } from "./shared.ts";
+import { type Context, type CommandDef, since, reviewAgentsOf } from "./shared.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { logAndIgnore } from "../ignoredError.ts";
 
@@ -21,9 +20,8 @@ import { logAndIgnore } from "../ignoredError.ts";
 const MIN_CODE_SECONDS = 5;
 
 /**
- * Ask for a 2FA setup key, with the button that opens the modal. Same shape as
- * the token ask and for the same reason: the key itself is never typed into a
- * channel, and the button carries only the label it will be filed under.
+ * Ask for a 2FA setup key, with the button that opens the modal. The key itself is
+ * never typed into a channel, and the button carries only the label it will be filed under.
  *
  * Returns "" when the button was posted (the thread has it), or the text to show
  * when there is nowhere to put one - a slash invocation, or no Slack wired up.
@@ -146,53 +144,6 @@ export const RUNTIME_COMMANDS: readonly CommandDef[] = [
       return bound
         ? `This thread is on one session, ${bound.turns} ${bound.turns === 1 ? "turn" : "turns"} in. \`${prefix} session reset\` starts it over.`
         : "No session bound yet - the next message in this thread opens one.";
-    },
-  },
-  {
-    name: "token",
-    aliases: ["claude-token"],
-    minRole: "pal",
-    usage: "[remove|who]",
-    summary: "your own Claude Code token - used only by `quick-review`; everything else runs on mine",
-    run: async (ctx) => {
-      const { deps, actor, args, slash } = ctx;
-      if (!deps.claudeTokens) return "Token storage is not wired up here.";
-      const want = (args[0] ?? "").toLowerCase();
-
-      if (want === "remove" || want === "forget" || want === "delete") {
-        const had = deps.claudeTokens.get(actor.slackId);
-        deps.claudeTokens.remove(actor.slackId);
-        return had
-          ? `Forgotten your token (${tokenHint(had)}). Your reviews will ask for a new one.`
-          : "I did not have a token for you anyway.";
-      }
-      // Before the catch-all below, or it is never reached - which is exactly
-      // what happened: `token who` answered with the usage line instead.
-      if (want === "who" || want === "count" || want === "list" || want === "users") {
-        if (!ctx.can(PERM.manageSettings)) return "You are not allowed to see that.";
-        const held = deps.claudeTokens.list();
-        if (held.length === 0) {
-          return `Nobody has given me a token yet, so nobody can run a review. \`${slash} token\` opens the box.`;
-        }
-        const lines = held.map((h) => {
-          const name = deps.users.get(h.slackId)?.displayName;
-          return `- <@${h.slackId}>${name ? ` (${name})` : ""}, added ${since(deps.clock() - h.updatedAt)}`;
-        });
-        return `${held.length} ${held.length === 1 ? "person has" : "people have"} given me a token. I never show one, not even to you.\n${lines.join("\n")}`;
-      }
-      if (args.length > 0 && want !== "add" && want !== "set") {
-        return `\`${slash} token\` to add or replace one, \`${slash} token remove\` to forget it.`;
-      }
-
-      const mine = deps.claudeTokens.get(actor.slackId);
-      // Never accept a token as command text: a message is readable by everyone
-      // in the channel, lands in the bot's memory, and outlives the turn. The
-      // box the button opens is not a message.
-      const box = await askForToken(ctx, "", true);
-      if (!mine) return box || "";
-      return box
-        ? `You already have a token on file (${tokenHint(mine)}).\n\n${box}`
-        : `You already have a token on file (${tokenHint(mine)}) - the box above replaces it.`;
     },
   },
   {

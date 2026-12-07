@@ -137,7 +137,7 @@ const schema = z
     // work (deleting a thread's messages, reacting to a batch) finishes, or it
     // becomes pressure to work around the audited path.
     COMMAND_TICKET_USES: z.coerce.number().int().positive().default(50),
-    // Per-user Claude Code tokens live in their OWN database, never the one that
+    // The shared 2FA seeds live in their OWN database, never the one that
     // gets committed, and are encrypted under a key kept beside it. Both paths
     // are gitignored; set them elsewhere if the data directory is shared.
     TOKEN_DATABASE_PATH: z.string().default("data/tokens.db"),
@@ -147,9 +147,9 @@ const schema = z
     // Where that key lives. `file` (default) is TOKEN_KEY_PATH. `keychain` keeps
     // it in one macOS Keychain item instead (service below, account = the login
     // user): a key file left at TOKEN_KEY_PATH is moved in on first boot and then
-    // deleted. Keychain locked or unreachable: boot continues with per-user
-    // tokens and 2FA seeds switched off. Item missing, no file, and the token
-    // database already has rows: boot fails rather than mint a key over them.
+    // deleted. Keychain locked or unreachable: boot continues with 2FA seeds
+    // switched off. Item missing, no file, and the token database already has
+    // 2FA seeds: boot fails rather than mint a key over them.
     TOKEN_KEY_SOURCE: z.enum(["file", "keychain"]).default("file"),
     TOKEN_KEY_KEYCHAIN_SERVICE: z.string().trim().min(1).default("jarvis-token-key"),
     // Folder for the activity/error logs (one JSON line per event).

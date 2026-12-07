@@ -958,36 +958,6 @@ describe("handleMessage", () => {
     expect(system).not.toContain("GitHub accounts:");
   });
 
-  test("a stored Claude token is not used for a chat turn - the bot's own credential runs it", async () => {
-    let token: string | undefined;
-    const deps = build({
-      complete: async (p) => {
-        token = p.oauthToken;
-        return "ok";
-      },
-    });
-    const mine = `sk-ant-oat01-${"a".repeat(48)}`;
-    const map = new Map([[OWNER, mine]]);
-    deps.claudeTokens = {
-      get: (id) => map.get(id),
-      has: (id) => map.has(id),
-      set: () => {},
-      remove: () => {},
-      count: () => map.size,
-      list: () => [],
-      asked: () => false,
-      markAsked: () => {},
-    };
-
-    await handleMessage(deps, { channelId: "D1", slackUserId: OWNER, text: "hi" });
-    expect(token).toBeUndefined();
-
-    // nobody else's turn picks one up either
-    deps.users.upsert({ slackId: "U0NOTOK", role: "pal", displayName: "P", addedBy: OWNER, createdAt: 0 });
-    await handleMessage(deps, { channelId: "D1", slackUserId: "U0NOTOK", text: "hi" });
-    expect(token).toBeUndefined();
-  });
-
   test("attachments are shown to the brain, with a url it can fetch", async () => {
     let seen: readonly PromptMessage[] = [];
     const deps = build(fakeLlm("ok", (m) => (seen = m)));

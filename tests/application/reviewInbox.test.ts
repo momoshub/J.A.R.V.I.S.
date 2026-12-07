@@ -69,8 +69,8 @@ describe("review inbox", () => {
   test("it has no way to start a review: there is no runner to call", () => {
     const keys = Object.keys(inbox() as object);
     expect(keys).toEqual(["tick"]);
-    // The deps type has no `runReview` or `hasToken`; a regression that adds
-    // them back would fail typecheck here before it ever ran.
+    // The deps type has no `runReview`; a regression that adds
+    // it back would fail typecheck here before it ever ran.
     const deps: ReviewInboxDeps = {
       clock: () => now,
       settings: { get: () => undefined, set: () => {} },

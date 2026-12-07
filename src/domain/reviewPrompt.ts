@@ -194,7 +194,7 @@ ${SLACK_FORMAT}
  *
  * It exists because the question used to cost a review: asked to explain itself,
  * the bot ran `quick-review help` and spent minutes reviewing a pull request named
- * "help" on the asker's own credential.
+ * "help" on the bot's login.
  *
  * `full` prints the real system prompt instead of the summary. It is not a
  * secret - it is in this repository - and seeing it is the honest answer to
@@ -214,7 +214,7 @@ export const reviewHelp = (
     `*How I review a PR* - \`${prefix} quick-review <pr-url>\` (or tag me: \`review <pr-url>\` / \`approve <pr-url>\`)`,
     "*when*: when a person asks - tagging me or typing the command - or when a review is requested from me on GitHub: from the GitHub account I run on (comments as that account) or from the GitHub App (a mention of the app asking for a review, or its label on a PR; comments as the app). either way the approval is the GitHub account's, never the app's. never because of a workflow, a thread I am working in or anything I started myself",
     maxRounds > 0
-      ? `*rounds*: once I reviewed a PR, a new commit pushed to it gets the next round by itself, in the same thread, on the same person's token, once the head has been still for ${DEFAULT_REVIEW_DEBOUNCE_MIN} minutes (a burst of pushes is one round). round N says \`round N\` first and reviews what changed since the last round, in the context of the whole PR: which earlier blockers are fixed, which still stand, what is new. I stop after ${maxRounds} rounds, when the PR is merged or closed, or after ${DEFAULT_REVIEW_IDLE_DAYS} days without a push; asking again starts over. no token on file: one line in the thread, nothing runs`
+      ? `*rounds*: once I reviewed a PR, a new commit pushed to it gets the next round by itself, in the same thread, as the same person, once the head has been still for ${DEFAULT_REVIEW_DEBOUNCE_MIN} minutes (a burst of pushes is one round). round N says \`round N\` first and reviews what changed since the last round, in the context of the whole PR: which earlier blockers are fixed, which still stand, what is new. I stop after ${maxRounds} rounds, when the PR is merged or closed, or after ${DEFAULT_REVIEW_IDLE_DAYS} days without a push; asking again starts over. if the person who asked is gone from the access list: one line in the thread, nothing runs`
       : "*rounds*: off here - a push after a review is only reviewed again when it is asked for again",
     "",
     "*0.* CI first: red and I request changes on the spot, saying which checks failed, then review and comment anyway (every round does this on its own head). green or still running goes on, and a running CI gets a watcher that runs outside the review (up to an hour): it requests changes if CI goes red, and under approve-after it approves once CI is green",
@@ -229,7 +229,7 @@ export const reviewHelp = (
     "",
     "*approval* only after a clean review by default, and never while CI is red or still running; a repo can opt in to up front (CI not red), reversed if I find a blocker or CI goes red. `--policy first|after` changes it for one run. a merged or closed PR never gets a change request from the CI watcher",
     "*steering*: anything typed next to the url aims the review, e.g. `quick-review <url> the migration is the risky bit`",
-    `*cost*: it runs on *the asker's own* Claude token, never mine - \`${prefix} token\` adds one. a review requested on GitHub runs on the requester's token; without one it waits in the PR's thread for the owner to approve or reject it`,
+    "*cost*: it runs on my own Claude login, like every other turn. who may ask is a role grant (`command:quick-review`). a review requested on GitHub from someone I cannot place on Slack by an explicit link waits in the PR's thread for the owner to approve or reject it",
     "",
     `\`${prefix} quick-review prompt\` prints the actual system prompt I run on`,
   ].join("\n");

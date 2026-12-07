@@ -71,17 +71,16 @@ describe("what the thread says", () => {
 
   test("the owner's question names who asked, why, and what each button does", () => {
     const line = { ...base, ownerSlackId: "UOWNER", identity: "app" as const };
-    const noToken = askText({ ...line, asker: { login: "dev", slackId: "U1" }, reason: "no-token" });
-    expect(noToken).toContain("<@U1>");
-    expect(noToken).toContain("no Claude Code token on file");
-    expect(noToken).toContain("<@UOWNER>");
     const unlinked = askText({ ...line, asker: { login: "dev", slackId: "U1" }, reason: "unlinked" });
     expect(unlinked).toContain("the login is not linked");
-    expect(unlinked).toContain("do not spend anyone's Claude Code token on a name match");
-    expect(noToken).toContain("the approval (if it is clean) as the GitHub account");
+    expect(unlinked).toContain("do not run a review as anyone on a name match");
+    expect(unlinked).toContain("<@U1>");
+    expect(unlinked).toContain("<@UOWNER>");
+    expect(unlinked).toContain("the approval (if it is clean) as the GitHub account");
     const unknown = askText({ ...line, asker: { login: "stranger" }, reason: "unknown" });
     expect(unknown).toContain("`stranger`");
     expect(unknown).toContain("cannot tell who that is on Slack");
+    for (const t of [unlinked, unknown]) expect(t).not.toContain("token");
   });
 
   test("activity lines name the author, quote the text and say what happened", () => {
