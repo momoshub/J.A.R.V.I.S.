@@ -798,7 +798,7 @@ describe("the Slack methods line", () => {
 
   test("lists the built-in methods by default", () => {
     expect(line(buildSystemPrompt({ learnings: [] }))).toBe(
-      "conversations.history, conversations.replies, conversations.info, conversations.list, conversations.join, users.info, chat.postMessage, chat.update, reactions.add, files.getUploadURLExternal, files.completeUploadExternal",
+      "conversations.history, conversations.replies, conversations.info, conversations.list, conversations.join, users.info, usergroups.list, chat.postMessage, chat.update, reactions.add, files.getUploadURLExternal, files.completeUploadExternal",
     );
   });
 

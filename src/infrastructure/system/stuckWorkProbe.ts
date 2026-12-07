@@ -37,7 +37,11 @@ import type { CommandRunner } from "../llm/backgroundAgents.ts";
 import { readThreadTrace } from "../llm/toolTraceLog.ts";
 import type { OrcaRun } from "./orcaTerminal.ts";
 
-export type StuckWorkProbe = { scan: () => Promise<StuckWork> };
+export type StuckWorkProbe = {
+  scan: () => Promise<StuckWork>;
+  /** Which of these dispatch ids Orca says ended (`deadWorkerReason`); an id Orca could not answer for is left out, so unreachable Orca ends nothing. */
+  ended: (dispatchIds: readonly string[]) => Promise<ReadonlySet<string>>;
+};
 
 /** Runs (newest first) read per page, and pages at most, inside `RUN_WINDOW_MS`. */
 const RUN_PAGE = 50;
@@ -236,6 +240,16 @@ export const createStuckWorkProbe = (config: StuckWorkProbeConfig): StuckWorkPro
   };
 
   return {
+    ended: async (dispatchIds) => {
+      const checked = await mapLimited(dispatchIds, CONCURRENCY, async (id) => {
+        try {
+          return deadWorkerReason((await orcaJson(["worker-show", "--dispatch", id])).stdout) ? id : undefined;
+        } catch {
+          return undefined;
+        }
+      });
+      return new Set(checked.filter((id): id is string => id !== undefined));
+    },
     scan: async () => {
       try {
         const problems: string[] = [];

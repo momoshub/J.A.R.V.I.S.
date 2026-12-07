@@ -216,7 +216,7 @@ export const fixPrompt = (
     "- if the reviewer is still not clean after " + REVIEW_ROUND_CAP + " rounds, or it died or went silent, or the checks or CI cannot be made green again after a review fix, merge nothing, leave the PR open, remove the worktree, name the PR and what is still open in your summary, end with `RESULT: not fixed`, and stop there - skip the steps below",
     `- then merge it yourself with \`bin/merge-when-green.sh <pr>\` - CI, the checks you ran and the reviewer are the gate. if CI stays red, treat it like the case above. the PR body carries no attribution line, no "Generated with ..." of any kind`,
     `- then bring it home: \`git -C ${sourceDir} pull --ff-only origin main\`. the main folder may hold someone else's uncommitted work - never revert, reset, stash or rewrite it. if the pull is refused, stop and report that`,
-    `- remove the worktree, then run ${restartScript}`,
+    `- remove the worktree, then run ${restartScript}. it returns at once and prints the path of its log: the outcome is in that log, which ends with \`== exit N\` (0: the checks passed and the restart is asked for; anything else: it refused, and the log says why). wait for that line and say what it shows in your summary`,
     "",
     "reply with a short summary: what was wrong, what you changed (files), and the test. end with exactly one line: `RESULT: fixed` or `RESULT: not fixed`",
   ]

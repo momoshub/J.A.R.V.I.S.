@@ -117,6 +117,20 @@ describe("stuck work probe", () => {
     expect(work.problems.join(" ")).toContain("gh pr list");
   });
 
+  test("ended names the dispatches Orca says are finished, and leaves out running, unanswered and unreachable ones", async () => {
+    const orca = orcaFake({
+      "orchestration worker-show --dispatch ctx_done": '{"ok":true,"result":{"state":"succeeded","liveness":"live"}}',
+      "orchestration worker-show --dispatch ctx_stop": '{"ok":true,"result":{"state":"stopped","liveness":"live"}}',
+      "orchestration worker-show --dispatch ctx_gone": '{"ok":false,"error":{"code":"dispatch_not_found"}}',
+      "orchestration worker-show --dispatch ctx_busy": '{"ok":true,"result":{"state":"running","liveness":"live"}}',
+    });
+    const probe = createStuckWorkProbe({ orca: orca.run, gh: ghFake("[]"), traceDir: "/nonexistent", now: () => NOW });
+    const ended = await probe.ended(["ctx_done", "ctx_stop", "ctx_gone", "ctx_busy", "ctx_mute"]);
+    expect([...ended].sort()).toEqual(["ctx_done", "ctx_gone", "ctx_stop"]);
+    const down = createStuckWorkProbe({ orca: async () => { throw new Error("no orca"); }, gh: ghFake("[]"), traceDir: "/nonexistent", now: () => NOW });
+    expect((await down.ended(["ctx_done"])).size).toBe(0);
+  });
+
   test("an unanswered worker-show is not reported as dead", async () => {
     const orca = orcaFake({
       "orchestration run-list": '{"ok":true,"result":{"runs":[{"id":"run_1"}]}}',

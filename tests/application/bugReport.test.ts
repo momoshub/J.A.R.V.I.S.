@@ -17,6 +17,7 @@ const setup = () => {
   const deps: CommandDeps = {
     ...base,
     bugReports,
+    slack: { ...base.slack, threadRoot: async (_channel: string, ts: string) => ts } as CommandDeps["slack"],
     clock: () => clock.t,
     roles: seededBook({ commands: listCommandInfo().map((c) => ({ name: c.name, minRole: c.minRole })) }),
   };
@@ -232,5 +233,83 @@ describe("bug-report approve / reject from a turn", () => {
     expect(slackCalls.settled.at(-1)?.text).not.toContain(`<@${OWNER}>`);
     expect(bugReports.get(1)?.state).toBe("rejected");
     expect(await ownerRun(deps, "bug-report approve 1", "1800000000.000100")).toContain("already rejected");
+  });
+});
+
+describe("bug-report resolves --thread through Slack before storing or sending", () => {
+  const ROOT_TS = "1700000000.000100";
+  const ROOT_LINK = "https://acme.slack.com/archives/C1/p1700000000000100";
+  const REPLY_LINK = "https://acme.slack.com/archives/C1/p1700000050000200";
+  const reportFor = (link: string, issue = "reply posted twice") =>
+    `bug-report --thread ${link} --issue "${issue}" --summary "the retry re-sent the message" --plan "dedupe on message ts"`;
+  const withRoot = (deps: CommandDeps, threadRoot: (channel: string, ts: string) => Promise<string | undefined>): CommandDeps => ({
+    ...deps,
+    slack: { ...deps.slack, threadRoot } as CommandDeps["slack"],
+  });
+  const nothingSent = (deps: CommandDeps) => {
+    expect(slackCalls.posts).toHaveLength(0);
+    expect(deps.bugReports!.countSince(0)).toBe(0);
+  };
+
+  test("a link to a message that does not exist is refused, and nothing is stored or sent", async () => {
+    const { deps } = setup();
+    const out = await run(withRoot(deps, async () => undefined), reportFor(REPLY_LINK));
+    expect(out).toContain("does not exist");
+    expect(out).toContain("Pass the real link of the thread's first message");
+    nothingSent(deps);
+  });
+
+  test("a reply link is stored, sent and fingerprinted as its thread root's link", async () => {
+    const { deps, bugReports } = setup();
+    const asked: string[] = [];
+    const out = await run(
+      withRoot(deps, async (channel, ts) => {
+        asked.push(`${channel}:${ts}`);
+        return ROOT_TS;
+      }),
+      reportFor(`${REPLY_LINK}?thread_ts=1700000099.000900&cid=C1`),
+    );
+    expect(out).toContain("Bug #1 sent to the owner");
+    expect(asked).toEqual(["C1:1700000050.000200"]);
+    expect(bugReports.get(1)?.threadLink).toBe(ROOT_LINK);
+    expect(slackCalls.posts[0]!.text).toContain(`<${ROOT_LINK}|the thread>`);
+    expect(slackCalls.posts[0]!.text).not.toContain("thread_ts");
+  });
+
+  test("a root link is kept as it is", async () => {
+    const { deps, bugReports } = setup();
+    await run(withRoot(deps, async (_c, ts) => ts), reportFor(ROOT_LINK));
+    expect(bugReports.get(1)?.threadLink).toBe(ROOT_LINK);
+  });
+
+  test("Slack unreachable fails closed: the turn is told to retry and nothing is stored or sent", async () => {
+    const { deps } = setup();
+    const out = await run(
+      withRoot(deps, async () => {
+        throw new Error("rate limited");
+      }),
+      reportFor(ROOT_LINK),
+    );
+    expect(out).toContain("could not check");
+    expect(out).toContain("not stored or sent");
+    nothingSent(deps);
+    // the same report goes through once Slack answers: the failed try left nothing that dedupes it
+    expect(await run(withRoot(deps, async (_c, ts) => ts), reportFor(ROOT_LINK))).toContain("Bug #1 sent to the owner");
+  });
+
+  test("no thread lookup wired at all is treated as unreachable", async () => {
+    const { deps } = setup();
+    const out = await run({ ...deps, slack: { ...deps.slack, threadRoot: undefined } as CommandDeps["slack"] }, reportFor(ROOT_LINK));
+    expect(out).toContain("could not check");
+    nothingSent(deps);
+  });
+
+  test("the same thread typed as a root link and as a reply link is one report", async () => {
+    const { deps } = setup();
+    const d = withRoot(deps, async (_c, ts) => (ts === "1700000050.000200" ? ROOT_TS : ts));
+    expect(await run(d, reportFor(ROOT_LINK))).toContain("Bug #1 sent to the owner");
+    const again = await run(d, reportFor(`${REPLY_LINK}?thread_ts=${ROOT_TS}&cid=C1`, "Reply posted TWICE!"));
+    expect(again).toContain("Already reported as bug #1");
+    expect(slackCalls.posts).toHaveLength(1);
   });
 });

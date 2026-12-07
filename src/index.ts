@@ -86,7 +86,7 @@ import { createTurnRunner } from "./application/turnRunner.ts";
 import { expirePendingLoops, type LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
 import { createCheckValidator, createShellCheck } from "./infrastructure/system/shellCheck.ts";
-import { createOrcaCli, createOrcaTerminal } from "./infrastructure/system/orcaTerminal.ts";
+import { createOrcaCli, createOrcaTerminal, orcaTurnEnv } from "./infrastructure/system/orcaTerminal.ts";
 import { createOrcaProbe } from "./infrastructure/system/orcaProbe.ts";
 import { measureWorker, runDispatches } from "./infrastructure/system/workerTranscript.ts";
 import { createWorkerUsageRepo } from "./infrastructure/db/workerUsageRepo.ts";
@@ -110,6 +110,7 @@ import { loadBotProfile } from "./application/botProfile.ts";
 import { seedOwner } from "./infrastructure/db/seed.ts";
 import { createAnthropicLlm } from "./infrastructure/llm/anthropic.ts";
 import { createClaudeCliLlm, type ClaudeCliConfig } from "./infrastructure/llm/claudeCli.ts";
+import { sweepStrayGroups } from "./infrastructure/llm/killTree.ts";
 import { WebClient } from "@slack/web-api";
 import { createSlackApp } from "./infrastructure/slack/app.ts";
 import { createWhisperTranscriber } from "./infrastructure/system/whisper.ts";
@@ -247,6 +248,7 @@ const buildLlm = (
         skipPermissions: config.claudeSkipPermissions,
         cwd,
         timeoutMs: config.claudeTimeoutMs,
+        resultGraceMs: config.claudeResultGraceMs,
         onUsage,
         onToolTrace,
         turnEnv,
@@ -279,6 +281,10 @@ const WATCH_TICK_MS = 10_000;
 
 const main = async () => {
   const config = loadConfig();
+  // Turn clients lead their own process groups, so a bot that died hard (SIGKILL, crash) leaves them running: reap them
+  // before anything redelivers their turns, or the same request runs twice.
+  const strays = sweepStrayGroups();
+  if (strays.length > 0) console.log(`killed ${strays.length} turn process group(s) left by a previous process`);
 
   // A moved database is filled from its old place once, before anything opens it.
   // With a source configured, a missing one throws rather than start empty.
@@ -626,18 +632,21 @@ const main = async () => {
     : undefined;
   // Subagent, Orca worker and Plan models, read per turn like the role models.
   const agentModels = () => agentModelsOf((kind) => settings.get(modelKey(kind)));
-  const turnEnv = async () => ({
-    ORCA_TERMINAL_HANDLE: await orcaTerminal?.handle(),
-    ...agentModelEnv(agentModels()),
-    // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
-    // loopback URL, no secret: the credential is the per-turn ticket.
-    BOT_SLACK_CALL: slackCallScript,
-    // The code-mode MCP CLI (`bun "$BOT_MCP_CLI" call ...`): a big result goes to a file, not the context.
-    BOT_MCP_CLI: join(import.meta.dir, "..", "bin", "mcp.ts"),
-    JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
-    // The servers kept out of Orca workers and the helper the worker-start prompts run first.
-    ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
-  });
+  const turnEnv = async () => {
+    const orca = await orcaTerminal?.status();
+    return {
+      ...orcaTurnEnv(orca),
+      ...agentModelEnv(agentModels()),
+      // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
+      // loopback URL, no secret: the credential is the per-turn ticket.
+      BOT_SLACK_CALL: slackCallScript,
+      // The code-mode MCP CLI (`bun "$BOT_MCP_CLI" call ...`): a big result goes to a file, not the context.
+      BOT_MCP_CLI: join(import.meta.dir, "..", "bin", "mcp.ts"),
+      JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
+      // The servers kept out of Orca workers and the helper the worker-start prompts run first.
+      ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
+    };
+  };
   // A turn's environment is the bot's without its secrets. Names only, never values.
   const withheld = scrubSecretEnv(process.env, new Set(config.turnEnvPassthrough)).removed;
   console.log(
@@ -819,7 +828,7 @@ const main = async () => {
       lapsedSince: (since) => watches.lapsedSince(since),
       rearm: (w, now) => rearmWatch(watches, w, now),
     },
-    claims: { live: writerClaims.live, release: writerClaims.releaseId },
+    claims: { live: writerClaims.live, release: writerClaims.releaseId, ended: stuckWorkProbe.ended },
     scan: stuckWorkProbe.scan,
     ownPrs: coordinatorPrProbe.scan,
     unanswered: (id, since, before) => messages.endedOnUser(id, since, before, 50),
@@ -1095,6 +1104,8 @@ const main = async () => {
         },
         peekTurn: peekStanding(commandTickets),
         redeemWorker: workerTickets.redeem,
+        // a turn whose process carries no ORCA_TERMINAL_HANDLE still orchestrates from the bot's own terminal
+        ownHandle: async () => (await orcaTerminal?.status())?.handle,
         users,
         roles,
         allowedOwners: config.githubApp.allowedOwners,
@@ -1445,6 +1456,11 @@ const main = async () => {
         clock,
         orca: createOrcaCli(),
         ready: async () => !!(await orcaTerminal.handle()),
+        // the status `turnEnv` would hand a turn started now: a hint as of delivery, the spawn reads it again later
+        terminal: async () => {
+          const env = orcaTurnEnv(await orcaTerminal.status());
+          return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
+        },
         runTurn: deps.runTurn!,
         mayRun: (id) => id === config.ownerSlackId || !!users.get(id),
         log: (msg) => console.error(`[orca-questions] ${msg}`),

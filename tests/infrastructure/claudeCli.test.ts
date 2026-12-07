@@ -235,6 +235,40 @@ describe("createClaudeCliLlm", () => {
     });
   });
 
+  describe("bug #60: an aborted turn settles even when a descendant holds the pipe", () => {
+    test("a signal that is already aborted before the call still settles in time", async () => {
+      const bin = fakeBin("#!/usr/bin/env bash\ncat >/dev/null\n(trap '' TERM; sleep 30) &\nwait");
+      const llm = createClaudeCliLlm({ binPath: bin, timeoutMs: 60_000 });
+      const ac = new AbortController();
+      ac.abort();
+      const t0 = performance.now();
+      await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], signal: ac.signal }).catch(() => undefined);
+      expect(performance.now() - t0).toBeLessThan(10_000);
+    }, 20_000);
+
+    const ask = { system: "s", messages: [{ role: "user" as const, content: "hi" }] };
+    const clients = {
+      "plain sleep": "#!/usr/bin/env bash\ncat >/dev/null\nsleep 30",
+      "a grandchild that outlives its parent": "#!/usr/bin/env bash\ncat >/dev/null\n(trap '' TERM; sleep 30) &\nwait",
+    };
+    for (const [name, script] of Object.entries(clients)) {
+      for (const delay of [0, 300]) {
+        for (const mode of ["complete", "stream"] as const) {
+          test(`${mode}: ${name}, aborted after ${delay}ms`, async () => {
+            const bin = fakeBin(script);
+            const llm = createClaudeCliLlm({ binPath: bin, timeoutMs: 60_000 });
+            const ac = new AbortController();
+            const t0 = performance.now();
+            const turn = mode === "complete" ? llm.complete({ ...ask, signal: ac.signal }) : llm.stream!({ ...ask, signal: ac.signal }, () => {});
+            setTimeout(() => ac.abort(), delay);
+            await turn.catch(() => undefined);
+            expect(performance.now() - t0).toBeLessThan(10_000);
+          }, 20_000);
+        }
+      }
+    }
+  });
+
   test("throws on an error result", async () => {
     const bin = fakeBin(
       `#!/usr/bin/env bash\ncat > /dev/null\necho '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}'`,
@@ -666,6 +700,21 @@ describe("createClaudeCliLlm", () => {
     });
   });
 
+  test("a turn whose terminal could not be built is told in ORCA_TERMINAL_STATUS, not left with a silent empty handle", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"[$ORCA_TERMINAL_STATUS]\\"}"`,
+    );
+    const broken = createClaudeCliLlm({
+      binPath: bin,
+      turnEnv: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toContain("unavailable");
+    const ok = createClaudeCliLlm({ binPath: bin, turnEnv: async () => ({ ORCA_TERMINAL_STATUS: "created: term_new" }) });
+    expect(await ok.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[created: term_new]");
+  });
+
   test("every turn carries the bot's own Orca handle, never an inherited one", async () => {
     // a `claude -p` turn is no Orca pane, so `orca orchestration run-create`
     // refused it until the bot handed it a terminal of its own.
@@ -692,6 +741,9 @@ describe("createClaudeCliLlm", () => {
           throw new Error("orca exploded");
         },
       });
+      expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[]");
+      // ...and an inherited handle is still removed rather than borrowed
+      process.env.ORCA_TERMINAL_HANDLE = "term_someone-elses-pane";
       expect(await broken.complete({ system: "s", messages: [{ role: "user", content: "hi" }] })).toBe("[]");
     } finally {
       if (before === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
@@ -1031,6 +1083,7 @@ describe("claude CLI refused token (structured signal)", () => {
     });
   }
 
+  // three settle runs spawn six fake CLI processes, slow under host load: own timeout, not bun's 5s default
   test("the 401 counts whatever the text or length of the result", async () => {
     expect(authTalk.length).toBeGreaterThan(600);
     for (const text of [authTalk, "", "nope"]) {
@@ -1038,7 +1091,7 @@ describe("claude CLI refused token (structured signal)", () => {
         expect([name, isClaudeAuthError(err)]).toEqual([name, true]);
       }
     }
-  });
+  }, 20_000);
 
   test("the assistant event's authentication_failed is enough on its own", async () => {
     for (const [name, err] of await settle([synthetic401, { type: "result", subtype: "success", is_error: true, result: "x" }], 1)) {
@@ -1187,6 +1240,94 @@ describe("createClaudeCliLlm.stream", () => {
     const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
     const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
     expect(final).toBe("the answer to your question\n\nthe PR is up\n\nCI is green");
+  });
+
+  test("the answer is delivered at the result even when the stream never carried it", async () => {
+    // bug #62: the end_turn answer reached the sink only through stream events; a round without them delivered nothing
+    const events = [{ type: "result", subtype: "success", is_error: false, result: "the answer" }];
+    const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
+    const deltas: string[] = [];
+    await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, (e) => {
+      if (e.type === "text") deltas.push(e.delta);
+    });
+    expect(deltas.join("")).toBe("the answer");
+  });
+
+  test("an errored result is never delivered as the answer", async () => {
+    const events = [{ type: "result", subtype: "error_during_execution", is_error: true, result: "boom" }];
+    const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
+    const deltas: string[] = [];
+    await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, (e) => {
+      if (e.type === "text") deltas.push(e.delta);
+    }).catch(() => undefined);
+    expect(deltas).toEqual([]);
+  });
+
+  test("a CLI kept alive by a background process settles after its result and reports what it cut off", async () => {
+    // bug #62: the resumed background agent kept the process alive, so the turn never finalized
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-linger-"));
+    const path = join(dir, "claude");
+    const ev = (o: unknown) => `echo '${JSON.stringify(o)}'`;
+    writeFileSync(
+      path,
+      `#!/usr/bin/env bash\ncat > /dev/null\n${ev({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "a1", description: "the agent" }] })}\n${ev({ type: "result", subtype: "success", is_error: false, result: "answered" })}\nsleep 30\n`,
+    );
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, resultGraceMs: 300, timeoutMs: 60_000 });
+    const events: LlmStreamEvent[] = [];
+    const cut: string[][] = [];
+    const t0 = Date.now();
+    const final = await llm.stream!(
+      { system: "s", messages: [{ role: "user", content: "hi" }], onBackgroundCutOff: (t) => cut.push([...t]) },
+      (e) => events.push(e),
+    );
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(final).toBe("answered");
+    expect(events.some((e) => e.type === "aborted")).toBe(false);
+    expect(cut).toEqual([["the agent"]]);
+  });
+
+  test("a subagent's own steps after the result do not keep the turn open", async () => {
+    // the resumed background agent keeps working after the answer: its steps are not a new round of the main agent
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-subagent-"));
+    const path = join(dir, "claude");
+    const ev = (o: unknown) => `echo '${JSON.stringify(o)}'`;
+    writeFileSync(
+      path,
+      `#!/usr/bin/env bash\ncat > /dev/null\n${ev({ type: "result", subtype: "success", is_error: false, result: "answered" })}\nsleep 0.1\n${ev({ type: "assistant", parent_tool_use_id: "toolu_sub", message: { content: [] } })}\nsleep 30\n`,
+    );
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, resultGraceMs: 400, timeoutMs: 60_000 });
+    const t0 = Date.now();
+    const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(final).toBe("answered");
+  });
+
+  test("a later round within the grace still adds its text", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-rounds-"));
+    const path = join(dir, "claude");
+    const ev = (o: unknown) => `echo '${JSON.stringify(o)}'`;
+    writeFileSync(
+      path,
+      `#!/usr/bin/env bash\ncat > /dev/null\n${ev({ type: "result", subtype: "success", is_error: false, result: "first" })}\nsleep 0.3\n${ev({ type: "stream_event", event: { type: "message_start" } })}\nsleep 0.3\n${ev({ type: "result", subtype: "success", is_error: false, result: "second" })}\nsleep 30\n`,
+    );
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, resultGraceMs: 1500, timeoutMs: 60_000 });
+    const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
+    expect(final).toBe("first\n\nsecond");
+  });
+
+  test("a CLI killed from outside while a background process holds its pipe still settles the turn", async () => {
+    // bug #62: a SIGTERM of the CLI left the turn open because a descendant kept stdout from reaching EOF
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-killed-"));
+    const path = join(dir, "claude");
+    writeFileSync(path, `#!/usr/bin/env bash\ncat > /dev/null\n(sleep 30) &\nkill -TERM $$\nsleep 5\n`);
+    chmodSync(path, 0o755);
+    const llm = createClaudeCliLlm({ binPath: path, timeoutMs: 60_000 });
+    const t0 = Date.now();
+    await expect(llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {})).rejects.toThrow(/exited with code/);
+    expect(Date.now() - t0).toBeLessThan(15_000);
   });
 
   test("a round that repeats the last result is not said twice", async () => {

@@ -36,7 +36,7 @@ import { isNoiseTool, redactPaths, redactSecrets } from "../../domain/toolVisibi
 import { scrubSecretEnv } from "../../domain/turnEnv.ts";
 import { containerRunArgs, containerTurnEnv, safeStateKey, turnMounts, turnSandboxFor } from "../../domain/turnSandbox.ts";
 import { TURN_NAME_PREFIX, worktreeOf, type ContainerRuntime } from "../system/containerRuntime.ts";
-import { stopProcess } from "./killTree.ts";
+import { PIPE_RELEASE_MS, releasable, stopProcess, trackGroup } from "./killTree.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
 import { turnMcpEnv } from "../../domain/mcpCodeMode.ts";
 import { DEFAULT_MCP_SCHEMA_CACHE_DIR, NO_CLAUDEAI_CONNECTORS_ENV, SLACK_CONNECTOR_SERVER, createClaudeJsonReader, mcpConfigFor } from "./mcpConfig.ts";
@@ -81,6 +81,12 @@ export type ClaudeCliConfig = {
   mcpSchemaCacheDir?: string;
   /** Hard timeout for a single invocation, ms. Default 120000. */
   timeoutMs?: number;
+  /**
+   * How long a streamed run may stay alive after the model ended its turn (a `result` event) before the turn is settled
+   * and the CLI stopped, ms. Default `RESULT_GRACE_MS`. A background agent the model resumed keeps the process running; the turn
+   * must not wait for it (it holds the thread queue and the inbox row). A new round within the grace keeps its text.
+   */
+  resultGraceMs?: number;
   /**
    * Told what each finished run consumed. The CLI reports its own token counts
    * and list-price cost on the final `result` line, which is the only place
@@ -498,6 +504,9 @@ type OwnerTicket = { token: string; end: () => void };
 const ownerTicketFor = (config: ClaudeCliConfig, bill: BillingContext | undefined, policy: ToolPolicy | undefined, oauthToken?: string, useHostLogin?: boolean): OwnerTicket | undefined =>
   oauthToken || useHostLogin || !skipsPermissions(config, policy) ? undefined : config.ownerTicket?.(bill);
 
+/** How long a run may linger after the model ended its turn before the turn settles without it. */
+export const RESULT_GRACE_MS = 60_000;
+
 /** How long an owner turn skips the host login after it was refused, so each turn does not pay a failed spawn. */
 export const OWNER_FALLBACK_COOLDOWN_MS = 10 * 60_000;
 
@@ -678,6 +687,8 @@ const spawnClaude = (
     stdin: Buffer.from(prompt),
     stdout: "pipe",
     stderr: "pipe",
+    // Its own process group, so a stop reaches every process the turn started (`killTree.ts`, bug #60).
+    detached: true,
     // a container turn's folder is mounted, the client itself runs where the bot does
     cwd: box ? undefined : policy?.cwd ?? config.cwd,
     // The environment is the bot's MINUS its secrets (`hostLoginEnv`): the turn's
@@ -692,9 +703,15 @@ const spawnClaude = (
     // session, and an inherited id from a parent turn must not leak into it.
     env: spawnEnv,
   });
+  trackGroup(proc);
+  // A pipe a stray descendant still holds never reaches EOF: after a stop the turn lets go of its streams instead of
+  // waiting for that process to finish by itself.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
   // Killing the `container run` client leaves its VM running (measured): a stop also stops the VM by name.
   const stopTurn = (): void => {
     stopProcess(proc);
+    setTimeout(release, PIPE_RELEASE_MS).unref?.();
     if (box && containerName) void box.runtime.killTurn(containerName);
   };
   // Stopping kills the whole TREE, not just the CLI: the model's shell commands
@@ -713,10 +730,13 @@ const spawnClaude = (
   const limit = setTimeout(stopTurn, policy?.timeoutMs ?? config.timeoutMs ?? 120_000);
   limit.unref?.();
   void proc.exited.then(() => clearTimeout(limit));
+  // A CLI that dies on its own (a SIGTERM from outside, a crash) leaves a background process holding its pipes: the
+  // read never reaches EOF and the turn never settles. Whatever ended it, the pipes are let go of shortly after.
+  void proc.exited.then(() => setTimeout(release, PIPE_RELEASE_MS).unref?.());
   // The Slack ticket belongs to this process alone.
   if (slackTicket) void proc.exited.then(() => slackTicket.end());
   if (ownerTicket) void proc.exited.then(() => ownerTicket.end());
-  return proc;
+  return { proc, stdout: releasable(proc.stdout, released), stderr: releasable(proc.stderr, released), stop: stopTurn };
 };
 
 /** The PreToolUse hook that refuses a foreground Agent call doing a writer's, PR's or CI's work (`domain/agentGuard.ts`). */
@@ -822,12 +842,13 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     }
   };
 
-  // Whatever goes wrong asking for it, the turn still runs - just without it.
+  // Whatever goes wrong asking for it, the turn still runs - without it, and saying so: an inherited
+  // handle from the pane that launched the bot is removed, never borrowed.
   const turnEnv = async (): Promise<Record<string, string | undefined>> => {
     try {
       return config.turnEnv ? await config.turnEnv() : {};
     } catch {
-      return {};
+      return { ORCA_TERMINAL_HANDLE: undefined, ORCA_TERMINAL_STATUS: "unavailable: the turn environment could not be built; use the Agent tool instead of `orca orchestration`" };
     }
   };
 
@@ -871,10 +892,10 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     const { system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const proc = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      new Response(procOut).text(),
+      new Response(procErr).text(),
       proc.exited,
     ]);
     // A refused token can arrive on a failing exit, so its structured 401 is read first.
@@ -924,8 +945,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   const runStreamingOnce = async ({ system, messages, assistantName, policy, session, oauthToken, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
     const ownerTicket = asOwner ? ticketFor(bill, policy, oauthToken, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const proc = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
-    const stderrPromise = new Response(proc.stderr).text();
+    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, oauthToken, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const stderrPromise = new Response(procErr).text();
 
     /**
      * Emit to the caller without ever letting it break the read loop.
@@ -1024,6 +1045,28 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     // `background_tasks_changed`. Whatever is left here when the process exits
     // was killed with it.
     let backgroundTasks: string[] = [];
+
+    // The model ended its turn but the process lives on (a resumed background agent keeps it running). After the grace
+    // the turn settles: the CLI is stopped and whatever it still lists is reported as cut off, so the answer, the thread
+    // queue and the inbox row are not held by it. Rounds within the grace keep their text.
+    const graceMs = config.resultGraceMs ?? RESULT_GRACE_MS;
+    let settledEarly = false;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    let settleNow!: () => void;
+    const settleSignal = new Promise<void>((resolve) => (settleNow = resolve));
+    const disarmSettle = (): void => {
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = undefined;
+    };
+    const armSettle = (): void => {
+      disarmSettle();
+      settleTimer = setTimeout(() => {
+        settledEarly = true;
+        stopTurn();
+        settleNow();
+      }, graceMs);
+      settleTimer.unref?.();
+    };
 
     const handleEvent = (e: Record<string, unknown>): void => {
       if (e.type === "assistant" && e.error === "authentication_failed") authRejected = true;
@@ -1163,10 +1206,22 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
           lastResult = text;
         }
         resultEvent = e;
+        // The answer is delivered when the model ends its turn, not when the process ends. Text the stream never carried
+        // (a round the CLI ran without stream events) goes out now; an errored result is never an answer.
+        flush();
+        if (text && e.is_error !== true && e.subtype === "success" && !streamedText.includes(text)) {
+          emit({ type: "text", delta: streamedText.trim() ? `\n\n${text}` : text });
+          streamedText += streamedText.trim() ? `\n\n${text}` : text;
+          held = "";
+        }
+        armSettle();
       }
+      // A new round of the MAIN agent after the answer is real activity; a subagent's own steps (the resumed background
+      // agent working on) are exactly the lingering the grace is for.
+      if (resultEvent && typeof e.parent_tool_use_id !== "string" && (e.type === "stream_event" || e.type === "assistant" || e.type === "user")) disarmSettle();
     };
 
-    const reader = proc.stdout.getReader();
+    const reader = procOut.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     const consume = (chunk: string): void => {
@@ -1191,10 +1246,11 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     // Leaving either behind is how a turn survives its own stream call.
     try {
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        consume(decoder.decode(value, { stream: true }));
+        const next = await Promise.race([reader.read(), settleSignal.then(() => ({ done: true, value: undefined }))]);
+        if (next.done) break;
+        consume(decoder.decode(next.value, { stream: true }));
       }
+      if (settledEarly) await reader.cancel().catch(() => undefined);
       if (buffer.trim()) consume("\n");
       // A run cut off mid-message still hands back what it had said.
       flush();
@@ -1206,10 +1262,17 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
       stopProcess(proc);
       throw err;
     } finally {
-      reader.releaseLock();
+      disarmSettle();
+      try {
+        reader.releaseLock();
+      } catch {
+        // a read still pending on a stream that was cancelled
+      }
     }
 
-    const exitCode = await proc.exited;
+    // A run settled after its answer was stopped by us: that is a finished turn, not a kill.
+    const exited = await proc.exited;
+    const exitCode = settledEarly ? 0 : exited;
     // Whatever was still listed died with the process. Said at once and out of
     // band: the reply's own stream is usually closed by now. A run its caller
     // aborted (`stop`) already told the caller everything.

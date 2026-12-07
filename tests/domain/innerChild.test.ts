@@ -90,6 +90,9 @@ describe("messages", () => {
     expect(text).toContain("/src/bin/restart.sh");
     expect(text).toContain("never revert");
     expect(text).toContain("RESULT: fixed");
+    // the helper detaches: the outcome is read from its log, not from its exit code
+    expect(text).toContain("it returns at once and prints the path of its log");
+    expect(text).toContain("== exit N");
   });
 
   test("the fix PR follows the account split when there is one", () => {
