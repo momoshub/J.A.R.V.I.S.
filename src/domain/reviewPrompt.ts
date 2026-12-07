@@ -46,7 +46,7 @@ const approvalState = (prUrls: readonly string[], approved: readonly string[]): 
   if (approved.length === 0) {
     return "NOT approved, and not yours to approve: never run `gh pr review --approve`. Approval is decided after your review, from what you find.";
   }
-  return `Approvals differ per PR here, and none are yours - never run \`gh pr review --approve\`.\nAlready approved before you started:\n${approved.join("\n")}\nApproved only after your review if nothing blocks:\n${pending.join("\n")}`;
+  return `Approvals differ per PR here, and none are yours - never run \`gh pr review --approve\`.\nAlready approved before you started:\n${approved.join("\n")}\nNot approved before you started (approved only after your review if nothing blocks, or not at all if it conflicts with its base):\n${pending.join("\n")}`;
 };
 
 /** How to treat an approval under your own name: noise if placed up front, absent otherwise. */

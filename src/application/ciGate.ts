@@ -30,9 +30,10 @@ import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import { approveGuarded } from "./approval.ts";
 import type { ApproveResult, GitHubPort, PrSnapshot } from "./github.ts";
 
+import type { Clock } from "./ports.ts";
+
 /** The body of an approval the CI watcher submits once the review was clean and the checks went green. */
 const CI_CLEAN_REASON = "the review came back clean and CI is green";
-import type { Clock } from "./ports.ts";
 
 export type CiGateDeps = {
   /** The host's own account: reads, approves, and comments when the review is its own. */
@@ -184,7 +185,7 @@ export const createCiGate = (deps: CiGateDeps): CiGate => {
         }
         case "approve": {
           const res = await approve(spec.url, snap);
-          if (res === "approved") await say(where, `✅ approved ${spec.url} - the review came back clean and CI is green`);
+          if (res === "approved") await say(where, `✅ approved ${spec.url} - ${CI_CLEAN_REASON}`);
           else if (res === "blocked") await say(where, `🚫 not approving ${spec.url} - changes are requested`);
           else if (typeof res === "object" && "skipped" in res) await say(where, `⏭️ not approving ${spec.url} - ${res.skipped}`);
           else if (typeof res === "object") await say(where, `⚠️ could not approve ${spec.url} - ${res.error}`);

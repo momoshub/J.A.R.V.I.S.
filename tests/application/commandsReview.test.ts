@@ -600,6 +600,14 @@ describe("per-repo review policy", () => {
     expect(lines.some((l) => l.startsWith("✅ approved"))).toBe(false);
   });
 
+  test("approve-first: a conflicting PR is skipped up front too, with the reason in the thread", async () => {
+    const { deps, calls, lines, reply } = withPolicy();
+    deps.github!.mergeability = async () => ({ mergeable: false, state: "dirty" });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER} --policy first`, { reply });
+    expect(calls).toEqual([]);
+    expect(lines).toContain(`⏭️ not approving ${OTHER} - conflicts with base`);
+  });
+
   test("an approval carries its reason as the review body and in the thread line", async () => {
     const { deps, lines, reply } = withPolicy();
     const bodies: string[] = [];
