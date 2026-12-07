@@ -487,9 +487,9 @@ describe("per-repo review policy", () => {
     const { deps, calls, lines, reply } = withPolicy();
     const order: string[] = [];
     const approve = deps.github!.approve;
-    deps.github!.approve = async (url) => {
+    deps.github!.approve = async (url, body) => {
       order.push("approve");
-      return approve(url);
+      return approve(url, body);
     };
     const llm = deps.llm!;
     deps.llm = {
@@ -508,6 +508,33 @@ describe("per-repo review policy", () => {
     expect(lines.findIndex((l) => l.startsWith("✅ approved"))).toBeGreaterThan(lines.indexOf("the review"));
   });
 
+  test("a PR that conflicts with its base is never approved: the thread says why, with the link", async () => {
+    const { deps, calls, lines, reply } = withPolicy();
+    deps.github!.mergeability = async () => ({ mergeable: false, state: "dirty" });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
+    expect(calls).toEqual([]);
+    expect(lines).toContain(`⏭️ not approving ${OTHER} - conflicts with base`);
+    expect(lines.some((l) => l.startsWith("✅ approved"))).toBe(false);
+  });
+
+  test("approve-first: a conflicting PR is skipped up front too, with the reason in the thread", async () => {
+    const { deps, calls, lines, reply } = withPolicy();
+    deps.github!.mergeability = async () => ({ mergeable: false, state: "dirty" });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER} --policy first`, { reply });
+    expect(calls).toEqual([]);
+    expect(lines).toContain(`⏭️ not approving ${OTHER} - conflicts with base`);
+  });
+
+  test("an approval carries its reason as the review body and in the thread line", async () => {
+    const { deps, lines, reply } = withPolicy();
+    const bodies: string[] = [];
+    deps.github!.approve = async (_url, body) => (bodies.push(body), { ok: true });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.trim()).not.toBe("");
+    expect(lines).toContain(`✅ approved ${OTHER} - ${bodies[0]}`);
+  });
+
   test("a blocked review on the default policy is never approved", async () => {
     const { deps, calls, lines, reply } = withPolicy("CHANGES_REQUESTED");
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
@@ -521,7 +548,7 @@ describe("per-repo review policy", () => {
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
     expect(calls).toEqual([OTHER]);
     expect(lines[0]).toContain("reviewing");
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`);
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `);
   });
 
   test("on approve-after nothing is approved up front", async () => {
@@ -606,7 +633,7 @@ describe("per-repo review policy", () => {
     deps.users.upsert(exec);
     await dispatchCommand(deps, exec, "C1", `rv ${OTHER} --policy first`, { reply });
     expect(lines[0]).toContain("reviewing");
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`);
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `);
     expect(calls).toEqual([OTHER]);
   });
 
@@ -652,7 +679,7 @@ describe("per-repo review policy", () => {
     await dispatchCommand(deps, actor(), "C1", "review-policy acme/acme-api first");
 
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`); // still approved up front, after "reviewing"
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `); // still approved up front, after "reviewing"
     expect(calls).toEqual([OTHER]);
   });
 
@@ -690,7 +717,7 @@ describe("per-repo review policy", () => {
     await dispatchCommand(deps, actor(), "C1", "review-policy acme/acme-api first");
     lines.length = 0;
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`);
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `);
   });
 
   test("an author hold blocks an executer's --policy first", async () => {

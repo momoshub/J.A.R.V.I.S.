@@ -631,6 +631,12 @@ finishes the approval is decided by **asking GitHub** for the PR's review
 decision rather than inferring it - `CHANGES_REQUESTED` means no approval, and
 it says so in the thread.
 
+Every approval the bot submits carries its reason as the review body (never an empty
+approve), and the thread gets one line per PR with the verdict, the reason and the
+link. A PR that conflicts with its base is never approved - it is skipped with
+"conflicts with base" - and one whose mergeability GitHub has not worked out yet is
+re-read a few times, then treated as not approvable.
+
 ### CI comes first
 
 Whichever policy it is on, `quick-review` reads the PR's checks before anything else:
@@ -1909,7 +1915,7 @@ bun bin/probe-harness.ts --base old/SKILL.md --candidate new/SKILL.md --runs 3 -
 | `--base <file>` + `--candidate <file>` | - | two texts instead of `--path` |
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
-| `--max-cases <n>` | 5 (max 10) | cases used, in file-name order |
+| `--max-cases <n>` | 5 (max 12) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
 | `--dry-run` | off | print the plan and estimate, call nothing |

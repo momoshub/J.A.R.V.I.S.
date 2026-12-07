@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGhCli } from "../../../src/infrastructure/github/ghCli.ts";
@@ -87,5 +87,26 @@ describe("gh requestChanges", () => {
     const { bin } = fakeGh("gh7", "{}", { exit: 1, err: "GraphQL: not allowed" });
     const res = await createGhCli({ binPath: bin }).requestChanges?.(URL, "x");
     expect(res).toEqual({ ok: false, error: "GraphQL: not allowed" });
+  });
+});
+
+describe("gh approve and mergeability", () => {
+  test("approve always sends the reason as the review body", async () => {
+    const { bin, log } = fakeGh("gh-approve", "{}");
+    const res = await createGhCli({ binPath: bin }).approve(URL, "the review came back clean");
+    expect(res).toEqual({ ok: true });
+    expect(readFileSync(log, "utf8")).toContain("pr review https://github.com/o/r/pull/1 --approve --body the review came back clean");
+  });
+
+  test("mergeability reads gh's words", async () => {
+    const { bin } = fakeGh("gh-merge", JSON.stringify({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" }));
+    expect(await createGhCli({ binPath: bin }).mergeability?.(URL)).toEqual({ mergeable: false, state: "dirty" });
+  });
+
+  test("mergeability is undefined when gh fails", async () => {
+    const bin = join(dir, "gh-bad");
+    writeFileSync(bin, "#!/bin/sh\nexit 1\n");
+    chmodSync(bin, 0o755);
+    expect(await createGhCli({ binPath: bin }).mergeability?.(URL)).toBeUndefined();
   });
 });

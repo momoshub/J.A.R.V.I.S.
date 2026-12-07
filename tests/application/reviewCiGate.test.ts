@@ -24,6 +24,8 @@ type World = {
   /** `approve`, `request-changes:<body>` - everything the bot submitted. */
   log: string[];
   unreadable: boolean;
+  /** The PR conflicts with its base. */
+  conflicts?: boolean;
 };
 
 let world: World;
@@ -43,6 +45,7 @@ const fakeGithub = (): GitHubPort => ({
     world.decision = "APPROVED";
     return { ok: true };
   },
+  mergeability: async () => (world.conflicts ? { mergeable: false, state: "dirty" } : { mergeable: true, state: "clean" }),
   requestChanges: async (_url, body) => {
     world.log.push(`request-changes:${body}`);
     world.mine = "CHANGES_REQUESTED";
@@ -127,7 +130,7 @@ describe("review is gated on CI - approve-first", () => {
     await run("first");
 
     expect(world.log).toEqual(["approve", "brain"]);
-    expect(lines[1]).toBe(`✅ approved ${PR}`);
+    expect(lines[1]).toStartWith(`✅ approved ${PR} - `);
     expect(gateRows()).toHaveLength(0);
     expect(prompts[0]).not.toContain("change request ALREADY submitted");
   });
@@ -139,7 +142,7 @@ describe("review is gated on CI - approve-first", () => {
 
     expect(world.log).toEqual(["approve", "brain"]);
     expect(lines[1]).toBe(`🟡 CI is still running on ${PR} - watching it`);
-    expect(lines[2]).toBe(`✅ approved ${PR}`);
+    expect(lines[2]).toStartWith(`✅ approved ${PR} - `);
     const rows = gateRows();
     expect(rows).toHaveLength(1);
     expect(rows[0]?.note).toContain("approve first");
@@ -202,6 +205,15 @@ describe("review is gated on CI - approve-after", () => {
     expect(approvals()).toHaveLength(0);
     expect(lines.some((l) => l.includes("approved"))).toBe(false);
     expect(gateRows()).toHaveLength(0);
+  });
+
+  test("green and clean but conflicting with base: the review runs, nothing is approved, the thread says why", async () => {
+    world.ci = GREEN;
+    world.conflicts = true;
+    const { run, lines } = setup();
+    await run("after");
+    expect(world.log).toEqual(["brain"]);
+    expect(lines[lines.length - 1]).toBe(`⏭️ not approving ${PR} - conflicts with base`);
   });
 
   test("green and clean: the review runs, then it is approved", async () => {
@@ -317,6 +329,18 @@ describe("review is gated on CI - approve-after", () => {
     expect(approvals()).toHaveLength(0);
     expect(gateRows()).toHaveLength(0); // settled quietly, nothing was approved or requested
     expect(rcs()).toHaveLength(0);
+  });
+
+  test("CI goes green on a PR that conflicts with its base: the watcher skips it and says why", async () => {
+    world.ci = RUNNING;
+    const { run } = setup();
+    await run("after");
+    world.ci = GREEN;
+    world.conflicts = true;
+    await poll();
+    expect(approvals()).toHaveLength(0);
+    expect(said).toContain(`⏭️ not approving ${PR} - conflicts with base`);
+    expect(gateRows()).toHaveLength(0);
   });
 
   test("CI that never settles: after the deadline it says so and approves nothing", async () => {

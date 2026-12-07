@@ -41,12 +41,12 @@ const ciNote = (urls: readonly string[]): string =>
 const approvalState = (prUrls: readonly string[], approved: readonly string[]): string => {
   const pending = prUrls.filter((u) => !approved.includes(u));
   if (pending.length === 0) {
-    return "ALREADY DONE, before you started: each PR above is approved (bodyless, not by you). Do NOT run `gh pr review --approve` yourself. Take the approval as a given.";
+    return "ALREADY DONE, before you started: each PR above is approved (the reason is its body, not by you). Do NOT run `gh pr review --approve` yourself. Take the approval as a given.";
   }
   if (approved.length === 0) {
     return "NOT approved, and not yours to approve: never run `gh pr review --approve`. Approval is decided after your review, from what you find.";
   }
-  return `Approvals differ per PR here, and none are yours - never run \`gh pr review --approve\`.\nAlready approved before you started:\n${approved.join("\n")}\nApproved only after your review if nothing blocks:\n${pending.join("\n")}`;
+  return `Approvals differ per PR here, and none are yours - never run \`gh pr review --approve\`.\nAlready approved before you started:\n${approved.join("\n")}\nNot approved before you started (approved only after your review if nothing blocks, or not at all if it conflicts with its base):\n${pending.join("\n")}`;
 };
 
 /** How to treat an approval under your own name: noise if placed up front, absent otherwise. */
@@ -227,7 +227,7 @@ export const reviewHelp = (
     "*5.* non-blocking findings never make me request changes and never become an issue",
     "*6.* a short wrap-up lands back in the thread with what I did and the headline blocker",
     "",
-    "*approval* only after a clean review by default, and never while CI is red or still running; a repo can opt in to up front (CI not red), reversed if I find a blocker or CI goes red. `--policy first|after` changes it for one run. a merged or closed PR never gets a change request from the CI watcher",
+    "*approval* only after a clean review by default, and never while CI is red or still running, and never on a PR that conflicts with its base (skipped, the thread says why); every approval carries its reason as the review body; a repo can opt in to up front (CI not red), reversed if I find a blocker or CI goes red. `--policy first|after` changes it for one run. a merged or closed PR never gets a change request from the CI watcher",
     "*steering*: anything typed next to the url aims the review, e.g. `quick-review <url> the migration is the risky bit`",
     "*cost*: it runs on my own Claude login, like every other turn. who may ask is a role grant (`command:quick-review`). a review requested on GitHub from someone I cannot place on Slack by an explicit link waits in the PR's thread for the owner to approve or reject it",
     "",

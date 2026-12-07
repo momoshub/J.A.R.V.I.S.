@@ -27,8 +27,13 @@ import {
   type ReviewPhase,
 } from "../domain/ciGate.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
+import { approveGuarded } from "./approval.ts";
 import type { ApproveResult, GitHubPort, PrSnapshot } from "./github.ts";
+
 import type { Clock } from "./ports.ts";
+
+/** The body of an approval the CI watcher submits once the review was clean and the checks went green. */
+const CI_CLEAN_REASON = "the review came back clean and CI is green";
 
 export type CiGateDeps = {
   /** The host's own account: reads, approves, and comments when the review is its own. */
@@ -49,7 +54,13 @@ export type GateWhere = {
 };
 
 export type ChangeResult = "submitted" | "already" | "closed" | { readonly error: string };
-export type ApprovalResult = "approved" | "already" | "blocked" | "closed" | { readonly error: string };
+export type ApprovalResult =
+  | "approved"
+  | "already"
+  | "blocked"
+  | "closed"
+  | { readonly skipped: string }
+  | { readonly error: string };
 
 export type CiGate = {
   /** The PR as it is now, or undefined when GitHub cannot say (then there is no gate). */
@@ -107,8 +118,8 @@ export const createCiGate = (deps: CiGateDeps): CiGate => {
     if (snap.state !== "OPEN") return "closed";
     if (snap.decision === "CHANGES_REQUESTED" || snap.mine === "CHANGES_REQUESTED" || snap.mineApproval === "CHANGES_REQUESTED") return "blocked";
     if ((snap.mineApproval ?? snap.mine) === "APPROVED") return "already";
-    const res = await deps.github.approve(url);
-    return res.ok ? "approved" : failure(res);
+    const out = await approveGuarded(deps.github, url, CI_CLEAN_REASON);
+    return out.kind === "approved" ? "approved" : out.kind === "skipped" ? { skipped: out.reason } : { error: out.error };
   };
 
   const rows = (url: string): Watch[] =>
@@ -174,8 +185,9 @@ export const createCiGate = (deps: CiGateDeps): CiGate => {
         }
         case "approve": {
           const res = await approve(spec.url, snap);
-          if (res === "approved") await say(where, `✅ approved ${spec.url} - the review came back clean and CI is green`);
+          if (res === "approved") await say(where, `✅ approved ${spec.url} - ${CI_CLEAN_REASON}`);
           else if (res === "blocked") await say(where, `🚫 not approving ${spec.url} - changes are requested`);
+          else if (typeof res === "object" && "skipped" in res) await say(where, `⏭️ not approving ${spec.url} - ${res.skipped}`);
           else if (typeof res === "object") await say(where, `⚠️ could not approve ${spec.url} - ${res.error}`);
           return "done";
         }
