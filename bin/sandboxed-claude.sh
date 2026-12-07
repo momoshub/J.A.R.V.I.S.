@@ -6,7 +6,7 @@
 # Claude Code keeps its login in the keychain, which the sandbox takes away, so
 # the login comes in as CLAUDE_CODE_OAUTH_TOKEN instead, read HERE (outside the
 # sandbox) from the first of:
-#   1. CLAUDE_CODE_OAUTH_TOKEN already in the environment (the bot's per-caller token);
+#   1. CLAUDE_CODE_OAUTH_TOKEN already in the environment (the bot's own token);
 #   2. the file $JARVIS_SANDBOX_CLAUDE_TOKEN_FILE, default ~/.config/jarvis/sandbox-claude-token
 #      (mode 0600; `claude setup-token` makes the token, see README "Sandbox").
 # With neither it stops, saying so: a worker with no login would only fail later and

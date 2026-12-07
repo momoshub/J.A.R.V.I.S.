@@ -4,7 +4,6 @@ import { openDatabase, type DbClient } from "../../src/infrastructure/db/client.
 import { createUserRepo } from "../../src/infrastructure/db/userRepo.ts";
 import { createMessageRepo } from "../../src/infrastructure/db/messageRepo.ts";
 import { createLearningsRepo } from "../../src/infrastructure/db/learningsRepo.ts";
-import type { ClaudeTokenPort } from "../../src/application/claudeTokens.ts";
 import { type CommandDeps } from "../../src/application/commands.ts";
 import { adapterDepsOf } from "../../src/application/commands/shared.ts";
 import type { AllowedUser } from "../../src/domain/types.ts";
@@ -111,21 +110,6 @@ export const threadMsg = (text: string): SlackMessage => ({
   mentionsBot: false,
 });
 
-/**
- * Everyone has a Claude token, so tests about review mechanics are not all
- * about the token gate. The gate has its own describe block, with its own store.
- */
-export const everyoneHasToken = (): ClaudeTokenPort => ({
-  get: () => `sk-ant-oat01-${"t".repeat(48)}`,
-  has: () => true,
-  set: () => {},
-  remove: () => {},
-  count: () => 1,
-  list: () => [],
-  asked: () => false,
-  markAsked: () => {},
-});
-
 export const build = (thread: SlackMessage[] = [threadMsg("hi there")]): CommandDeps => {
   db = openDatabase(":memory:");
   slackCalls = { posts: [], reactions: [], removed: [], buttons: [], settled: [], updated: [], blocks: {} };
@@ -140,7 +124,6 @@ export const build = (thread: SlackMessage[] = [threadMsg("hi there")]): Command
     ownerSlackId: OWNER,
     slack: fakeSlack(slackCalls, thread),
     draft: async () => "an AI-drafted reply",
-    claudeTokens: everyoneHasToken(),
   };
   // The adapter is read per call, so a test that sets `adapterStore` after `build` is honoured.
   deps.learningApproval = {

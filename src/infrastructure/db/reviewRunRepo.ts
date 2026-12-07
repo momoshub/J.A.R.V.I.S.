@@ -31,7 +31,7 @@ export type ReviewRun = NewReviewRun & {
   readonly requesterSlack: string;
   readonly askChannel: string;
   readonly askTs: string;
-  /** Why the owner was asked: `no-token` or `unknown`. */
+  /** Why the owner was asked: `unknown` or `unlinked` (older rows may say `no-token`). */
   readonly askReason: string;
   readonly createdAt: number;
   readonly updatedAt: number;

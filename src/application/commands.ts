@@ -416,7 +416,7 @@ export const dispatchCommand = async (
 };
 
 export type ReviewStart = {
-  /** Who the review runs as: their role decides what it may do, their token pays for it. */
+  /** Who the review runs as: their role decides what it may do. */
   actor: AllowedUser;
   channelId: string;
   threadTs: string;
@@ -424,8 +424,8 @@ export type ReviewStart = {
   /** What the asker added next to the request; steers the review. */
   note?: string;
   identity: ReviewIdentity;
-  /** The owner said yes to running without the actor's own token. */
-  botCredentialOk?: boolean;
+  /** The owner approved this run for an asker who is not a known, linked user (see `ReviewRunOptions`). */
+  ownerApproved?: boolean;
   /** A later round of a PR already reviewed (application/reviewRounds.ts). */
   round?: ReviewRound;
   /** Where progress and the result go. */
@@ -473,7 +473,7 @@ export const startReview = async (deps: CommandDeps, start: ReviewStart): Promis
         threadTs: start.threadTs,
         can: (permission) => can(book, actor.role, permission),
       },
-      { identity: start.identity, botCredentialOk: start.botCredentialOk, ...(start.round ? { round: start.round } : {}) },
+      { identity: start.identity, ownerApproved: start.ownerApproved, ...(start.round ? { round: start.round } : {}) },
     );
     log(true, out);
     return out;

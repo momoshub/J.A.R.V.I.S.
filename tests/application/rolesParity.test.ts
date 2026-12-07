@@ -193,6 +193,18 @@ describe("migration: existing deny policies and floors keep working with zero be
     expect(can(repo.book, "qa", commandPerm("ping"))).toBe(true);
   });
 
+  test("boot drops command:token from stored roles, and the rest of the role still loads", () => {
+    const { db, settings, repo } = stored();
+    const pal = repo.book.get("pal")!;
+    repo.save({ ...pal, grants: [...pal.grants, commandPerm("token")] }, "owner", 2);
+    repo.save({ name: "qa", rank: 1, description: "", enabled: true, grants: [commandPerm("ping"), commandPerm("token")], deniedTools: [] }, "owner", 2);
+    seedRoles({ repo, settings, clock: () => 3, legacyPolicies: () => readLegacyPolicies(db), input: () => SEED });
+    for (const name of ["pal", "qa"]) {
+      expect(repo.book.get(name)!.grants).not.toContain(commandPerm("token"));
+    }
+    expect(can(repo.book, "qa", commandPerm("ping"))).toBe(true);
+  });
+
   test("seeding is idempotent, a revoke sticks, and a later permission reaches only the built-ins", () => {
     const { db, settings, repo } = stored();
     const edit = repo.book.get("executer")!;

@@ -143,7 +143,7 @@ export const parsePolicyArg = (args: readonly string[]): PolicyArg => {
  * brain can resolve - `owner/repo#123`, `#123`, a bare number beside a repo -
  * because people type those. What it must never do is treat any stray word as
  * a target: `quick-review help` once spawned a full review of a pull request called
- * "help", on the asker's own credential, to answer a question about reviewing.
+ * "help", to answer a question about reviewing.
  */
 export const looksLikePrRef = (token: string): boolean => {
   const t = token.replace(/^<|>$/g, "").trim();

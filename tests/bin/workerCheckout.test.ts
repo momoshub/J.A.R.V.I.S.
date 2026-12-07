@@ -149,4 +149,60 @@ describe("worker-checkout.sh", () => {
     expect(r.code).toBe(0);
     expect(existsSync(join(home, "checkouts", "pr-7", "a.txt"))).toBe(true);
   });
+
+  describe("--repo <clone> (an npm/jest repository)", () => {
+    // `npm` shim: records the call and the folder, like the bun one
+    const withNpmShim = () => {
+      const shims = join(dir, "shims");
+      writeFileSync(join(shims, "npm"), "#!/usr/bin/env bash\necho \"npm $* @$(basename \"$PWD\")\" >> \"$BUN_LOG\"\n");
+      chmodSync(join(shims, "npm"), 0o755);
+    };
+    let other: string;
+    let otherHead: string;
+    beforeEach(() => {
+      withNpmShim();
+      const origin = join(dir, "other-origin.git");
+      other = join(dir, "momoshub-be");
+      Bun.spawnSync(["git", "init", "--bare", "--quiet", origin], { env });
+      Bun.spawnSync(["git", "clone", "--quiet", origin, other], { env });
+      writeFileSync(join(other, "package-lock.json"), "{}\n");
+      writeFileSync(join(other, "a.txt"), "be\n");
+      git(other, "add", "-A");
+      git(other, "commit", "--quiet", "-m", "be");
+      git(other, "branch", "-M", "main");
+      git(other, "push", "--quiet", "origin", "main");
+      otherHead = git(other, "rev-parse", "HEAD");
+      git(other, "push", "--quiet", "origin", "HEAD:refs/pull/15094/head");
+    });
+
+    test("add cuts <repo name>-pr-<n> in the home and runs npm ci there, not bun", () => {
+      const r = run("add", "15094", otherHead, "--repo", other);
+      expect(r.code).toBe(0);
+      const folder = join(home, "checkouts", "momoshub-be-pr-15094");
+      expect(r.out).toContain(`CHECKOUT=${folder}`);
+      expect(git(folder, "rev-parse", "HEAD")).toBe(otherHead);
+      const log = readFileSync(env.BUN_LOG as string, "utf8");
+      expect(log).toContain("npm ci @momoshub-be-pr-15094");
+      expect(log).not.toContain("bun install");
+      // the Jarvis repo is not touched, and the other clone's main checkout neither
+      expect(git(other, "branch", "--show-current")).toBe("main");
+      expect(existsSync(join(home, "checkouts", "pr-15094"))).toBe(false);
+    });
+
+    test("remove works from inside that checkout; a path that is not a git clone is a usage error", () => {
+      expect(run("add", "15094", otherHead, "--repo", other).code).toBe(0);
+      const folder = join(home, "checkouts", "momoshub-be-pr-15094");
+      expect(runIn(folder, "remove", "15094", "--repo", other).code).toBe(0);
+      expect(existsSync(folder)).toBe(false);
+      expect(run("add", "15094", "--repo", join(dir, "nope")).code).toBe(2);
+      expect(run("add", "15094", "--repo", home).code).toBe(2);
+      expect(run("add", "15094", "--repo").code).toBe(2);
+    });
+
+    test("run from the other clone itself it refuses and creates nothing", () => {
+      const r = runIn(other, "add", "15094", "--repo", other);
+      expect(r.code).toBe(2);
+      expect(existsSync(join(other, "checkouts"))).toBe(false);
+    });
+  });
 });

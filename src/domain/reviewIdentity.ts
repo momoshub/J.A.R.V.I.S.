@@ -7,10 +7,9 @@
  * approval is always the human's, whichever way it was asked: an app approving
  * code is not a sign-off anybody agreed to.
  *
- * Whose Claude token pays is the asker's own. The owner is the one exception:
- * the bot's credential on the host IS the owner's, so an owner who asked and has
- * no token of their own is never blocked and never asked to approve their own
- * request; anybody else with no token waits on the owner's Approve / Reject.
+ * The review runs on the bot's own Claude login, as the asker when the GitHub
+ * login is linked to a known person; anybody else waits on the owner's
+ * Approve / Reject.
  *
  * Nothing here talks to GitHub or Slack. It names the identities, builds the
  * keys that make a review run once per PR head, and writes every line the
@@ -115,8 +114,8 @@ export const requestedText = (r: RequestedLine): string =>
 export const alreadyReviewedText = (headSha: string): string =>
   `↩️ \`${headSha.slice(0, 7)}\` already has a review this way - a new push gets its next round by itself`;
 
-/** Why a review waits on the owner instead of running. Never raised for the owner's own ask. */
-export type AskReason = "no-token" | "unknown" | "unlinked";
+/** Why a review waits on the owner instead of running. */
+export type AskReason = "unknown" | "unlinked";
 
 export type AskLine = {
   readonly asker: Asker;
@@ -132,11 +131,9 @@ export type AskLine = {
 export const askText = (a: AskLine): string =>
   [
     a.reason === "unknown"
-      ? `🔑 \`${a.asker.login}\` asked for a review of ${prLink(a.url, a.repo, a.number)} and I cannot tell who that is on Slack, so there is no Claude Code token to run it on.`
-      : a.reason === "unlinked"
-        ? `🔑 \`${a.asker.login}\` asked for a review of ${prLink(a.url, a.repo, a.number)}. They look like ${who(a.asker)} by name, but the login is not linked, and I do not spend anyone's Claude Code token on a name match.`
-        : `🔑 ${who(a.asker)} asked for a review of ${prLink(a.url, a.repo, a.number)} but has no Claude Code token on file, so it did not start.`,
-    `<@${a.ownerSlackId}> run it anyway, on your credential or the bot's? Comments go out as ${a.identity === "app" ? "the app" : "the GitHub account"}, the approval (if it is clean) as the GitHub account.`,
+      ? `❓ \`${a.asker.login}\` asked for a review of ${prLink(a.url, a.repo, a.number)} and I cannot tell who that is on Slack, so there is nobody to run it as.`
+      : `❓ \`${a.asker.login}\` asked for a review of ${prLink(a.url, a.repo, a.number)}. They look like ${who(a.asker)} by name, but the login is not linked, and I do not run a review as anyone on a name match.`,
+    `<@${a.ownerSlackId}> run it anyway, as you? Comments go out as ${a.identity === "app" ? "the app" : "the GitHub account"}, the approval (if it is clean) as the GitHub account.`,
     "Approve and I review it. Reject and nothing runs.",
   ].join("\n");
 
@@ -151,7 +148,7 @@ export const rejectedNote = (url: string, by: string): string => `🚫 not revie
 /** The line a refused or stranger's press gets, privately. */
 export const reviewRunPressNotice = (kind: "not-owner" | "wrong-message" | "decided"): string =>
   kind === "not-owner"
-    ? "Only the owner decides whether a review runs without its asker's own token. Nothing changed."
+    ? "Only the owner decides whether a review runs for an asker I cannot place. Nothing changed."
     : kind === "wrong-message"
       ? "That review is decided from the thread it was asked in. Nothing changed."
       : "That review is already decided. Nothing changed.";

@@ -136,8 +136,9 @@ describe("createClaudeCliLlm", () => {
       const { bin, rec } = fakeContainer();
       process.env.DASHBOARD_SECRET = "dash-secret-value";
       process.env.SLACK_BOT_TOKEN = "xoxb-value";
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "login-value"; // the bot's own login
       try {
-        const out = await createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: nonOwner, oauthToken: "login-value", runTicket: "ticket-value" });
+        const out = await createClaudeCliLlm(cfg(bin, real)).complete({ ...ask, policy: nonOwner, runTicket: "ticket-value" });
         expect(out).toBe("in the container");
         const args = readFileSync(`${rec}.args`, "utf8").trim().split("\n");
         const line = args.join(" ");
@@ -160,6 +161,7 @@ describe("createClaudeCliLlm", () => {
       } finally {
         delete process.env.DASHBOARD_SECRET;
         delete process.env.SLACK_BOT_TOKEN;
+        delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
       }
     });
 
@@ -373,30 +375,19 @@ describe("createClaudeCliLlm", () => {
     expect(full).not.toContain("--permission-mode");
   });
 
-  test("a caller's own token replaces the bot's in the spawned CLI", async () => {
-    // the whole point of per-user tokens: the CLI honours CLAUDE_CODE_OAUTH_TOKEN
-    // over whatever login the host holds, so the turn is billed to the caller
+  test("the spawned CLI keeps the bot's own login: there is no per-caller token to replace it", async () => {
     const bin = fakeBin(
       `#!/usr/bin/env bash\ncat > /dev/null\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$CLAUDE_CODE_OAUTH_TOKEN\\"}"`,
     );
     const llm = createClaudeCliLlm({ binPath: bin });
     // the bot's own credential is in the environment, as it is in production
     process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-bots-own";
-
-    const mine = await llm.complete({
-      system: "s",
-      messages: [{ role: "user", content: "hi" }],
-      oauthToken: "sk-ant-oat01-theirs",
-    });
-    // replaced, not merged: the bot's token is not in that child's environment at
-    // all, so nothing the run spawns in turn can reach it either
-    expect(mine).toBe("sk-ant-oat01-theirs");
-    expect(mine).not.toContain("bots-own");
-
-    // and without one the process keeps whatever the bot itself is running on
-    const fallback = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }] });
-    expect(fallback).toBe("sk-ant-oat01-bots-own");
-    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    try {
+      const out = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }] });
+      expect(out).toBe("sk-ant-oat01-bots-own");
+    } finally {
+      delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    }
   });
 
   test("a connector task runs on the host login, with the bot's token removed", async () => {
@@ -417,15 +408,6 @@ describe("createClaudeCliLlm", () => {
     });
     expect(host).toBe("[]"); // nothing in the child's environment
 
-    // and it wins over a caller's token too - a per-user token is also a setup
-    // token, so it has no connectors either
-    const overridden = await llm.complete({
-      system: "s",
-      messages: [{ role: "user", content: "hi" }],
-      oauthToken: "sk-ant-oat01-theirs",
-      useHostLogin: true,
-    });
-    expect(overridden).toBe("[]");
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   });
 
@@ -459,10 +441,6 @@ describe("createClaudeCliLlm", () => {
     // a role that may not use a database server does not get it started at all
     const sandboxed = (await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], policy: { skipPermissions: false, disallowedTools: ["mcp__acme-pg-prod"] } })).split(" ");
     expect(Object.keys(JSON.parse(Buffer.from(sandboxed[2]!, "base64").toString()).mcpServers)).toEqual(["datadog", "notion"]);
-
-    // a caller's own token is a bot turn too
-    const own = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], oauthToken: "sk-ant-oat01-theirs" });
-    expect(own.split(" ")[0]).toBe("false");
   });
 
   test("a host-login spawn keeps the account's connectors: no env var, no strict config", async () => {
@@ -514,11 +492,10 @@ describe("createClaudeCliLlm", () => {
       // the ticket ends with the process
       expect(ended).toEqual(["jvow_t"]);
 
-      // anyone else, a restricted turn, a caller's token and a preset host-login run get no owner access
+      // anyone else, a restricted turn and a preset host-login run get no owner access
       for (const params of [
         { policy: full, bill: { actor: "UOTHER", kind: "chat" } },
         { policy: { skipPermissions: false }, bill: { actor: "UOWNER", kind: "chat" } },
-        { policy: full, bill: { actor: "UOWNER", kind: "chat" }, oauthToken: "sk-ant-oat01-theirs" },
       ]) {
         const o = await ask(params);
         expect(o.startsWith("[false]")).toBe(true);
@@ -646,14 +623,6 @@ describe("createClaudeCliLlm", () => {
         const llm = createClaudeCliLlm({ binPath: probe() });
         const host = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], useHostLogin: true });
         expect(host).toBe("hits=0 oauth=[] slack=[] dash=[2002] grafana=[]");
-      });
-    });
-
-    test("a caller's own token replaces the CLI login, and the bot's secrets are still not there", async () => {
-      await withEnv(BOT_ENV, async () => {
-        const llm = createClaudeCliLlm({ binPath: probe() });
-        const out = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], oauthToken: "sk-ant-oat01-theirs" });
-        expect(out).toStartWith("hits=0 oauth=[sk-ant-oat01-theirs]");
       });
     });
 
@@ -1644,10 +1613,9 @@ describe("recording what a run cost", () => {
       system: "sys",
       messages: [{ role: "user", content: "hi" }],
       bill: { actor: "U1", kind: "review", channel: "C9" },
-      oauthToken: "sk-ant-oat01-x",
     });
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.payer).toBe("caller");
+    expect(seen[0]?.payer).toBe("bot");
     expect(seen[0]?.bill).toEqual({ actor: "U1", kind: "review", channel: "C9" });
     expect((seen[0]?.usage as { costUsd: number }).costUsd).toBe(0.5);
   });
@@ -1753,11 +1721,9 @@ describe("usageOf", () => {
 
 describe("payerOf", () => {
   test("whoever's credential carried it", () => {
-    expect(payerOf("sk-ant-oat01-x", false)).toBe("caller");
-    expect(payerOf(undefined, true)).toBe("host");
-    expect(payerOf(undefined, false)).toBe("bot");
-    // the caller's token replaces the bot's in the spawn env, so it wins
-    expect(payerOf("sk-ant-oat01-x", true)).toBe("caller");
+    expect(payerOf(true)).toBe("host");
+    expect(payerOf(false)).toBe("bot");
+    expect(payerOf()).toBe("bot");
   });
 });
 
@@ -2051,7 +2017,6 @@ describe("owner turn falls back to the bot's token when the host login is refuse
       const oneShot = createClaudeCliLlm({ binPath: fakeEventsBin([result401()], 0), ...wiring });
       for (const params of [
         { ...ask, bill: { actor: "UOTHER", kind: "chat" } },
-        { ...ask, oauthToken: "sk-ant-oat01-theirs" },
         { ...ask, useHostLogin: true },
         { ...ask, policy: { skipPermissions: false } },
       ]) {

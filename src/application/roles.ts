@@ -99,8 +99,8 @@ const firstSeed = (deps: SeedDeps): void => {
   deps.settings.set(SETTING_KEYS.rolesSeededPerms, JSON.stringify(allPermissionIds(input).sort()));
 };
 
-/** Grants a stored role may still carry from a command that became internal (`journey`); nothing reads them, so boot drops them. */
-export const RETIRED_GRANTS: readonly string[] = ["journeys:write", commandPerm("journey")];
+/** Grants a stored role may still carry from a command that is gone (`journey` became internal, `token` was removed with per-user Claude tokens); nothing reads them, so boot drops them. */
+export const RETIRED_GRANTS: readonly string[] = ["journeys:write", commandPerm("journey"), commandPerm("token")];
 
 const dropRetiredGrants = (deps: SeedDeps): void => {
   const at = deps.clock();
