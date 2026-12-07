@@ -189,6 +189,9 @@ describe("selfUpdateRules, the restart and the checks", () => {
     expect(rules).toContain("bun run typecheck");
     expect(rules).toContain("bun test");
     expect(rules).toContain("only restarts you if BOTH pass");
+    // it detaches: it returns at once and the outcome is read from its log
+    expect(rules).toContain("returns at once and prints the path of its log");
+    expect(rules).toContain("== exit N");
     expect(rules).toContain("every fifteen seconds until a human walked to the machine");
   });
 

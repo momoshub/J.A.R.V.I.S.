@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
 # Verify the bot's own source, then ask it to restart into the change.
 #
-#   jarvis-restart.sh [--check-only]
+#   jarvis-restart.sh [--check-only] [--foreground]
+#
+# It returns AT ONCE: typecheck + tests + the dashboard build take minutes, and a
+# turn's Bash tool backgrounds anything past two minutes and SIGTERMs it when the
+# turn ends - the checks died mid-way and no restart happened. So the helper
+# re-runs itself in its own session (perl POSIX::setsid: macOS has no setsid
+# binary; a new session is out of reach of a SIGTERM/SIGHUP sent to the turn's
+# process group; without perl the setsid binary, else nohup, which only covers
+# SIGHUP), stdin from /dev/null, everything written to a fixed log, and
+# prints that log path. The outcome (every step, then "== exit N") is read from the
+# log; a child that never started is a non-zero exit at once. A lock
+# (restart.lock, pid inside, taken under an flock) refuses a second run while one
+# is alive.
+# --foreground (or JARVIS_RESTART_FOREGROUND=1) keeps the old synchronous run: it
+# is what the detached child itself does, and what the tests use.
+# JARVIS_RESTART_DIR holds the log and the lock (default ~/.jarvis/restart).
 #
 # The restart is NOT done here. A `launchctl kickstart` from inside a turn kills
 # the turn that asked for it, so the reply never lands. Instead this asks the
@@ -25,6 +40,99 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+STATE_DIR=${JARVIS_RESTART_DIR:-$HOME/.jarvis/restart}
+LOG="$STATE_DIR/restart.log"
+LOCK="$STATE_DIR/restart.lock"
+
+foreground=${JARVIS_RESTART_FOREGROUND:-}
+args=()
+for a in "$@"; do
+  if [ "$a" = "--foreground" ]; then foreground=1; else args+=("$a"); fi
+done
+set -- ${args[@]+"${args[@]}"}
+
+if [ -z "$foreground" ]; then
+  mkdir -p "$STATE_DIR" || { echo "cannot create $STATE_DIR" >&2; exit 2; }
+  # Taking the lock is serialized by an flock on restart.mutex, held on fd 9: perl (or the flock
+  # binary) locks the open file and exits, and the lock stays with fd 9 here until it is closed. Two
+  # runs that both find a stale lock then take it over one after the other, never both. No perl and
+  # no flock binary: unserialized, best effort.
+  exec 9>>"$STATE_DIR/restart.mutex" || { echo "cannot open $STATE_DIR/restart.mutex" >&2; exit 2; }
+  if command -v perl >/dev/null 2>&1; then
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or die "fd 9: $!"; flock($f, LOCK_EX) or die "flock: $!"' \
+      || { echo "cannot lock $STATE_DIR/restart.mutex" >&2; exit 2; }
+  elif command -v flock >/dev/null 2>&1; then
+    flock 9 || { echo "cannot lock $STATE_DIR/restart.mutex" >&2; exit 2; }
+  fi
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    other=$(cat "$LOCK/pid" 2>/dev/null || true)
+    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+      echo "a restart is already running (pid $other); its log: $LOG" >&2
+      exit 1
+    fi
+    # No pid: a run is between its mkdir and its first write right now. Only a lock left like that for
+    # over a minute (that run died in the gap) counts as stale.
+    if [ -z "$other" ] && [ -z "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      echo "a restart is already starting; its log: $LOG" >&2
+      exit 1
+    fi
+    # stale: the run that held it is gone
+    rm -rf "$LOCK"
+    mkdir "$LOCK" 2>/dev/null || { echo "a restart is already starting; its log: $LOG" >&2; exit 1; }
+  fi
+  # this run's own pid at once, so the lock is never pid-less; the child's pid replaces it below
+  echo "$$" > "$LOCK/pid"
+  exec 9>&-
+  : > "$LOG"
+  export JARVIS_RESTART_FOREGROUND=1 JARVIS_RESTART_LOCK="$LOCK"
+  if command -v perl >/dev/null 2>&1; then
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' bash "$0" ${1+"$@"} </dev/null >>"$LOG" 2>&1 &
+  elif command -v setsid >/dev/null 2>&1; then
+    # Linux without perl: the setsid binary (not a group leader here, so it does not fork)
+    setsid bash "$0" ${1+"$@"} </dev/null >>"$LOG" 2>&1 &
+  else
+    # Last resort: nohup only shields the child from SIGHUP. It stays in the caller's process group,
+    # so the SIGTERM a turn sends its group when it ends still kills it.
+    nohup bash "$0" ${1+"$@"} </dev/null >>"$LOG" 2>&1 &
+  fi
+  child=$!
+  disown "$child" 2>/dev/null || true
+  # replaced by rename, so a reader never sees an empty pid file
+  echo "$child" > "$LOCK/pid.new" && mv -f "$LOCK/pid.new" "$LOCK/pid"
+  # return only once the child runs in its own session (its first act is a "== started" line in the
+  # log): a SIGTERM to the turn's group right after this returns must not catch it before setsid
+  started=""
+  for _ in $(seq 1 150); do
+    if grep -q '^== started' "$LOG" 2>/dev/null; then started=1; break; fi
+    kill -0 "$child" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ -z "$started" ] && grep -q '^== started' "$LOG" 2>/dev/null; then started=1; fi
+  if [ -z "$started" ] && ! kill -0 "$child" 2>/dev/null; then
+    # it died before its first line ran (the exec failed): nothing is running, so free the lock
+    [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$child" ] && rm -rf "$LOCK"
+    echo "the restart helper did not start (pid $child exited at once); nothing was checked or restarted. Its log: $LOG" >&2
+    cat "$LOG" >&2 2>/dev/null || true
+    exit 1
+  fi
+  echo "restart helper running detached (pid $child); it returns now, read the outcome from the log (ends with '== exit N'): $LOG"
+  exit 0
+fi
+
+if [ -n "${JARVIS_RESTART_LOCK:-}" ]; then
+  # it is rm -rf'd on exit, so only ever a restart.lock, and the checks below never see it
+  restart_lock=$JARVIS_RESTART_LOCK
+  unset JARVIS_RESTART_LOCK
+  case $restart_lock in
+    */restart.lock) ;;
+    *) echo "JARVIS_RESTART_LOCK must name a restart.lock, not $restart_lock" >&2; exit 2 ;;
+  esac
+  echo "== started (pid $$)"
+  # only the lock this run holds is removed (its pid, or its parent's when it ends before the parent
+  # wrote the child's pid in): one that a later run took over stays
+  trap 'code=$?; held=$(cat "$restart_lock/pid" 2>/dev/null); { [ "$held" = "$$" ] || [ "$held" = "$PPID" ]; } && rm -rf "$restart_lock"; echo "== exit $code"' EXIT
+fi
+
 REPO=${JARVIS_SOURCE_REPO:-${JARVIS_REPO:-$(cd "$(dirname "$0")/.." && pwd)}}
 PORT=${DASHBOARD_PORT:-2002}
 RELEASES=${JARVIS_RELEASES_DIR:-$HOME/.jarvis/releases}

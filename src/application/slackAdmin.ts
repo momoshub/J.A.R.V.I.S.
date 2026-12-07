@@ -139,6 +139,8 @@ export type SlackAdminPort = {
   /**
    * The thread root a message belongs to: its own ts when it is not in a thread, the parent's ts when it is a reply, undefined when Slack
    * cannot say. `lookup` cannot answer this: asked about a reply, Slack's thread read starts at the PARENT.
+   * undefined also means the message or thread does not exist (a dead link); Slack being unreachable THROWS, so `bug-report` can fail
+   * closed on that and refuse on the other.
    */
   threadRoot?: (channel: string, ts: string) => Promise<string | undefined>;
   /** Turn one of the bot's own thread replies into "also send to channel". */

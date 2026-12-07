@@ -4,6 +4,7 @@ import {
   createOrcaCli,
   createOrcaTerminal,
   handleState,
+  orcaTurnEnv,
   ORCA_CALL_TIMEOUT_MS,
   type OrcaRun,
 } from "../../src/infrastructure/system/orcaTerminal.ts";
@@ -145,7 +146,7 @@ describe("createOrcaTerminal", () => {
     now += 1_000;
     await terminal.handle();
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toContain("no terminal of my own");
+    expect(logs[0]).toContain("no confirmed terminal of my own");
   });
 
   test("turns that start together share one check and one terminal", async () => {
@@ -168,6 +169,68 @@ describe("createOrcaTerminal", () => {
   });
 });
 
+describe("createOrcaTerminal status", () => {
+  test("says live, created and why a kept handle was replaced", async () => {
+    const orca = fakeOrca({ live: ["term_kept"], next: ["term_new"] });
+    const { terminal, tick } = setup(orca, "term_kept");
+    expect(await terminal.status()).toEqual({ state: "live", handle: "term_kept", note: "live: term_kept" });
+    // Orca restarted: the kept handle is stale, a new terminal replaces it and the turn is told
+    orca.live.clear();
+    tick(1_000);
+    const s = await terminal.status();
+    expect(s).toMatchObject({ state: "created", handle: "term_new" });
+    expect(s.note).toContain("term_kept was gone");
+    expect(s.note).toContain("term_new");
+  });
+
+  test("a kept handle Orca was too slow to confirm is handed over as unverified, not dropped", async () => {
+    const orca = fakeOrca({ live: ["term_kept"], silent: true });
+    const { terminal } = setup(orca, "term_kept");
+    const s = await terminal.status();
+    expect(s).toMatchObject({ state: "unverified", handle: "term_kept" });
+    expect(s.note).toContain("unverified");
+    // handle() stays strict: only a confirmed one counts as ready
+    expect(await terminal.handle()).toBeUndefined();
+  });
+
+  test("Orca down with a handle kept: handed over as unverified, saying Orca gave no answer", async () => {
+    const { terminal, saved } = setup(fakeOrca({ down: true }), "term_kept");
+    const s = await terminal.status();
+    expect(s).toMatchObject({ state: "unverified", handle: "term_kept" });
+    expect(s.note).toContain("Orca did not answer");
+    expect(saved()).toBe("term_kept");
+  });
+
+  test("a stored value that is not a handle is ignored, never put in a turn's env", async () => {
+    const orca = fakeOrca({ next: ["term_new"] });
+    const { terminal } = setup(orca, "term_x\nORCA_TERMINAL_STATUS=owned");
+    expect(await terminal.status()).toMatchObject({ state: "created", handle: "term_new" });
+    expect(orca.calls).toEqual(["terminal create"]);
+  });
+
+  test("nothing at all says so in the note, so the turn is told instead of finding an empty variable", async () => {
+    const { terminal } = setup(fakeOrca({ down: true }));
+    const s = await terminal.status();
+    expect(s.state).toBe("unavailable");
+    expect(s.handle).toBeUndefined();
+    expect(s.note).toContain("Agent tool");
+  });
+
+  test("a miss is believed for seconds, not for the whole TTL", async () => {
+    const orca = fakeOrca({ live: ["term_kept"], silent: true });
+    let now = 0;
+    const terminal = createOrcaTerminal({ run: orca.run, load: () => "term_kept", save: () => undefined, worktree: "path:/w", now: () => now });
+    expect((await terminal.status()).state).toBe("unverified");
+    now = 4_000;
+    await terminal.status();
+    expect(orca.calls).toEqual(["terminal show"]);
+    // Orca answers again: the next turn after the short retry gets a confirmed handle, not a minute of none
+    now = 5_000;
+    await terminal.status();
+    expect(orca.calls).toEqual(["terminal show", "terminal show"]);
+  });
+});
+
 describe("createOrcaCli", () => {
   test("a missing binary answers like a runtime that is down", async () => {
     const run = createOrcaCli("/nonexistent/orca-bin");
@@ -187,5 +250,15 @@ describe("createOrcaCli", () => {
   test("returns the exit code and stdout", async () => {
     const run = createOrcaCli("/bin/echo");
     expect(await run(["hello"])).toEqual({ code: 0, stdout: "hello\n" });
+  });
+});
+
+describe("orcaTurnEnv", () => {
+  test("hands a turn the handle and the status line of the same answer", () => {
+    expect(orcaTurnEnv({ state: "live", handle: "term_a", note: "live: term_a" })).toEqual({ ORCA_TERMINAL_HANDLE: "term_a", ORCA_TERMINAL_STATUS: "live: term_a" });
+  });
+  test("no handle is explicit, with the reason, never a missing status", () => {
+    expect(orcaTurnEnv({ state: "unavailable", note: "unavailable: x" })).toEqual({ ORCA_TERMINAL_HANDLE: undefined, ORCA_TERMINAL_STATUS: "unavailable: x" });
+    expect(orcaTurnEnv(undefined).ORCA_TERMINAL_HANDLE).toBeUndefined();
   });
 });

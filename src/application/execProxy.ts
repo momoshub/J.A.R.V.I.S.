@@ -55,6 +55,11 @@ export type ExecProxyDeps = {
   roles: RoleBook;
   allowedOwners: readonly string[];
   audit: Pick<CommandLogRepo, "add">;
+  /**
+   * The bot's own Orca terminal, for a turn whose process did not carry `ORCA_TERMINAL_HANDLE` (a spawn path that missed it,
+   * a sub agent that scrubbed its env): without it `run-create` / `worker-start` fail with `no_active_sender_terminal`.
+   */
+  ownHandle?: () => Promise<string | undefined>;
   /** Runs the real command with the bot's credentials. */
   run: (tool: "gh" | "orca", argv: readonly string[], opts: { stdin?: string; env?: Record<string, string> }) => Promise<CommandRun>;
 };
@@ -77,6 +82,15 @@ const namedTerminals = (argv: readonly string[]): string[] => {
     if (m) out.push(m[1] ?? argv[i + 1] ?? "");
   }
   return out;
+};
+
+/** The bot's own terminal, or undefined: asking must never fail the call. */
+const ownHandleOf = async (deps: Pick<ExecProxyDeps, "ownHandle">): Promise<string | undefined> => {
+  try {
+    return await deps.ownHandle?.();
+  } catch {
+    return undefined;
+  }
 };
 
 export const createExecProxy = (deps: ExecProxyDeps): { handle: (req: ExecRequest) => Promise<ExecResult> } => {
@@ -161,7 +175,9 @@ export const createExecProxy = (deps: ExecProxyDeps): { handle: (req: ExecReques
       const env: Record<string, string> = {};
       if (classified.tool === "orca") {
         // A session's terminal is the one it was minted with; only a turn (the bot's own terminal) names its own.
-        const handle = who.kind === "session" ? who.handle : req.handle;
+        // A turn that did not bring a usable handle (a spawn path that missed it) is the bot's own terminal's: never empty.
+        const sent = req.handle && /^term_[\w-]+$/.test(req.handle) ? req.handle : undefined;
+        const handle = who.kind === "session" ? who.handle : sent ?? (who.kind === "turn" ? await ownHandleOf(deps) : undefined);
         if (handle && /^term_[\w-]+$/.test(handle)) env.ORCA_TERMINAL_HANDLE = handle;
         // Reading or speaking as another terminal is not for a caller to choose.
         if (who.kind === "session" && classified.argv.some((a) => /^--(run|all|dispatch|task)(=|$)/.test(a))) {
