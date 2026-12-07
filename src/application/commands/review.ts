@@ -24,6 +24,7 @@ import { GITHUB_LINK_PREFIX, githubLinkKey } from "../../domain/reviewInbox.ts";
 import { postedBody } from "../../domain/ghCommand.ts";
 import { failedList } from "../../domain/ciGate.ts";
 import { tokenFor } from "../claudeTokens.ts";
+import { approvalLine, approveGuarded } from "../approval.ts";
 import { authorReviewPolicyKey, reviewPolicyKey, SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
 import { isClaudeAuthError } from "../../domain/threadSession.ts";
 import { parsePrUrl, type ReviewIdentity } from "../../domain/reviewIdentity.ts";
@@ -36,6 +37,10 @@ const RELAYED_BODY_CHARS = 3000;
 
 const clip = (s: string): string =>
   s.length > RELAYED_BODY_CHARS ? `${s.slice(0, RELAYED_BODY_CHARS)}…\n(truncated - full text is on the PR)` : s;
+
+/** The reason an approval carries (its review body, and the thread line beside the link). */
+const UP_FRONT_REASON = "policy approves up front; CI is not red, and it is reversed if the review finds a blocker";
+const CLEAN_REASON = "the review came back clean";
 
 /** review clones + spawns child agents, so allow much longer than a chat reply. */
 const REVIEW_TIMEOUT_MS = 900_000;
@@ -275,10 +280,10 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
           }
         }
         if (afterReview.includes(url) || redUrls.includes(url)) continue;
-        const res = await deps.github?.approve(url);
-        if (!res) break; // no gh wired up - leave it to the brain
-        const line = res.ok ? `✅ approved ${url}` : `⚠️ could not approve ${url} - ${res.error}`;
-        if (res.ok) {
+        if (!deps.github) break; // no gh wired up - leave it to the brain
+        const out = await approveGuarded(deps.github, url, UP_FRONT_REASON);
+        const line = approvalLine(url, out, UP_FRONT_REASON);
+        if (out.kind === "approved") {
           seen.add(line);
           approvedUpFront.push(url);
         }
@@ -325,7 +330,7 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
           if (!isClaudeAuthError(err)) throw err;
           return askForToken(ctx, `quick-review ${args.join(" ")}`.trim(), true, true);
         }
-        return [...busy, ...ciLines, out.trim() || "I could not put a review together for that one."].join("\n");
+        return [...busy, ...announcements, out.trim() || "I could not put a review together for that one."].join("\n");
       }
 
       // Live: post progress as each PR action lands, then the review itself. The
@@ -373,7 +378,8 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
             // Independent, not else-if: one shell call can approve and then reverse.
             // `[^\n]*` keeps a match on the gh line itself, so prose inside a heredoc
             // body ("flipping back to request-changes") cannot trigger a false line.
-            if (/gh pr review[^\n]*--approve/.test(t)) announce(`✅ approved${at}`);
+            // The up-front line carries its reason, so "already said" is a prefix match.
+            if (/gh pr review[^\n]*--approve/.test(t) && ![...seen].some((l) => l.startsWith(`✅ approved${at}`))) announce(`✅ approved${at}`);
             // The change request carries a fixed marker, so there is nothing to
             // relay; the comment is where the review is written, and it comes with
             // the body that went to GitHub, recovered from the command itself.
@@ -469,9 +475,9 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
           );
           continue;
         }
-        const res = await deps.github?.approve(url);
-        if (!res) continue;
-        await reply(res.ok ? `✅ approved ${url} - the review came back clean` : `⚠️ could not approve ${url} - ${res.error}`);
+        if (!deps.github) continue;
+        const out = await approveGuarded(deps.github, url, CLEAN_REASON);
+        await reply(approvalLine(url, out, CLEAN_REASON));
       }
       return ""; // already delivered to the thread / DM
     } finally {

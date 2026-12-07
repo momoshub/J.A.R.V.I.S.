@@ -8,6 +8,7 @@
  */
 import type { ApproveResult, GitHubPort, PrSnapshot, Reviewer } from "../../application/github.ts";
 import { asPrState, ciStatusOf, type RollupEntry } from "../../domain/ciGate.ts";
+import { mergeabilityFromGh } from "../../domain/mergeability.ts";
 import { parsePrUrl, sameLogin } from "../../domain/reviewIdentity.ts";
 
 export type GhCliConfig = {
@@ -159,9 +160,22 @@ export const createGhCli = (config: GhCliConfig = {}): GitHubPort => {
       }
     },
 
-    approve: async (prUrl: string): Promise<ApproveResult> => {
+    mergeability: async (prUrl: string) => {
       try {
-        const { code, out, err } = await run(["pr", "review", prUrl, "--approve"], prUrl);
+        const { code, out } = await run(["pr", "view", prUrl, "--json", "mergeable,mergeStateStatus"], prUrl);
+        if (code !== 0) return undefined;
+        const parsed: unknown = JSON.parse(out);
+        if (typeof parsed !== "object" || parsed === null) return undefined;
+        const { mergeable, mergeStateStatus } = parsed as { mergeable?: unknown; mergeStateStatus?: unknown };
+        return mergeabilityFromGh(mergeable, mergeStateStatus);
+      } catch {
+        return undefined;
+      }
+    },
+
+    approve: async (prUrl: string, body: string): Promise<ApproveResult> => {
+      try {
+        const { code, out, err } = await run(["pr", "review", prUrl, "--approve", "--body", body], prUrl);
         if (code === 0) return { ok: true };
         return { ok: false, error: firstLine(err) || firstLine(out) || `gh exited with code ${code}` };
       } catch (e) {
