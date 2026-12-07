@@ -365,7 +365,7 @@ export const buildBrief = (input: BriefInput): string => {
       "Follow `.claude/skills/verify/SKILL.md` for the setup, the fast gate and the evidence rules, with this brief deciding WHAT to attack.",
       `Base \`${input.base}\`, head \`${input.head}\` (verify exactly this head).`,
       ...(input.checkoutHelper && input.pr
-        ? [`Get the head on disk with \`${input.checkoutHelper} add ${input.pr} ${input.head}\` (it fetches and cuts a detached checkout inside your own folder and runs \`bun install\`), \`cd\` into the \`CHECKOUT=\` folder it prints to run the change, and \`${input.checkoutHelper} remove ${input.pr}\` when done. Your rules refuse \`git fetch\`, \`git -C\` and \`git worktree add\` on the repository: do not try them.`]
+        ? [`Get the head on disk with \`${input.checkoutHelper} add ${input.pr} ${input.head}\` (it fetches and cuts a detached checkout inside your own folder and runs \`bun install\`), \`cd\` into the \`CHECKOUT=\` folder it prints to run the change, and \`${input.checkoutHelper} remove ${input.pr}\` when done. Your rules refuse \`git fetch\`, \`git -C\` and \`git worktree add\` on the repository: do not try them. For a PR of another repository (a momoshub npm/jest one) add \`--repo <path of its local clone>\` to both calls: the checkout is \`checkouts/<repo name>-pr-<n>\`, deps come from \`npm ci\`, and you run \`npm run test\` or \`npx jest\` there.`]
         : []),
     ].join("\n\n"),
   );

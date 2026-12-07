@@ -90,15 +90,21 @@ const READ_GIT = bash("git status:*", "git log:*", "git show:*", "git diff:*", "
 const READ_GH = bash("gh pr view:*", "gh pr diff:*", "gh pr checks:*", "gh pr list:*", "gh run list:*", "gh run view:*", "gh issue view:*", "gh issue list:*", "gh repo view:*", "gh auth token:*");
 /** `orca orchestration` is how a worker asks, escalates and reports. */
 const ORCA = bash("orca orchestration:*");
-const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun run:*");
+/**
+ * The checks of this repository (bun) and of the momoshub ones (npm + jest: momoshub-be and the like): a verifier
+ * that cut a checkout of one with `worker-checkout.sh add <pr> --repo <clone>` installs with `npm ci` and runs
+ * `npm run test` / `npx jest`. No `npm install:*`, `npm publish:*` or bare `npx:*`: only the install from the lockfile and the test runners.
+ */
+const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun run:*", "npm ci", "npm run test:*", "npm test:*", "npx jest:*");
 
 /**
  * How a reviewer or verifier gets the PR head onto disk to run it. It cannot do it with `git`: it starts in
  * its own home (not a repository), `git -C` is denied, and `cd <repo> && git ...` or any `cd` outside the
  * home needs an approval no one gives (checked on 2.1.285: `git fetch` and `git worktree add` allow rules
  * alone never helped). `bin/worker-checkout.sh add <pr> <sha>` does the fetch and the detached checkout
- * itself, inside the home, where `cd`, `bun install`, `bun test` and `bun bin/...` all work. It commits,
- * pushes and merges nothing.
+ * itself, inside the home, where `cd`, `bun install`, `bun test` and `bun bin/...` all work. `--repo <clone>`
+ * does the same for another repository's clone (momoshub-be: `npm ci`, `npx jest`), which is how a verifier runs
+ * an npm/jest PR without `git -C`. It commits, pushes and merges nothing.
  */
 const CHECKOUT_HELPER = bash("*/bin/worker-checkout.sh add:*", "*/bin/worker-checkout.sh remove:*");
 

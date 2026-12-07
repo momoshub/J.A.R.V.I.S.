@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Cut, or remove, a read-only checkout of a PR head for a reviewer or verifier worker.
 #
-#   worker-checkout.sh add <pr> [sha]     fetch the PR head, check it out detached, bun install, print the folder
-#   worker-checkout.sh remove <pr>        remove that checkout
+#   worker-checkout.sh add <pr> [sha] [--repo <path>]   fetch the PR head, check it out detached, install, print the folder
+#   worker-checkout.sh remove <pr> [--repo <path>]      remove that checkout
+#
+# --repo <path> names another repository's local clone (a momoshub npm/jest one such as momoshub-be)
+# instead of the repository this script lives in. The checkout is then `<cwd>/checkouts/<repo name>-pr-<pr>`
+# and deps are installed with `npm ci` when it has a package-lock.json (else `bun install`), so the verifier
+# can run `npx jest` / `npm run test` there. Same refusals, same detached read-only checkout.
 #
 # Why a script: a reviewer or verifier starts in its own worker home, not in the repository, and its
 # tool rules (src/domain/workerRoles.ts) give it no way to reach the repository from there: `git -C`
@@ -22,10 +27,19 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: worker-checkout.sh add <pr> [sha] | remove <pr>" >&2
+  echo "usage: worker-checkout.sh add <pr> [sha] [--repo <path>] | remove <pr> [--repo <path>]" >&2
   exit 2
 }
 
+other_repo=""
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) [ $# -ge 2 ] || usage; other_repo=$2; shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
 [ $# -ge 2 ] || usage
 action=$1
 pr=$2
@@ -33,18 +47,26 @@ case "$pr" in '' | *[!0-9]*) echo "worker-checkout: <pr> must be a number, got '
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The main repository, even when this script was started from one of its worktrees.
-common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
-repo=$(dirname "$common")
+if [ -n "$other_repo" ]; then
+  [ -d "$other_repo" ] || { echo "worker-checkout: --repo $other_repo is not a folder" >&2; exit 2; }
+  common=$(git -C "$other_repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "worker-checkout: --repo $other_repo is not a git repository" >&2; exit 2; }
+  repo=$(dirname "$common")
+  name=$(basename "$repo")-
+else
+  common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
+  repo=$(dirname "$common")
+  name=""
+fi
 # The worker usually `cd`s into a checkout and runs `remove` from there: the root is still the home's.
 base=$(pwd -P)
-case "$base" in */checkouts/pr-*) base=${base%%/checkouts/pr-*} ;; esac
+case "$base" in */checkouts/*pr-*) base=${base%%/checkouts/*} ;; esac
 root=$base/checkouts
 # Never inside the main repository or one of its worktrees (the repo itself is the first line of the list).
 while IFS= read -r wt; do
   wt=${wt#worktree }
   case "$root/" in "$wt"/*) echo "worker-checkout: $root is inside $wt: run it from your own worker home" >&2; exit 2 ;; esac
 done < <(git -C "$repo" worktree list --porcelain | grep '^worktree ')
-dir=$root/pr-$pr
+dir=$root/${name}pr-$pr
 
 case "$action" in
   add)
@@ -66,8 +88,12 @@ case "$action" in
     # A wiped home leaves a registered but missing worktree, which `worktree add` refuses (exit 128).
     git -C "$repo" worktree prune
     git -C "$repo" worktree add --quiet --detach "$dir" "$head"
-    (cd "$dir" && bun install --frozen-lockfile >&2) || (cd "$dir" && bun install >&2)
-    if [ -d "$dir/web" ]; then (cd "$dir/web" && bun install --frozen-lockfile >&2) || (cd "$dir/web" && bun install >&2); fi # the dashboard tests boot the real router
+    if [ -n "$other_repo" ] && [ -f "$dir/package-lock.json" ]; then
+      (cd "$dir" && npm ci >&2)
+    else
+      (cd "$dir" && bun install --frozen-lockfile >&2) || (cd "$dir" && bun install >&2)
+    fi
+    if [ -z "$other_repo" ] && [ -d "$dir/web" ]; then (cd "$dir/web" && bun install --frozen-lockfile >&2) || (cd "$dir/web" && bun install >&2); fi # the dashboard tests boot the real router
     echo "CHECKOUT=$dir"
     echo "HEAD=$head"
     ;;
