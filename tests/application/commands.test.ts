@@ -906,7 +906,7 @@ describe("dispatchCommand", () => {
     expect(order).toEqual([`approve:${PR}`, "brain"]); // approved before the model starts
     // "reviewing" always opens the run, even when the approval was made first
     expect(lines[0]).toContain(`🔍 reviewing ${PR}`);
-    expect(lines[1]).toBe(`✅ approved ${PR}`);
+    expect(lines[1]).toStartWith(`✅ approved ${PR} - `);
     expect(lines[lines.length - 1]).toBe("the review");
     // the resolved account reaches the prompt, so the brain need not look it up
     expect(system).toContain("first person as Kai (posted as kai-at-acme)");
@@ -1034,7 +1034,7 @@ describe("dispatchCommand", () => {
 
     expect(out).toBe(""); // delivered to the thread, not returned
     expect(lines[0]).toContain("reviewing");
-    expect(lines).toContain(`✅ approved ${PR}`);
+    expect(lines.some((l) => l.startsWith(`✅ approved ${PR}`))).toBe(true);
     expect(lines[lines.length - 1]).toBe("final review text");
     // the comment carries the body that went to GitHub, recovered from the heredoc
     expect(lines.find((l) => l.startsWith("📝"))).toBe(`📝 posted the review on ${PR}\n\n${body}`);

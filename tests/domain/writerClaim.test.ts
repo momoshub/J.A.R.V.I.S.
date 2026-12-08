@@ -1,12 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLAIM_MAX_MS,
+  PR_CLAIM_MS,
   PENDING_CLAIM_MS,
   claimFindings,
+  claimsCoveringTicket,
   findingLine,
   parseClaimKey,
+  prClaimRef,
   refusalText,
   takeVerdict,
+  ticketFixKey,
+  ticketJobKeys,
   type ClaimFacts,
 } from "../../src/domain/writerClaim.ts";
 
@@ -77,5 +82,52 @@ describe("claimFindings", () => {
 
   test("a claim older than any worker's life is released even with no verdict on its worker", () => {
     expect(claimFindings([claim()], new Set(), CLAIM_MAX_MS)).toEqual([{ kind: "dead", claim: claim() }]);
+  });
+});
+
+describe("a ticket fix's claim bound to its PR", () => {
+  const pr = (over: Partial<ClaimFacts> = {}) => claim({ key: "branch:ticket-fix/C1-1.1", dispatchId: prClaimRef("https://github.com/a/b/pull/9"), ...over });
+
+  test("it is never stale, never dead and never past a worker's life: only its own bound ends it", () => {
+    expect(prClaimRef(undefined)).toBe("pr:unknown");
+    expect(claimFindings([pr()], new Set(), PR_CLAIM_MS - 1)).toEqual([]);
+    expect(claimFindings([pr()], new Set(["pr:https://github.com/a/b/pull/9"]), PR_CLAIM_MS - 1)).toEqual([]);
+    expect(PR_CLAIM_MS).toBeGreaterThan(PENDING_CLAIM_MS);
+    const f = claimFindings([pr()], new Set(), PR_CLAIM_MS);
+    expect(f).toEqual([{ kind: "pr-expired", claim: pr() }]);
+    expect(findingLine(f[0]!, PR_CLAIM_MS)).toContain("pull/9");
+  });
+
+  test("it still covers the thread, and the holder is worded as a PR, not a worker", () => {
+    expect(claimsCoveringTicket([pr()], { channelId: "C1", threadTs: "1.1" }, [])).toEqual([pr()]);
+    expect(refusalText("branch:ticket-fix/C1-1.1", pr(), 60_000)).toContain("a ticket fix that opened https://github.com/a/b/pull/9");
+    expect(takeVerdict([pr()], { channelId: "C1", threadTs: "1.1" }).ok).toBe(false);
+  });
+});
+
+describe("ticket job keys and covering claims", () => {
+  test("keys named in a report, one spelling each", () => {
+    expect(ticketJobKeys("bug #29 and bug:29, also journey #7 on branch:fix/x")).toEqual(["bug:29", "branch:fix/x", "journey:7"]);
+    expect(ticketJobKeys("the inbox will not load")).toEqual([]);
+    // prose is not a key: a bare "bug 2" needs its #, and a trailing dot is not part of a branch
+    expect(ticketJobKeys("it broke bug 2 days ago")).toEqual([]);
+    expect(ticketJobKeys("see branch:fix/x.")).toEqual(["branch:fix/x"]);
+  });
+
+  test("a claim covers a ticket by its thread or by a named key; an unthreaded ticket matches on keys only", () => {
+    const mine = claim({ id: 1, key: "bug:5", channelId: "C1", threadTs: "1.1" });
+    const named = claim({ id: 2, key: "bug:29", channelId: "C2", threadTs: "9.9" });
+    const unrelated = claim({ id: 3, key: "bug:30", channelId: "C3", threadTs: "3.3" });
+    const live = [mine, named, unrelated];
+    expect(claimsCoveringTicket(live, { channelId: "C1", threadTs: "1.1" }, ["bug:29"])).toEqual([mine, named]);
+    expect(claimsCoveringTicket(live, { channelId: "C1", threadTs: "1.1" }, [])).toEqual([mine]);
+    expect(claimsCoveringTicket([claim({ threadTs: "" })], { channelId: "C1", threadTs: "" }, [])).toEqual([]);
+  });
+
+  test("the ticket fix key is a valid claim key, one per thread", () => {
+    const k = ticketFixKey({ channelId: "C1", threadTs: "1.1" }, 5);
+    expect(k).toBe("branch:ticket-fix/C1-1.1");
+    expect(parseClaimKey(k)).toBe(k);
+    expect(ticketFixKey({ channelId: "C1", threadTs: "" }, 5)).toBe("branch:ticket-fix/C1-5");
   });
 });

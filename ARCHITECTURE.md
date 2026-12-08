@@ -154,14 +154,14 @@ no classes.
   `quick-review`, deadline one hour; see "CI comes first" in the README);
   `reviewInbox` polls GitHub for review requests of the host's own account and
   hands each to `autoReview`, which opens the PR's one Slack thread in the
-  review inbox channel and runs the quick review in it on the requester's token
+  review inbox channel and runs the quick review in it on the bot's own login
   (a request to the GitHub App arrives on its webhook and takes the same road,
   answered as the app; the approval is always the host account's, see
   "Reviews that start by themselves" in CLAUDE.md; with `review_auto` off the
   inbox only announces); `reviewRounds` follows every PR a quick review finished
   on (a row per PR in `review_rounds`: reviewed head, round, asker, identity,
   thread) and polls it once a minute: a new head that stays still for two minutes
-  gets the next round by itself, in the same thread on the same asker's token,
+  gets the next round by itself, in the same thread as the same asker,
   reviewing the delta since the last reviewed head; it stops on merge or close,
   after the round cap and after an idle week (see "Review rounds" in CLAUDE.md); `orcaQuestions` reads the Orca mailbox of every Run a thread
   started a worker in (linked from the turn's tool trace as `worker-start`
@@ -269,8 +269,10 @@ no classes.
   one writer per job (`bug:<id>`, `journey:<id>`, `branch:<name>`), taken before
   `worker-start`, refused for a second claimant with the holder's dispatch id and
   thread, released when the worker ends or dies, with dead and duplicate ones
-  reported in the digest. See "The coordinator sweeps" and "One writer per job"
-  in CLAUDE.md.
+  reported in the digest. The `ticket` command checks them too: a claim held by its
+  thread or on a key its report names means no fix PR from the ticket (it links the
+  existing worker), otherwise its own fix takes a claim for the run that refuses any writer in the same thread, and keeps it (bound to the PR, ended by a 12 h bound or `claim release`) when the run opened a PR. A ticket run with a claim in flight is also denied `gh pr create` / `gh pr edit` / `github-app.sh pr-create` by its tool policy. See "The
+  coordinator sweeps" and "One writer per job" in CLAUDE.md.
 - **Followed threads: debounce and gate.** An untagged message in a thread the bot
   follows (the `asked` and `own-thread` routes; tagged messages, DMs, one-on-one
   threads and command lines skip all of this) is not a turn yet. `app.ts` hands it
@@ -395,7 +397,7 @@ No I/O, no frameworks. Just data shapes and functions of their inputs.
 - `voiceMessage.ts` (domain), `voiceTranscript.ts` (application), `infrastructure/system/whisper.ts` - a voice message (an audio clip, no text) starts a turn: the clip is fetched with the bot token, converted by ffmpeg and transcribed by local whisper.cpp, and the transcript becomes the message text with a note to reply in text plus a spoken clip; a failure becomes a note in the text, never a dropped clip
 - `bugReport.ts` - the internal `bug-report` command's pure parts: flag parsing, the Slack-link check, the fingerprint that dedupes, the owner's DM text, the `jv:bug-report:` button ids (the prefix is code-handled: `application/bugReportApproval.ts` decides a press, owner only, on the stored notice channel/ts, and only an approve starts the fix turn; the agent may approve in a turn the owner's own message started, with an audit DM carrying a Reject button), and `routeBugReport`, the pure rule by which the coordinator approves the small ones (the owner's own ask in that thread, or a low-risk own-source fix from the owner's conversation)
 - `lowRisk.ts` - the words (role, permission, auth, ticket, token, secret, approval, prod...) that keep a bug report or a coordinator blocker out of the approve-it-myself lane
-- `writerClaim.ts` - one writer per job: the `bug:` / `journey:` / `branch:` key grammar, who may take a claim, what a tick finds (dead, never bound, two on one key)
+- `writerClaim.ts` - one writer per job: the `bug:` / `journey:` / `branch:` key grammar, who may take a claim, what a tick finds (dead, never bound, a ticket fix's PR claim past its bound, two on one key)
 - `coordinator.ts` - the coordinator's pure rules: quiet hours and the owner's day, what a journey or worker ticket needs, own PRs from `gh`, urgent / low-risk / the prod self-fix rule, the non-prod self-approval rule, how a blocker is routed, the digest and the turn's text
 - `journey.ts` - the bot's own work log: statuses, flag parsing for the internal `journey` command (run only by the brain's own turn, never typed), the one-line and help text
 - `watch.ts`, `reminder.ts`, `loop.ts`, `selfUpdate.ts`, `runControl.ts`, `threadBackground.ts`, `backgroundJobs.ts` - waits, reminders, draining restart, stopping a turn and the background agents its thread started
@@ -436,7 +438,7 @@ Orchestrates the domain and depends on **ports**, not concrete adapters.
 - `watcher.ts` (+ `replyWatch.ts`: the Slack message event that fires a waiting `watch reply` at once, before the mute check; the poll in `bin/slack-wait.sh` is its fallback, and both settle through `WatchRepo.claim` so a reply fires once), `reminders.ts`, `loops.ts`, `reviewInbox.ts`, `reviewRounds.ts`, `reviewGuard.ts`, `innerChild.ts`, `learningHarvest.ts`, `offlineAlarm.ts`, `orcaQuestions.ts`, `idleReaper.ts`, `stuckSweeper.ts`, `stalePromiseSweep.ts` - the timers (`orcaQuestions` also sits on the tool-trace sink, linking each Orca worker to the thread that started it)
 - `githubApp.ts` - calls from the GitHub App: dedupe/queue, identity mapping, the turn, the answer back
 - `accessRequests.ts` - unknown people ask the owner and admins, who decide with a reaction; on ✅ the person's original message (stored whole, with its Slack ts) is answered as a normal turn through the Slack intake, falling back to a short "you are in" line if the replay fails
-- `adapterMemory.ts`, `botProfile.ts`, `claudeTokens.ts` - memory, instance identity and CLI tokens (`adapterMemory.ts` also holds `rememberFact` / `forgetFact`: `adapter forget <fact>` drops one fact's line as a new revision, since an approved fact has no learnings row left to delete by id)
+- `adapterMemory.ts`, `botProfile.ts` - memory and instance identity (`adapterMemory.ts` also holds `rememberFact` / `forgetFact`: `adapter forget <fact>` drops one fact's line as a new revision, since an approved fact has no learnings row left to delete by id)
 - `slackAdmin.ts`, `draftReply.ts` - Console + power tools port, AI reply drafting
 - `conversationDirectory.ts` - every channel and DM (`conversations.list`, all cursor pages) held in memory for the Console sidebar's search, refreshed every 10 min, a failed refresh keeps the last list
 - `dashboard.ts` - the dashboard's use cases (users, roles, memory, identity, commands, usage, modals) over narrow ports, returning an `Outcome` the server maps to a status
@@ -463,7 +465,7 @@ Concrete implementations of the seams and the transports.
 - `mcp/approvals.ts` + `domain/mcpApproval.ts` + `application/commands/mcpTools.ts` - discovery is not exposure: per-server approval state in `<schema cache>/approvals/<server>.json`; the proxy takes a server's first-run tools as the baseline, hides any tool listed later from `tools/list` and refuses its `tools/call` until the owner runs `mcp-tools approve`
 - `mcp/codeMode.ts` + `mcp/sandbox.ts` + `domain/mcpCodeMode.ts` + `domain/mcpTypes.ts` + `domain/mcpSandbox.ts` + `bin/mcp.ts` - the `mcp list | search | schema | call | types | run` CLI: reads tool lists from the schema cache, calls through the same lazy proxy, writes the full result to a file and prints a short summary; `--fields` projects JSON; `types` generates TypeScript declarations from the cache and `run` executes one model-written script in a QuickJS/WASM isolate (no network, files, process or env; only `mcp.<server>.<tool>()` bridged to the host, each call gated like `call`, with time, memory, call-count and output limits); refuses what the turn's role (`BOT_MCP_ACCESS`, `BOT_MCP_DENY`) may not use
 - `llm/anthropic.ts` - alternative `LlmPort` backed by the Anthropic API
-- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, usage, turn and command logs, Orca worker threads and questions, ...), `secretBox.ts` for encrypted tokens, `tokenKeyStore.ts` for where its key lives (file, or a macOS Keychain item via the `security` CLI, `TOKEN_KEY_SOURCE`)
+- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, usage, turn and command logs, Orca worker threads and questions, ...), `secretBox.ts` and `tokenDatabase.ts` for the encrypted 2FA seeds, `tokenKeyStore.ts` for where its key lives (file, or a macOS Keychain item via the `security` CLI, `TOKEN_KEY_SOURCE`)
 - `adapter/adapterStore.ts` - the memory adapter in the `adapter_files` table, mirrored to `data/adapter-mirror` so skills can be read by path
 - `github/` - `gh` CLI wrapper and review-request polling; the GitHub App's fetch client (`appClient.ts`, RS256 JWT -> cached installation token), credentials from files (`appCredentials.ts`) and webhook listener (`webhookServer.ts`)
 - `system/` - host probes (system load, Accessibility access, shell checks for watches, `orcaProbe.ts` reading Orca's status, newest Runs and their tasks for `sys` under one deadline), `guideWriter.ts`, which writes the prompt's how-to guides to `data/prompt-guides`, and `orcaTerminal.ts`, the bot's own Orca terminal (created once, checked against Orca at most once a minute, re-created when gone) whose handle every spawned turn gets as `ORCA_TERMINAL_HANDLE` so it can open Orca Runs and start workers, and `workerTranscript.ts`, which finds an Orca worker's Claude Code session (one message id from `worker-read --source transcript`, matched to the `uuid` in a `~/.claude/projects` jsonl) and sums what it used

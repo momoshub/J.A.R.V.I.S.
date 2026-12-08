@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createCoordinator, dayThreadTs, rearmWatch, type CoordinatorDeps, type CoordinatorTurnRequest } from "../../src/application/coordinator.ts";
 import type { FooterUsage } from "../../src/domain/usageFooter.ts";
 import { DEFAULT_PROD_REPING_MS, HOUR_MS, DAY_MS, MINUTE_MS, MAX_UNBLOCKS_PER_DAY, type BlockerFacts, type BlockerSubject, type OwnPr } from "../../src/domain/coordinator.ts";
+import { PR_CLAIM_MS } from "../../src/domain/writerClaim.ts";
 import { NO_STUCK_WORK } from "../../src/domain/stuckWork.ts";
 import { createJourneyRepo } from "../../src/infrastructure/db/journeyRepo.ts";
 import { createCoordinatorRepo } from "../../src/infrastructure/db/coordinatorRepo.ts";
@@ -846,6 +847,18 @@ describe("writer claims on the tick", () => {
     await s.coordinator.tick();
     expect(claims.live().map((c) => c.key)).toEqual(["bug:26"]);
     expect(s.posts[0]!.text).toContain("no writer was ever started for it");
+  });
+
+  test("a ticket fix's claim bound to its PR survives the sweeps while the PR is young, and goes at the PR bound", async () => {
+    const { s, claims } = withClaims();
+    // older than the pending window and than any worker's ticket: neither sweep may take it
+    take(claims, "branch:ticket-fix/C1-1.1", "pr:https://github.com/acme/api/pull/9", NOON - PR_CLAIM_MS + MINUTE_MS);
+    await s.coordinator.tick();
+    expect(claims.live().map((c) => c.key)).toEqual(["branch:ticket-fix/C1-1.1"]);
+    s.clock.t += 2 * MINUTE_MS;
+    await s.coordinator.tick();
+    expect(claims.live()).toHaveLength(0);
+    expect(s.posts[0]!.text + (s.updates.at(-1)?.text ?? "")).toContain("https://github.com/acme/api/pull/9");
   });
 
   test("two writers on one key are reported, once a day, and neither is released", async () => {

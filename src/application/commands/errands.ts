@@ -2,6 +2,7 @@
 
 import { notePrompt } from "../../domain/notePrompt.ts";
 import { closePrompt } from "../../domain/closePrompt.ts";
+import { NO_NEW_PR } from "../../domain/workerRoles.ts";
 import {
   canRaiseTickets,
   describeRepoScope,
@@ -13,6 +14,7 @@ import { logSourceOrder } from "../../domain/investigation.ts";
 import { investigatePrompt } from "../../domain/investigatePrompt.ts";
 import { fanoutPrompt } from "../../domain/fanoutPrompt.ts";
 import { readPrompt } from "../../domain/readPrompt.ts";
+import { claimsCoveringTicket, holderLine, prClaimRef, ticketFixKey, ticketJobKeys } from "../../domain/writerClaim.ts";
 import { isClaudeAuthError } from "../../domain/threadSession.ts";
 import { parseNoteArgs } from "../../domain/noteTarget.ts";
 import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
@@ -22,6 +24,9 @@ import { PERM } from "../../domain/permissions.ts";
 
 /** a ticket reads the SOP, the thread and the code, and may open a PR. */
 const TICKET_TIMEOUT_MS = 900_000;
+/** `gh pr create` or the app helper's `pr-create`, by whatever path or env prefix, the helper's path quoted or not. */
+const OPENS_PR = /\bgh pr create\b|\bgithub-app\.sh["']?\s+pr-create\b/i;
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
 
 /** Publishing reads a file and builds a page; it is not a research task. */
 const NOTE_TIMEOUT_MS = 300_000;
@@ -373,7 +378,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
     aliases: ["bug", "raise"],
     minRole: "pal",
     usage: "<what is wrong> | config [key] [value]",
-    summary: "raise a properly written, correctly routed ticket",
+    summary: "raise a properly written, correctly routed ticket (no second fix PR when a writer already holds the job)",
     run: async (ctx) => {
       const { deps, actor, channelId, threadTs, args, rest, prefix, reply } = ctx;
       const get = (k: string) => deps.settings?.get(k)?.trim() || undefined;
@@ -413,57 +418,118 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       // A preset task: full access regardless of who asked, and a long timeout -
       // it reads the SOP, the thread, the code, and may open a PR.
       const full = deps.toolPolicy?.("owner") ?? { skipPermissions: true };
-      const policy = { ...full, timeoutMs: TICKET_TIMEOUT_MS };
       const name = botNameOf(deps);
-      const params = {
-        system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, await deps.github?.whoami()),
-        messages: [{ role: "user" as const, content: report }],
-        assistantName: name,
-        policy,
-        // Not the caller's token, and not the bot's: a ticket has to read Notion,
-        // and a `claude setup-token` credential carries no claude.ai connector
-        // authorisation at all (verified: zero mcp__ tools under one). Only the
-        // host's interactive login has the connectors, so this one task uses it.
-        useHostLogin: true,
-        bill: { actor: actor.slackId, kind: "ticket", channel: channelId, threadTs },
+
+      // One writer per job: a claim held by this thread (a worker bound to it) or on a key the report names means the fix is
+      // already being written, so this ticket links to it and opens no PR. Otherwise its own fix takes a claim for the run, so a
+      // writer started meanwhile is refused instead of opening the second PR.
+      const reviewer = await deps.github?.whoami();
+      const who = { channelId, threadTs: threadTs ?? "" };
+      const claims = deps.writerClaims;
+      const now = deps.clock();
+      const covering = claims ? claimsCoveringTicket(claims.live(), who, ticketJobKeys(report)) : [];
+      const fixKey = claims && covering.length === 0 ? ticketFixKey(who, now) : undefined;
+      const inFlight = covering.map((c) => `${c.key}: ${holderLine(c, now)}`);
+      let taken = false;
+      // The PR this run opened, if any: `url` stays undefined when the run never printed it, and `pending` holds the
+      // ids of the opening commands still without a result (an `in_progress` event comes before the complete or error one).
+      let opened: { url?: string; pending: ReadonlySet<string> } | undefined;
+      const sawPr = (command: string, id: string, output?: string) => {
+        if (!OPENS_PR.test(command)) return;
+        const url = PR_URL.exec(output ?? "")?.[0] ?? opened?.url;
+        opened = { url, pending: new Set([...(opened?.pending ?? []), id]) };
+      };
+      // An opening command that errored opened nothing: forget it unless a url was already seen (an earlier one succeeded).
+      const sawPrFailed = (id: string) => {
+        if (!opened?.pending.has(id)) return;
+        const pending = new Set([...opened.pending].filter((p) => p !== id));
+        opened = opened.url || pending.size > 0 ? { url: opened.url, pending } : undefined;
+      };
+      // `complete` has no event stream: the PR url in what the run says is the only sign (a url it merely mentions only holds the claim
+      // until the PR TTL, never longer). Only a run that took the claim has a claim to keep.
+      const sawPrIn = (out: string) => {
+        const url = taken ? PR_URL.exec(out)?.[0] : undefined;
+        if (url) opened = { url, pending: new Set() };
+      };
+      // End of the run. A fix that opened a PR keeps its claim, bound to the PR, so a writer started in this thread later is still
+      // refused while it is in review (the coordinator's tick ends it after PR_CLAIM_MS); with no PR, or no thread to guard, it is released.
+      const settle = () => {
+        if (!claims || !fixKey || !taken) return;
+        if (opened && who.threadTs !== "") claims.bind([fixKey], prClaimRef(opened.url), who);
+        else claims.release(fixKey, who, false);
+      };
+      // The claim is taken inside the try, so every path out of the run settles it.
+      const takeClaim = () => {
+        const r = claims && fixKey ? claims.take([fixKey], { ...who, actor: actor.slackId }, { ticketFix: true }) : undefined;
+        taken = r?.ok === true;
+        if (r && !r.ok) inFlight.push(r.error);
       };
 
-      if (!reply) {
-        const out = await deps.llm.complete(params);
-        return out.trim() || "I could not raise that one.";
-      }
-
-      await reply(`🎫 raising a ticket for <@${actor.slackId}>`);
-      let out = "";
       try {
-        if (deps.llm.stream) {
-          const seen = new Set<string>();
-          const announce = (line: string) => {
-            if (seen.has(line)) return;
-            seen.add(line);
-            void reply(line);
-          };
-          out = await deps.llm.stream(params, (ev) => {
-            if (ev.type !== "tool" || ev.status !== "complete") return;
-            const ran = (ev.command ?? ev.title).toLowerCase();
-            if (/mcp: 🔌 [^\n]*notion-create-pages/.test(ran)) announce("📝 created the ticket");
-            if (/gh pr create\b/.test(ran)) announce("🔧 opened a PR for it");
-            if (/gh pr edit[^\n]*--add-reviewer/.test(ran)) announce("👀 asked for a review");
-          });
-        } else {
-          out = await deps.llm.complete(params);
+        takeClaim();
+        // After the take: a refused take is also "someone holds this", and the run must not be able to open the second PR.
+        const policy = {
+          ...full,
+          timeoutMs: TICKET_TIMEOUT_MS,
+          ...(inFlight.length > 0 ? { disallowedTools: [...new Set([...(full.disallowedTools ?? []), ...NO_NEW_PR])] } : {}),
+        };
+        const params = {
+          system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, reviewer, inFlight),
+          messages: [{ role: "user" as const, content: report }],
+          assistantName: name,
+          policy,
+          // Not the caller's token, and not the bot's: a ticket has to read Notion,
+          // and a `claude setup-token` credential carries no claude.ai connector
+          // authorisation at all (verified: zero mcp__ tools under one). Only the
+          // host's interactive login has the connectors, so this one task uses it.
+          useHostLogin: true,
+          bill: { actor: actor.slackId, kind: "ticket", channel: channelId, threadTs },
+        };
+        if (!reply) {
+          const out = await deps.llm.complete(params);
+          sawPrIn(out);
+          return out.trim() || "I could not raise that one.";
         }
-      } catch (err) {
-        // The known failure mode of running on the host session: it lapsed. Say
-        // that, because nothing in the thread would otherwise suggest a login.
-        if (!isClaudeAuthError(err)) throw err;
-        await reply(
-          "🔑 I could not raise that one - the login on my host has lapsed, and a ticket needs it for Notion. Someone with access to the machine needs to run `claude` there and sign in again.",
-        );
+
+        await reply(`🎫 raising a ticket for <@${actor.slackId}>`);
+        let out = "";
+        try {
+          if (deps.llm.stream) {
+            const seen = new Set<string>();
+            const announce = (line: string) => {
+              if (seen.has(line)) return;
+              seen.add(line);
+              void reply(line);
+            };
+            out = await deps.llm.stream(params, (ev) => {
+              if (ev.type === "tool") {
+                if (ev.status === "error") sawPrFailed(ev.id);
+                else sawPr(ev.command ?? ev.title, ev.id, ev.output);
+              }
+              if (ev.type !== "tool" || ev.status !== "complete") return;
+              const ran = (ev.command ?? ev.title).toLowerCase();
+              if (/mcp: 🔌 [^\n]*notion-create-pages/.test(ran)) announce("📝 created the ticket");
+              if (/gh pr create\b/.test(ran)) announce("🔧 opened a PR for it");
+              if (/gh pr edit[^\n]*--add-reviewer/.test(ran)) announce("👀 asked for a review");
+            });
+          } else {
+            out = await deps.llm.complete(params);
+            sawPrIn(out);
+          }
+        } catch (err) {
+          // The known failure mode of running on the host session: it lapsed. Say
+          // that, because nothing in the thread would otherwise suggest a login.
+          if (!isClaudeAuthError(err)) throw err;
+          await reply(
+            "🔑 I could not raise that one - the login on my host has lapsed, and a ticket needs it for Notion. Someone with access to the machine needs to run `claude` there and sign in again.",
+          );
+          return "";
+        }
+        await reply(out.trim() || "I could not raise that one.");
         return "";
+      } finally {
+        settle();
       }
-      await reply(out.trim() || "I could not raise that one.");
-      return "";
     },
   },
 ];

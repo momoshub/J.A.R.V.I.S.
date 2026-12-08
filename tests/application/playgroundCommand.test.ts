@@ -264,7 +264,7 @@ describe("a quick review never starts in a playground thread, later rounds inclu
   };
   const url = "https://github.com/momoshub/x/pull/9";
   const start = (deps: CommandDeps, threadTs: string, who = actor()) =>
-    startReview(deps, { actor: who, channelId: "C7", threadTs, url, identity: "human", botCredentialOk: true, reply: async () => {} });
+    startReview(deps, { actor: who, channelId: "C7", threadTs, url, identity: "human", reply: async () => {} });
 
   test("a round started by the review inbox (`startReview`, outside dispatchCommand) for the owner in a live playground thread is refused", async () => {
     const { deps, calls } = setup();

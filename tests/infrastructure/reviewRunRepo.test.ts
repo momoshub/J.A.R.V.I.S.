@@ -35,7 +35,7 @@ describe("review run repo", () => {
     const first = repo.claim(run, 100);
     if (!first) throw new Error("no claim");
     repo.setRequesterSlack(first.id, "U1", 101);
-    repo.setAsk(first.id, "C1", "1.1", "no-token", 101);
+    repo.setAsk(first.id, "C1", "1.1", "unknown", 101);
     for (const state of ["asking", "running", "done", "rejected"] as const) {
       repo.move(first.id, ["claimed", "asking", "running", "done", "rejected"], state, 110);
       expect(repo.claim(run, 120)).toBeUndefined();

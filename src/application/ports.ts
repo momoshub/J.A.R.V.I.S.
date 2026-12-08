@@ -133,8 +133,8 @@ export type BackgroundAgentsPort = {
   liveForThread?: (q: { channelId: string; threadTs: string }) => Promise<boolean>;
 };
 
-/** Whose credential paid: the bot's own, the caller's token, or the host login. */
-export type UsagePayer = "bot" | "caller" | "host";
+/** Whose credential paid: the bot's own or the host login. Older usage rows may say `caller` (per-user tokens, now gone). */
+export type UsagePayer = "bot" | "host";
 
 /** Told about every finished run; wired at the composition root. */
 export type UsageSink = (
@@ -167,13 +167,6 @@ export type LlmCompleteParams = {
   /** Per-call tool/sandbox policy (CLI adapter only); overrides adapter defaults. */
   readonly policy?: ToolPolicy;
   /**
-   * Run this turn on someone else's Claude Code credential (CLI adapter only).
-   * `CLAUDE_CODE_OAUTH_TOKEN` overrides whatever login the host is holding
-   * (verified: a bogus value 401s even with a valid interactive session), so
-   * this genuinely bills the person who asked, not the machine.
-   */
-  readonly oauthToken?: string;
-  /**
    * Run on whatever interactive login the host holds, rather than on any setup
    * token (CLI adapter only).
    *
@@ -181,7 +174,7 @@ export type LlmCompleteParams = {
    * authorisation - under one the CLI loads zero `mcp__` tools, verified - so a
    * task that genuinely needs a connector cannot run on one. Tickets need
    * Notion, and there is no Notion credential of our own to give them, so they
-   * run on the host session instead. Everything else keeps the explicit token, apart from a turn the
+   * run on the host session instead. Everything else keeps the bot's own token, apart from a turn the
    * owner's own message started: that one holds an owner ticket instead (`application/ownerTickets.ts`)
    * and gets the host login and the connectors without this flag (falling back to the bot's token without connectors when that login is refused).
    */

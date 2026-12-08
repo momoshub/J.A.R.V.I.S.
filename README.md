@@ -130,7 +130,7 @@ Required / notable env (see `.env.example`):
 | `DATABASE_MIGRATE_FROM` | one-time move: when `DATABASE_PATH` does not exist and this file does, the first boot fills it with a consistent snapshot of this one (the old file is only read). Unset: nothing |
 | `TOKEN_DATABASE_PATH` / `TOKEN_DATABASE_MIGRATE_FROM` | the same pair for the token database (default `data/tokens.db`) |
 | `TOKEN_KEY_PATH` | the token database key file (default `data/tokens.key`) |
-| `TOKEN_KEY_SOURCE` | `file` (default: the key is `TOKEN_KEY_PATH`, unchanged) or `keychain` (macOS only: one Keychain item, see [Per-user tokens](#per-user-claude-tokens)) |
+| `TOKEN_KEY_SOURCE` | `file` (default: the key is `TOKEN_KEY_PATH`, unchanged) or `keychain` (macOS only: one Keychain item, see [The token database key](#the-token-database-key)) |
 | `TOKEN_KEY_KEYCHAIN_SERVICE` | the Keychain item's service name (default `jarvis-token-key`); the account is the login user |
 | `DATABASE_BACKUP_DIR` | where `bin/db-backup.ts` writes snapshots (default `~/.jarvis/backups`) |
 
@@ -198,7 +198,6 @@ Every command is gated by its own `command:<name>` grant, and its sub-actions by
 | `learnings` / `relearn <id> <text>` / `unlearn <id>` | executer, admin | list, reword or delete learnings. Rewording by anyone but the owner sends the learning back to pending |
 | `review-policy [owner/repo] [first\|after\|default]` (alias `rvpolicy`) | pal, executer, admin (setting: `settings:manage`) | how a repo gets approved - see [Review policy per repo](#review-policy-per-repo) |
 | `review-agents [n\|default]` (alias `rvagents`) | pal, executer, admin (setting: `settings:manage`) | how many child agents one review may fan out to - see [How wide a review fans out](#how-wide-a-review-fans-out) |
-| `token [remove\|who]` (alias `claude-token`) | pal, executer, admin | add, replace or forget your own Claude Code token (used only by `quick-review`) - see [Your own Claude token](#your-own-claude-token) |
 | `session [reset\|on\|off]` (alias `sess`) | pal, executer, admin (on/off: `runs:stop-any`) | the CLI session this thread is talking to - see [One session per thread](#one-session-per-thread) |
 | `ticket <what is wrong>` (aliases `bug`, `raise`) | pal, executer, admin | raise a properly written, correctly routed ticket - see [Raising a ticket](#raising-a-ticket) |
 | `quick-review <pr-url\|help\|prompt> [--policy first\|after] [what to look at]` (alias `rv`) | pal, executer, admin | quick review of a PR, **when a person asks** (tag the bot with `review <pr-url>` or `approve <pr-url>`, or type this; or a review requested on GitHub starts the same one - never from a thread or a hand-back - see [Asking for a review in words](#asking-for-a-review-in-words) and [Reviews that start by themselves](#reviews-that-start-by-themselves)): read all of it, post a comment on GitHub *and* back in the thread with the blockers first and the non-blocking findings after them; request changes on a blocker only (big PRs are cloned + reviewed by child agents that split the files between them); a new push to a reviewed PR gets the next round by itself, see [Review rounds](#review-rounds). CI is read first: red requests changes before the review, a running CI gets a watcher (see [CI comes first](#ci-comes-first)). Runs full-access. |
@@ -430,7 +429,7 @@ run it with the role first and to start the worker in that folder.
 | `verifier` | the same as the reviewer, and no review | run the change in a checkout of the PR head cut with `bin/worker-checkout.sh`, run a prompt or skill change live with `bin/verify-prompt-run.ts` (never raw `claude`), comment its verdict |
 | `investigator` | edit or write a file, commit, push, merge, comment, any write to GitHub | read the repository and GitHub |
 
-A reviewer or verifier cannot reach the repository with git at all (it starts in its own home: `git -C` is denied, and `cd` out of the home, so `cd <repo> && git ...` too, is not allowed), so an allow rule for `git fetch` or `git worktree add` would never have helped. `bin/worker-checkout.sh add <pr> [sha]` (allowed to those two roles, with `remove <pr>`) fetches `pull/<pr>/head` itself, refuses a head that is not `sha`, cuts a detached checkout at `<home>/checkouts/pr-<pr>`, runs `bun install` (and in `web/`) there and prints `CHECKOUT=<folder>`: inside the home the worker can `cd`, `bun test` and `bun bin/...`. It commits, pushes and merges nothing, and the verifier brief (`bin/verify-brief.ts`) names its absolute path. A verifier proves a prompt, guide or skill change by what the model DOES (`prompt.2`), and a bare nested `claude -p` is refused in its sandbox, so `bun <repo>/bin/verify-prompt-run.ts --system-file <rendered rules> --message <text> --out <trace>` (optionally `--settings-file`, `--model`) runs one headless `claude -p` in a throwaway cwd with the host's existing login (real HOME, no token passed on, PATH/HOME/USER/TERM/TMPDIR/locale only: no GitHub or Slack token, no ticket file, no `BOT_*`/`JARVIS_*`), CLAUDE.md files, user settings, MCP, skills and auto-memory off, settings carried over are `model` and `permissions.deny`/`ask` only, tools asked for and denied (an `allow` would run for real with the host's logins), keeps the stream-json trace in `--out`, prints one line per `tool_use`, exits non-zero on a failed run, an error result or an empty stream and removes the folder. The verifier's allow rule names its own `checkouts/pr-*` and the repository (`bun bin/worker-mcp-trim.ts --role verifier` writes it); it is documentation in a worker with prompts off, and the role also allows `bun run:*`, so the rules are a convenience and not a boundary: the safety is in the helper itself (no secrets in its env, nested tools denied, a temp cwd). The network is not narrowed (claude reaches the model API).
+A reviewer or verifier cannot reach the repository with git at all (it starts in its own home: `git -C` is denied, and `cd` out of the home, so `cd <repo> && git ...` too, is not allowed), so an allow rule for `git fetch` or `git worktree add` would never have helped. `bin/worker-checkout.sh add <pr> [sha] [--repo <clone>]` (allowed to those two roles, with `remove <pr>`) fetches `pull/<pr>/head` itself, refuses a head that is not `sha`, cuts a detached checkout at `<home>/checkouts/pr-<pr>`, runs `bun install` (and in `web/`) there and prints `CHECKOUT=<folder>`: inside the home the worker can `cd`, `bun test` and `bun bin/...`. With `--repo <clone>` the same for another repository's local clone (a momoshub npm/jest one such as momoshub-be): the folder is `<home>/checkouts/<repo name>-pr-<pr>`, deps come from `npm ci` when it has a `package-lock.json`, and the reviewer, verifier and writer may run `npm ci`, `npm run test`, `npm test` and `npx jest` (no `npm install`, `npm publish` or bare `npx`); `git -C` stays denied. It commits, pushes and merges nothing, and the verifier brief (`bin/verify-brief.ts`) names its absolute path. A verifier proves a prompt, guide or skill change by what the model DOES (`prompt.2`), and a bare nested `claude -p` is refused in its sandbox, so `bun <repo>/bin/verify-prompt-run.ts --system-file <rendered rules> --message <text> --out <trace>` (optionally `--settings-file`, `--model`) runs one headless `claude -p` in a throwaway cwd with the host's existing login (real HOME, no token passed on, PATH/HOME/USER/TERM/TMPDIR/locale only: no GitHub or Slack token, no ticket file, no `BOT_*`/`JARVIS_*`), CLAUDE.md files, user settings, MCP, skills and auto-memory off, settings carried over are `model` and `permissions.deny`/`ask` only, tools asked for and denied (an `allow` would run for real with the host's logins), keeps the stream-json trace in `--out`, prints one line per `tool_use`, exits non-zero on a failed run, an error result or an empty stream and removes the folder. The verifier's allow rule names its own `checkouts/pr-*` and the repository (`bun bin/worker-mcp-trim.ts --role verifier` writes it); it is documentation in a worker with prompts off, and the role also allows `bun run:*`, so the rules are a convenience and not a boundary: the safety is in the helper itself (no secrets in its env, nested tools denied, a temp cwd). The network is not narrowed (claude reaches the model API).
 
 Deny rules are enforced by the session before a tool runs, whatever its permission mode (checked on Claude Code 2.1.285 against `git push`, `gh pr merge` and a merge through `gh api`, also behind a `GH_TOKEN=$(...)` assignment and through `cd <repo> && git ...`, which is how a worker reaches the repository: `git -C` is not allowed). The allow list only
 matters in a permission mode that asks: there a command in neither list asks for
@@ -540,8 +539,8 @@ comments). Unverified until set up on the host: unlike the local database server
 
 A ticket is the one task that needs a claude.ai connector (Notion), and a
 `claude setup-token` credential carries **no connector authorisation at all** -
-under one the CLI loads zero `mcp__` tools. That applies to the bot's own token
-and to every per-user token alike, so a ticket cannot run on either.
+under one the CLI loads zero `mcp__` tools. That applies to the bot's own token,
+so a ticket cannot run on it.
 
 With no Notion credential of our own, the ticket spawn removes
 `CLAUDE_CODE_OAUTH_TOKEN` from the child environment and runs on whatever
@@ -577,6 +576,17 @@ It also goes and gets the evidence: the rest of the thread, the screenshots
 (opened and read), the logs, the code. A ticket that names the failing endpoint
 is worth ten that say "it is broken". Where it does not know something it leaves
 the field out and says so, rather than inventing an account id.
+
+A small fix may also get a PR, but never a second one: if a writer already holds
+the job (a claim bound to the same thread, or on a `bug:` / `journey:` / `branch:`
+key the report names) the ticket opens no PR and links the existing worker and PR
+instead, and when it does fix it takes a claim for the run so a writer started
+meanwhile in the same thread is refused, and keeps that claim after the run when
+it opened a PR (12 hours, or until someone runs `claim release` on it) so a writer
+started while the PR is in review does not open a second one. A run that is not
+allowed a PR is also refused `gh pr create` by its tool policy, not just asked not
+to. A writer in another thread can still take a `bug:` key the report named while
+the ticket runs, and a PR closed by hand keeps its claim until the 12 hours pass.
 
 When the issue is not trivial it adds a short **Risk** section, and that section
 is *measured*: "47 accounts hit this in the last 24h, rising" rather than
@@ -631,6 +641,12 @@ nothing is approved (so the review is not written as a formality), and once it
 finishes the approval is decided by **asking GitHub** for the PR's review
 decision rather than inferring it - `CHANGES_REQUESTED` means no approval, and
 it says so in the thread.
+
+Every approval the bot submits carries its reason as the review body (never an empty
+approve), and the thread gets one line per PR with the verdict, the reason and the
+link. A PR that conflicts with its base is never approved - it is skipped with
+"conflicts with base" - and one whose mergeability GitHub has not worked out yet is
+re-read a few times, then treated as not approvable.
 
 ### CI comes first
 
@@ -1104,7 +1120,7 @@ else's session is touched. Background agents started with the Agent tool run
 inside the turn and end with it.
 
 Your own turn is yours to stop. Stopping someone else's takes an admin, because
-a turn is their work and - with per-user tokens - their money. A button that
+a turn is their work. A button that
 outlived its run says so rather than failing: it sat in the channel while the
 work finished on its own.
 
@@ -1560,14 +1576,13 @@ for that one repository, limited to what a review needs and revoked when it ends
 - **One thread per PR**, in the review inbox channel (`review-inbox channel
   #channel`): the first event opens it, every later one - another request, a
   comment, a change request, an approval - goes into it, and the review runs in it.
-- **Whose token**: the requester's own Claude token, for a GitHub login linked to
-  them with `review-inbox link <login>` (a name match tags them in the thread but
-  never bills them). The owner is the exception: the bot's own credential is theirs,
-  so a review the owner asked for runs at once, with no token and no question (it is not followed for later rounds: ask again after a push). If
-  anybody else has no token, or the login is not linked, nothing runs: the thread asks the owner, with
-  Approve / Reject buttons. Only the owner's press counts. Approve runs it on the
-  owner's token (the bot's own credential if the owner has none); Reject leaves a
-  short note and nothing runs.
+- **Who it runs as**: the requester, for a GitHub login linked to them with
+  `review-inbox link <login>` (a name match tags them in the thread but never runs
+  a review as them); their role has to hold `command:quick-review`. The review
+  itself runs on the bot's own Claude login, like every other turn. If the login
+  is not linked, or the requester is unknown, nothing runs: the thread asks the
+  owner, with Approve / Reject buttons. Only the owner's press counts. Approve
+  runs it as the owner; Reject leaves a short note and nothing runs.
 - **Once per head**: one review per PR head commit per identity. A redelivery, a
   second poll or a re-request on the same head never runs twice. A push after the
   review needs no new request: the PR is followed and gets the next round, see
@@ -1587,11 +1602,10 @@ review requested on GitHub also starts one, see
   in a DM thread), as long as the message opens with the bot's tag;
 - type the command: `//bot quick-review <pr-url>` (alias `rv`, slash `/rv`).
 
-Any allowlisted human may ask (`pal`, `executer`, `admin`, `owner`: the command
-is `pal`+, and `pal` is the lowest role). The tag has to open the message, the
+Who may ask is a role grant (`command:quick-review`); see `role show`. The tag has to open the message, the
 first word after it has to be `review` or `approve`, and it has to carry a real
-pull request url - anything vaguer stays a conversation, because a review spends
-the asker's own credential rather than being free.
+pull request url - anything vaguer stays a conversation, because a review is the
+long, expensive job and is never free.
 
 It is never run for anything the bot or a thread's own flow started: not for the
 brain (`jarvis-run.sh` refuses `quick-review`, and the prompt says so), not for a
@@ -1612,61 +1626,27 @@ sentence does not. "can you please" is not guidance, and guessing which half of
 a sentence was meant as an instruction is worse than not trying - typed with the
 prefix, the free text is the steering note.
 
-## Your own Claude token
+## Which Claude login a review runs on
 
-`quick-review` runs the Claude Code CLI, and the CLI bills whoever's token it is
-holding. Running every review on the bot's credential puts the whole team's
-usage on one account, so a review runs on **the caller's own token** instead,
-and refuses to start without one.
+`quick-review`, and the reviews that start by themselves (a request on GitHub, a
+later round of a followed PR), run on **the bot's own Claude login**, exactly like
+every other turn. There are no per-user Claude tokens: the `token` command, the
+"I need your token" button and modal, and the per-user token store are gone, and
+nobody is asked for a token before a review. Who may run a review is decided by
+the role grant `command:quick-review`, nothing else.
 
-Mint one with the Claude Code CLI:
+If a review hits an authentication failure, the bot does not post the CLI's
+error. It says in one line that its own Claude login was refused and that someone
+with access to the machine has to renew it.
 
-```
-claude setup-token
-```
+## The token database key
 
-It opens a browser, logs you in, and prints a token starting with
-`sk-ant-oat01-`. Paste it into the box the bot opens - the button on its "I need
-your token" message, or `/<slash> token` any time. **Never type a token as a
-Slack message**: the bot only ever accepts one through a modal, whose input is
-not a message, is not in anyone's history or search, and never reaches the bot's
-own conversation memory. A token pasted into a channel should be treated as
-burned and rotated.
-
-Submitting a token also resumes whatever it interrupted - the button carries the
-command, so the review you asked for runs the moment the token lands.
-
-**You are asked once.** The full walkthrough goes out one time per person; a
-later review with still no token gets a single line pointing back at the box
-rather than the whole thing again. Adding (or removing) a token resets that, so
-someone who clears theirs gets a proper ask next time.
-
-There is **no fallback to the bot's own credential** for a review - except for the
-owner, whose credential it is. For everybody else no token, no
-review - and when a caller's token is in play it *replaces* the bot's in the
-child process rather than being added alongside it, so the bot's token is not in
-that environment at all, including for anything the run spawns in turn.
-
-A token on file runs **`quick-review` and nothing else**. Chat and chat commands
-always run on the bot's own credential, even for someone who has
-a token stored, so a revoked or expired token can never break an ordinary turn.
-
-If a review hits an authentication failure on your token, the bot does not post
-the CLI's error. It says in one line that your Claude token no longer works and
-offers the same button as the first ask; pasting a new token replaces the old one.
-The stored token is not deleted automatically.
-
-```
-/<slash> token           add or replace yours (opens the box)
-/<slash> token remove    forget it; your next review will ask again
-/<slash> token who       admins: who has given me one (never the token itself)
-```
-
-Tokens live in their own database (`TOKEN_DATABASE_PATH`, default
-`data/tokens.db`), encrypted with AES-256-GCM under a key in `TOKEN_KEY_PATH`
+`TOKEN_DATABASE_PATH` (default `data/tokens.db`) holds the shared 2FA setup keys of
+the `2fa` command, encrypted with AES-256-GCM under a key in `TOKEN_KEY_PATH`
 (default `data/tokens.key`). Keep the database outside the checkout like the main
 one; **the key is gitignored**, so a backup of it is ciphertext and a copy taken
-from anywhere but the host opens nothing.
+from anywhere but the host opens nothing. An older database may still carry the
+per-user Claude token tables: they are dropped at boot, and the 2FA keys stay.
 
 On macOS the key can live in the login Keychain instead of a file:
 `TOKEN_KEY_SOURCE=keychain` (service `TOKEN_KEY_KEYCHAIN_SERVICE`, default
@@ -1677,11 +1657,11 @@ On macOS the key can live in the login Keychain instead of a file:
   back and compared byte for byte, and only then is the file deleted. A mismatch
   aborts the boot and keeps the file.
 - Item missing, no file: a fresh key is created only if the token database has no
-  rows. If it has rows, the boot fails: a new key over existing ciphertext would
-  orphan every token, so restore the key instead.
+  2FA keys. If it has some, the boot fails: a new key over existing ciphertext would
+  orphan every one, so restore the key instead.
 - Keychain locked or unreachable (e.g. a reboot before login): the boot
-  **continues**, with per-user tokens and 2FA seeds switched off until the next
-  restart. Reviews then say there is nowhere to keep a token, and the log has one
+  **continues**, with 2FA seeds switched off until the next
+  restart. `2fa` then says there is nowhere to keep a key, and the log has one
   `[token-key] WARNING` line naming the cause. Unlock the Keychain and restart.
 
 The key is written through `security -i` on stdin, so it never appears in a
@@ -1730,9 +1710,9 @@ GitHub) is followed, except a run on the bot's own credential (the owner's token
 by itself:
 
 - **Same thread, same person, same identity**: the round is posted in the thread
-  the review was in, on the asker's own Claude token, as the same GitHub identity
-  (the account or the app). No token on file, or the asker is off the access list:
-  nothing runs, and the thread gets one line.
+  the review was in, as the same asker and the same GitHub identity (the account or
+  the app). If the asker is off the access list: nothing runs, and the thread gets
+  one line.
 - **Debounced**: it starts once the head has been still for 2 minutes, so a burst
   of pushes is one round. Never two rounds of a PR at once.
 - **A round says so**: its comment starts with `round N (abc1234..def5678)` and
@@ -1757,7 +1737,7 @@ actual system prompt it runs on, which is no secret - it is in this repository.
 
 Both exist because the question used to cost a review: asked to explain itself,
 the bot ran `quick-review help`, took the word "help" as a target, and spent minutes
-reviewing a pull request by that name on the asker's own credential. An argument
+reviewing a pull request by that name. An argument
 now has to look like a pull request - a url, `owner/repo#123`, or a bare number -
 before anything expensive starts.
 
@@ -1946,7 +1926,7 @@ bun bin/probe-harness.ts --base old/SKILL.md --candidate new/SKILL.md --runs 3 -
 | `--base <file>` + `--candidate <file>` | - | two texts instead of `--path` |
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
-| `--max-cases <n>` | 5 (max 10) | cases used, in file-name order |
+| `--max-cases <n>` | 5 (max 12) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
 | `--dry-run` | off | print the plan and estimate, call nothing |

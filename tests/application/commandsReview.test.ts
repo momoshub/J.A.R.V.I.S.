@@ -6,125 +6,75 @@ import { createSelfIssueRepo } from "../../src/infrastructure/db/selfIssueRepo.t
 import { dispatchCommand, isQuietCommand, listCommandInfo } from "../../src/application/commands.ts";
 import { claudeAuthError } from "../../src/domain/threadSession.ts";
 import type { LlmPort } from "../../src/application/ports.ts";
-import { OWNER, db, actor, slackCalls, build, everyoneHasToken } from "./commandsFixture.ts";
+import { db, actor, slackCalls, build } from "./commandsFixture.ts";
 
-describe("reviews run on the caller's own Claude token", () => {
+describe("reviews run on the bot's own default login", () => {
   const PR = "https://github.com/o/r/pull/1";
-  const TOKEN = `sk-ant-oat01-${"a".repeat(48)}`;
 
-  const withTokens = (stored?: Record<string, string>) => {
-    const map = new Map(Object.entries(stored ?? {}));
-    const asks = new Set<string>();
+  const withLlm = () => {
     const deps = build();
     deps.settings = createSettingsRepo(db);
-    deps.claudeTokens = {
-      get: (id) => map.get(id),
-      has: (id) => map.has(id),
-      set: (id, t) => {
-        map.set(id, t);
-        asks.delete(id);
-      },
-      remove: (id) => {
-        map.delete(id);
-        asks.delete(id);
-      },
-      count: () => map.size,
-      list: () => [...map.keys()].map((slackId) => ({ slackId, updatedAt: 0 })),
-      asked: (id) => asks.has(id),
-      markAsked: (id) => {
-        asks.add(id);
-      },
-    };
-    let seen: string | undefined;
+    let calls = 0;
     let system = "";
+    let hostLogin: boolean | undefined;
     deps.llm = {
       complete: async (p) => {
-        seen = p.oauthToken;
+        calls++;
         system = p.system;
+        hostLogin = p.useHostLogin;
         return "the review";
       },
     };
-    return { deps, map, token: () => seen, sys: () => system };
+    return { deps, calls: () => calls, hostLogin: () => hostLogin, sys: () => system };
   };
 
-  test("with a token on file, the review runs on it", async () => {
-    const { deps, token } = withTokens({ [OWNER]: TOKEN });
-    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
-    expect(token()).toBe(TOKEN);
-  });
-
-  test("without one the review does not run - the ask goes out with a button", async () => {
-    const { deps, token } = withTokens();
+  test("quick-review runs with no token stored for anyone, and asks for none", async () => {
+    const { deps, calls, hostLogin } = withLlm();
     const lines: string[] = [];
-    const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
+    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
       reply: async (t: string) => {
         lines.push(t);
       },
       threadTs: "111.1",
     });
 
-    expect(out).toBe(""); // posted into the thread, not returned
-    expect(token()).toBeUndefined(); // the brain never started
-    const ask = slackCalls.posts[slackCalls.posts.length - 1];
-    expect(ask?.text).toContain("claude setup-token");
-    expect(ask?.threadTs).toBe("111.1");
-    expect(ask?.by).toBe("command"); // command output, not Jarvis talking
-    // the button carries the command, so submitting a token resumes it
-    const button = slackCalls.buttons[slackCalls.buttons.length - 1] ?? "";
-    expect(button).toContain("claude_token_add");
-    expect(button).toContain(PR);
+    expect(calls()).toBe(1); // the brain started
+    expect(hostLogin()).toBeUndefined(); // on the bot's own credential, like every other turn
+    const everything = [...lines, ...slackCalls.posts.map((p) => p.text)].join("\n");
+    expect(everything).not.toContain("setup-token");
+    expect(everything.toLowerCase()).not.toContain("your own claude code token");
+    expect(slackCalls.buttons).toHaveLength(0); // no "paste my token" button
   });
 
-  test("nobody is asked twice - the second attempt points at the box they have", async () => {
-    const { deps } = withTokens();
-    const reply = async () => {};
-    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, { reply });
-    const asks = slackCalls.posts.filter((p) => p.text.includes("claude setup-token")).length;
-    expect(asks).toBe(1);
-
-    const again = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, { reply });
-    expect(again).toContain("still waiting");
-    // and no second walkthrough went into the channel
-    expect(slackCalls.posts.filter((p) => p.text.includes("claude setup-token")).length).toBe(1);
-
-    // answering resets it, so removing a token later earns a fresh ask
-    deps.claudeTokens!.set(OWNER, TOKEN);
-    deps.claudeTokens!.remove(OWNER);
-    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, { reply });
-    expect(slackCalls.posts.filter((p) => p.text.includes("claude setup-token")).length).toBe(2);
-  });
-
-  test("with no token store at all it refuses rather than using the bot's own", async () => {
-    const { deps, token } = withTokens();
-    deps.claudeTokens = undefined;
-    const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
-    expect(out).toContain("only ever runs on the caller's own");
-    expect(token()).toBeUndefined(); // the brain never started
-  });
-
-  test("with no button to offer, the guidance is still returned in words", async () => {
-    const { deps } = withTokens();
+  test("it runs the same with no Slack to post into", async () => {
+    const { deps, calls } = withLlm();
     deps.slack = undefined;
     const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
-    expect(out).toContain("claude setup-token");
-    expect(out).toContain("token");
+    expect(calls()).toBe(1);
+    expect(out).toContain("the review");
+    expect(out).not.toContain("setup-token");
   });
 
-  test("a chat command of theirs does not use it, whoever asks", async () => {
-    const { deps, token } = withTokens({ [OWNER]: TOKEN });
-    await dispatchCommand(deps, actor(), "C1", "ask hello");
-    expect(token()).toBeUndefined();
-
-    const pal = actor({ slackId: "U0PAL0003", role: "pal" });
+  test("a pal's review runs on the bot's login as well", async () => {
+    const { deps, calls } = withLlm();
+    const pal = actor({ slackId: "U0PAL0004", role: "pal" });
     deps.users.upsert(pal);
-    await dispatchCommand(deps, pal, "C1", "ask hello");
-    expect(token()).toBeUndefined();
+    // `command:quick-review` is a role grant: with it, nothing else is needed
+    const book = seededBook({ commands: listCommandInfo().map((c) => ({ name: c.name, minRole: c.minRole })) });
+    deps.roles = staticBook(book.list().filter((r) => r.name !== "owner").map((r) => (r.name === "pal" ? { ...r, grants: [...r.grants, "command:quick-review"] } : r)));
+    await dispatchCommand(deps, pal, "C1", `rv ${PR}`, { reply: async () => {}, threadTs: "111.1" });
+    expect(calls()).toBe(1);
+    expect(slackCalls.buttons).toHaveLength(0);
+  });
+
+  test("the per-user token command is gone", () => {
+    expect(listCommandInfo().map((c) => c.name)).not.toContain("token");
   });
 
   test("read is a tool: no reply wired means the content comes back", async () => {
     // it is one step of a larger job, so the brain gets the document to work
     // with rather than the thread getting the document posted into it
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     deps.llm = { complete: async () => "the page says X" };
     const lines: string[] = [];
     // no `reply` - the shape the command bridge now uses for tool-like commands
@@ -162,7 +112,7 @@ describe("reviews run on the caller's own Claude token", () => {
   });
 
   test("users lists names and ids without tagging anyone", async () => {
-    const { deps } = withTokens({});
+    const { deps } = withLlm();
     const out = await dispatchCommand(deps, actor(), "C1", "users");
     expect(out).not.toContain("<@");
   });
@@ -183,7 +133,7 @@ describe("reviews run on the caller's own Claude token", () => {
   test("read is a grant, and a refusal names the roles that hold it", async () => {
     // owner-only made it useless for the case it exists for: a teammate asking
     // it to follow a document the team shares - so who may run it is the owner's to grant
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     const pal = actor({ slackId: "U0PAL77", role: "pal" });
     deps.users.upsert(pal);
     const link = "https://app.notion.com/p/handbook-1a2b3c4d5e6f7081920a1b2c3d4e5f61";
@@ -206,7 +156,7 @@ describe("reviews run on the caller's own Claude token", () => {
   test("read runs on the host login, and is open to admins by default", async () => {
     // it reads with the authorising human's Slack access, so anyone who can run
     // it can read anything that person can
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     let seen: { useHostLogin?: boolean; system?: string } = {};
     deps.llm = {
       complete: async (p) => {
@@ -227,30 +177,29 @@ describe("reviews run on the caller's own Claude token", () => {
   });
 
   test("read needs something to read", async () => {
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     expect(await dispatchCommand(deps, actor(), "C1", "read")).toContain("Read what?");
   });
 
   test("investigate runs on the host login, where the connectors are", async () => {
     // Datadog and its RUM data come from the account's connectors, which a
-    // setup token - the bot's or a caller's - carries none of
-    const { deps } = withTokens({ [OWNER]: TOKEN });
-    let seen: { oauthToken?: string; useHostLogin?: boolean; system?: string } = {};
+    // setup token carries none of
+    const { deps } = withLlm();
+    let seen: { useHostLogin?: boolean; system?: string } = {};
     deps.llm = {
       complete: async (p) => {
-        seen = { oauthToken: p.oauthToken, useHostLogin: p.useHostLogin, system: p.system };
+        seen = { useHostLogin: p.useHostLogin, system: p.system };
         return "here is what happened";
       },
     };
     const out = await dispatchCommand(deps, actor(), "C1", "investigate why did /home crash");
     expect(seen.useHostLogin).toBe(true);
-    expect(seen.oauthToken).toBeUndefined();
     expect(seen.system).toContain("why did /home crash");
     expect(out).toBe("here is what happened");
   });
 
   test("investigate needs a question, and somewhere to look", async () => {
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     expect(await dispatchCommand(deps, actor(), "C1", "investigate")).toContain("What should I look into?");
 
     deps.settings!.set("log_sources", "");
@@ -259,7 +208,7 @@ describe("reviews run on the caller's own Claude token", () => {
   });
 
   test("fanout hands the job to the coordinator prompt", async () => {
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     let system = "";
     deps.llm = {
       complete: async (p) => {
@@ -274,12 +223,12 @@ describe("reviews run on the caller's own Claude token", () => {
   });
 
   test("fanout needs a job", async () => {
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     expect(await dispatchCommand(deps, actor(), "C1", "fanout")).toContain("What should the agents work on?");
   });
 
   test("fanout is not open to a pal, since workers bill the host login", async () => {
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     let called = false;
     deps.llm = { complete: async () => { called = true; return "x"; } };
     const pal = actor({ slackId: "U0PAL0001", role: "pal" });
@@ -289,24 +238,23 @@ describe("reviews run on the caller's own Claude token", () => {
   });
 
   test("a ticket runs on the host login, never on a setup token", async () => {
-    // tickets need Notion, and no setup token - the bot's or a caller's - carries
+    // tickets need Notion, and no setup token carries
     // any claude.ai connector authorisation
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     deps.settings!.set("ticket_tracker", "https://notion.so/tracker");
-    let seen: { oauthToken?: string; useHostLogin?: boolean } = {};
+    let seen: { useHostLogin?: boolean } = {};
     deps.llm = {
       complete: async (p) => {
-        seen = { oauthToken: p.oauthToken, useHostLogin: p.useHostLogin };
+        seen = { useHostLogin: p.useHostLogin };
         return "raised";
       },
     };
     await dispatchCommand(deps, actor(), "C1", "ticket the webhook retries are dropping");
     expect(seen.useHostLogin).toBe(true);
-    expect(seen.oauthToken).toBeUndefined();
   });
 
   test("a lapsed host login is named, not reported as a failed ticket", async () => {
-    const { deps } = withTokens({ [OWNER]: TOKEN });
+    const { deps } = withLlm();
     deps.settings!.set("ticket_tracker", "https://notion.so/tracker");
     deps.llm = {
       complete: async () => {
@@ -326,62 +274,31 @@ describe("reviews run on the caller's own Claude token", () => {
 
   test("a word that is not a PR never reaches the brain", async () => {
     // the bug: `review help` ran a full review of a pull request called "help"
-    const { deps, token } = withTokens({ [OWNER]: TOKEN });
+    const { deps, calls } = withLlm();
     for (const line of ["rv the", "rv acme-api", "rv please have a look"]) {
       const out = await dispatchCommand(deps, actor(), "C1", line);
       expect(out).toContain("Which PR?");
     }
-    expect(token()).toBeUndefined(); // nothing expensive was spawned
+    expect(calls()).toBe(0); // nothing expensive was spawned
   });
 
   test("review help explains itself instead of reviewing something called help", async () => {
-    const { deps, token } = withTokens({ [OWNER]: TOKEN });
+    const { deps, calls } = withLlm();
     const out = await dispatchCommand(deps, actor(), "C1", "rv help");
     expect(out).toContain("How I review a PR");
-    expect(out).toContain("asker's own* Claude token");
-    expect(token()).toBeUndefined();
+    expect(out).toContain("runs on my own Claude login");
+    expect(out).not.toContain("token");
+    expect(calls()).toBe(0);
 
     const prompt = await dispatchCommand(deps, actor(), "C1", "rv prompt");
     expect(prompt).toContain("doing a real code review");
-    expect(token()).toBeUndefined();
+    expect(calls()).toBe(0);
   });
 
   test("a shorthand the brain can resolve is still allowed through", async () => {
-    const { deps, sys } = withTokens({ [OWNER]: TOKEN });
+    const { deps, sys } = withLlm();
     await dispatchCommand(deps, actor(), "C1", "rv acme/acme-api#13600");
     expect(sys()).toContain("acme/acme-api#13600");
-  });
-
-  test("token who lists the people who gave me one, and is admin-only", async () => {
-    // it used to answer with the usage line: the catch-all sat above this branch
-    const { deps } = withTokens({ [OWNER]: TOKEN });
-    const out = await dispatchCommand(deps, actor(), "C1", "token who");
-    expect(out).toContain(`<@${OWNER}>`);
-    expect(out).toContain("1 person has");
-    expect(out).not.toContain("to add or replace one");
-    expect(out).not.toContain(TOKEN);
-
-    const pal = actor({ slackId: "U0PAL0005", role: "pal" });
-    deps.users.upsert(pal);
-    expect(await dispatchCommand(deps, pal, "C1", "token who")).toContain("You are not allowed");
-  });
-
-  test("token who says plainly when nobody has one", async () => {
-    const { deps } = withTokens();
-    const out = await dispatchCommand(deps, actor(), "C1", "token list");
-    expect(out).toContain("Nobody has given me a token yet");
-    expect(out).toContain("nobody can run a review");
-  });
-
-  test("token reports what is on file and forgets it on request", async () => {
-    const { deps } = withTokens({ [OWNER]: TOKEN });
-    expect(await dispatchCommand(deps, actor(), "C1", "token")).toContain("…aaaa");
-    expect(await dispatchCommand(deps, actor(), "C1", "token remove")).toContain("Forgotten");
-    expect(await dispatchCommand(deps, actor(), "C1", "token remove")).toContain("did not have");
-    // and it never asks anyone to type one into a channel
-    const asked = await dispatchCommand(deps, actor(), "C1", "token");
-    expect(asked).toContain("claude setup-token");
-    expect(asked).not.toContain("token <");
   });
 });
 
@@ -570,9 +487,9 @@ describe("per-repo review policy", () => {
     const { deps, calls, lines, reply } = withPolicy();
     const order: string[] = [];
     const approve = deps.github!.approve;
-    deps.github!.approve = async (url) => {
+    deps.github!.approve = async (url, body) => {
       order.push("approve");
-      return approve(url);
+      return approve(url, body);
     };
     const llm = deps.llm!;
     deps.llm = {
@@ -591,6 +508,33 @@ describe("per-repo review policy", () => {
     expect(lines.findIndex((l) => l.startsWith("✅ approved"))).toBeGreaterThan(lines.indexOf("the review"));
   });
 
+  test("a PR that conflicts with its base is never approved: the thread says why, with the link", async () => {
+    const { deps, calls, lines, reply } = withPolicy();
+    deps.github!.mergeability = async () => ({ mergeable: false, state: "dirty" });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
+    expect(calls).toEqual([]);
+    expect(lines).toContain(`⏭️ not approving ${OTHER} - conflicts with base`);
+    expect(lines.some((l) => l.startsWith("✅ approved"))).toBe(false);
+  });
+
+  test("approve-first: a conflicting PR is skipped up front too, with the reason in the thread", async () => {
+    const { deps, calls, lines, reply } = withPolicy();
+    deps.github!.mergeability = async () => ({ mergeable: false, state: "dirty" });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER} --policy first`, { reply });
+    expect(calls).toEqual([]);
+    expect(lines).toContain(`⏭️ not approving ${OTHER} - conflicts with base`);
+  });
+
+  test("an approval carries its reason as the review body and in the thread line", async () => {
+    const { deps, lines, reply } = withPolicy();
+    const bodies: string[] = [];
+    deps.github!.approve = async (_url, body) => (bodies.push(body), { ok: true });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.trim()).not.toBe("");
+    expect(lines).toContain(`✅ approved ${OTHER} - ${bodies[0]}`);
+  });
+
   test("a blocked review on the default policy is never approved", async () => {
     const { deps, calls, lines, reply } = withPolicy("CHANGES_REQUESTED");
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
@@ -604,7 +548,7 @@ describe("per-repo review policy", () => {
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
     expect(calls).toEqual([OTHER]);
     expect(lines[0]).toContain("reviewing");
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`);
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `);
   });
 
   test("on approve-after nothing is approved up front", async () => {
@@ -689,7 +633,7 @@ describe("per-repo review policy", () => {
     deps.users.upsert(exec);
     await dispatchCommand(deps, exec, "C1", `rv ${OTHER} --policy first`, { reply });
     expect(lines[0]).toContain("reviewing");
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`);
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `);
     expect(calls).toEqual([OTHER]);
   });
 
@@ -735,7 +679,7 @@ describe("per-repo review policy", () => {
     await dispatchCommand(deps, actor(), "C1", "review-policy acme/acme-api first");
 
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`); // still approved up front, after "reviewing"
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `); // still approved up front, after "reviewing"
     expect(calls).toEqual([OTHER]);
   });
 
@@ -773,7 +717,7 @@ describe("per-repo review policy", () => {
     await dispatchCommand(deps, actor(), "C1", "review-policy acme/acme-api first");
     lines.length = 0;
     await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
-    expect(lines[1]).toBe(`✅ approved ${OTHER}`);
+    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `);
   });
 
   test("an author hold blocks an executer's --policy first", async () => {
@@ -995,39 +939,59 @@ describe("inner-child command", () => {
   });
 });
 
-describe("a stored Claude token runs quick-review and nothing else", () => {
-  test("ask and btw run on the bot's credential even with a token on file", async () => {
-    const deps = build();
-    deps.claudeTokens = everyoneHasToken();
-    const seen: (string | undefined)[] = [];
-    deps.llm = {
-      complete: async (p) => {
-        seen.push(p.oauthToken);
-        return "answer";
-      },
-    };
-    await dispatchCommand(deps, actor(), "C1", "ask what is 2+2");
-    await dispatchCommand(deps, actor(), "C1", "btw what is 3+3", { threadTs: "111.1" });
-    expect(seen).toEqual([undefined, undefined]);
+describe("a refused login on a review", () => {
+  const PR = "https://github.com/o/r/pull/1";
+
+  const failing = (): LlmPort => ({
+    complete: async () => {
+      throw claudeAuthError();
+    },
+    stream: async () => {
+      throw claudeAuthError();
+    },
   });
 
-  describe("an auth failure on the caller's token", () => {
-    const PR = "https://github.com/o/r/pull/1";
-    
-    const failing = (): LlmPort => ({
-      complete: async () => {
-        throw claudeAuthError();
+  test("live: one plain line about the bot's login, never the raw CLI error, and no token button", async () => {
+    const deps = build();
+    deps.settings = createSettingsRepo(db);
+    deps.llm = failing();
+    const lines: string[] = [];
+    const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
+      reply: async (t: string) => {
+        lines.push(t);
       },
-      stream: async () => {
-        throw claudeAuthError();
-      },
+      threadTs: "111.1",
     });
 
-    test("live: one plain line with the add-token button, never the raw CLI error", async () => {
+    expect(out).toContain("my Claude login was refused");
+    expect(out).not.toContain("Failed to authenticate");
+    expect(out).not.toContain("401");
+    expect(slackCalls.buttons).toHaveLength(0);
+  });
+
+  test("with nowhere to post, the returned text is the same line", async () => {
+    const deps = build();
+    deps.settings = createSettingsRepo(db);
+    deps.llm = failing();
+    const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
+    expect(out).toContain("my Claude login was refused");
+    expect(out).not.toContain("Failed to authenticate");
+  });
+
+  // The real claudeCli stream rejects with the typed auth error on the CLI's own refusal.
+  for (const aborted of [false, true]) {
+    test(`live: a stream that REJECTS with the 401${aborted ? " after an aborted event" : ""} gets the plain line`, async () => {
       const deps = build();
       deps.settings = createSettingsRepo(db);
-      deps.claudeTokens = everyoneHasToken();
-      deps.llm = failing();
+      deps.llm = {
+        complete: async () => {
+          throw claudeAuthError();
+        },
+        stream: async (_p, sink) => {
+          if (aborted) sink({ type: "aborted", reason: "it exited with code 1" });
+          throw claudeAuthError();
+        },
+      };
       const lines: string[] = [];
       const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
         reply: async (t: string) => {
@@ -1036,129 +1000,65 @@ describe("a stored Claude token runs quick-review and nothing else", () => {
         threadTs: "111.1",
       });
 
-      expect(out).toBe("");
-      const ask = slackCalls.posts[slackCalls.posts.length - 1];
-      expect(ask?.text).toContain("no longer works");
-      expect(ask?.threadTs).toBe("111.1");
-      const button = slackCalls.buttons[slackCalls.buttons.length - 1] ?? "";
-      expect(button).toContain("claude_token_add");
-      expect(button).toContain(PR);
+      expect(out).toContain("my Claude login was refused");
       const everything = [...lines, ...slackCalls.posts.map((p) => p.text)].join("\n");
       expect(everything).not.toContain("Failed to authenticate");
-      expect(everything).not.toContain("401");
-    });
-
-    test("it asks again even when the full ask already went out once", async () => {
-      const deps = build();
-      deps.settings = createSettingsRepo(db);
-      deps.claudeTokens = { ...everyoneHasToken(), asked: () => true };
-      deps.llm = failing();
-      await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, { reply: async () => {}, threadTs: "111.1" });
-      expect(slackCalls.buttons[slackCalls.buttons.length - 1] ?? "").toContain("claude_token_add");
-    });
-
-    test("with nowhere to post, the returned text is the friendly line, not the CLI error", async () => {
-      const deps = build();
-      deps.settings = createSettingsRepo(db);
-      deps.claudeTokens = everyoneHasToken();
-      deps.llm = failing();
-      const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
-      expect(out).toContain("no longer works");
-      expect(out).not.toContain("Failed to authenticate");
-    });
-
-    // The real claudeCli stream rejects with the typed auth error on the CLI's own refusal.
-    
-    for (const aborted of [false, true]) {
-      test(`live: a stream that REJECTS with the 401${aborted ? " after an aborted event" : ""} gets the friendly line and button`, async () => {
-        const deps = build();
-        deps.settings = createSettingsRepo(db);
-        deps.claudeTokens = everyoneHasToken();
-        deps.llm = {
-          complete: async () => {
-            throw claudeAuthError();
-          },
-          stream: async (_p, sink) => {
-            if (aborted) sink({ type: "aborted", reason: "it exited with code 1" });
-            throw claudeAuthError();
-          },
-        };
-        const lines: string[] = [];
-        const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
-          reply: async (t: string) => {
-            lines.push(t);
-          },
-          threadTs: "111.1",
-        });
-
-        expect(out).toBe("");
-        expect(slackCalls.posts[slackCalls.posts.length - 1]?.text).toContain("no longer works");
-        expect(slackCalls.buttons[slackCalls.buttons.length - 1] ?? "").toContain("claude_token_add");
-        const everything = [...lines, ...slackCalls.posts.map((p) => p.text)].join("\n");
-        expect(everything).not.toContain("Failed to authenticate");
-        expect(everything).not.toContain("did not finish");
-      });
-    }
-
-    test("a short review that mentions 401/auth is posted as the review, with no token button", async () => {
-      const deps = build();
-      deps.settings = createSettingsRepo(db);
-      deps.claudeTokens = everyoneHasToken();
-      const review = `✅ approved ${PR} - no blockers. The middleware now returns 401 when the auth header is missing, and the new test covers it.`;
-      deps.llm = { complete: async () => review, stream: async () => review };
-      const lines: string[] = [];
-      await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
-        reply: async (t: string) => {
-          lines.push(t);
-        },
-      });
-      expect(lines.join("\n")).toContain("The middleware now returns 401");
-      expect(lines.join("\n")).not.toContain("no longer works");
+      expect(everything).not.toContain("did not finish");
       expect(slackCalls.buttons).toHaveLength(0);
     });
+  }
 
-    test("a long review that merely discusses authentication is posted as the review", async () => {
-      const deps = build();
-      deps.settings = createSettingsRepo(db);
-      deps.claudeTokens = everyoneHasToken();
-      const review = `${"The handler logs 'failed to authenticate' on a 401 auth error; fine. ".repeat(20)}`;
-      deps.llm = { complete: async () => review, stream: async () => review };
-      const lines: string[] = [];
-      await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
-        reply: async (t: string) => {
-          lines.push(t);
-        },
-      });
-      expect(lines.join("\n")).toContain("The handler logs");
-      expect(slackCalls.buttons).toHaveLength(0);
+  test("a short review that mentions 401/auth is posted as the review", async () => {
+    const deps = build();
+    deps.settings = createSettingsRepo(db);
+    const review = `✅ approved ${PR} - no blockers. The middleware now returns 401 when the auth header is missing, and the new test covers it.`;
+    deps.llm = { complete: async () => review, stream: async () => review };
+    const lines: string[] = [];
+    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
+      reply: async (t: string) => {
+        lines.push(t);
+      },
     });
+    expect(lines.join("\n")).toContain("The middleware now returns 401");
+    expect(lines.join("\n")).not.toContain("login was refused");
+  });
 
-    test("an error whose text merely reads like a 401 is not treated as a refused token", async () => {
-      const deps = build();
-      deps.settings = createSettingsRepo(db);
-      deps.claudeTokens = everyoneHasToken();
-      deps.llm = {
-        complete: async () => {
-          throw new Error("Failed to authenticate. API Error: 401 OAuth access token is invalid.");
-        },
-      };
-      const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
-      expect(out).not.toContain("no longer works");
-      expect(slackCalls.buttons).toHaveLength(0);
+  test("a long review that merely discusses authentication is posted as the review", async () => {
+    const deps = build();
+    deps.settings = createSettingsRepo(db);
+    const review = `${"The handler logs 'failed to authenticate' on a 401 auth error; fine. ".repeat(20)}`;
+    deps.llm = { complete: async () => review, stream: async () => review };
+    const lines: string[] = [];
+    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`, {
+      reply: async (t: string) => {
+        lines.push(t);
+      },
     });
+    expect(lines.join("\n")).toContain("The handler logs");
+  });
 
-    test("an error that is not an auth failure still surfaces", async () => {
-      const deps = build();
-      deps.settings = createSettingsRepo(db);
-      deps.claudeTokens = everyoneHasToken();
-      deps.llm = {
-        complete: async () => {
-          throw new Error("claude CLI exited with code 1: boom");
-        },
-      };
-      const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
-      expect(out).not.toContain("no longer works");
-      expect(slackCalls.buttons).toHaveLength(0);
-    });
+  test("an error whose text merely reads like a 401 is not treated as a refused login", async () => {
+    const deps = build();
+    deps.settings = createSettingsRepo(db);
+    deps.llm = {
+      complete: async () => {
+        throw new Error("Failed to authenticate. API Error: 401 OAuth access token is invalid.");
+      },
+    };
+    const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
+    expect(out).not.toContain("login was refused");
+  });
+
+  test("an error that is not an auth failure still surfaces", async () => {
+    const deps = build();
+    deps.settings = createSettingsRepo(db);
+    deps.llm = {
+      complete: async () => {
+        throw new Error("claude CLI exited with code 1: boom");
+      },
+    };
+    const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
+    expect(out).not.toContain("login was refused");
+    expect(out).toContain("boom");
   });
 });

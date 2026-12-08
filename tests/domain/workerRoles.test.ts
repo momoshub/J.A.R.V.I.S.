@@ -158,6 +158,45 @@ describe("checkout helper", () => {
   });
 });
 
+describe("npm / jest repos (momoshub)", () => {
+  test("reviewer, verifier and writer may install from the lockfile and run the npm test runners", () => {
+    for (const r of ["writer", "reviewer", "verifier"] as const) {
+      for (const a of ["Bash(npm ci)", "Bash(npm run test:*)", "Bash(npm test:*)", "Bash(npx jest:*)"]) expect(ROLE_PROFILES[r].allow).toContain(a);
+    }
+    expect(ROLE_PROFILES.investigator.allow.some((a) => a.includes("npm") || a.includes("npx"))).toBe(false);
+  });
+
+  test("no open-ended npm: no npm install, publish or bare npx is allowed to a verifier", () => {
+    const allow = ROLE_PROFILES.verifier.allow;
+    for (const bad of ["Bash(npm install", "Bash(npm publish", "Bash(npx:*)", "Bash(npx *)", "Bash(npm:*)", "Bash(npm run:*)"]) {
+      expect(allow.some((a) => a.startsWith(bad))).toBe(false);
+    }
+    expect(ROLE_PROFILES.verifier.deny).toContain("Bash(npx claude:*)");
+  });
+
+  test("git -C stays denied (it is the helper's job, `worker-checkout.sh add <pr> --repo <clone>`), and push, merge and edits stay denied", () => {
+    for (const r of ["reviewer", "verifier"] as const) {
+      const { allow, deny } = ROLE_PROFILES[r];
+      expect(deny).toContain("Bash(git -*)");
+      expect(allow.some((a) => a.startsWith("Bash(git -C"))).toBe(false);
+      expect(allow.filter((a) => a.includes("worktree add") || a.includes("worktree remove"))).toEqual([]);
+      for (const d of ["Bash(git push:*)", "Bash(git -C * push*)", "Bash(git merge:*)", "Bash(git commit:*)", "Bash(gh pr merge:*)", "Bash(*github-app.sh pr-merge*)", "Bash(*github-app.sh push*)", "Bash(*github-app.sh git*)", "Edit", "Edit(//Users/**)"]) {
+        expect(deny).toContain(d);
+      }
+    }
+    // the allowed helper takes extra arguments such as --repo
+    expect(ROLE_PROFILES.verifier.allow).toContain("Bash(*/bin/worker-checkout.sh add*)");
+  });
+
+  test("the rules reach the settings file of a verifier home", () => {
+    const r = applyRoleProfile(undefined, "verifier");
+    if (!r.ok) throw new Error(r.error);
+    const p = profileOf(r.text);
+    expect(p?.allow).toContain("Bash(npx jest:*)");
+    expect(p?.deny).toContain("Bash(git push:*)");
+  });
+});
+
 describe("roleHomeDir", () => {
   test("sits next to the shared home, never inside it", () => {
     expect(roleHomeDir("/h/worker-home", "reviewer")).toBe("/h/worker-home-reviewer");

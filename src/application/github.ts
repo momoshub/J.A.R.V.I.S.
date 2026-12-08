@@ -9,6 +9,7 @@
 
 import type { CiStatus, PrState } from "../domain/ciGate.ts";
 import type { Reviewer } from "../domain/types.ts";
+import type { Mergeability } from "../domain/mergeability.ts";
 
 export type ApproveResult =
   /** The approval was submitted. */
@@ -35,8 +36,13 @@ export type PrSnapshot = {
 };
 
 export type GitHubPort = {
-  /** Submit a bodyless approving review on a PR url. Never throws. */
-  approve: (prUrl: string) => Promise<ApproveResult>;
+  /** Submit an approving review whose body is `body` (the reason - never empty) on a PR url. Never throws. */
+  approve: (prUrl: string, body: string) => Promise<ApproveResult>;
+  /**
+   * Whether the PR merges cleanly into its base, or undefined when it cannot be read. Never throws.
+   * Absent: approvals are not gated on conflicts.
+   */
+  mergeability?: (prUrl: string) => Promise<Mergeability | undefined>;
   /**
    * GitHub's own verdict on a PR - `CHANGES_REQUESTED`, `APPROVED`, and so on.
    * Undefined when it cannot be read. Asked before approving after a review, so

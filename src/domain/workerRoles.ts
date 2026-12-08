@@ -90,15 +90,21 @@ const READ_GIT = bash("git status:*", "git log:*", "git show:*", "git diff:*", "
 const READ_GH = bash("gh pr view:*", "gh pr diff:*", "gh pr checks:*", "gh pr list:*", "gh run list:*", "gh run view:*", "gh issue view:*", "gh issue list:*", "gh repo view:*", "gh auth token:*");
 /** `orca orchestration` is how a worker asks, escalates and reports. */
 const ORCA = bash("orca orchestration:*");
-const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun run:*");
+/**
+ * The checks of this repository (bun) and of the momoshub ones (npm + jest: momoshub-be and the like): a verifier
+ * that cut a checkout of one with `worker-checkout.sh add <pr> --repo <clone>` installs with `npm ci` and runs
+ * `npm run test` / `npx jest`. No `npm install:*`, `npm publish:*` or bare `npx:*`: only the install from the lockfile and the test runners.
+ */
+const RUN_CHECKS = bash("bun run typecheck", "bun test:*", "bun install:*", "bun run:*", "npm ci", "npm run test:*", "npm test:*", "npx jest:*");
 
 /**
  * How a reviewer or verifier gets the PR head onto disk to run it. It cannot do it with `git`: it starts in
  * its own home (not a repository), `git -C` is denied, and `cd <repo> && git ...` or any `cd` outside the
  * home needs an approval no one gives (checked on 2.1.285: `git fetch` and `git worktree add` allow rules
  * alone never helped). `bin/worker-checkout.sh add <pr> <sha>` does the fetch and the detached checkout
- * itself, inside the home, where `cd`, `bun install`, `bun test` and `bun bin/...` all work. It commits,
- * pushes and merges nothing.
+ * itself, inside the home, where `cd`, `bun install`, `bun test` and `bun bin/...` all work. `--repo <clone>`
+ * does the same for another repository's clone (momoshub-be: `npm ci`, `npx jest`), which is how a verifier runs
+ * an npm/jest PR without `git -C`. It commits, pushes and merges nothing.
  */
 const CHECKOUT_HELPER = bash("*/bin/worker-checkout.sh add:*", "*/bin/worker-checkout.sh remove:*");
 
@@ -144,6 +150,17 @@ const NO_GRAPHQL = ["gh api graphql*"];
 const NO_REST_WRITES = ["gh api*/git/commits:*", "gh api*/git/trees:*", "gh api*/git/blobs:*", "gh api*/dispatches:*", "gh api*/pulls -*", "gh api*/pulls"];
 /** Global git options in front of the subcommand (`git -c k=v push`, `--git-dir`, `--no-pager`) get past the per-subcommand rules. */
 const GIT_OPTIONS = ["git -*"];
+
+/**
+ * A run that must not open a PR (a ticket whose job already has a writer): the denial is the lever that refuses, it holds
+ * next to `--dangerously-skip-permissions`. It covers `gh pr create`/`edit`, the app helper's `pr-create` and `pr-edit`
+ * (its path bare or quoted) and a `gh api` POST to `/pulls`. Not caught: a hand-built git push plus web flow, `bash -c`.
+ */
+export const NO_NEW_PR: readonly string[] = [
+  ...denyBash("gh pr create:*", "gh pr edit:*", "gh api*/pulls -*", "gh api*/pulls"),
+  ...githubApp("pr-create", "pr-edit"),
+  ...["pr-create", "pr-edit"].flatMap((a) => [`Bash(*github-app.sh" ${a}*)`, `Bash(*github-app.sh' ${a}*)`]),
+];
 
 /**
  * A background worker never drives the owner's screen on its own: a browser test sent keys and
