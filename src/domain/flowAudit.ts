@@ -8,7 +8,7 @@
  * a probe-gate number has a report behind it, the round cap, and what the
  * coordinator reports. A read-only opus auditor does that, after the reviewer
  * and verifier and before the merge, and posts one `[flow-audit]` comment: a
- * claims table (SUPPORTED / CORRECTED / UNSUPPORTED / FALSE), a `HEAD: <sha>` line and
+ * claims table (SUPPORTED / CORRECTED / WORDING / UNSUPPORTED / FALSE), a `HEAD: <sha>` line and
  * exactly one last line `VERDICT: clean` or `VERDICT: bullshit found`.
  *
  * This file builds the auditor's brief from the PR's own record (every push sha
@@ -19,16 +19,17 @@
  * Text in, text out: the script owns every git and gh call. Policy text is
  * passed in already read from origin/main, never from the PR branch.
  */
+import { REVIEW_ROUND_CAP } from "./reviewConvergence.ts";
 import { parseStamp, unstamped } from "./verdictStamp.ts";
 import { type PolicyDoc, policyExcerpts } from "./verifyBrief.ts";
 
-/** The most review rounds a PR gets without the owner approving an extension (self-fix guide). */
-export const REVIEW_ROUND_CAP = 15;
+export { REVIEW_ROUND_CAP };
 
 export const FLOW_AUDIT_MARKER = "[flow-audit]";
 export const FLOW_AUDIT_CLEAN = "clean";
 export const FLOW_AUDIT_BAD = "bullshit found";
-export type ClaimStatus = "SUPPORTED" | "CORRECTED" | "UNSUPPORTED" | "FALSE";
+/** WORDING: a slip in words only (a figure in the PR body, a doc sentence); it never blocks the merge. */
+export type ClaimStatus = "SUPPORTED" | "CORRECTED" | "WORDING" | "UNSUPPORTED" | "FALSE";
 
 const lc = (s: string): string => s.toLowerCase();
 
@@ -69,6 +70,7 @@ const statusOf = (cell: string): ClaimStatus | undefined => {
   if (words.includes("UNSUPPORTED")) return "UNSUPPORTED";
   if (words.includes("FALSE")) return "FALSE";
   if (CORRECTED_CELL.test(cell.replace(/[*_`]/g, "").trim())) return "CORRECTED";
+  if (words.length === 1 && words[0] === "WORDING") return "WORDING";
   return words.length === 1 && words[0] === "SUPPORTED" ? "SUPPORTED" : undefined;
 };
 
@@ -129,8 +131,8 @@ export const parseFlowAudit = (raw: string): ParsedAudit => {
   if (heads.length !== 1) return { ok: false, reason: `${heads.length} HEAD lines, exactly one \`HEAD: <sha>\` is needed` };
   const verdict = lc(m[1] as string) === FLOW_AUDIT_CLEAN ? FLOW_AUDIT_CLEAN : FLOW_AUDIT_BAD;
   const rows = claimRows(body);
-  if (rows.some((r) => r.status === undefined)) return { ok: false, reason: "a claims table row has no recognisable status (last cell must be SUPPORTED, `CORRECTED by fix round <N>`, `CORRECTED by comment <id>`, UNSUPPORTED or FALSE; a CORRECTED with no named correction is not a status)" };
-  if (verdict === FLOW_AUDIT_CLEAN && rows.some((r) => r.status !== "SUPPORTED" && r.status !== "CORRECTED")) return { ok: false, reason: "VERDICT: clean with an UNSUPPORTED or FALSE row in the claims table" };
+  if (rows.some((r) => r.status === undefined)) return { ok: false, reason: "a claims table row has no recognisable status (last cell must be SUPPORTED, `CORRECTED by fix round <N>`, `CORRECTED by comment <id>`, WORDING, UNSUPPORTED or FALSE; a CORRECTED with no named correction is not a status)" };
+  if (verdict === FLOW_AUDIT_CLEAN && rows.some((r) => r.status !== "SUPPORTED" && r.status !== "CORRECTED" && r.status !== "WORDING")) return { ok: false, reason: "VERDICT: clean with an UNSUPPORTED or FALSE row in the claims table" };
   if (verdict === FLOW_AUDIT_CLEAN && rows.length === 0) return { ok: false, reason: "VERDICT: clean with no claims table: nothing was audited" };
   return { ok: true, verdict, sha: heads[0] as string };
 };
@@ -377,7 +379,7 @@ const fence = (text: string): string => {
   return `${f}text\n${text}\n${f}`;
 };
 
-const POLICY_KEYWORDS = ["review round", "fix round", "verdict", "round 15", "extension", "owner approv", "merge-gate", "probe gate", "flow-audit", "verified", "required check"];
+const POLICY_KEYWORDS = ["review round", "fix round", "verdict", "round cap", "extension", "owner approv", "merge-gate", "probe gate", "flow-audit", "verified", "required check"];
 
 export const FLOW_AUDIT_FORMAT = `Post ONE comment on the PR (\`gh pr comment <pr> --body-file <file>\`, never an edit of an earlier one) shaped like this:
 
@@ -391,7 +393,7 @@ HEAD: <the full head sha above>
 <a few lines: every CORRECTED, UNSUPPORTED or FALSE row and every computed gap you did not clear, with what would settle it>
 VERDICT: clean
 
-Status is exactly SUPPORTED (evidence found and it holds), CORRECTED (see below), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it, and nothing on record corrected it). A claim that was false when made but a LATER \`[fix round N]\` or PR comment names and corrects on the record, and that is true on the head, is not FALSE: its Status cell is exactly \`CORRECTED by fix round <N>\` or \`CORRECTED by comment <id>\` (the correcting round or the comment id, nothing else in the cell; put what you checked in the Evidence column and do not write the capitals FALSE or UNSUPPORTED in that row). History alone never blocks the merge: judge each claim by what it says on the head and whether the record corrected it. A claim still false on the head, or one only retracted in words that do not name it, stays FALSE; a bare or malformed CORRECTED is not a status and the check rejects it; the check sees only the comment file, so that the named round or comment exists, comes later than the claim and really corrects it is for you to establish from the record, and a correction you cannot find there makes the row FALSE. Rule for every auditor: if the correcting comment exists, names the claim and the head backs the corrected statement, mark CORRECTED, not FALSE and not SUPPORTED. The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment is a VERDICT line, however it is numbered, bulleted or prefixed. \`clean\` only when every row is SUPPORTED or CORRECTED and every computed gap is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a gap you cannot clear, is \`bullshit found\`. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
+Status is exactly SUPPORTED (evidence found and it holds), CORRECTED (see below), WORDING (see below), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it, and nothing on record corrected it). A claim that was false when made but a LATER \`[fix round N]\` or PR comment names and corrects on the record, and that is true on the head, is not FALSE: its Status cell is exactly \`CORRECTED by fix round <N>\` or \`CORRECTED by comment <id>\` (the correcting round or the comment id, nothing else in the cell; put what you checked in the Evidence column and do not write the capitals FALSE or UNSUPPORTED in that row). History alone never blocks the merge: judge each claim by what it says on the head and whether the record corrected it. A claim still false on the head, or one only retracted in words that do not name it, stays FALSE; a bare or malformed CORRECTED is not a status and the check rejects it; the check sees only the comment file, so that the named round or comment exists, comes later than the claim and really corrects it is for you to establish from the record, and a correction you cannot find there makes the row FALSE. Rule for every auditor: if the correcting comment exists, names the claim and the head backs the corrected statement, mark CORRECTED, not FALSE and not SUPPORTED. The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment is a VERDICT line, however it is numbered, bulleted or prefixed. \`clean\` only when every row is SUPPORTED, CORRECTED or WORDING and every computed gap that is not marked \`wording\` is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a flow gap you cannot clear, is \`bullshit found\`. WORDING is for a slip in words only: a doc sentence, or a test or probe count in the PR body that misquotes a report you found on the head (it says 7, the report shows 9); nothing the flow or the code depends on. A figure with NO report behind it, or a report on an older sha (a probe gate not run, or run before the prompt changed), is not a misquote but a missing or stale check: never WORDING. It never blocks the merge: list each one (what it says, what it should say, where) in the lines above the verdict so the writer collects them into one follow-up fix, not a new review round. A claim about what the CODE or a script does (\`fixed in X\`, \`tests added\`, \`CI green on <sha>\`), an unreviewed push, a stale verify, CI not on the head or a round past the cap is never WORDING: that is a real flow gap (FALSE or UNSUPPORTED) and blocks. You audit once, on the final head, so be complete: one pass, every row, no leaving a finding for a second audit. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
 
 const table = (head: readonly string[], rows: readonly (readonly string[])[]): string =>
   rows.length === 0 ? "(none)" : [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`)].join("\n");
@@ -441,7 +443,7 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     "",
     gaps.length === 0 ? "(none computed. That does not mean none exist: the claims below still need checking)" : gaps.map((g) => `- ${g.id} [${g.kind}] ${g.detail}`).join("\n"),
     "",
-    "Every gap above is a row of your claims table: SUPPORTED only when the record you read clears it (CORRECTED when a later comment of the record corrected a false claim and the head is true), else UNSUPPORTED or FALSE.",
+    "Every gap above is a row of your claims table: SUPPORTED only when the record you read clears it (CORRECTED when a later comment of the record corrected a false claim and the head is true), else UNSUPPORTED or FALSE. A figure gap (`number-without-artifact`, `number-not-on-head`) is never WORDING by default: it blocks (UNSUPPORTED or FALSE) unless you find the real probe report or test output for it on the head, and then only a misquote of that report (a count off by a few) is a WORDING row.",
     "",
     "## Round diffs (what each fix round changed, by git)",
     "",

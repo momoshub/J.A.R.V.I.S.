@@ -5,10 +5,12 @@ import {
   RESTART_HOLD_NOTICE,
   RESTART_TURN_BUDGET_MS,
   STANDALONE_REVIEW_RULE,
+  flowAuditRule,
   restartWhenIdle,
   selfPrAccountsRule,
   selfUpdateRules,
 } from "../../src/domain/selfUpdate.ts";
+import { RACE_CHECKLIST, REVIEW_ROUND_CAP } from "../../src/domain/reviewConvergence.ts";
 
 const rules = selfUpdateRules("/repo", "/bin/jarvis-restart.sh");
 const agentRules = selfUpdateRules("/repo", "/bin/jarvis-restart.sh", undefined, false);
@@ -73,7 +75,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
   });
 
   test("a read-only opus flow audit sits after reviewer and verifier, before the merge, and bullshit found blocks it", () => {
-    expect(rules).toContain("flow audit (every PR, docs-only ones too; after the reviewer and verifier, before the merge)");
+    expect(rules).toContain("flow audit (every PR, docs-only ones too; ONCE, on the final head, after the reviewer and verifier and before the merge - never after each fix round)");
     expect(rules).toContain("read-only auditor checks the review FLOW, not the code");
     expect(rules).toContain("on opus (`--agent claude --model opus`; role `reviewer`");
     expect(rules).toContain("bun bin/flow-audit-brief.ts brief --pr <pr>");
@@ -123,7 +125,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(STANDALONE_REVIEW_RULE).toContain("--worktree path:$BOT_WORKER_HOME-reviewer --agent claude");
     expect(STANDALONE_REVIEW_RULE).not.toContain("a folder or repo Orca knows");
     expect(STANDALONE_REVIEW_RULE.indexOf("BOT_WORKER_MCP_TRIM")).toBeLessThan(STANDALONE_REVIEW_RULE.indexOf("worker-start --run"));
-    expect(STANDALONE_REVIEW_RULE).toContain("Up to 15 review rounds");
+    expect(STANDALONE_REVIEW_RULE).toContain("Up to 3 review rounds");
     // The merge is the bot's decision, not the script's: no approving as the merging account any more.
     expect(STANDALONE_REVIEW_RULE).toContain("asks the bot to merge");
     expect(STANDALONE_REVIEW_RULE).toContain("ticket names `merge-gate`");
@@ -151,8 +153,8 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(STANDALONE_REVIEW_RULE).not.toContain("every fix, no exceptions");
     expect(STANDALONE_REVIEW_RULE).not.toContain("never a round 3");
     expect(STANDALONE_REVIEW_RULE).toContain("round 2 and later happen only when the previous round is `VERDICT: changes` with a real blocker");
-    expect(STANDALONE_REVIEW_RULE).toContain("there are at most 15 rounds");
-    expect(STANDALONE_REVIEW_RULE).toContain("ask the owner for approval before any further round (an approved extension is the only way past 15)");
+    expect(STANDALONE_REVIEW_RULE).toContain("there are at most 3 rounds");
+    expect(STANDALONE_REVIEW_RULE).toContain("ask the owner for approval before any further round (an approved extension is the only way past round 3)");
     // CI is the gate either way
     expect(STANDALONE_REVIEW_RULE).toContain("never merge anything before green CI");
   });
@@ -276,12 +278,12 @@ describe("selfUpdateRules, the restart and the checks", () => {
     expect(STANDALONE_REVIEW_RULE).toContain("a review or verify written by the PR author or the app does not count");
     expect(STANDALONE_REVIEW_RULE).toContain("Never fall back to a bare `gh pr merge`");
     // a fix made after review is checked again before it can merge
-    expect(STANDALONE_REVIEW_RULE.indexOf("re-run `bun run typecheck` and `bun test`")).toBeGreaterThan(
+    expect(STANDALONE_REVIEW_RULE.indexOf("run `bun run typecheck` and `bun test` (both green before the push)")).toBeGreaterThan(
       STANDALONE_REVIEW_RULE.indexOf("Fix every real finding"),
     );
     // and the loop is bounded, with a way out that is not a merge
-    expect(STANDALONE_REVIEW_RULE).toContain("Up to 15 review rounds");
-    expect(STANDALONE_REVIEW_RULE).toContain("after round 15,");
+    expect(STANDALONE_REVIEW_RULE).toContain("Up to 3 review rounds");
+    expect(STANDALONE_REVIEW_RULE).toContain("after round 3,");
     expect(STANDALONE_REVIEW_RULE).toContain("do not merge - leave the PR open");
     // the step sits in the flow before the merge, and the rule before the restart
     expect(rules.indexOf(STANDALONE_REVIEW_RULE)).toBeLessThan(rules.indexOf("after the merge, watch the e2e"));
@@ -464,5 +466,52 @@ describe("self PR accounts", () => {
   test("the review rule no longer assumes one shared account", () => {
     expect(STANDALONE_REVIEW_RULE).not.toContain("Both sides post from the same GitHub account");
     expect(STANDALONE_REVIEW_RULE).toContain("even when both post from the same GitHub account");
+  });
+});
+
+describe("selfUpdateRules: the review flow converges", () => {
+  test("three rounds, then the owner decides", () => {
+    expect(REVIEW_ROUND_CAP).toBe(3);
+    expect(STANDALONE_REVIEW_RULE).toContain("After `[review round 3]` with `VERDICT: changes` the reviewer is gone: post no fix comment, stop and ask the owner for approval to continue");
+    expect(STANDALONE_REVIEW_RULE).toContain("when round 3 was not clean ask the owner for approval before any further round");
+    for (const text of [rules, STANDALONE_REVIEW_RULE]) {
+      expect(text).not.toMatch(/\b15 (review )?rounds|round 15|fifteenth/);
+    }
+  });
+
+  test("round 1 carries the race checklist, later rounds read only the delta", () => {
+    expect(STANDALONE_REVIEW_RULE).toContain("Round 1 is a full read of the PR and carries a mandatory race and concurrency checklist");
+    for (const item of RACE_CHECKLIST) expect(STANDALONE_REVIEW_RULE).toContain(item);
+    for (const word of ["check-then-act", "TOCTOU", "claim and lock races", "concurrent writers"]) expect(STANDALONE_REVIEW_RULE).toContain(word);
+    expect(STANDALONE_REVIEW_RULE).toContain("From round 2 it reviews only the delta since the last reviewed sha");
+    expect(STANDALONE_REVIEW_RULE).toContain("`Delta: <old>..<new>`");
+    expect(STANDALONE_REVIEW_RULE.indexOf("Round 1 is a full read")).toBeLessThan(STANDALONE_REVIEW_RULE.indexOf("From round 2 it reviews only the delta"));
+  });
+
+  test("the writer self-checks every claim against the diff and the script output before posting a fix comment", () => {
+    const at = STANDALONE_REVIEW_RULE.indexOf("self-check it");
+    expect(at).toBeGreaterThan(STANDALONE_REVIEW_RULE.indexOf("Fix every real finding"));
+    expect(at).toBeLessThan(STANDALONE_REVIEW_RULE.indexOf("post a PR comment that starts with `[fix round N]`"));
+    expect(STANDALONE_REVIEW_RULE).toContain("run `bun run typecheck` and `bun test` (both green before the push)");
+    expect(STANDALONE_REVIEW_RULE).toContain("check each claim you are about to write against `git diff <last reviewed sha>..HEAD` and the output you actually got");
+    expect(STANDALONE_REVIEW_RULE).toContain("never because you meant to change it");
+  });
+
+  test("a blocker a clean round let through goes into the reviewer eval set", () => {
+    expect(STANDALONE_REVIEW_RULE).toContain("A blocker that a clean round let through");
+    expect(STANDALONE_REVIEW_RULE).toContain("`docs/reviewer-evals/`");
+    expect(STANDALONE_REVIEW_RULE).toContain("never a real Slack id, private text or name, the repo is public");
+  });
+
+  test("the flow audit runs once, on the final head; wording never blocks, a real flow gap does", () => {
+    for (const orca of [true, false]) {
+      const rule = flowAuditRule(orca);
+      expect(rule).toContain("ONCE, on the final head");
+      expect(rule).toContain("never after each fix round");
+      expect(rule).toContain("blocks the merge, but only for a real flow gap (an unreviewed push, a missing re-review, a stale verify, CI not on the head, a false claim about what the code or a script does)");
+      expect(rule).toContain("`WORDING` rows: they never block the merge and never start a review round or a second audit");
+      expect(rule).toContain("ONE follow-up fix commit after the merge");
+    }
+    expect(rules).toContain("ONCE, on the final head");
   });
 });
