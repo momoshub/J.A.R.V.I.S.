@@ -16,6 +16,8 @@ import {
   parseCase,
   parseProbeArgs,
   parseVerdict,
+  probeTexts,
+  splitSections,
   tally,
   textLabel,
 } from "../../src/domain/probe.ts";
@@ -183,5 +185,100 @@ describe("report", () => {
   });
   test("an all-tie report has no contrasts to list", () => {
     expect(buildReport({ ...base, results: [{ caseId: "c", run: 1, outcome: "tie", contrast: "" }] })).toContain("None: every judged pair was a tie.");
+  });
+});
+
+describe("probeTexts: an oversized text is probed through its changed sections", () => {
+  const section = (n: number, fill = "x") => `## Section ${n}\n${`${fill} line of section ${n}\n`.repeat(20)}`;
+  const doc = (count: number, edit: Record<number, string> = {}) => `# Title\nintro\n\n${Array.from({ length: count }, (_, i) => section(i, edit[i] ?? "x")).join("\n")}`;
+  const MAX = 4_000;
+
+  test("a text within the limit is returned untouched", () => {
+    const r = probeTexts("Be brief.", "Be brief and lead with the answer.", MAX);
+    expect(r).toEqual({ ok: true, base: "Be brief.", candidate: "Be brief and lead with the answer.", sliced: false });
+  });
+
+  test("an oversized text with one changed section probes only that section, with context", () => {
+    const base = doc(40);
+    const candidate = doc(40, { 20: "y" });
+    expect(base.length).toBeGreaterThan(MAX);
+    const r = probeTexts(base, candidate, MAX);
+    if (!r.ok) throw new Error(r.message);
+    expect(r.sliced).toBe(true);
+    expect(r.candidate).toContain("y line of section 20");
+    expect(r.base).toContain("x line of section 20");
+    expect(r.candidate).not.toContain("section 5\n");
+    expect(r.base.length).toBeLessThan(MAX);
+    expect(r.candidate).toContain("[under: # Title]");
+    expect(r.candidate).toContain("x line of section 19");
+    expect(r.candidate).toContain("x line of section 21");
+    expect(r.candidate).toContain("[... unchanged sections omitted ...]");
+    expect(r.note).toContain("1 changed section");
+  });
+
+  test("an added and a removed section land on the side that has them", () => {
+    const base = doc(40);
+    const candidate = `${doc(40)}\n## Brand new\nfresh rule\n`;
+    const added = probeTexts(base, candidate, MAX);
+    if (!added.ok) throw new Error(added.message);
+    expect(added.candidate).toContain("fresh rule");
+    expect(added.base).not.toContain("fresh rule");
+    const removed = probeTexts(candidate, base, MAX);
+    if (!removed.ok) throw new Error(removed.message);
+    expect(removed.base).toContain("fresh rule");
+    expect(removed.candidate).not.toContain("fresh rule");
+  });
+
+  test("an added or removed item leaves both slices non-empty and sharing the neighbouring text", () => {
+    const item = (n: number) => `- **Fact ${n}**: ${"x ".repeat(300)}`;
+    const facts = Array.from({ length: 40 }, (_, i) => item(i));
+    const withNew = [...facts.slice(0, 20), "- **New rule**: always lead with the answer.", ...facts.slice(20)];
+    const text = (l: string[]) => `# Key facts\n${l.join("\n")}\n`;
+    for (const [base, cand] of [[text(facts), text(withNew)], [text(withNew), text(facts)]] as const) {
+      const r = probeTexts(base, cand, MAX);
+      if (!r.ok) throw new Error(r.message);
+      expect(r.base.length).toBeGreaterThan(0);
+      expect(r.candidate.length).toBeGreaterThan(0);
+      for (const side of [r.base, r.candidate]) {
+        expect(side).toContain("**Fact 19**");
+        expect(side).toContain("**Fact 20**");
+      }
+      expect([r.base, r.candidate].filter((x) => x.includes("**New rule**"))).toHaveLength(1);
+    }
+  });
+
+  test("a heading inside a code fence does not split a section; a repeated heading stays distinct", () => {
+    const text = "# A\n```\n## not a heading\n```\n## Same\none\n## Same\ntwo\n";
+    expect(splitSections(text).map((s) => s.key)).toEqual(["# A#1", "# A > ## Same#1", "# A > ## Same#2"]);
+  });
+
+  test("one huge section made of list items falls back to the changed items (AGENTS.md is one long list)", () => {
+    const item = (n: number, fill: string) => `- **Fact ${n}**: ${`${fill} `.repeat(300)}`;
+    const list = (edit?: number) => `# Key facts\n${Array.from({ length: 40 }, (_, i) => item(i, i === edit ? "y" : "x")).join("\n")}\n`;
+    const r = probeTexts(list(), list(20), MAX);
+    if (!r.ok) throw new Error(r.message);
+    expect(r.sliced).toBe(true);
+    expect(r.candidate).toContain("**Fact 20**");
+    expect(r.candidate).toContain("y y y");
+    expect(r.candidate).not.toContain("**Fact 5**");
+    expect(r.note).toContain("1 changed section or list item");
+    expect(r.candidate.length).toBeLessThan(MAX);
+  });
+
+  test("an oversized text whose changes alone are over the limit is refused with the reason", () => {
+    const base = doc(40);
+    const candidate = doc(40, Object.fromEntries(Array.from({ length: 40 }, (_, i) => [i, "z"])));
+    const r = probeTexts(base, candidate, MAX);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.message).toMatch(/changed section.* alone are/);
+    expect(r.message).toContain(`still over the ${MAX}`);
+  });
+
+  test("an oversized text with nothing changed is refused", () => {
+    const base = doc(40);
+    const r = probeTexts(base, base, MAX);
+    expect(r).toMatchObject({ ok: false });
+    if (!r.ok) expect(r.message).toContain("no changed section");
   });
 });
