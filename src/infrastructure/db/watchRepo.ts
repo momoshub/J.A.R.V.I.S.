@@ -143,6 +143,8 @@ export type WatchRepo = {
   waitingAt: (channelId: string, threadTs: string) => number;
   /** Watches that ran out of time or kept failing (`expired`, `failed`) since `since` (ms), newest first. */
   lapsedSince: (since: number, limit?: number) => Watch[];
+  /** Every watch (any state) whose check names this worker dispatch: how many, and when the first was made (the root of its re-arm chain). */
+  workerChain: (dispatchId: string) => { count: number; firstCreatedAt: number };
   /** Re-bind the waiting watches of one thread to another; returns how many. */
   rebind: (channelId: string, fromTs: string, toTs: string) => number;
   /** Whether a critical watch (not cancelled) was set to follow watch `id` (`--of <id>`): the successor a fired critical watch's turn owes. */
@@ -227,7 +229,15 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   const setAlertStmt = db.query("UPDATE watches SET alert = $alert WHERE id = $id");
   const alertsHeldStmt = db.query<Row, [number]>("SELECT * FROM watches WHERE alert LIKE 'held:%' ORDER BY id ASC LIMIT ?");
 
+  const chainStmt = db.query<{ n: number; first: number | null }, [string]>(
+    "SELECT COUNT(*) AS n, MIN(created_at) AS first FROM watches WHERE instr(check_cmd, ?) > 0",
+  );
+
   return {
+    workerChain: (dispatchId) => {
+      const r = chainStmt.get(`'${dispatchId}'`);
+      return { count: r?.n ?? 0, firstCreatedAt: r?.first ?? 0 };
+    },
     waitingReply: (channelId, rootTs) => (channelId && rootTs ? waitingReplyStmt.all(channelId, rootTs).map(toWatch) : []),
     claim: (id, at, seenTs = "") => claimStmt.run({ $id: id, $at: at, $seen: seenTs }).changes > 0,
     hasCriticalSuccessor: (id) => (successorStmt.get(id)?.n ?? 0) > 0,

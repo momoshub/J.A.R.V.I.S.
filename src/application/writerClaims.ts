@@ -23,6 +23,8 @@ export type WriterClaims = {
   /** The holder's own thread, or the owner (`force`), ends a claim before its worker did. */
   release: (key: string, who: Claimant, force: boolean) => { ok: true } | { ok: false; error: string };
   live: () => readonly ClaimFacts[];
+  /** The claims ever bound to a dispatch, and whether each was released. */
+  ofDispatch: (dispatchId: string) => readonly { claim: ClaimFacts; released: boolean }[];
   releaseId: (id: number, why: string) => boolean;
   /** A worker ended: every claim it held. */
   releaseDispatch: (dispatchId: string, why: string) => number;
@@ -76,6 +78,7 @@ export const createWriterClaims = (clock: Clock, repo: WriterClaimRepo): WriterC
       return { ok: true };
     },
     live: () => repo.live(),
+    ofDispatch: (dispatchId) => repo.ofDispatch(dispatchId),
     releaseId: (id, why) => repo.release(id, why, clock()),
     releaseDispatch: (dispatchId, why) => repo.releaseDispatch(dispatchId, why, clock()),
   };

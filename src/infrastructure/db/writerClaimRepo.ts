@@ -3,6 +3,7 @@ import type { DbClient } from "./client.ts";
 import type { ClaimFacts } from "../../domain/writerClaim.ts";
 
 type Row = {
+  released_at: number | null;
   id: number;
   key: string;
   dispatch_id: string;
@@ -26,6 +27,8 @@ export type WriterClaimRepo = {
   /** Every claim not released, oldest first. */
   live: () => ClaimFacts[];
   liveOfKey: (key: string) => ClaimFacts[];
+  /** Every claim ever bound to this dispatch, released or not. */
+  ofDispatch: (dispatchId: string) => { claim: ClaimFacts; released: boolean }[];
   add: (c: Omit<ClaimFacts, "id" | "dispatchId">, at: number) => ClaimFacts;
   /** Back to pending and re-stamped: the same thread asked again before its writer started. */
   refresh: (id: number, at: number) => void;
@@ -39,6 +42,7 @@ export type WriterClaimRepo = {
 export const createWriterClaimRepo = (db: DbClient): WriterClaimRepo => {
   const liveStmt = db.query<Row, []>("SELECT * FROM writer_claims WHERE released_at IS NULL ORDER BY id ASC");
   const keyStmt = db.query<Row, [string]>("SELECT * FROM writer_claims WHERE key = ? AND released_at IS NULL ORDER BY id ASC");
+  const dispatchStmt = db.query<Row, [string]>("SELECT * FROM writer_claims WHERE dispatch_id = ? AND dispatch_id != '' ORDER BY id ASC");
   const insertStmt = db.query<Row, Record<string, string | number>>(
     `INSERT INTO writer_claims (key, channel_id, thread_ts, actor, created_at)
      VALUES ($key, $channelId, $threadTs, $actor, $at) RETURNING *`,
@@ -52,6 +56,7 @@ export const createWriterClaimRepo = (db: DbClient): WriterClaimRepo => {
   return {
     live: () => liveStmt.all().map(toClaim),
     liveOfKey: (key) => keyStmt.all(key).map(toClaim),
+    ofDispatch: (dispatchId) => dispatchStmt.all(dispatchId).map((r) => ({ claim: toClaim(r), released: r.released_at !== null })),
     add: (c, at) => {
       const row = insertStmt.get({ $key: c.key, $channelId: c.channelId, $threadTs: c.threadTs, $actor: c.actor, $at: at });
       if (!row) throw new Error("claim insert returned no row");
