@@ -750,7 +750,21 @@ export const CRITICAL_REARM_MIN_EVERY_MS = 5 * 60_000;
 export const CRITICAL_REARM_MAX_EVERY_MS = 60 * 60_000;
 
 /** Why the owner is told: the fired turn errored, it ended and left no critical watch behind (both re-armed), or the watch itself gave up (expired, hit the cap, check kept failing: not re-armed). */
-export type CriticalLapse = "turn-failed" | "no-successor" | "gave-up";
+export type CriticalLapse = "turn-failed" | "no-successor" | "gave-up" | "check-stalled" | "check-recovered";
+
+/** The error a check that overran its timeout reports (`shellCheck`); a critical watch tells it apart from a broken check by this prefix. */
+export const CHECK_TIMED_OUT = "check timed out";
+export const isCheckTimeout = (error: string | undefined): boolean => error?.startsWith(CHECK_TIMED_OUT) === true;
+
+/** The owner is told once when a critical watch's checks have timed out this many times in a row (bug #70). */
+export const CRITICAL_TIMEOUT_ALERT_AT = 3;
+
+/**
+ * The wait before the next check of a critical watch while its checks keep timing out: the interval doubled per timeout, floor 5 min, cap 1 h.
+ * Never counted as an error, so a host or network stall cannot end the watch; the first answer puts the normal interval back.
+ */
+export const criticalTimeoutEveryMs = (everyMs: number, streak: number): number =>
+  Math.min(CRITICAL_REARM_MAX_EVERY_MS, Math.max(CRITICAL_REARM_MIN_EVERY_MS, everyMs * 2 ** Math.min(Math.max(streak, 1), 12)));
 
 /** How often the re-armed copy of a critical watch polls: slower than the one that just fired, never faster than the floor, never slower than the cap. */
 export const criticalRearmEveryMs = (everyMs: number): number =>
@@ -761,8 +775,14 @@ export const criticalNote = (id: number): string =>
   `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`;
 
 /** The owner's one DM when a critical watch stopped without a successor (the tag is added by whoever sends it). */
-export const criticalAlertText = (w: { readonly id: number; readonly note: string }, lapse: CriticalLapse, rearmed: boolean): string => {
+export const criticalAlertText = (w: { readonly id: number; readonly note: string; readonly timeouts?: number }, lapse: CriticalLapse, rearmed: boolean): string => {
   const what = w.note.replace(/\s+/g, " ").trim().slice(0, 140);
+  if (lapse === "check-stalled") {
+    return `watch critical #${w.id} không nhận được kết quả check ${w.timeouts ?? CRITICAL_TIMEOUT_ALERT_AT} lần liên tiếp (check quá hạn), có thể host hoặc mạng đang bị đứng. mình vẫn giữ watch và hỏi lại thưa dần cho tới khi check trả lời. task: ${what}`;
+  }
+  if (lapse === "check-recovered") {
+    return `watch critical #${w.id} đã nhận được kết quả check trở lại, hết bị đứng, quay về nhịp hỏi bình thường. task: ${what}`;
+  }
   const why =
     lapse === "turn-failed"
       ? "the turn it fired could not finish (the host may be offline)"
@@ -776,6 +796,6 @@ export const criticalAlertText = (w: { readonly id: number; readonly note: strin
 /** What `watches.alert` holds while that DM waits for quiet hours to end, and what it is read back as. */
 export const heldAlert = (lapse: CriticalLapse, rearmed: boolean): string => `held:${lapse}${rearmed ? "" : ":bare"}`;
 export const readHeldAlert = (alert: string): { readonly lapse: CriticalLapse; readonly rearmed: boolean } | undefined => {
-  const m = /^held:(turn-failed|no-successor|gave-up)(:bare)?$/.exec(alert);
+  const m = /^held:(turn-failed|no-successor|gave-up|check-stalled|check-recovered)(:bare)?$/.exec(alert);
   return m ? { lapse: m[1] as CriticalLapse, rearmed: !m[2] } : undefined;
 };

@@ -22,6 +22,8 @@ export type Watch = {
   readonly state: WatchState;
   readonly attempts: number;
   readonly errors: number;
+  /** Consecutive check timeouts of a critical watch (not counted in `errors`); any answer resets it. */
+  readonly timeouts: number;
   readonly lastError: string;
   readonly createdAt: number;
   /**
@@ -48,7 +50,7 @@ export type Watch = {
   readonly replyAfter: string;
 };
 
-export type NewWatch = Omit<Watch, "id" | "state" | "attempts" | "errors" | "lastError" | "nextAt" | "createdBy" | "writeTargets" | "parentWatchId" | "critical" | "alert" | "successorOf" | "replyChannel" | "replyRoot" | "replyFrom" | "replyAfter"> & {
+export type NewWatch = Omit<Watch, "id" | "state" | "attempts" | "errors" | "timeouts" | "lastError" | "nextAt" | "createdBy" | "writeTargets" | "parentWatchId" | "critical" | "alert" | "successorOf" | "replyChannel" | "replyRoot" | "replyFrom" | "replyAfter"> & {
   readonly replyChannel?: string;
   readonly replyRoot?: string;
   readonly replyFrom?: string;
@@ -75,6 +77,7 @@ type Row = {
   state: string;
   attempts: number;
   errors: number;
+  timeouts: number | null;
   last_error: string;
   created_at: number;
   created_by: string | null;
@@ -105,6 +108,7 @@ const toWatch = (r: Row): Watch => ({
   state: asState(r.state),
   attempts: r.attempts,
   errors: r.errors,
+  timeouts: r.timeouts ?? 0,
   lastError: r.last_error,
   createdAt: r.created_at,
   createdBy: r.created_by ?? "",
@@ -128,6 +132,8 @@ export type WatchRepo = {
   get: (id: number) => Watch | undefined;
   /** Push the next check out, counting the attempt (and any error). */
   reschedule: (id: number, nextAt: number, at: number, error?: string) => void;
+  /** A check of a critical watch timed out: push the next check out and count it in `timeouts`, leaving `errors` (the give-up streak) alone. Returns the new streak. */
+  rescheduleTimeout: (id: number, nextAt: number, at: number, error: string) => number;
   settle: (id: number, state: WatchState, at: number, error?: string) => void;
   /** End one watch if it is still waiting; false when it had already ended (or never existed). */
   cancel: (id: number, at: number) => boolean;
@@ -178,8 +184,14 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   const rescheduleStmt = db.query(
     `UPDATE watches SET next_at = $nextAt, attempts = attempts + 1, updated_at = $at,
        errors = CASE WHEN $error = '' THEN 0 ELSE errors + 1 END,
+       timeouts = 0,
        last_error = $error
      WHERE id = $id`,
+  );
+  const rescheduleTimeoutStmt = db.query<{ timeouts: number }, { $id: number; $nextAt: number; $at: number; $error: string }>(
+    `UPDATE watches SET next_at = $nextAt, attempts = attempts + 1, updated_at = $at,
+       timeouts = timeouts + 1, last_error = $error
+     WHERE id = $id RETURNING timeouts`,
   );
   const settleStmt = db.query(
     "UPDATE watches SET state = $state, updated_at = $at, last_error = COALESCE($error, last_error) WHERE id = $id",
@@ -261,6 +273,8 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     },
     reschedule: (id, nextAt, at, error = "") =>
       void rescheduleStmt.run({ $id: id, $nextAt: nextAt, $at: at, $error: error.slice(0, 300) }),
+    rescheduleTimeout: (id, nextAt, at, error) =>
+      rescheduleTimeoutStmt.get({ $id: id, $nextAt: nextAt, $at: at, $error: error.slice(0, 300) })?.timeouts ?? 0,
     settle: (id, state, at, error) =>
       void settleStmt.run({ $id: id, $state: state, $at: at, $error: error?.slice(0, 300) ?? null }),
     cancel: (id, at) => cancelStmt.run({ $id: id, $at: at }).changes > 0,

@@ -1029,4 +1029,166 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(told).toHaveLength(0);
     });
   });
+
+  describe("check timeouts (bug #70)", () => {
+    const TIMEOUT: CheckResult = { code: 0, output: "", error: "check timed out after 30s" };
+    let owner: string[];
+    let answer: CheckResult;
+
+    const timeoutWatcher = () => {
+      owner = [];
+      turns = [];
+      return createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => answer,
+        runTurn: async (r) => void turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId }),
+        say: async () => {},
+        tellOwner: async (text) => (owner.push(text), true),
+        quiet: () => false,
+      });
+    };
+    /** Runs one due check: jumps to the row's next check and ticks twice (the second sends what the first held). */
+    const lap = async (w: ReturnType<typeof createWatcher>, id = 1) => {
+      now = watches.get(id)!.nextAt;
+      await w.tick();
+      await w.tick();
+    };
+
+    test("a critical watch survives 10+ timeouts, polls slower each time and never feeds the give-up streak", async () => {
+      add({ critical: true, deadlineAt: now + 365 * 24 * 60 * EVERY });
+      answer = TIMEOUT;
+      const w = timeoutWatcher();
+      const waits: number[] = [];
+      for (let i = 0; i < MAX_CONSECUTIVE_ERRORS + 3; i++) {
+        await lap(w);
+        const row = watches.get(1)!;
+        expect(row.state).toBe("waiting");
+        expect(row.errors).toBe(0);
+        waits.push(row.nextAt - now);
+      }
+      expect(watches.get(1)?.timeouts).toBe(MAX_CONSECUTIVE_ERRORS + 3);
+      expect(turns).toHaveLength(0);
+      expect(waits[0]).toBeGreaterThanOrEqual(5 * 60_000);
+      expect(waits[3]!).toBeGreaterThan(waits[0]!);
+      expect(Math.max(...waits)).toBe(60 * 60_000);
+      expect(waits.at(-1)).toBe(60 * 60_000);
+    });
+
+    test("the owner is told once when the streak starts and once when it clears, in Vietnamese", async () => {
+      add({ critical: true, deadlineAt: now + 365 * 24 * 60 * EVERY });
+      answer = TIMEOUT;
+      const w = timeoutWatcher();
+      for (let i = 0; i < 2; i++) await lap(w);
+      expect(owner).toHaveLength(0);
+      for (let i = 0; i < 6; i++) await lap(w);
+      expect(owner).toHaveLength(1);
+      expect(owner[0]).toContain("#1");
+      expect(owner[0]).toContain("check");
+      expect(owner[0]).toMatch(/^watch critical/);
+      expect(owner[0]).not.toContain("—");
+      expect(owner[0]).not.toMatch(/\.$/);
+      answer = { code: 1, output: "" };
+      await lap(w);
+      expect(owner).toHaveLength(2);
+      expect(owner[1]).toContain("trở lại");
+      expect(owner[1]).not.toMatch(/\.$/);
+      await lap(w);
+      expect(owner).toHaveLength(2);
+    });
+
+    test("a clean answer resets the streak and the interval", async () => {
+      add({ critical: true, deadlineAt: now + 365 * 24 * 60 * EVERY });
+      answer = TIMEOUT;
+      const w = timeoutWatcher();
+      for (let i = 0; i < 5; i++) await lap(w);
+      expect(watches.get(1)?.timeouts).toBe(5);
+      answer = { code: 1, output: "" };
+      now = watches.get(1)!.nextAt;
+      await w.tick();
+      const row = watches.get(1)!;
+      expect(row.timeouts).toBe(0);
+      expect(row.nextAt - now).toBe(EVERY);
+      // a later streak starts from zero and alerts again
+      answer = TIMEOUT;
+      for (let i = 0; i < 3; i++) await lap(w);
+      expect(owner.filter((t) => t.includes("không nhận được"))).toHaveLength(2);
+    });
+
+    test("a stalled streak that clears while its alert is still held (quiet hours) tells nobody", async () => {
+      add({ critical: true, deadlineAt: now + 365 * 24 * 60 * EVERY });
+      answer = TIMEOUT;
+      owner = [];
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => answer,
+        runTurn: async () => {},
+        say: async () => {},
+        tellOwner: async (text) => (owner.push(text), true),
+        quiet: () => true,
+      });
+      for (let i = 0; i < 4; i++) await lap(w);
+      expect(watches.get(1)?.alert).toBe("held:check-stalled");
+      answer = { code: 1, output: "" };
+      await lap(w);
+      expect(owner).toHaveLength(0);
+      expect(watches.alertsHeld()).toHaveLength(0);
+    });
+
+    test("stall, DM, recover and stall again inside quiet hours: no false \"recovered\" goes out in the morning", async () => {
+      add({ critical: true, deadlineAt: now + 365 * 24 * 60 * EVERY });
+      answer = TIMEOUT;
+      owner = [];
+      let quiet = false;
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => answer,
+        runTurn: async () => {},
+        say: async () => {},
+        tellOwner: async (text) => (owner.push(text), true),
+        quiet: () => quiet,
+      });
+      for (let i = 0; i < 3; i++) await lap(w);
+      expect(owner).toHaveLength(1);
+      quiet = true;
+      answer = { code: 1, output: "" };
+      await lap(w);
+      expect(watches.get(1)?.alert).toBe("held:check-recovered");
+      answer = TIMEOUT;
+      for (let i = 0; i < 3; i++) await lap(w);
+      quiet = false;
+      await w.tick();
+      expect(owner).toHaveLength(1);
+      expect(watches.get(1)?.alert).toBe("sent");
+    });
+
+    test("a critical watch whose checks only time out still ends at its deadline, with the give-up DM", async () => {
+      add({ critical: true, deadlineAt: now + 20 * 60_000 });
+      answer = TIMEOUT;
+      const w = timeoutWatcher();
+      for (let i = 0; i < 5; i++) await lap(w);
+      expect(watches.get(1)?.state).toBe("expired");
+      expect(owner.some((t) => t.includes("gave up"))).toBe(true);
+    });
+
+    test("a non-timeout error on a critical watch still fails after ten", async () => {
+      add({ critical: true });
+      answer = { code: 2, output: "", error: "exit 2: thread_not_found" };
+      const w = timeoutWatcher();
+      for (let i = 0; i < MAX_CONSECUTIVE_ERRORS; i++) await lap(w);
+      expect(watches.get(1)?.state).toBe("failed");
+      expect(owner.some((t) => t.includes("gave up"))).toBe(true);
+    });
+
+    test("a plain watch still fails after ten timeouts and says nothing to the owner", async () => {
+      add({ deadlineAt: now + 365 * 24 * 60 * EVERY });
+      answer = TIMEOUT;
+      const w = timeoutWatcher();
+      for (let i = 0; i < MAX_CONSECUTIVE_ERRORS; i++) await lap(w);
+      expect(watches.get(1)?.state).toBe("failed");
+      expect(owner).toHaveLength(0);
+    });
+  });
 });

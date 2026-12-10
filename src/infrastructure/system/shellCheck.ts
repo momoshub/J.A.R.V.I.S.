@@ -17,6 +17,7 @@
  * yes or no.
  */
 import type { CheckResult } from "../../application/watcher.ts";
+import { CHECK_TIMED_OUT } from "../../domain/watch.ts";
 import { stopProcess } from "../llm/killTree.ts";
 
 const MAX_OUTPUT = 4_000;
@@ -58,7 +59,7 @@ export const createShellCheck = (cwd?: string, extraEnv?: () => CheckEnv): Shell
       const output = `${out}${err}`.slice(-MAX_OUTPUT);
       // killed by the clock is a check that cannot answer in time, not a "no": it used to exit non-zero
       // and be counted as "nothing yet" forever
-      if (timedOut) return { code, output, error: `check timed out after ${Math.round(timeoutMs / 1000)}s` };
+      if (timedOut) return { code, output, error: `${CHECK_TIMED_OUT} after ${Math.round(timeoutMs / 1000)}s` };
       // 127 is "no such command", which is a broken watch rather than a "no".
       if (code === 127) return { code, output, error: output.trim().split("\n")[0] || "command not found" };
       // 2 and up is a broken check, never "not yet": exit 1 is the one way to say "not yet".
