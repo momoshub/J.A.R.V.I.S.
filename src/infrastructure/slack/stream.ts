@@ -27,7 +27,6 @@ import { isHiddenAction } from "../../domain/toolVisibility.ts";
 import { MAX_SILENCE_NOTE } from "../../domain/silence.ts";
 import { toSlackMarkdown } from "../../domain/slackFormat.ts";
 import { createEmphasisNormalizer } from "./emphasis.ts";
-import { createKeepMarkerFilter } from "../../domain/selfPost.ts";
 import { createFenceNormalizer } from "../../domain/fences.ts";
 import type { StatusMessage } from "./statusMessage.ts";
 import type { LlmUsage } from "../../application/ports.ts";
@@ -170,7 +169,7 @@ export type SlackStreamOptions = {
   /**
    * Asked before each piece of answer text. Once it says yes, the answer stops streaming: what the turn says
    * from then on is only counted, never shown, and the caller decides at the end what becomes of it. For a turn
-   * that posted into its own thread (`domain/selfPost.ts`), whose closing reply is usually dropped - a stream
+   * that posted into its own thread (`domain/selfPost.ts`), whose closing reply is dropped - a stream
    * that fills up and is then deleted is worse than no stream. Sticky: asked no more once it said yes.
    * Text that streamed before that stays shown (the caller's tidy-up deletes or rewrites it), and `finish`
    * then answers false, since the reply as a whole never reached Slack through the stream.
@@ -206,7 +205,6 @@ export const createSlackStream = (
   const prose = (text: string): string => emphasis.push(text);
   const proseFlush = (text: string): string => emphasis.push(text) + emphasis.flush();
   const kit = createBlockKitExtractor();
-  const markerFilter = createKeepMarkerFilter();
 
   const cancelPending = (): void => {
     if (pending === undefined) return;
@@ -409,10 +407,6 @@ export const createSlackStream = (
 
   /** Push out what the normalisers still hold, so the text shown so far is complete. */
   const flushPipeline = (): void => {
-    const rest = markerFilter.flush();
-    // a one-line reply ending in the marker token is held to here: it is the content, so `finish` must count it
-    if (rest.trim()) contentShown = true;
-    if (rest) emitSegments(kit.push(rest));
     emitSegments(kit.flush());
     const tail = proseFlush(fences.flush());
     if (tail) appendText(tail);
@@ -435,8 +429,7 @@ export const createSlackStream = (
         if (event.delta) bufferedAny = true;
         return;
       }
-      // The marker line the turn may end with is for the bot, not the reader.
-      const delta = markerFilter.push(event.delta);
+      const delta = event.delta;
       if (delta) {
         // blank text is no content: it neither counts as shown nor opens a message
         if (delta.trim()) contentShown = true;

@@ -18,7 +18,6 @@
 import { needsThreadLookup } from "../domain/writeTargets.ts";
 import { channelParamOf, checkSlackCall, isAuditedMethod, isSlackFileUrl, type ExtraSlackMethods, type IsNotice } from "../domain/slackProxy.ts";
 import { fixGroupMentionsInCall } from "../domain/slackFormat.ts";
-import { KEEP_REPLY, stripKeepMarkerFromCall } from "../domain/selfPost.ts";
 import { RELAY_TTL_MS, postedNote, uploadedNote } from "../domain/threadBrief.ts";
 import type { ThreadBriefRepo } from "../infrastructure/db/threadBriefRepo.ts";
 import type { SelfPosts } from "./selfPosts.ts";
@@ -58,10 +57,10 @@ export type SlackProxyDeps = {
 
 /**
  * Added to Slack's answer when the turn has just put a message into its own
- * thread. The Slack handler drops the closing reply of such a turn (unless every post
- * was a short progress line), and a tool result right after the post is read at the moment it matters.
+ * thread. The Slack handler drops the closing reply of such a turn, and a tool result right after the post is read at the moment it matters.
  */
-export const SELF_POST_NOTE = `this message is now in the thread the turn runs in. One ask is one message: if this is your answer, your closing reply will be dropped, not posted; to add or correct something, chat.update the message you posted and fold it in. A short progress line (a few sentences at most) is not an answer: when every post of yours is one and the closing reply is clearly longer, the closing reply is posted, and if this is your only post it replaces it. A line ${KEEP_REPLY} in the closing reply is the explicit way to keep it (the line itself is not shown); never post a second message next to it`;
+export const SELF_POST_NOTE =
+  "this message is now in the thread the turn runs in. One ask is one message: your closing reply will be dropped, not posted, and this message carries the footer; to add or correct something, chat.update the message you posted and fold it in, and never post a second message next to it";
 
 /** Slack's own fields untouched, `jarvis_note` added. A body that is not a JSON object is left as it is. */
 const withSelfPostNote = (body: string): string => {
@@ -261,14 +260,8 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
         log(`slack proxy refused ${String(method)}: ${checked.error}`);
         return failure(checked.status, checked.error);
       }
-      // the keep-reply marker is an instruction to the bot: it never goes into a message the turn writes itself
-      const stripped = stripKeepMarkerFromCall(checked.method, checked.params);
-      if (stripped.kind === "empty") {
-        log(`slack proxy refused ${checked.method}: nothing left after the keep-reply marker was removed`);
-        return failure(400, "no_text: the message was only the closing-reply marker, which is never posted, so nothing was sent");
-      }
       // a user group written as <@S…> (or carrying the inbound :handle) is fixed here too: a turn's own posts never pass the formatter
-      const sendParams = fixGroupMentionsInCall(checked.method, stripped.params);
+      const sendParams = fixGroupMentionsInCall(checked.method, checked.params);
       if (checked.ownMessageIn) {
         const { channel, ts } = checked.ownMessageIn;
         if (!(await botWrote(channel, ts))) {

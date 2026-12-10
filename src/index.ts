@@ -421,7 +421,7 @@ const main = async () => {
     extraMethods: () => parseExtraMethods(settings.get(SETTING_KEYS.slackExtraMethods)),
     // An owner's chat.update outside the turn's channel is allowed only on a message this id wrote.
     botUserId: () => slackAdmin.botUserId(),
-    log: (line) => console.error(`[slack-proxy] ${line}`),
+    log: (line) => activity.line(`slack-proxy: ${line}`),
   });
   // Scoped GitHub App tickets for Orca workers; revoked when `watch worker` sees the worker end.
   // Persisted by hash; the token itself is only ever in a 0600 file the brief names by path.

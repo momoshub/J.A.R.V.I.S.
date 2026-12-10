@@ -1006,7 +1006,7 @@ describe("createHandler streaming truth table", () => {
       expect(r.deletes).toHaveLength(0);
       expect(r.updates).toHaveLength(0);
       expect(r.said).toHaveLength(0);
-      const line = r.logs.find((l) => l.includes("closing reply dropped"));
+      const line = r.logs.find((l) => l.startsWith("closing reply outcome=dropped-own-post"));
       expect(line).toContain("thread=000.9");
       expect(line).toContain(`length=${VI_REPLY.length}`);
     });
@@ -1122,52 +1122,60 @@ describe("createHandler streaming truth table", () => {
       expect(r.said).toHaveLength(0);
     });
 
-    test("narration, a post, then a KEEP_REPLY closing reply: it replaces the post and the narration stream goes", async () => {
-      const selfPosts = createSelfPosts();
-      const closing = `${CORRECTION}\nKEEP_REPLY`;
-      const llm: LlmPort = {
-        complete: async () => closing,
-        stream: async (p, sink) => {
-          sink({ type: "text", delta: "Checking staging.\n\n" });
-          if (p.runTicket) selfPost(selfPosts, p.runTicket, "Staging is green.");
-          sink({ type: "text", delta: closing });
-          return closing;
-        },
-      };
-      const r = turnBuild(selfPosts, llm);
-      await r.handle(r.msg("is staging green", "000.9"));
-      expect(JSON.stringify(r.rec.appends)).not.toContain("NOT green");
-      expect(r.updates).toHaveLength(1);
-      expect(r.updates[0]).toMatchObject({ ts: "333.3" });
-      expect(String(r.updates[0]?.text)).toContain("NOT green");
-      expect(r.deletes).toEqual(["222.2"]);
-      expect(r.said).toHaveLength(0);
-    });
+    test("an own post of any kind drops the closing reply: a short progress line, several of them, a post grown to answer size, a post with blocks", async () => {
+      const PROGRESS = "đang đối chiếu root cause, tìm xem query tile nằm ở đâu";
+      const progressPosts = createSelfPosts();
+      const p = turnBuild(progressPosts, postingLlm(progressPosts, PROGRESS, ANSWER, [card, { type: "text", delta: ANSWER }]));
+      await p.handle(p.msg("why is checkout slow", "000.9"));
+      // the turn had posted before its closing reply: no stream message was ever opened for it, nothing is sent
+      expect(p.opened()).toBe(0);
+      expect(p.said).toHaveLength(0);
+      expect(p.deletes).toHaveLength(0);
+      expect(p.logs.some((l) => l.includes("outcome=dropped-own-post"))).toBe(true);
+      // the reply never replaces the turn's own post
+      expect(JSON.stringify(p.updates)).not.toContain("orders query");
 
-    test("an answer-sized post, a rich post, or a post grown to answer size: the closing reply is dropped", async () => {
-      const selfPosts = createSelfPosts();
-      const grown: LlmPort = {
+      const manyPosts = createSelfPosts();
+      const manyLlm: LlmPort = {
         complete: async () => ANSWER,
-        stream: async (p, sink) => {
-          if (p.runTicket) {
-            selfPost(selfPosts, p.runTicket, "đang đối chiếu root cause", "000.9", "333.3");
-            selfPosts.record(p.runTicket, "000.9", { method: "chat.update", params: { channel: "C1", ts: "333.3", text: ANSWER }, answer: JSON.stringify({ ok: true, ts: "333.3" }) });
+        stream: async (p2, sink) => {
+          if (p2.runTicket) {
+            selfPost(manyPosts, p2.runTicket, "đang đọc log", "000.9", "333.3");
+            selfPost(manyPosts, p2.runTicket, "đang đối chiếu root cause", "000.9", "333.4");
           }
           sink({ type: "text", delta: ANSWER });
           return ANSWER;
         },
       };
-      const g = turnBuild(selfPosts, grown);
+      const m = turnBuild(manyPosts, manyLlm);
+      await m.handle(m.msg("why is checkout slow", "000.9"));
+      expect(m.said).toHaveLength(0);
+      expect(m.opened()).toBe(0);
+      expect(m.logs.filter((l) => l.startsWith("closing reply outcome="))).toEqual([expect.stringContaining("own_posts=2")]);
+
+      const grownPosts = createSelfPosts();
+      const grown: LlmPort = {
+        complete: async () => ANSWER,
+        stream: async (p3, sink) => {
+          if (p3.runTicket) {
+            selfPost(grownPosts, p3.runTicket, "đang đối chiếu root cause", "000.9", "333.3");
+            grownPosts.record(p3.runTicket, "000.9", { method: "chat.update", params: { channel: "C1", ts: "333.3", text: ANSWER }, answer: JSON.stringify({ ok: true, ts: "333.3" }) });
+          }
+          sink({ type: "text", delta: ANSWER });
+          return ANSWER;
+        },
+      };
+      const g = turnBuild(grownPosts, grown);
       await g.handle(g.msg("why is checkout slow", "000.9"));
-      expect(g.updates).toHaveLength(0);
       expect(g.said).toHaveLength(0);
-      expect(g.logs.some((l) => l.includes("closing reply dropped"))).toBe(true);
+      expect(g.logs.some((l) => l.includes("outcome=dropped-own-post"))).toBe(true);
+
       const richPosts = createSelfPosts();
       const rich: LlmPort = {
         complete: async () => ANSWER,
-        stream: async (p, sink) => {
-          if (p.runTicket)
-            richPosts.record(p.runTicket, "000.9", {
+        stream: async (p4, sink) => {
+          if (p4.runTicket)
+            richPosts.record(p4.runTicket, "000.9", {
               method: "chat.postMessage",
               params: { channel: "C1", thread_ts: "000.9", text: "đang chạy", blocks: JSON.stringify([{ type: "divider" }]) },
               answer: JSON.stringify({ ok: true, ts: "333.3" }),
@@ -1178,197 +1186,55 @@ describe("createHandler streaming truth table", () => {
       };
       const r = turnBuild(richPosts, rich);
       await r.handle(r.msg("why is checkout slow", "000.9"));
-      expect(r.updates).toHaveLength(0);
       expect(r.said).toHaveLength(0);
     });
 
-    test("a progress line then the answer: the answer replaces the progress post, one message, logged as an implicit keep", async () => {
-      const selfPosts = createSelfPosts();
-      const PROGRESS = "đang đối chiếu root cause, tìm xem query tile nằm ở đâu";
-      const r = turnBuild(selfPosts, postingLlm(selfPosts, PROGRESS, ANSWER, [card, { type: "text", delta: ANSWER }]));
-      await r.handle(r.msg("why is checkout slow", "000.9"));
-      // the turn had posted before its closing reply: no stream message was ever opened for it
-      expect(r.opened()).toBe(0);
-      expect(r.rec.appends).toHaveLength(0);
-      expect(r.deletes).toHaveLength(0);
-      expect(r.said).toHaveLength(0);
-      expect(r.updates).toHaveLength(1);
-      expect(r.updates[0]).toMatchObject({ ts: "333.3" });
-      expect(String(r.updates[0]?.text)).toContain("orders query");
-      expect(r.logs.some((l) => l.includes("closing reply kept, the turn's own posts were progress lines"))).toBe(true);
-      expect(r.logs.some((l) => l.includes("closing reply dropped"))).toBe(false);
-    });
-
-    test("several progress lines then the answer: the answer is sent as a message of its own", async () => {
-      const selfPosts = createSelfPosts();
-      const llm: LlmPort = {
-        complete: async () => ANSWER,
-        stream: async (p, sink) => {
-          if (p.runTicket) {
-            selfPost(selfPosts, p.runTicket, "đang đọc log", "000.9", "333.3");
-            selfPost(selfPosts, p.runTicket, "đang đối chiếu root cause", "000.9", "333.4");
-          }
-          sink({ type: "text", delta: ANSWER });
-          return ANSWER;
-        },
-      };
-      const r = turnBuild(selfPosts, llm);
-      await r.handle(r.msg("why is checkout slow", "000.9"));
-      // never streamed, so it is posted whole as a message of its own
-      // the turn had posted before its closing reply: no stream message was ever opened for it
-      expect(r.opened()).toBe(0);
-      expect(r.rec.appends).toHaveLength(0);
-      expect(r.updates).toHaveLength(0);
-      expect(r.said).toHaveLength(1);
-      expect(r.said[0]?.text).toContain("orders query");
-      expect(r.deletes).toHaveLength(0);
-      expect(r.logs.some((l) => l.includes("closing reply kept, the turn's own posts were progress lines"))).toBe(true);
-    });
-
-    test("with the KEEP_REPLY marker the correction is sent, the marker stripped", async () => {
+    test("a closing reply that carries the old KEEP_REPLY line is dropped after a post and is plain text without one", async () => {
       const selfPosts = createSelfPosts();
       const closing = `${CORRECTION}\nKEEP_REPLY`;
-      const r = turnBuild(selfPosts, postingLlm(selfPosts, "Staging is green.", closing, [card, { type: "text", delta: closing }]));
-      await r.handle(r.msg("is staging green", "000.9"));
-      // one ask, one message: the closing reply replaces the turn's own post, and was never streamed
-      // the turn had posted before its closing reply: no stream message was ever opened for it
-      expect(r.opened()).toBe(0);
-      expect(r.rec.appends).toHaveLength(0);
-      expect(r.deletes).toHaveLength(0);
-      expect(r.said).toHaveLength(0);
-      expect(r.updates).toHaveLength(1);
-      expect(r.updates[0]).toMatchObject({ ts: "333.3" });
-      expect(String(r.updates[0]?.text)).toContain("NOT green");
-      expect(JSON.stringify(r.updates[0])).toContain("Jarvis");
-      expect(JSON.stringify(r.updates[0])).not.toContain("KEEP_REPLY");
-      expect(r.logs.some((l) => l.includes("closing reply replaced the turn's own post"))).toBe(true);
-    });
-
-    test("with the marker after SEVERAL posts of the turn the reply is a message of its own, as before", async () => {
-      const selfPosts = createSelfPosts();
-      const closing = `${CORRECTION}\nKEEP_REPLY`;
-      const llm: LlmPort = {
-        complete: async () => closing,
-        stream: async (p, sink) => {
-          if (p.runTicket) {
-            selfPost(selfPosts, p.runTicket, "first part", "000.9", "333.3");
-            selfPost(selfPosts, p.runTicket, "second part", "000.9", "333.4");
-          }
-          sink({ type: "text", delta: closing });
-          return closing;
-        },
-      };
-      const r = turnBuild(selfPosts, llm);
-      await r.handle(r.msg("is staging green", "000.9"));
-      expect(r.opened()).toBe(0);
-      expect(r.updates).toHaveLength(0);
-      expect(r.said).toHaveLength(1);
-      expect(r.said[0]?.text).toContain("NOT green");
-      expect(r.deletes).toHaveLength(0);
-    });
-
-    test("a self-post with blocks, or after an upload, is never overwritten by the kept reply", async () => {
-      const closing = `${CORRECTION}\nKEEP_REPLY`;
-      const richSelfPosts = createSelfPosts();
-      const richLlm: LlmPort = {
-        complete: async () => closing,
-        stream: async (p, sink) => {
-          if (p.runTicket)
-            richSelfPosts.record(p.runTicket, "000.9", {
-              method: "chat.postMessage",
-              params: { channel: "C1", thread_ts: "000.9", text: "board", blocks: JSON.stringify([{ type: "section", text: { type: "mrkdwn", text: "board" } }]) },
-              answer: JSON.stringify({ ok: true, ts: "333.3" }),
-            });
-          sink({ type: "text", delta: closing });
-          return closing;
-        },
-      };
-      const rich = turnBuild(richSelfPosts, richLlm);
-      await rich.handle(rich.msg("is staging green", "000.9"));
-      expect(rich.opened()).toBe(0);
-      expect(rich.updates).toHaveLength(0);
-      expect(rich.said).toHaveLength(1);
-      expect(rich.said[0]?.text).toContain("NOT green");
-      expect(rich.deletes).toHaveLength(0);
-
-      const upSelfPosts = createSelfPosts();
-      const upLlm: LlmPort = {
-        complete: async () => closing,
-        stream: async (p, sink) => {
-          if (p.runTicket) {
-            selfPost(upSelfPosts, p.runTicket, "here is the file");
-            upSelfPosts.noteUpload(p.runTicket);
-          }
-          sink({ type: "text", delta: closing });
-          return closing;
-        },
-      };
-      const up = turnBuild(upSelfPosts, upLlm);
-      await up.handle(up.msg("is staging green", "000.9"));
-      expect(up.opened()).toBe(0);
-      expect(up.updates).toHaveLength(0);
-      expect(up.said).toHaveLength(1);
-      expect(up.said[0]?.text).toContain("NOT green");
-      expect(up.deletes).toHaveLength(0);
-    });
-
-    test("when the update of the own post fails the kept reply is sent as before", async () => {
-      const selfPosts = createSelfPosts();
-      const r = build({ llm: postingLlm(selfPosts, "Staging is green.", `${CORRECTION}\nKEEP_REPLY`), streamUpdates: false, selfPosts, updateThrows: true });
-      await r.handle(r.msg("is staging green", "000.9"));
-      expect(r.said).toHaveLength(1);
-      expect(JSON.stringify(r.said)).toContain("NOT green");
-      expect(JSON.stringify(r.said)).not.toContain("KEEP_REPLY");
-      expect(r.logs.some((l) => l.includes("could not replace the turn's own post"))).toBe(true);
-    });
-
-    test("a rolled-over reply with the marker lands on the turn's own post, the marker nowhere", async () => {
-      const selfPosts = createSelfPosts();
-      const big = (id: string): LlmStreamEvent => ({ ...card, id, title: `run: ${id}`, status: "in_progress", details: `log at: ${"d".repeat(250)} - line 1` });
-      const cards = Array.from({ length: 40 }, (_, i) => big(`t${i}`));
-      const closing = `${CORRECTION}\nKEEP_REPLY`;
-      const r = turnBuild(selfPosts, postingLlm(selfPosts, "Staging is green.", closing, [...cards, { type: "text", delta: `${CORRECTION}\n` }, { type: "text", delta: "KEEP_" }, { type: "text", delta: "REPLY" }]));
+      const r = turnBuild(selfPosts, postingLlm(selfPosts, "Staging is green.", closing, [card, { type: "text", delta: closing }]), false);
       await r.handle(r.msg("is staging green", "000.9"));
       expect(r.said).toHaveLength(0);
-      expect(r.updates.length).toBeGreaterThan(0);
-      expect(r.updates.every((u) => u.ts === "333.3")).toBe(true);
-      expect(JSON.stringify(r.updates)).toContain("NOT green");
-      expect(JSON.stringify(r.updates)).not.toContain("KEEP_REPLY");
-    });
-
-    test("the marker is stripped without a successful self-post too", async () => {
-      const closing = `${CORRECTION}\nKEEP_REPLY`;
+      expect(JSON.stringify(r.updates)).not.toContain("NOT green");
       const noPost = build({ llm: streamingLlm(closing, [{ type: "text", delta: closing }]), streamUpdates: true });
       await noPost.handle(noPost.msg("is staging green", "000.9"));
-      expect(JSON.stringify(noPost.updates)).toContain("NOT green");
-      expect(JSON.stringify(noPost.updates)).not.toContain("KEEP_REPLY");
-      const selfPosts = createSelfPosts();
-      const other = turnBuild(selfPosts, postingLlm(selfPosts, "x", closing, [], "555.5"), false);
-      await other.handle(other.msg("is staging green", "000.9"));
-      expect(JSON.stringify(other.said)).toContain("NOT green");
-      expect(JSON.stringify(other.said)).not.toContain("KEEP_REPLY");
+      expect(JSON.stringify(noPost.updates)).toContain("KEEP_REPLY");
     });
 
-    test("a reply that is only the marker posts nothing", async () => {
-      const selfPosts = createSelfPosts();
-      const r = turnBuild(selfPosts, postingLlm(selfPosts, "Staging is green.", "KEEP_REPLY", [card, { type: "text", delta: "KEEP_REPLY" }]));
-      await r.handle(r.msg("is staging green", "000.9"));
-      expect(r.said).toHaveLength(0);
-      expect(r.updates).toHaveLength(0);
-      const quiet = turnBuild(selfPosts, postingLlm(selfPosts, "Staging is green.", "KEEP_REPLY"), false);
-      await quiet.handle(quiet.msg("is staging green", "000.9"));
-      expect(quiet.said).toHaveLength(0);
-    });
+    describe("one closing-reply log line per turn", () => {
+      const lines = (logs: readonly string[]) => logs.filter((l) => l.startsWith("closing reply outcome="));
 
-    test("with the marker and no streaming the reply replaces the own post, without the marker", async () => {
-      const selfPosts = createSelfPosts();
-      const r = turnBuild(selfPosts, postingLlm(selfPosts, "Staging is green.", `KEEP_REPLY\n${CORRECTION}`), false);
-      await r.handle(r.msg("is staging green", "000.9"));
-      expect(r.said).toHaveLength(0);
-      expect(r.updates).toHaveLength(1);
-      expect(r.updates[0]).toMatchObject({ ts: "333.3" });
-      expect(JSON.stringify(r.updates)).toContain("NOT green");
-      expect(JSON.stringify(r.updates)).not.toContain("KEEP_REPLY");
+      test("a turn that posted nothing: posted, with channel, thread, no own posts and the reply length", async () => {
+        const r = build({ llm: streamingLlm(CORRECTION, [{ type: "text", delta: CORRECTION }]), streamUpdates: true });
+        await r.handle(r.msg("is staging green", "000.9"));
+        expect(lines(r.logs)).toHaveLength(1);
+        expect(lines(r.logs)[0]).toContain("outcome=posted");
+        expect(lines(r.logs)[0]).toContain("thread=000.9");
+        expect(lines(r.logs)[0]).toContain("own_posts=0");
+        expect(lines(r.logs)[0]).toContain(`reply_length=${CORRECTION.length}`);
+      });
+
+      test("a quiet answer, with or without an own post, is logged as dropped-no-reply or dropped-silence-note", async () => {
+        const plain = build({ llm: streamingLlm("NO_REPLY", []), streamUpdates: true });
+        await plain.handle(plain.msg("hello", "000.9"));
+        expect(lines(plain.logs)).toHaveLength(1);
+        expect(lines(plain.logs)[0]).toMatch(/outcome=dropped-(no-reply|silence-note)/);
+        const selfPosts = createSelfPosts();
+        const posted = turnBuild(selfPosts, postingLlm(selfPosts, ANSWER, "NO_REPLY"), true, { stored: { "333.3": { text: ANSWER } } });
+        await posted.handle(posted.msg("is staging green", "000.9"));
+        expect(lines(posted.logs)).toHaveLength(1);
+        expect(lines(posted.logs)[0]).toContain("outcome=dropped-silence-note");
+        expect(lines(posted.logs)[0]).toContain("own_posts=1");
+      });
+
+      test("a closing reply after an own post, even a silent-looking one, is one dropped-own-post line", async () => {
+        const selfPosts = createSelfPosts();
+        const r = turnBuild(selfPosts, postingLlm(selfPosts, ANSWER, REWORDED), false);
+        await r.handle(r.msg("why is checkout slow", "000.9"));
+        expect(lines(r.logs)).toHaveLength(1);
+        expect(lines(r.logs)[0]).toContain("outcome=dropped-own-post");
+        expect(lines(r.logs)[0]).toContain(`reply_length=${REWORDED.length}`);
+      });
     });
 
     test("without streaming, a closing reply after a self-post is not posted either", async () => {
@@ -1431,7 +1297,7 @@ describe("createHandler streaming truth table", () => {
       expect(r.said).toHaveLength(1);
     });
 
-    test("NO_REPLY after a self-post leaves nothing and never streams, without a drop log", async () => {
+    test("NO_REPLY after a self-post leaves nothing and never streams, logged as a silence note", async () => {
       const selfPosts = createSelfPosts();
       const r = turnBuild(selfPosts, postingLlm(selfPosts, ANSWER, "NO_REPLY", [card, { type: "text", delta: "Posting the answer now." }, { type: "text", delta: "NO_REPLY" }]));
       await r.handle(r.msg("why is checkout slow", "000.9"));
@@ -1441,7 +1307,7 @@ describe("createHandler streaming truth table", () => {
       expect(r.deletes).toHaveLength(0);
       expect(r.updates).toHaveLength(0);
       expect(r.said).toHaveLength(0);
-      expect(r.logs.some((l) => l.includes("closing reply dropped"))).toBe(false);
+      expect(r.logs.filter((l) => l.startsWith("closing reply outcome="))).toEqual([expect.stringContaining("outcome=dropped-silence-note")]);
     });
   });
 
