@@ -94,7 +94,7 @@ export type Words = {
   readonly chatFailed: string;
 };
 
-/** A re-arm chain of one dispatch's worker watch is armed again at most this many times (6 x 12h = 3 days), counted from the chain's first watch. */
+/** A re-arm chain of one dispatch's worker watch is armed again at most this many times (6 x 12h = 3 days), counted by the dispatch's lapsed watches. */
 export const MAX_WORKER_REARMS = 6;
 
 const REFUSAL_EN: Readonly<Record<RearmRefusal, string>> = {
@@ -313,10 +313,12 @@ export type RearmPlan = {
 };
 
 /**
- * PR states out of `gh pr list --json state` (an array) or `gh pr view --json state` (one object): `MERGED` and `CLOSED`
- * as is, anything else (`OPEN`) open. Unreadable output is no state at all, so it refuses nothing.
+ * PR states out of `gh pr list --json state,createdAt` (an array) or `gh pr view --json state,createdAt` (one object):
+ * `MERGED` and `CLOSED` as is, anything else (`OPEN`) open. With `since`, only a PR created at or after it counts (a PR
+ * that predates the job's claim is another job's: a reused branch name, an earlier PR of the same journey); one with no
+ * readable creation time is dropped then too. Unreadable output is no state at all, so it refuses nothing.
  */
-export const parsePrStates = (stdout: string): ("open" | "merged" | "closed")[] => {
+export const parsePrStates = (stdout: string, since?: number): ("open" | "merged" | "closed")[] => {
   let v: unknown;
   try {
     v = JSON.parse(stdout);
@@ -324,8 +326,14 @@ export const parsePrStates = (stdout: string): ("open" | "merged" | "closed")[] 
     return [];
   }
   const states = (Array.isArray(v) ? v : [v]).flatMap((x) => {
-    const st = typeof x === "object" && x !== null ? (x as { state?: unknown }).state : undefined;
-    return typeof st === "string" ? [st.toUpperCase()] : [];
+    if (typeof x !== "object" || x === null) return [];
+    const { state, createdAt } = x as { state?: unknown; createdAt?: unknown };
+    if (typeof state !== "string") return [];
+    if (since !== undefined) {
+      const at = typeof createdAt === "string" ? Date.parse(createdAt) : NaN;
+      if (!(at >= since)) return [];
+    }
+    return [state.toUpperCase()];
   });
   return states.map((st) => (st === "MERGED" ? "merged" : st === "CLOSED" ? "closed" : "open"));
 };

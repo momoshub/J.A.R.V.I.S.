@@ -237,6 +237,17 @@ describe("a lapsed worker watch whose work is done", () => {
     expect(s.stopped).toEqual([]);
     expect(s.posts[0]!.text).toContain(`already re-armed ${MAX_WORKER_REARMS} times`);
   });
+  test("a turn that set a new watch on the worker while the facts were read leaves nothing to re-arm or stop", async () => {
+    let looks = 0;
+    const s = setup(NOON, {
+      jobFacts: async () => ({ prs: ["merged"] }),
+      // empty at the first look, a live watch on the worker once the facts are in
+      watches: { waiting: () => (looks++ === 0 ? [] : [watch({ id: 9, state: "waiting" })]), lapsedSince: () => [watch({ id: 4 })], rearm: () => ({ refused: "pr-merged" }) },
+    });
+    await s.coordinator.tick();
+    expect(s.stopped).toEqual([]);
+    expect(s.posts).toEqual([]);
+  });
   test("what the job facts say reaches the re-arm; unreadable facts refuse nothing", async () => {
     const seen: unknown[] = [];
     const s = setup(NOON, {
@@ -263,7 +274,7 @@ describe("rearmWorkerWatch: the real repo", () => {
     const base = { channelId: "C1", threadTs: "1.1", slackUserId: OWNER, note: "n", check: "bun x/orca-worker-wait.ts 'ctx_w1'", everyMs: 30_000, deadlineAt: 1, createdAt: T0 };
     return { w, base };
   };
-  test("plain re-arms are counted from the first watch on the dispatch, and the chain stops at the cap", () => {
+  test("plain re-arms are counted by the lapses of the dispatch, and the chain stops at the cap", () => {
     const { w, base } = mk();
     let cur = w.add(base, T0);
     let made = 0;
@@ -278,6 +289,13 @@ describe("rearmWorkerWatch: the real repo", () => {
       cur = w.get(r.id)!;
     }
     expect(made).toBe(MAX_WORKER_REARMS);
+  });
+  test("watches a turn set again after a fired mail never lapsed, so they do not eat the cap", () => {
+    const { w, base } = mk();
+    for (let i = 0; i < 10; i++) w.settle(w.add(base, T0).id, "fired", T0);
+    const cur = w.add(base, T0);
+    w.settle(cur.id, "expired", T0);
+    expect("id" in rearmWorkerWatch(w, cur, T0, "ctx_w1", undefined)).toBe(true);
   });
   test("a merged PR or a released claim refuses at once and arms nothing", () => {
     const { w, base } = mk();
@@ -908,6 +926,14 @@ describe("writer claims on the tick", () => {
     await s.coordinator.tick();
     expect(claims.live().map((c) => c.key)).toEqual(["bug:24"]);
     expect(s.posts[0]!.text).toContain("released the claim on bug:23: its worker ctx_dead is gone");
+  });
+
+  test("a claim past its 24h bound with a live worker is released as a clock running out, not as a finished job", async () => {
+    const { s, claims } = withClaims(async () => new Set());
+    take(claims, "bug:40", "ctx_slow", NOON - 25 * HOUR_MS);
+    await s.coordinator.tick();
+    expect(claims.live()).toEqual([]);
+    expect(claims.ofDispatch("ctx_slow")[0]).toMatchObject({ released: true, releasedWhy: "its 24h bound ran out" });
   });
 
   test("a claim whose dispatch Orca says completed is released, and only the ids still unknown are asked, once", async () => {

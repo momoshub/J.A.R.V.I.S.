@@ -67,7 +67,7 @@ import {
 } from "../domain/coordinator.ts";
 import type { FooterUsage } from "../domain/usageFooter.ts";
 import { watchesWorker, withAfterTs } from "../domain/watch.ts";
-import { claimFindings, findingLine, holderLine, type ClaimFacts } from "../domain/writerClaim.ts";
+import { claimFindings, findingLine, holderLine, RELEASE_WHY, type ClaimFacts } from "../domain/writerClaim.ts";
 import { WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
 import type { JourneyRepo } from "../infrastructure/db/journeyRepo.ts";
@@ -97,17 +97,17 @@ export const rearmWatch = (
 
 /**
  * A lapsed `watch worker` armed again, or refused (`rearmPlan`'s `chain` rules): its job's PR merged or closed, its claim
- * released, or `MAX_WORKER_REARMS` re-arms already made for this dispatch. The re-arms made are the watches ever set on the
- * dispatch less one, so the count survives plain (grant-less) re-arms, which keep no parent link.
+ * released, or `MAX_WORKER_REARMS` re-arms already made for this dispatch. The re-arms made are the lapsed watches of the
+ * dispatch less the one being re-armed (a watch a turn set again after a fired mail never lapsed, and is no re-arm), so the count survives plain (grant-less) re-arms, which keep no parent link.
  */
 export const rearmWorkerWatch = (
-  watches: Pick<WatchRepo, "get" | "waiting" | "add" | "workerChain">,
+  watches: Pick<WatchRepo, "get" | "waiting" | "add" | "lapsedOfDispatch">,
   w: Watch,
   now: number,
   dispatchId: string,
   job: JobFacts | undefined,
 ): { readonly id: number } | { readonly refused: RearmRefusal } => {
-  const rearms = Math.max(0, watches.workerChain(dispatchId).count - 1);
+  const rearms = Math.max(0, watches.lapsedOfDispatch(dispatchId) - 1);
   const made = armAgain(watches, w, now, { rearms, ...(job ? { job } : {}) });
   return made.refused ? { refused: made.refused } : { id: made.id };
 };
@@ -527,6 +527,8 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       if (!d || deadDispatches.has(d) || waiting.some((x) => watchesWorker(x.check, d))) continue;
       if (!doneOnce("rewatch", d, now, DAY_MS)) continue;
       const job = await deps.jobFacts?.(d).catch(() => undefined);
+      // The facts took an await: a turn may have set a new watch on this worker meanwhile, which is then the live one.
+      if (deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
       const r = deps.watches.rearm(w, now, d, job);
       if (!("refused" in r)) {
         await act(words.rearmedWatch(d, w.id, r.id));
@@ -556,7 +558,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       const key = f.kind === "duplicate" ? f.key : f.claim.key;
       if (!doneOnce(`claim-${f.kind}`, key, now, f.kind === "duplicate" ? NUDGE_REPEAT_MS : 0)) continue;
       if (f.kind !== "duplicate") {
-        deps.claims.release(f.claim.id, f.kind === "dead" ? "its worker is gone" : f.kind === "pr-expired" ? "its PR guard ran out" : "never bound to a writer");
+        // `dead` also covers a claim past its 24h bound whose worker is alive: that one is not a finished job.
+        const why = f.kind === "dead" ? (gone.has(f.claim.dispatchId) ? RELEASE_WHY.workerGone : RELEASE_WHY.boundRanOut) : f.kind === "pr-expired" ? RELEASE_WHY.prGuardRanOut : RELEASE_WHY.neverBound;
+        deps.claims.release(f.claim.id, why);
       }
       await act(findingLine(f, now));
     }

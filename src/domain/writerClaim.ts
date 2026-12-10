@@ -39,6 +39,17 @@ export const parseClaimKey = (raw: string): string | undefined => {
   return /^\d+$/.test(rest) ? `${kind}:${Number(rest)}` : undefined;
 };
 
+/** Why the tick released a claim. The first three say nothing about the work: a clock ran out, the job may well be going on. */
+export const RELEASE_WHY = {
+  workerGone: "its worker is gone",
+  boundRanOut: "its 24h bound ran out",
+  prGuardRanOut: "its PR guard ran out",
+  neverBound: "never bound to a writer",
+} as const;
+/** A release that only means a clock ran out, so the job behind the claim is not known to be finished. */
+export const isTimeoutRelease = (why: string): boolean =>
+  why === RELEASE_WHY.boundRanOut || why === RELEASE_WHY.prGuardRanOut || why === RELEASE_WHY.neverBound;
+
 export type ClaimFacts = {
   readonly id: number;
   readonly key: string;

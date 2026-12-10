@@ -218,6 +218,10 @@ describe("rearmPlan: a worker watch is not armed again once its work is done", (
     expect(parsePrStates('[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]')).toEqual(["merged", "open", "closed"]);
     expect(parsePrStates('{"state":"MERGED"}')).toEqual(["merged"]);
     expect(parsePrStates("[]")).toEqual([]);
+    const old = '{"state":"MERGED","createdAt":"2026-01-01T00:00:00Z"}';
+    expect(parsePrStates(old, Date.parse("2026-02-01T00:00:00Z"))).toEqual([]);
+    expect(parsePrStates(old, Date.parse("2025-12-01T00:00:00Z"))).toEqual(["merged"]);
+    expect(parsePrStates('{"state":"MERGED"}', 1)).toEqual([]);
     expect(parsePrStates("not json")).toEqual([]);
   });
 });

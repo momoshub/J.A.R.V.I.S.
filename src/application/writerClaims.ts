@@ -24,7 +24,7 @@ export type WriterClaims = {
   release: (key: string, who: Claimant, force: boolean) => { ok: true } | { ok: false; error: string };
   live: () => readonly ClaimFacts[];
   /** The claims ever bound to a dispatch, and whether each was released. */
-  ofDispatch: (dispatchId: string) => readonly { claim: ClaimFacts; released: boolean }[];
+  ofDispatch: (dispatchId: string) => readonly { claim: ClaimFacts; released: boolean; releasedWhy: string }[];
   releaseId: (id: number, why: string) => boolean;
   /** A worker ended: every claim it held. */
   releaseDispatch: (dispatchId: string, why: string) => number;

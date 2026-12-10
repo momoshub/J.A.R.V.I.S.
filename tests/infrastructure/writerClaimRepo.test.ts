@@ -42,6 +42,7 @@ describe("writer claim repo", () => {
     expect(repo.ofDispatch("ctx_w").map((r) => [r.claim.key, r.released])).toEqual([["bug:1", false], ["branch:fix/x", false]]);
     repo.release(a.id, "done", 200);
     expect(repo.ofDispatch("ctx_w").map((r) => r.released)).toEqual([true, false]);
+    expect(repo.ofDispatch("ctx_w").map((r) => r.releasedWhy)).toEqual(["done", ""]);
     expect(repo.ofDispatch("")).toEqual([]);
   });
 

@@ -4,6 +4,7 @@ import type { ClaimFacts } from "../../domain/writerClaim.ts";
 
 type Row = {
   released_at: number | null;
+  released_why: string | null;
   id: number;
   key: string;
   dispatch_id: string;
@@ -28,7 +29,7 @@ export type WriterClaimRepo = {
   live: () => ClaimFacts[];
   liveOfKey: (key: string) => ClaimFacts[];
   /** Every claim ever bound to this dispatch, released or not. */
-  ofDispatch: (dispatchId: string) => { claim: ClaimFacts; released: boolean }[];
+  ofDispatch: (dispatchId: string) => { claim: ClaimFacts; released: boolean; releasedWhy: string }[];
   add: (c: Omit<ClaimFacts, "id" | "dispatchId">, at: number) => ClaimFacts;
   /** Back to pending and re-stamped: the same thread asked again before its writer started. */
   refresh: (id: number, at: number) => void;
@@ -56,7 +57,7 @@ export const createWriterClaimRepo = (db: DbClient): WriterClaimRepo => {
   return {
     live: () => liveStmt.all().map(toClaim),
     liveOfKey: (key) => keyStmt.all(key).map(toClaim),
-    ofDispatch: (dispatchId) => dispatchStmt.all(dispatchId).map((r) => ({ claim: toClaim(r), released: r.released_at !== null })),
+    ofDispatch: (dispatchId) => dispatchStmt.all(dispatchId).map((r) => ({ claim: toClaim(r), released: r.released_at !== null, releasedWhy: r.released_why ?? "" })),
     add: (c, at) => {
       const row = insertStmt.get({ $key: c.key, $channelId: c.channelId, $threadTs: c.threadTs, $actor: c.actor, $at: at });
       if (!row) throw new Error("claim insert returned no row");
