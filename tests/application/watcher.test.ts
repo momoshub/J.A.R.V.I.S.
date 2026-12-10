@@ -1136,6 +1136,34 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(watches.alertsHeld()).toHaveLength(0);
     });
 
+    test("stall, DM, recover and stall again inside quiet hours: no false \"recovered\" goes out in the morning", async () => {
+      add({ critical: true, deadlineAt: now + 365 * 24 * 60 * EVERY });
+      answer = TIMEOUT;
+      owner = [];
+      let quiet = false;
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => answer,
+        runTurn: async () => {},
+        say: async () => {},
+        tellOwner: async (text) => (owner.push(text), true),
+        quiet: () => quiet,
+      });
+      for (let i = 0; i < 3; i++) await lap(w);
+      expect(owner).toHaveLength(1);
+      quiet = true;
+      answer = { code: 1, output: "" };
+      await lap(w);
+      expect(watches.get(1)?.alert).toBe("held:check-recovered");
+      answer = TIMEOUT;
+      for (let i = 0; i < 3; i++) await lap(w);
+      quiet = false;
+      await w.tick();
+      expect(owner).toHaveLength(1);
+      expect(watches.get(1)?.alert).toBe("sent");
+    });
+
     test("a critical watch whose checks only time out still ends at its deadline, with the give-up DM", async () => {
       add({ critical: true, deadlineAt: now + 20 * 60_000 });
       answer = TIMEOUT;

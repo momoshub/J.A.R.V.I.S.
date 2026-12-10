@@ -436,7 +436,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     // give-up streak (`errors`), the check is asked again with a growing wait, and the owner is told once when the streak starts
     // and once when it clears. Any other error (exit 2 and up, 127) keeps counting toward giving up. Bug #70.
     if (w.critical && isCheckTimeout(res.error)) {
-      const streak = deps.watches.rescheduleTimeout(w.id, now + criticalTimeoutEveryMs(w.everyMs, w.timeouts + 1), now, res.error ?? "");
+      const streak = deps.watches.rescheduleTimeout(w.id, Math.min(now + criticalTimeoutEveryMs(w.everyMs, w.timeouts + 1), w.deadlineAt), now, res.error ?? "");
       if (now >= w.deadlineAt) {
         finish(
           w,
@@ -446,8 +446,11 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
         return;
       }
       // Held, not sent here: the next tick sends it (quiet hours, retries). One per streak: only the timeout that reaches the threshold asks.
-      if (streak === CRITICAL_TIMEOUT_ALERT_AT && deps.tellOwner && !deps.watches.get(w.id)?.alert.startsWith("held:")) {
-        deps.watches.setAlert(w.id, heldAlert("check-stalled", true));
+      if (streak === CRITICAL_TIMEOUT_ALERT_AT && deps.tellOwner) {
+        const alert = deps.watches.get(w.id)?.alert ?? "";
+        // A recovery still held (quiet hours) from the streak before is withdrawn: the owner's last word stays "stalled", which is true again.
+        if (readHeldAlert(alert)?.lapse === "check-recovered") deps.watches.setAlert(w.id, "sent");
+        else if (!alert.startsWith("held:")) deps.watches.setAlert(w.id, heldAlert("check-stalled", true));
       }
       return;
     }
