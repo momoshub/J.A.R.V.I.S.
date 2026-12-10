@@ -32,6 +32,20 @@ describe("writer claim repo", () => {
     expect(repo.releaseDispatch("", "x", 700)).toBe(0);
   });
 
+  test("ofDispatch lists every claim bound to a dispatch with whether it was released, and nothing for an empty id", () => {
+    const repo = createWriterClaimRepo(openDatabase(":memory:"));
+    const a = repo.add(claim, 100);
+    const b = repo.add({ ...claim, key: "branch:fix/x" }, 100);
+    repo.add({ ...claim, key: "bug:2" }, 100);
+    repo.bind(a.id, "ctx_w");
+    repo.bind(b.id, "ctx_w");
+    expect(repo.ofDispatch("ctx_w").map((r) => [r.claim.key, r.released])).toEqual([["bug:1", false], ["branch:fix/x", false]]);
+    repo.release(a.id, "done", 200);
+    expect(repo.ofDispatch("ctx_w").map((r) => r.released)).toEqual([true, false]);
+    expect(repo.ofDispatch("ctx_w").map((r) => r.releasedWhy)).toEqual(["done", ""]);
+    expect(repo.ofDispatch("")).toEqual([]);
+  });
+
   test("the schema sets the version", () => {
     const db = openDatabase(":memory:");
     expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBeGreaterThanOrEqual(55);

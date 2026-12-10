@@ -161,6 +161,7 @@ import { parseExtraMethods } from "./domain/slackProxy.ts";
 import { createSelfPosts } from "./application/selfPosts.ts";
 import { scrubSecretEnv } from "./domain/turnEnv.ts";
 import { createWorkerTickets, revokeOnWorkerEnd } from "./application/workerTickets.ts";
+import { createJobFacts } from "./application/jobFacts.ts";
 import { createWriterClaims, releaseClaimsOnWorkerEnd } from "./application/writerClaims.ts";
 import { createWriterClaimRepo } from "./infrastructure/db/writerClaimRepo.ts";
 import { createWorkerTicketRepo } from "./infrastructure/db/workerTicketRepo.ts";
@@ -174,7 +175,7 @@ import { createBackgroundAgents, defaultRunner } from "./infrastructure/llm/back
 import { recordedOwners, recordPrThread } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
 import { createStuckSweeper } from "./application/stuckSweeper.ts";
-import { createCoordinator, rearmWatch } from "./application/coordinator.ts";
+import { createCoordinator, rearmWatch, rearmWorkerWatch } from "./application/coordinator.ts";
 import { inQuietHours } from "./domain/coordinator.ts";
 import { createCoordinatorRepo } from "./infrastructure/db/coordinatorRepo.ts";
 import { createCoordinatorPrProbe } from "./infrastructure/system/coordinatorPrProbe.ts";
@@ -824,9 +825,16 @@ const main = async () => {
     watches: {
       waiting: () => watches.waiting(1000),
       lapsedSince: (since) => watches.lapsedSince(since),
-      rearm: (w, now) => rearmWatch(watches, w, now),
+      rearm: (w, now, dispatchId, job) => rearmWorkerWatch(watches, w, now, dispatchId, job),
     },
     claims: { live: writerClaims.live, release: writerClaims.releaseId, ended: stuckWorkProbe.ended },
+    jobFacts: createJobFacts({
+      claims: writerClaims,
+      journeyPrs: (id) => journeys.get(id)?.prs ?? [],
+      gh: defaultRunner(repoPath),
+    }),
+    // The idle writer of a finished job never reports again: stopping it is what settles its dispatch.
+    stopWorker: async (dispatchId) => (await createOrcaCli()(["orchestration", "worker-stop", "--dispatch", dispatchId, "--json"])).code === 0,
     scan: stuckWorkProbe.scan,
     ownPrs: coordinatorPrProbe.scan,
     unanswered: (id, since, before) => messages.endedOnUser(id, since, before, 50),

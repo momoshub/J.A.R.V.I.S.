@@ -46,6 +46,9 @@ import {
   pictureSize,
   prFindings,
   rearmPlan,
+  workIsDone,
+  type JobFacts,
+  type RearmRefusal,
   renderDigest,
   routeBlocker,
   selfFixDmText,
@@ -64,7 +67,7 @@ import {
 } from "../domain/coordinator.ts";
 import type { FooterUsage } from "../domain/usageFooter.ts";
 import { watchesWorker, withAfterTs } from "../domain/watch.ts";
-import { claimFindings, findingLine, holderLine, type ClaimFacts } from "../domain/writerClaim.ts";
+import { claimFindings, findingLine, holderLine, RELEASE_WHY, type ClaimFacts } from "../domain/writerClaim.ts";
 import { WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
 import type { JourneyRepo } from "../infrastructure/db/journeyRepo.ts";
@@ -88,28 +91,59 @@ export const rearmWatch = (
   /** A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already accounted for. */
   extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
 ): number => {
+  const made = armAgain(watches, w, now, undefined, extra);
+  return made.id;
+};
+
+/**
+ * A lapsed `watch worker` armed again, or refused (`rearmPlan`'s `chain` rules): its job's PR merged or closed, its claim
+ * released, or `MAX_WORKER_REARMS` re-arms already made for this dispatch. The re-arms made are the lapsed watches of the
+ * dispatch less the one being re-armed (a watch a turn set again after a fired mail never lapsed, and is no re-arm), so the count survives plain (grant-less) re-arms, which keep no parent link.
+ */
+export const rearmWorkerWatch = (
+  watches: Pick<WatchRepo, "get" | "waiting" | "add" | "lapsedOfDispatch">,
+  w: Watch,
+  now: number,
+  dispatchId: string,
+  job: JobFacts | undefined,
+): { readonly id: number } | { readonly refused: RearmRefusal } => {
+  const rearms = Math.max(0, watches.lapsedOfDispatch(dispatchId) - 1);
+  const made = armAgain(watches, w, now, { rearms, ...(job ? { job } : {}) });
+  return made.refused ? { refused: made.refused } : { id: made.id };
+};
+
+const armAgain = (
+  watches: Pick<WatchRepo, "get" | "waiting" | "add">,
+  w: Watch,
+  now: number,
+  chain: { readonly rearms: number; readonly job?: JobFacts } | undefined,
+  extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
+): { readonly id: number; readonly refused?: undefined } | { readonly id: 0; readonly refused: RearmRefusal } => {
   let root = w;
   for (let hops = 0; root.parentWatchId && hops < 100; hops++) root = watches.get(root.parentWatchId) ?? root;
   const children = watches.waiting(500).filter((x) => x.parentWatchId === w.id).length;
-  const plan = rearmPlan(w, now, root.createdAt, children);
-  return watches.add(
-    {
-      channelId: w.channelId,
-      threadTs: w.threadTs,
-      slackUserId: w.slackUserId,
-      note: w.note,
-      // A reply watch armed again starts after the message that fired it, not at the moment it was first set.
-      check: w.replyAfter ? withAfterTs(w.check, w.replyAfter) : w.check,
-      ...(w.replyChannel ? { replyChannel: w.replyChannel, replyRoot: w.replyRoot, replyFrom: w.replyFrom, replyAfter: w.replyAfter } : {}),
-      everyMs: extra?.everyMs ?? w.everyMs,
-      deadlineAt: plan.deadlineAt,
-      createdAt: now,
-      ...(extra?.critical ? { critical: true } : {}),
-      ...(extra?.alerted ? { alerted: true } : {}),
-      ...(plan.grant ? { createdBy: w.createdBy, writeTargets: w.writeTargets, parentWatchId: w.id } : {}),
-    },
-    now,
-  ).id;
+  const plan = rearmPlan(w, now, root.createdAt, children, chain);
+  if (plan.refused) return { id: 0, refused: plan.refused };
+  return {
+    id: watches.add(
+      {
+        channelId: w.channelId,
+        threadTs: w.threadTs,
+        slackUserId: w.slackUserId,
+        note: w.note,
+        // A reply watch armed again starts after the message that fired it, not at the moment it was first set.
+        check: w.replyAfter ? withAfterTs(w.check, w.replyAfter) : w.check,
+        ...(w.replyChannel ? { replyChannel: w.replyChannel, replyRoot: w.replyRoot, replyFrom: w.replyFrom, replyAfter: w.replyAfter } : {}),
+        everyMs: extra?.everyMs ?? w.everyMs,
+        deadlineAt: plan.deadlineAt,
+        createdAt: now,
+        ...(extra?.critical ? { critical: true } : {}),
+        ...(extra?.alerted ? { alerted: true } : {}),
+        ...(plan.grant ? { createdBy: w.createdBy, writeTargets: w.writeTargets, parentWatchId: w.id } : {}),
+      },
+      now,
+    ).id,
+  };
 };
 
 /** The actor the coordinator's own journey and ticket changes are filed under. */
@@ -172,7 +206,8 @@ export type CoordinatorDeps = {
     waiting: () => readonly Watch[];
     lapsedSince: (since: number) => readonly Watch[];
     /** A new watch with the same job; returns its id. */
-    rearm: (w: Watch, now: number) => number;
+    /** A lapsed worker watch armed again, or refused (the job is done, or the chain ran its course). `job` is what `jobFacts` read. */
+    rearm: (w: Watch, now: number, dispatchId: string, job: JobFacts | undefined) => { readonly id: number } | { readonly refused: RearmRefusal };
   };
   /** The live writer claims (one writer per job, domain/writerClaim.ts) and the release of one. Absent: no claims are watched. */
   readonly claims?: {
@@ -181,6 +216,10 @@ export type CoordinatorDeps = {
     /** Which of these dispatch ids Orca says ended (completed, failed, stopped, exited, unknown to it). Absent, or a throw: only the scan's dead ones count. */
     ended?: (dispatchIds: readonly string[]) => Promise<ReadonlySet<string>>;
   };
+  /** What a dispatch's claim and PR say about its job (merged/closed PR, released claim); undefined when unreadable, which refuses nothing. */
+  readonly jobFacts?: (dispatchId: string) => Promise<JobFacts | undefined>;
+  /** `orca orchestration worker-stop` of an idle dispatch whose work is done, so it settles; true when Orca closed it. */
+  readonly stopWorker?: (dispatchId: string) => Promise<boolean>;
   /** Dispatched Orca tasks whose worker is gone, and quiet PRs (the stuck-work probe). */
   readonly scan: () => Promise<StuckWork>;
   /** Open PRs of the bot's own repo with CI and reviewer state. */
@@ -480,15 +519,24 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     }
   };
 
-  /** A `watch worker` that ran out under a worker nobody found dead is armed again, once a day per worker. */
+  /** A `watch worker` that ran out under a worker nobody found dead is armed again, once a day per worker, unless its job is done (PR merged or closed, claim released) or the chain ran out of re-arms. */
   const watchesStep = async (now: number, deadDispatches: ReadonlySet<string>): Promise<void> => {
     const waiting = deps.watches.waiting();
     for (const w of deps.watches.lapsedSince(now - DAY_MS)) {
       const d = lapsedWorkerDispatch(w, dispatchIdsOf(w.check));
       if (!d || deadDispatches.has(d) || waiting.some((x) => watchesWorker(x.check, d))) continue;
       if (!doneOnce("rewatch", d, now, DAY_MS)) continue;
-      const id = deps.watches.rearm(w, now);
-      await act(words.rearmedWatch(d, w.id, id));
+      const job = await deps.jobFacts?.(d).catch(() => undefined);
+      // The facts took an await: a turn may have set a new watch on this worker meanwhile, which is then the live one.
+      if (deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
+      const r = deps.watches.rearm(w, now, d, job);
+      if (!("refused" in r)) {
+        await act(words.rearmedWatch(d, w.id, r.id));
+        continue;
+      }
+      // The work is done but the worker sat idle at its prompt, so Orca never settled it: stop it, or nothing will.
+      const stopped = workIsDone(r.refused) && deps.stopWorker ? await deps.stopWorker(d).catch(() => false) : false;
+      await act(words.notRearmedWatch(d, w.id, r.refused, stopped));
     }
   };
 
@@ -510,7 +558,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       const key = f.kind === "duplicate" ? f.key : f.claim.key;
       if (!doneOnce(`claim-${f.kind}`, key, now, f.kind === "duplicate" ? NUDGE_REPEAT_MS : 0)) continue;
       if (f.kind !== "duplicate") {
-        deps.claims.release(f.claim.id, f.kind === "dead" ? "its worker is gone" : f.kind === "pr-expired" ? "its PR guard ran out" : "never bound to a writer");
+        // `dead` also covers a claim past its 24h bound whose worker is alive: that one is not a finished job.
+        const why = f.kind === "dead" ? (gone.has(f.claim.dispatchId) ? RELEASE_WHY.workerGone : RELEASE_WHY.boundRanOut) : f.kind === "pr-expired" ? RELEASE_WHY.prGuardRanOut : RELEASE_WHY.neverBound;
+        deps.claims.release(f.claim.id, why);
       }
       await act(findingLine(f, now));
     }

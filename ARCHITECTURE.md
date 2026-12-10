@@ -225,7 +225,9 @@ no classes.
   worker tickets, watches, the stuck-work probe, `gh pr list` and the owner's
   unanswered threads. Code settles what it can (closes a journey at 100%,
   renews a worker ticket about to lapse under a watched worker, arms a lapsed
-  `watch worker` again) and the rest goes to one held turn per tick, a fresh
+  `watch worker` again, unless its job's PR is merged or closed or its claim is
+  released, or the chain has been re-armed 6 times; a finished job's idle worker is
+  `worker-stop`ped so its dispatch settles) and the rest goes to one held turn per tick, a fresh
   session per coordinator day (the day starts when quiet hours end), run as the owner
   with the owner's role and nothing beyond it. Every action is one line of a
   single digest message edited with `chat.update` through the day. A wall the
