@@ -1011,9 +1011,8 @@ describe("createHandler streaming truth table", () => {
       expect(line).toContain(`length=${VI_REPLY.length}`);
     });
 
-    test("any other closing reply is dropped as well, a correction without the marker included", async () => {
+    test("any closing reply is dropped, a correction included", async () => {
       const selfPosts = createSelfPosts();
-      // the post is answer-sized (over the progress cap): a short one would be a progress line, and the reply kept
       const r = turnBuild(selfPosts, postingLlm(selfPosts, ANSWER, CORRECTION, [card, { type: "text", delta: CORRECTION }]));
       await r.handle(r.msg("is staging green", "000.9"));
       // the turn had posted before its closing reply: no stream message was ever opened for it
