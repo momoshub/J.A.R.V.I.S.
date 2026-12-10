@@ -829,7 +829,8 @@ describe("framework habits live in the static prompt, not in memory", () => {
     expect(prompt).toContain("never report the state of anything that moves (CI, a review, a worker, a deploy) without checking it in the same turn");
     expect(prompt).toContain("show a review with content, not a bare approve / request-changes");
     expect(prompt).toContain("Never claim a review, or that a person cancelled something, without that evidence\n");
-    expect(prompt).toContain("one-line progress update in the thread as each step lands");
+    expect(prompt).not.toContain("one-line progress update in the thread");
+    expect(prompt).not.toContain("KEEP_REPLY");
     expect(prompt).toContain("never put a git commit hash in Slack");
     expect(prompt).toContain("`rich_text`");
     expect(prompt).toContain('folded behind "Show more"');

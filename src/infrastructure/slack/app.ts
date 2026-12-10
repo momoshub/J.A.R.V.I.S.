@@ -94,7 +94,7 @@ import { collapsedBlocks } from "../../domain/collapseSteps.ts";
 import { usageFooter } from "../../domain/usageFooter.ts";
 import { footerLine, footerUpdate, signedText, SIGNATURES, withFooter } from "../../domain/messageFooter.ts";
 import { isSilenceNote } from "../../domain/silence.ts";
-import { closingReply, hasKeepMarker, replaceableSelfPost, stripKeepMarker } from "../../domain/selfPost.ts";
+import { closingLogLine, closingReply, type ClosingOutcome } from "../../domain/selfPost.ts";
 import type { SelfPosts } from "../../application/selfPosts.ts";
 import {
   decodeKitMeta,
@@ -653,6 +653,10 @@ export const createHandler =
     let turnTicket: string | undefined;
     // Set when the turn's reply is dropped or empty: its steps (failures too) are then deleted, not collapsed.
     let discardStatus = false;
+    // How the closing reply ended, logged once in `finally` (set on every path past `respond`).
+    let closingOutcome: ClosingOutcome | undefined;
+    let closingPosts = 0;
+    let closingLength = 0;
     try {
       const result = await respond(
         deps,
@@ -701,6 +705,8 @@ export const createHandler =
       // (e.g. review posts progress + result directly), so post nothing more.
       // Always finish, started or not: an unfired placeholder timer is still
       // armed, and only finishing cancels it.
+      // A turn that ends here without a reply of its own (stopped, nothing to say) is `dropped-no-reply`.
+      closingOutcome = "dropped-no-reply";
       const streamed = stream ? await stream.finish() : false;
       const parts = stream?.parts ?? [];
       // A stream that broke may have opened a message it never wrote into. That
@@ -710,11 +716,13 @@ export const createHandler =
       // at its first post (`bufferText`, so nothing of the closing reply is ever shown only to be deleted), and
       // every stream message goes - the narration that streamed before the post - while the messages the turn
       // posted are never touched. Only the posts of THIS turn
-      // count (keyed by its run ticket). The turn keeps its reply by putting KEEP_REPLY on a line of it, or
-      // implicitly when every post of the turn was only a short progress line (the answer is never swallowed by one).
+      // count (keyed by its run ticket). Such a turn corrects or adds through chat.update on its own post.
       // A turn that closed with NO_REPLY is dropped too, even when its stream already shows some narration.
       const posted = result.kind === "reply" && result.turn ? (deps.selfPosts?.posts(result.turn) ?? []) : [];
       const closing = closingReply(result.text, posted);
+      closingPosts = posted.length;
+      closingLength = result.kind === "reply" ? result.text.length : 0;
+      closingOutcome = result.kind === "reply" ? "posted" : "dropped-no-reply";
       // The reply goes into the turn's own thread, so it is signed.
       const footer = footerLine(
         (result.kind === "reply" ? result.by : undefined) ?? SIGNATURES.jarvis,
@@ -722,24 +730,16 @@ export const createHandler =
         result.kind === "reply" ? result.trigger : undefined,
       );
       if (closing.kind === "drop" || isSilenceNote(result.text)) {
-        if (closing.kind === "drop" && posted.length > 0 && !isQuiet(result.text)) {
-          log(`closing reply dropped, the turn posted its own answer channel=${msg.channelId} thread=${msg.threadTs} length=${result.text.length}`);
-        }
+        closingOutcome = isSilenceNote(result.text) ? "dropped-silence-note" : "dropped-own-post";
         discardStatus = true;
         // The footer would have gone on the closing reply: with the reply dropped, the turn's last own post carries it.
         const last = closing.kind === "drop" ? posted.at(-1) : undefined;
         if (last) await footSelfPost(msg, last.ts, footer, log);
         return dropQuiet(msg, parts, log);
       }
-      if (closing.implicit) {
-        log(`closing reply kept, the turn's own posts were progress lines channel=${msg.channelId} thread=${msg.threadTs} length=${result.text.length}`);
-      }
       const replyText = closing.text;
       const fail = (e: unknown) => log(`collapse failed: ${e instanceof Error ? e.message : String(e)}`);
-      // Every text the tidy-up writes goes through here, so the KEEP_REPLY marker never reaches Slack
-      // whichever path (single message, merged or split rollover, dead stream) rebuilt it.
-      const tidy = (raw: string, withTail: boolean, asWords = false) => {
-        const text = stripKeepMarker(raw);
+      const tidy = (text: string, withTail: boolean, asWords = false) => {
         const tailFooter = withTail ? footer : undefined;
         // `asWords`: Slack refused the blocks, so send what they said - never
         // the raw ```blockkit fence.
@@ -779,32 +779,20 @@ export const createHandler =
         }
         return true;
       };
-      // KEEP_REPLY (or the implicit keep after progress lines) after exactly one plain text post of the turn: one ask is one message, so the closing reply
-      // takes the place of that post (footer included) and the stream messages go. Several posts, a post with
-      // blocks, an upload, or an update Slack refuses: the reply is sent as its own message, as before.
-      const replaceable = result.kind === "reply" && result.turn && (hasKeepMarker(result.text) || closing.implicit) ? replaceableSelfPost(posted, deps.selfPosts?.uploaded(result.turn) ?? false) : undefined;
-      if (replaceable) {
-        const replaced = await updateTidy(replaceable.ts, replyText, true)
-          .then(() => true)
-          .catch((e: unknown) => {
-            log(`closing reply could not replace the turn's own post, sending it as a message: ${e instanceof Error ? e.message : String(e)}`);
-            return false;
-          });
-        if (replaced) {
-          log(`closing reply replaced the turn's own post channel=${msg.channelId} thread=${msg.threadTs}`);
-          return dropQuiet(msg, parts, log);
-        }
-      }
       // A stream that showed no words - only blocks that came to nothing, or only a note about not
       // replying - must not stay behind as a blank or a "No response
       // requested" message. With nothing worth saying it is taken back, and
       // a real answer that never streamed as text is written onto it instead.
       if (parts.length > 0 && isQuiet(parts.map((p) => p.text).join(""))) {
         if (isQuiet(replyText)) {
+          closingOutcome = "dropped-no-reply";
           discardStatus = true;
           return dropQuiet(msg, parts, log);
         }
-        if (await rewriteDeadStream()) return;
+        if (await rewriteDeadStream()) {
+          closingOutcome = "stream-rewritten";
+          return;
+        }
       }
       if (streamed) {
         // The tool steps are not in these messages (they have a status message
@@ -855,7 +843,10 @@ export const createHandler =
         // minutes, so a long turn finds it gone at the end - but its message
         // is still there, showing half the reply. Posting the answer as a new
         // message under it read as the reply twice, so it is rewritten instead.
-        if (await rewriteDeadStream()) return;
+        if (await rewriteDeadStream()) {
+          closingOutcome = "stream-rewritten";
+          return;
+        }
         // The rewrite was refused (a reply past Slack's markdown cap, or a message it no longer
         // edits): the stream's messages hold a partial or blank copy, and the whole post below
         // replaces them - left in place they sit above it and repeat part of it.
@@ -877,6 +868,7 @@ export const createHandler =
         else await plain();
       } else {
         // Nothing to say and nothing streamed: no reply, so no steps to explain either.
+        closingOutcome = "dropped-no-reply";
         discardStatus = true;
       }
     } catch (err) {
@@ -901,6 +893,10 @@ export const createHandler =
       // registry idles it when the last run of the thread ends (see
       // `onSessionIdle`), which this turn's own `done()` already did unless its
       // stream opened after that.
+      // One line per turn, whatever path it took (a turn that threw has `respond failed` instead).
+      if (closingOutcome) {
+        log(closingLogLine({ outcome: closingOutcome, channel: msg.channelId, thread: msg.threadTs, ticket: turnTicket, ownPosts: closingPosts, replyLength: closingLength }));
+      }
       if (turnTicket) deps.selfPosts?.clear(turnTicket);
       // The one place the status message ends (`abandon` already discarded it on an ignored turn, and
       // ending twice does nothing): by now it is known whether the reply is kept.

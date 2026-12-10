@@ -51,38 +51,12 @@ describe("createSlackStream", () => {
     expect(f.made()).toBe(0);
   });
 
-  test("the KEEP_REPLY marker never reaches the live stream, even split across chunks", async () => {
+  test("text is streamed as it comes: the old KEEP_REPLY word has no meaning and nothing is held back for it", async () => {
     const f = fakeStreamer();
     const s = createSlackStream(f.make);
-    for (const delta of ["Correction: not green.\n", "KEEP_", "REPLY"]) s.sink({ type: "text", delta });
-    await s.finish();
-    const shown = f.appends.map((a) => a.markdown_text ?? "").join("");
-    expect(shown).toContain("not green");
-    expect(shown).not.toContain("KEEP");
-    expect(s.parts.map((p) => p.text).join("")).not.toContain("KEEP_REPLY");
-  });
-
-  test("a closing KEEP_REPLY after the sign line and an emoji never reaches the stream (bug #20)", async () => {
-    for (const deltas of [["Answer.\n", "Done, sir 🐦‍🔥 KEEP_REPLY"], ["Answer.\nDone, sir 🐦‍🔥 KEEP_", "REPLY"], ["Answer.\nDone, sir 🐦‍🔥KEEP_REPLY"]]) {
-      const f = fakeStreamer();
-      const s = createSlackStream(f.make);
-      for (const delta of deltas) s.sink({ type: "text", delta });
-      await s.finish();
-      const shown = f.appends.map((a) => a.markdown_text ?? "").join("");
-      expect(shown).toContain("Done, sir 🐦‍🔥");
-      expect(shown).not.toContain("KEEP");
-      expect(s.parts.map((p) => p.text).join("")).not.toContain("KEEP_REPLY");
-    }
-  });
-
-  test("a one-line reply ending in the marker token is delivered: finish answers true and shows it (bug #20)", async () => {
-    for (const delta of ["Done, sir 🐦‍🔥 KEEP_REPLY", "Done, sir 🐦‍🔥 K"]) {
-      const f = fakeStreamer();
-      const s = createSlackStream(f.make);
-      s.sink({ type: "text", delta });
-      expect(await s.finish()).toBe(true);
-      expect(f.appends.map((a) => a.markdown_text ?? "").join("")).toBe(delta.endsWith("K") ? delta : "Done, sir 🐦‍🔥");
-    }
+    for (const delta of ["Done, sir 🐦‍🔥 KEEP_", "REPLY"]) s.sink({ type: "text", delta });
+    expect(await s.finish()).toBe(true);
+    expect(f.appends.map((a) => a.markdown_text ?? "").join("")).toBe("Done, sir 🐦‍🔥 KEEP_REPLY");
   });
 
   test("blank text never opens a message or goes out on its own (bug #20: empty posts)", async () => {
