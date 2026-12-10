@@ -12,6 +12,8 @@ import {
   parseWatchArgs,
   criticalAlertText,
   criticalRearmEveryMs,
+  criticalTimeoutEveryMs,
+  isCheckTimeout,
   heldAlert,
   readHeldAlert,
   QUIET_RULES,
@@ -777,6 +779,21 @@ describe("critical watches", () => {
     expect(criticalRearmEveryMs(60_000)).toBe(5 * 60_000);
     expect(criticalRearmEveryMs(5 * 60_000)).toBe(10 * 60_000);
     expect(criticalRearmEveryMs(40 * 60_000)).toBe(60 * 60_000);
+  });
+
+  test("a check timeout is told apart from a broken check, and its backoff doubles between the floor and the cap", () => {
+    expect(isCheckTimeout("check timed out after 30s")).toBe(true);
+    expect(isCheckTimeout("exit 2: boom")).toBe(false);
+    expect(isCheckTimeout(undefined)).toBe(false);
+    expect(criticalTimeoutEveryMs(60_000, 1)).toBe(5 * 60_000);
+    expect(criticalTimeoutEveryMs(5 * 60_000, 1)).toBe(10 * 60_000);
+    expect(criticalTimeoutEveryMs(5 * 60_000, 2)).toBe(20 * 60_000);
+    expect(criticalTimeoutEveryMs(60_000, 500)).toBe(60 * 60_000);
+  });
+
+  test("the timeout alerts round-trip through the held alert", () => {
+    expect(readHeldAlert(heldAlert("check-stalled", true))).toEqual({ lapse: "check-stalled", rearmed: true });
+    expect(readHeldAlert(heldAlert("check-recovered", true))).toEqual({ lapse: "check-recovered", rearmed: true });
   });
 
   test("the held alert round-trips and names no more than the watch's id and task", () => {

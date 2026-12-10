@@ -31,6 +31,9 @@ import {
   workerDiedNotice,
   criticalAlertText,
   criticalRearmEveryMs,
+  criticalTimeoutEveryMs,
+  CRITICAL_TIMEOUT_ALERT_AT,
+  isCheckTimeout,
   criticalNote,
   heldAlert,
   readHeldAlert,
@@ -321,6 +324,17 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
   };
 
+  /**
+   * The first answer after a timeout streak that told the owner: a recovery DM, held like the others. If the streak's own DM is
+   * still owed (quiet hours) the owner never heard of it, so both cancel out.
+   */
+  const clearTimeoutStreak = (w: Watch): void => {
+    if (!deps.tellOwner) return;
+    const alert = deps.watches.get(w.id)?.alert ?? "";
+    if (readHeldAlert(alert)?.lapse === "check-stalled") deps.watches.setAlert(w.id, "sent");
+    else if (!alert.startsWith("held:")) deps.watches.setAlert(w.id, heldAlert("check-recovered", true));
+  };
+
   /** What a hand-back reports to: a critical watch's dead-man check, run when its turn is over. */
   const onTurnEnd = (w: Watch): ((end: { failed?: string; cut?: boolean }) => void) | undefined =>
     w.critical ? (end) => guardCritical(w, end) : undefined;
@@ -417,6 +431,27 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       log(`watch ${w.id} ended while its check ran; dropping the result`);
       return;
     }
+
+    // A critical watch whose check merely TIMED OUT (a host or network stall) must not die of it: the timeout stays out of the
+    // give-up streak (`errors`), the check is asked again with a growing wait, and the owner is told once when the streak starts
+    // and once when it clears. Any other error (exit 2 and up, 127) keeps counting toward giving up. Bug #70.
+    if (w.critical && isCheckTimeout(res.error)) {
+      const streak = deps.watches.rescheduleTimeout(w.id, now + criticalTimeoutEveryMs(w.everyMs, w.timeouts + 1), now, res.error ?? "");
+      if (now >= w.deadlineAt) {
+        finish(
+          w,
+          "expired",
+          hitMaxCap(w) ? capReachedMessage(w.id, w.note, waited) : gaveUpMessage(w.note, waited, "its check kept timing out until the deadline"),
+        );
+        return;
+      }
+      // Held, not sent here: the next tick sends it (quiet hours, retries). One per streak: only the timeout that reaches the threshold asks.
+      if (streak === CRITICAL_TIMEOUT_ALERT_AT && deps.tellOwner && !deps.watches.get(w.id)?.alert.startsWith("held:")) {
+        deps.watches.setAlert(w.id, heldAlert("check-stalled", true));
+      }
+      return;
+    }
+    if (w.critical && w.timeouts >= CRITICAL_TIMEOUT_ALERT_AT) clearTimeoutStreak(w);
 
     if (res.error) {
       const errors = w.errors + 1;

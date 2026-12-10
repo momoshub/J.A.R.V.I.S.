@@ -27,7 +27,7 @@ const facts = (over: Partial<BlockerFacts> = {}): BlockerFacts => ({
 
 const watch = (over: Partial<Watch> = {}): Watch => ({
   id: 1, channelId: "C1", threadTs: "1.1", slackUserId: OWNER, note: "n", check: "bun x/orca-worker-wait.ts 'ctx_w1'", everyMs: 30_000,
-  deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, critical: false, alert: "", successorOf: 0, replyChannel: "", replyRoot: "", replyFrom: "", replyAfter: "", ...over,
+  deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, timeouts: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, critical: false, alert: "", successorOf: 0, replyChannel: "", replyRoot: "", replyFrom: "", replyAfter: "", ...over,
 });
 
 const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
