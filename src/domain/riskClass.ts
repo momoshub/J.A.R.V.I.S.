@@ -117,6 +117,14 @@ export const isSteeringPath = (p: string): boolean => POLICY_DOC_RE.test(p) || S
 const CAPABILITY_PATH_RES: readonly RegExp[] = [LOCKFILE_RE, DEPENDENCY_FILE_RE, PACKAGE_JSON_RE, MANIFEST_RE, WORKFLOW_RE, GITHOOK_RE];
 export const isDocPath = (p: string): boolean => DOC_EXT_RE.test(p) && !isSteeringPath(p) && !CAPABILITY_PATH_RES.some((re) => re.test(p));
 
+/**
+ * The scripts, rules and cases that judge a PR: the risk class, the probe, the verifier brief, the flow audit,
+ * the merge gate and the replay and reviewer eval cases. A PR may edit them, but the run that judges it reads
+ * the base version (`bin/judge-from-base.sh`), so an edit to one is listed for extra scrutiny, never trusted to grade itself.
+ */
+const JUDGE_PATH_RE = /^(?:bin\/(?:probe-harness|risk-class|verify-brief|flow-audit-brief|reviewer-metrics)\.ts|bin\/(?:merge-when-green|judge-from-base)\.sh|src\/domain\/(?:probe|riskClass|verifyBrief|flowAudit|mergeGate|reviewerMetrics)\.ts|docs\/(?:probe-cases|reviewer-evals)\/|\.claude\/skills\/verify\/)/;
+export const judgeFilesIn = (paths: readonly string[]): string[] => [...new Set(paths.filter((p) => JUDGE_PATH_RE.test(p)))].sort();
+
 const STEERING_WORD_RE = /\b(?:never|always|must|do not|don't|you|your|should|before you|only if|instead of|make sure|ask the|tell the)\b/i;
 const CODE_SHAPE_RE = /=>|\bfunction\b|^\s*(?:const|let|var|import|export|return|if|for|while|type|interface)\b|[;{}]\s*$|\)\s*[,;]?\s*$/;
 
@@ -335,5 +343,7 @@ export const formatRiskReport = (report: RiskReport): string => {
     "files:",
     ...report.files.map((f) => `  ${f.class.padEnd(10)} ${f.path}${f.reasons.length > 0 ? `  (${f.reasons.slice(0, 3).join("; ")})` : ""}`),
   ];
+  const judges = judgeFilesIn(report.files.map((f) => f.path));
+  if (judges.length > 0) lines.push(`judge files edited: ${judges.join(", ")} (a PR may edit them, but the run that judges it reads the base: use bin/judge-from-base.sh; the reviewer and auditor look at them first)`);
   return lines.join("\n");
 };

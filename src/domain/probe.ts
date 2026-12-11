@@ -35,10 +35,15 @@ export type ProbeOptions = {
   readonly model: string;
   readonly judgeModel: string;
   readonly out?: string;
+  readonly ledger?: string;
+  /** Rounds past the cap the owner approved. */
+  readonly extendRounds: number;
   readonly dryRun: boolean;
   readonly help: boolean;
 };
 
+/** Rounds that did not win, on one text, before the gate stops and the owner decides. Same cap as the reviewer's rounds. */
+export const PROBE_ROUND_CAP = 3;
 export const DEFAULT_RUNS = 2;
 export const MAX_RUNS = 5;
 export const DEFAULT_MAX_CASES = 5;
@@ -61,6 +66,8 @@ export const PROBE_USAGE = `usage: bun bin/probe-harness.ts (--path <file> [--ba
   --model <name>       model that answers the cases (default ${DEFAULT_MODEL})
   --judge-model <name> model that compares the answers (default ${DEFAULT_JUDGE_MODEL})
   --out <file>         report file (default probe-<UTC stamp>.md in the system temp folder)
+  --ledger <file>      run ledger (default probe-runs.jsonl in the repository's git folder, shared by its worktrees, else the current folder)
+  --extend-rounds <n>  rounds past the cap of ${PROBE_ROUND_CAP} the owner approved, 1-${PROBE_ROUND_CAP}; the report names it
   --dry-run            print the plan and the estimated token spend, call no model
   --help               this text`;
 
@@ -79,6 +86,7 @@ export const parseProbeArgs = (argv: readonly string[]): ProbeOptions => {
     maxCases: DEFAULT_MAX_CASES,
     model: DEFAULT_MODEL,
     judgeModel: DEFAULT_JUDGE_MODEL,
+    extendRounds: 0,
     dryRun: false,
     help: false,
   };
@@ -100,6 +108,8 @@ export const parseProbeArgs = (argv: readonly string[]): ProbeOptions => {
       case "--model": opts.model = value(); break;
       case "--judge-model": opts.judgeModel = value(); break;
       case "--out": opts.out = value(); break;
+      case "--ledger": opts.ledger = value(); break;
+      case "--extend-rounds": opts.extendRounds = intIn(flag, value(), 1, PROBE_ROUND_CAP); break;
       case "--dry-run": opts.dryRun = true; break;
       case "--help": case "-h": opts.help = true; break;
       default: throw new Error(`unknown argument ${flag}`);
@@ -461,3 +471,98 @@ export const buildReport = (r: ProbeReport): string => {
   if (r.usage) lines.push("", `Spend: ${r.usage.inputTokens.toLocaleString("en-US")} input and ${r.usage.outputTokens.toLocaleString("en-US")} output tokens, $${r.usage.costUsd.toFixed(2)}.`);
   return `${lines.join("\n")}\n`;
 };
+
+// -- the run ledger: a rerun is not a second chance ------------------------------------
+
+/** One line of the ledger. `started` is written before the first call, `done` after the tally: a started run with no done (killed, crashed) still counts as a round. */
+export type RunRecord = {
+  readonly id: string;
+  readonly key: string;
+  readonly file: string;
+  /** The git head the run saw, for the reader; the key is the text, so an empty commit cannot reset the count. */
+  readonly head: string;
+  readonly time: string;
+  readonly state: "started" | "done";
+  readonly wins: number;
+  readonly losses: number;
+  readonly ties: number;
+  readonly errors: number;
+};
+
+/** What a ledger counts rounds of: the base text and the candidate text, by hash of the text with its whitespace collapsed. Not the path or the file name (a copy under another name is the same text), not the commit (a new commit on the same text is the same key). */
+export const ledgerKey = (baseText: string, candidateText: string): string => {
+  const h = (t: string): string => createHash("sha256").update(t.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);
+  return `${h(baseText)}|${h(candidateText)}`;
+};
+
+/** Read ledger lines, skipping any that is not a record: a torn write must not hide the others. */
+export const parseLedger = (text: string): RunRecord[] =>
+  text
+    .split("\n")
+    .flatMap((line) => {
+      try {
+        const r = JSON.parse(line) as Partial<RunRecord>;
+        const ok = typeof r.id === "string" && typeof r.key === "string" && typeof r.file === "string" && (r.state === "started" || r.state === "done");
+        return ok ? [{ head: "", time: "", wins: 0, losses: 0, ties: 0, errors: 0, ...r } as RunRecord] : [];
+      } catch {
+        return [];
+      }
+    });
+
+export type RunHistory = {
+  readonly rounds: readonly RunRecord[];
+  readonly wins: number;
+  readonly losses: number;
+  readonly ties: number;
+  /** Rounds whose own tally was not a win (a started run that never finished is one). */
+  readonly notWinning: number;
+  readonly verdict: "win" | "loss" | "tie" | "none";
+};
+
+/** Every run of one key, one entry per run id (its done record, else its started one), the verdict taken on the sum of all of them, never on the last or the best. */
+export const historyOf = (records: readonly RunRecord[], key: string): RunHistory => {
+  const byId = new Map<string, RunRecord>();
+  for (const r of records) {
+    if (r.key !== key) continue;
+    const seen = byId.get(r.id);
+    if (!seen || r.state === "done") byId.set(r.id, r);
+  }
+  const rounds = [...byId.values()].sort((a, b) => a.time.localeCompare(b.time));
+  const sum = (f: (r: RunRecord) => number): number => rounds.reduce((n, r) => n + (r.state === "done" ? f(r) : 0), 0);
+  const wins = sum((r) => r.wins);
+  const losses = sum((r) => r.losses);
+  const ties = sum((r) => r.ties);
+  const notWinning = rounds.filter((r) => r.state !== "done" || r.wins <= r.losses).length;
+  const verdict = wins + losses + ties === 0 ? "none" : wins > losses ? "win" : losses > wins ? "loss" : "tie";
+  return { rounds, wins, losses, ties, notWinning, verdict };
+};
+
+export type RoundGate = { readonly ok: true; readonly round: number } | { readonly ok: false; readonly message: string };
+
+/** May another run start? Not once `cap` rounds did not win and the sum of all runs is no win either: the owner decides, with the whole history in front of them. `extension` is rounds the owner approved, named on the command line so the report shows it. */
+export const roundGate = (h: RunHistory, extension = 0, cap = PROBE_ROUND_CAP): RoundGate => {
+  const limit = cap + extension;
+  if (h.notWinning >= limit && h.verdict !== "win")
+    return {
+      ok: false,
+      message: `stop: ${h.rounds.length} run${h.rounds.length === 1 ? "" : "s"} of this text so far, ${h.notWinning} not a win, all together ${h.wins} wins, ${h.losses} losses, ${h.ties} ties (${h.verdict}). Rerunning until one run wins is not evidence: rethink the text, or ask the owner to approve more rounds (--extend-rounds <n>, named in the report)`,
+    };
+  return { ok: true, round: h.rounds.length + 1 };
+};
+
+/** The ledger block of a report: the machine line the flow audit reads, then one row per run and the sum. */
+export const formatHistory = (file: string, head: string, key: string, h: RunHistory, extension = 0): string => {
+  const lines = [
+    `probe-ledger: file=${file} head=${head.slice(0, 12) || "none"} text=${key.split("|")[1] ?? ""} runs=${h.rounds.length} aggregate=${h.wins}/${h.losses}/${h.ties} verdict=${h.verdict}${extension > 0 ? ` extension=${extension}` : ""}`,
+    "",
+    "| run | time | head | wins | losses | ties | not judged |",
+    "| ---: | --- | --- | ---: | ---: | ---: | ---: |",
+    ...h.rounds.map((r, i) => `| ${i + 1} | ${r.time} | ${r.head.slice(0, 12) || "-"} | ${r.wins} | ${r.losses} | ${r.ties} | ${r.errors}${r.state === "started" ? " (never finished)" : ""} |`),
+    `| all | | | ${h.wins} | ${h.losses} | ${h.ties} | |`,
+  ];
+  return lines.join("\n");
+};
+
+/** Machine lines of every probe report in a text: file, text hash, run number and the sum so far. The audit reads them from the PR body and comments. */
+export const ledgerLinesIn = (text: string): { file: string; head: string; text: string; runs: number; verdict: string }[] =>
+  [...text.matchAll(/^probe-ledger: file=(\S+) head=(\S+) text=(\S*) runs=(\d+) aggregate=\S+ verdict=(\w+)/gm)].map((m) => ({ file: m[1] as string, head: m[2] as string, text: m[3] as string, runs: Number(m[4]), verdict: m[5] as string }));

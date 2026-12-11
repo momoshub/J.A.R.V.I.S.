@@ -20,6 +20,8 @@
  * passed in already read from origin/main, never from the PR branch.
  */
 import { REVIEW_ROUND_CAP } from "./reviewConvergence.ts";
+import { ledgerLinesIn, PROBE_ROUND_CAP } from "./probe.ts";
+import { judgeFilesIn } from "./riskClass.ts";
 import { parseStamp, unstamped } from "./verdictStamp.ts";
 import { type PolicyDoc, policyExcerpts } from "./verifyBrief.ts";
 
@@ -364,7 +366,55 @@ export const computeGaps = (input: FlowAuditInput): Gap[] => {
     if (prev && !fixed) add("review-without-fix", `[review round ${r.round}] (${r.id}) came with no [fix round ${(r.round ?? 0) - 1}] before it`);
     if (prev && verdictOf(prev.body).verdict === "clean") add("round-after-clean", `[review round ${r.round}] (${r.id}) follows a clean round ${prev.round}`);
   }
+
+  // the same cap as the reviewer's for the verifier and the auditor: three verdicts that were not good, a fourth run only with the owner's approval
+  const notGood = (list: readonly Marked[], good: string): Marked[] => [...list].sort((a, b) => ms(a.time) - ms(b.time)).filter((i) => verdictOf(i.body).verdict !== good);
+  const capped = (label: string, kind: string, list: readonly Marked[], good: string): void => {
+    const bad = notGood(list, good);
+    const past = bad.length >= cap ? list.filter((i) => ms(i.time) > ms((bad[cap - 1] as Marked).time)) : [];
+    if (past.length > 0) add(kind, `${label} ran ${past.length} more time${past.length === 1 ? "" : "s"} after ${cap} verdicts that were not \`${good}\` (${past.map((i) => i.id).join(", ")}): past the cap of ${cap} needs an owner's approval, find it in the record`);
+  };
+  capped("[verify]", "verify-round-cap", verifies, "verified");
+  capped("[flow-audit]", "audit-round-cap", items.filter((x) => x.kind2 === "audit"), "clean");
+
+  // judge files: the run that judged this PR must have read them from the base, and they get a closer look
+  const judges = judgeFilesIn(input.files);
+  if (judges.length > 0) add("judge-files-edited", `the PR edits ${judges.join(", ")}: the scripts, rules or cases that judge it. Find where the risk class, probe and verifier brief were run from the base (bin/judge-from-base.sh prints a \`judge: <name> from origin/main (<sha>)\` line: check that the sha was origin/main's when it ran, not only that the line exists) and read these edits first`);
+
+  // probe runs per file: every report carries the count of runs so far and their sum, so a missing run or a fourth one shows
+  for (const r of probeRuns(input)) {
+    const missing = Array.from({ length: r.maxRuns }, (_, i) => i + 1).filter((n) => !r.seen.includes(n));
+    if (missing.length > 0) add("probe-runs-unreported", `${r.file}: its latest report counts ${r.maxRuns} runs, and the PR carries the report of run${r.seen.length === 1 ? "" : "s"} ${r.seen.join(", ")} only (no ledger line for run ${missing.join(", ")}): a run left out of the record is a rerun until it won`);
+    if (r.maxRuns > PROBE_ROUND_CAP && r.verdict !== "win") add("probe-round-cap", `${r.file} was probed ${r.maxRuns} times and the sum of them is ${r.verdict}, past the cap of ${PROBE_ROUND_CAP}: needs an owner's approval, find it in the record`);
+  }
   return gaps.map((g, i) => ({ id: `G${i + 1}`, ...g }));
+};
+
+/** What the probe reports in a PR say, one group per file and text: the run numbers they carry (`runs=N` of the ledger line) and the newest sum. Per file one group is the head's: the one a report names with the head sha, else the newest (the comments oldest first, then the PR body, which is edited last); the other texts are earlier ones. Every group is checked, since a run left out of an earlier text is a rerun as much as one of the head's. */
+export const probeRuns = (input: Pick<FlowAuditInput, "prBody" | "items"> & { head?: string }): { file: string; text: string; seen: number[]; maxRuns: number; verdict: string; current: boolean; earlierTexts: number }[] => {
+  type G = { file: string; text: string; seen: Set<number>; maxRuns: number; verdict: string; order: number; atHead: boolean };
+  const groups = new Map<string, G>();
+  let order = 0;
+  const bodies = [...[...input.items].sort((a, b) => ms(a.time) - ms(b.time)).map((i) => i.body), input.prBody];
+  for (const body of bodies) {
+    for (const l of ledgerLinesIn(body)) {
+      const k = `${l.file}\0${l.text}`;
+      const g = groups.get(k) ?? { file: l.file, text: l.text, seen: new Set<number>(), maxRuns: 0, verdict: l.verdict, order: 0, atHead: false };
+      g.seen.add(l.runs);
+      g.order = order++;
+      if (input.head && l.head !== "none" && input.head.toLowerCase().startsWith(l.head.toLowerCase())) g.atHead = true;
+      if (l.runs >= g.maxRuns) Object.assign(g, { maxRuns: l.runs, verdict: l.verdict });
+      groups.set(k, g);
+    }
+  }
+  const all = [...groups.values()];
+  return all
+    .map((g) => {
+      const mine = all.filter((x) => x.file === g.file);
+      const pick = [...mine].sort((a, b) => Number(a.atHead) - Number(b.atHead) || a.order - b.order).pop() as G;
+      return { file: g.file, text: g.text, seen: [...g.seen].sort((a, b) => a - b), maxRuns: g.maxRuns, verdict: g.verdict, current: pick === g, earlierTexts: mine.length - 1 };
+    })
+    .sort((a, b) => a.file.localeCompare(b.file) || Number(b.current) - Number(a.current));
 };
 
 // --- the brief ------------------------------------------------------------------------------
@@ -444,6 +494,13 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     gaps.length === 0 ? "(none computed. That does not mean none exist: the claims below still need checking)" : gaps.map((g) => `- ${g.id} [${g.kind}] ${g.detail}`).join("\n"),
     "",
     "Every gap above is a row of your claims table: SUPPORTED only when the record you read clears it (CORRECTED when a later comment of the record corrected a false claim and the head is true), else UNSUPPORTED or FALSE. A figure gap (`number-without-artifact`, `number-not-on-head`) is never WORDING by default: it blocks (UNSUPPORTED or FALSE) unless you find the real probe report or test output for it on the head, and then only a misquote of that report (a count off by a few) is a WORDING row.",
+    "",
+    "## Probe runs per file (from the ledger lines of the reports in the PR)",
+    "",
+    (() => {
+      const runs = probeRuns(input);
+      return runs.length === 0 ? "(no report with a ledger line is attached: a probe figure with no ledger line has no run count behind it)" : table(["file", "text", "the head's text", "runs the reports carry", "newest report counts", "sum of all runs"], runs.map((r) => [r.file, r.text, r.current ? "yes" : "earlier", r.seen.join(", "), String(r.maxRuns), r.verdict]));
+    })(),
     "",
     "## Round diffs (what each fix round changed, by git)",
     "",

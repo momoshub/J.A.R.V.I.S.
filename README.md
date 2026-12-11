@@ -1920,6 +1920,8 @@ bun bin/probe-harness.ts --path docs/some-prompt.md
 bun bin/probe-harness.ts --base old/SKILL.md --candidate new/SKILL.md --runs 3 --out probe.md
 ```
 
+In a self-fix, run the gate scripts as `bash <(git show origin/main:bin/judge-from-base.sh) probe-harness --path <file>` (also `risk-class` and `verify-brief`; the wrapper itself comes from the base): it runs the script and the replay cases from origin/main, so a PR that edits them is not judged by its own edit. Every real run is recorded in a ledger (`probe-runs.jsonl` in the git folder) keyed by the two texts (whitespace collapsed, no path), and `--ledger`, `--cases`, `--extend-rounds` (the owner's to grant, run by hand) and a `--base-ref` other than origin/main are refused there, in the `--flag=value` form too; the report ends with the table of all runs of that text and their sum, and the sum is the verdict. A round is taken under a lock next to the ledger, so two runs started together cannot both pass the cap. After 3 rounds that did not win, with no win on the sum, the harness exits 3: rethink the text or ask the owner, who can approve more rounds with `--extend-rounds <n>` (named in the report). `--dry-run` shows the earlier runs and which run this would be.
+
 | option | default | |
 | --- | --- | --- |
 | `--path <file>` / `--base-ref <ref>` | - / `origin/main` | candidate = the file now, base = the same path at the ref |

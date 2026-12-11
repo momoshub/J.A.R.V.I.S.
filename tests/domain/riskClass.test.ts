@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { POLICY_DOC_NAMES } from "../../src/domain/verifyBrief.ts";
 import { touchesRuntime } from "../../src/domain/mergeGate.ts";
 import { STEERING_PATHS as STEERING } from "../support/steeringPaths.ts";
-import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
+import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, judgeFilesIn, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
 
 const file = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,1 +1,1 @@", ...lines].join("\n") });
 const add = (...t: string[]) => t.map((x) => `+${x}`);
@@ -595,5 +595,18 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
     expect(classifyDiff([untrackedFile("docs/linkdir", { kind: "link" })]).class).toBe("runtime");
     expect(classifyDiff([untrackedFile("docs/x.md", { kind: "link" })]).class).toBe("runtime");
     expect(classifyDiff([untrackedFile("x y/SKILL.md", { kind: "text", executable: false, text: "Be kind.\n" })]).routing).toEqual(OWES);
+  });
+});
+
+describe("judge files", () => {
+  test("judgeFilesIn names the scripts, rules and cases that judge a PR, sorted, and nothing else", () => {
+    expect(judgeFilesIn(["src/a.ts", "bin/risk-class.ts", "docs/probe-cases/01.json", "src/domain/mergeGate.ts", "bin/judge-from-base.sh", "docs/reviewer-evals/x.json", ".claude/skills/verify/SKILL.md", "tests/bin/riskClass.test.ts", "bin/jarvis-run.sh"])).toEqual([
+      ".claude/skills/verify/SKILL.md", "bin/judge-from-base.sh", "bin/risk-class.ts", "docs/probe-cases/01.json", "docs/reviewer-evals/x.json", "src/domain/mergeGate.ts",
+    ]);
+  });
+
+  test("the report says so when a judge file is edited, and says nothing otherwise", () => {
+    expect(formatRiskReport(classifyDiff([file("src/domain/probe.ts", ...add("x"))]))).toContain("judge files edited: src/domain/probe.ts");
+    expect(formatRiskReport(classifyDiff([file("src/domain/other.ts", ...add("x"))]))).not.toContain("judge files");
   });
 });
