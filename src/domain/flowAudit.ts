@@ -390,18 +390,26 @@ export const computeGaps = (input: FlowAuditInput): Gap[] => {
   return gaps.map((g, i) => ({ id: `G${i + 1}`, ...g }));
 };
 
-/** What the probe reports in a PR say per file: the run numbers they carry (`runs=N` of the ledger line) and the newest sum. */
-export const probeRuns = (input: Pick<FlowAuditInput, "prBody" | "items">): { file: string; seen: number[]; maxRuns: number; verdict: string }[] => {
-  const byFile = new Map<string, { seen: Set<number>; maxRuns: number; verdict: string }>();
+/** What the probe reports in a PR say per file: the run numbers they carry (`runs=N` of the ledger line) and the newest sum, of the text the newest report names (the head's). A rethought text starts its own count, so the earlier texts of the file are only counted in `earlierTexts`. Reports are read in order: the PR body, then its comments oldest first. */
+export const probeRuns = (input: Pick<FlowAuditInput, "prBody" | "items">): { file: string; text: string; seen: number[]; maxRuns: number; verdict: string; earlierTexts: number }[] => {
+  const byFileText = new Map<string, { file: string; text: string; seen: Set<number>; maxRuns: number; verdict: string; order: number }>();
+  let order = 0;
   for (const body of [input.prBody, ...input.items.map((i) => i.body)]) {
     for (const l of ledgerLinesIn(body)) {
-      const e = byFile.get(l.file) ?? { seen: new Set<number>(), maxRuns: 0, verdict: l.verdict };
+      const k = `${l.file}\0${l.text}`;
+      const e = byFileText.get(k) ?? { file: l.file, text: l.text, seen: new Set<number>(), maxRuns: 0, verdict: l.verdict, order: 0 };
       e.seen.add(l.runs);
+      e.order = order++;
       if (l.runs >= e.maxRuns) Object.assign(e, { maxRuns: l.runs, verdict: l.verdict });
-      byFile.set(l.file, e);
+      byFileText.set(k, e);
     }
   }
-  return [...byFile].map(([file, e]) => ({ file, seen: [...e.seen].sort((a, b) => a - b), maxRuns: e.maxRuns, verdict: e.verdict }));
+  const files = [...new Set([...byFileText.values()].map((e) => e.file))];
+  return files.map((file) => {
+    const texts = [...byFileText.values()].filter((e) => e.file === file).sort((a, b) => a.order - b.order);
+    const cur = texts[texts.length - 1] as (typeof texts)[number];
+    return { file, text: cur.text, seen: [...cur.seen].sort((a, b) => a - b), maxRuns: cur.maxRuns, verdict: cur.verdict, earlierTexts: texts.length - 1 };
+  });
 };
 
 // --- the brief ------------------------------------------------------------------------------
@@ -486,7 +494,7 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     "",
     (() => {
       const runs = probeRuns(input);
-      return runs.length === 0 ? "(no report with a ledger line is attached: a probe figure with no ledger line has no run count behind it)" : table(["file", "runs the reports carry", "newest report counts", "sum of all runs"], runs.map((r) => [r.file, r.seen.join(", "), String(r.maxRuns), r.verdict]));
+      return runs.length === 0 ? "(no report with a ledger line is attached: a probe figure with no ledger line has no run count behind it)" : table(["file", "text (newest report)", "runs the reports carry", "newest report counts", "sum of all runs", "earlier texts of the file"], runs.map((r) => [r.file, r.text, r.seen.join(", "), String(r.maxRuns), r.verdict, String(r.earlierTexts)]));
     })(),
     "",
     "## Round diffs (what each fix round changed, by git)",

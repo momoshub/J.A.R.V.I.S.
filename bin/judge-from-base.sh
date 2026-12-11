@@ -5,10 +5,11 @@
 #
 # Why: the scripts that judge a PR (risk class, probe, verifier brief, flow audit, the replay cases
 # the probe reads) live in the same tree the PR edits, so a PR that changes one would grade itself
-# with its own change. This unpacks bin/, src/ and docs/probe-cases/ of origin/main (JUDGE_BASE_REF
-# overrides the ref) into a temp folder and runs the script from there, keeping the current folder
+# with its own change, and the wrapper is one of them: run it as the base's copy,
+# `bash <(git show origin/main:bin/judge-from-base.sh) <name> <args>`. This unpacks bin/, src/ and docs/probe-cases/ of origin/main, fetched first, into a temp folder and runs the script from there, keeping the current folder
 # as the working directory: the diff, the candidate file and the git state stay the PR's, the rules
-# and the cases come from the base. The probe's --cases is pinned to the base copy, so it is refused here.
+# and the cases come from the base. The probe's --cases and --ledger are pinned (the base's cases, the repository's shared ledger), so they are refused here, and no other ref is accepted: a run that picks its own judge or its own ledger is a rerun until it wins.
+# JUDGE_BASE_REF, with JUDGE_ALLOW_TEST_REF=1, is the seam the tests use.
 # The script runs with the base's own imports only (no node_modules needed). Exit: the script's, 2 usage, 1 the base could not be read.
 set -uo pipefail
 
@@ -19,8 +20,11 @@ case "$NAME" in
 esac
 shift
 
-REF=${JUDGE_BASE_REF:-origin/main}
-if [ -z "${JUDGE_BASE_REF:-}" ]; then
+REF=origin/main
+if [ -n "${JUDGE_BASE_REF:-}" ]; then
+  [ "${JUDGE_ALLOW_TEST_REF:-}" = 1 ] || { echo "JUDGE_BASE_REF is not accepted: the judge is always origin/main" >&2; exit 2; }
+  REF=$JUDGE_BASE_REF
+else
   git fetch -q origin main || { echo "cannot fetch origin/main: a stale base would judge with old rules" >&2; exit 1; }
 fi
 SHA=$(git rev-parse --verify --end-of-options "$REF^{commit}" 2>/dev/null) || { echo "cannot resolve $REF" >&2; exit 1; }
@@ -33,7 +37,9 @@ git archive "$SHA" bin src docs/probe-cases | tar -x -C "$TMP" || { echo "cannot
 EXTRA=()
 if [ "$NAME" = probe-harness ]; then
   for a in "$@"; do
-    [ "$a" = "--cases" ] && { echo "--cases is pinned to the base's docs/probe-cases here" >&2; exit 2; }
+    case "$a" in
+      --cases | --ledger) echo "$a is pinned here (the base's docs/probe-cases, the repository's shared ledger)" >&2; exit 2 ;;
+    esac
   done
   EXTRA=(--cases "$TMP/docs/probe-cases")
 fi

@@ -489,9 +489,11 @@ export type RunRecord = {
   readonly errors: number;
 };
 
-/** What a ledger counts rounds of: the file, the candidate text and the base text, by hash. A new commit on the same text is the same key. */
-export const ledgerKey = (file: string, baseText: string, candidateText: string): string =>
-  `${file}|${createHash("sha256").update(baseText).digest("hex").slice(0, 12)}|${createHash("sha256").update(candidateText).digest("hex").slice(0, 12)}`;
+/** What a ledger counts rounds of: the base text and the candidate text, by hash of the text with its whitespace collapsed. Not the path or the file name (a copy under another name is the same text), not the commit (a new commit on the same text is the same key). */
+export const ledgerKey = (baseText: string, candidateText: string): string => {
+  const h = (t: string): string => createHash("sha256").update(t.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);
+  return `${h(baseText)}|${h(candidateText)}`;
+};
 
 /** Read ledger lines, skipping any that is not a record: a torn write must not hide the others. */
 export const parseLedger = (text: string): RunRecord[] =>
@@ -551,7 +553,7 @@ export const roundGate = (h: RunHistory, extension = 0, cap = PROBE_ROUND_CAP): 
 /** The ledger block of a report: the machine line the flow audit reads, then one row per run and the sum. */
 export const formatHistory = (file: string, head: string, key: string, h: RunHistory, extension = 0): string => {
   const lines = [
-    `probe-ledger: file=${file} head=${head.slice(0, 12) || "none"} text=${key.split("|")[2] ?? ""} runs=${h.rounds.length} aggregate=${h.wins}/${h.losses}/${h.ties} verdict=${h.verdict}${extension > 0 ? ` extension=${extension}` : ""}`,
+    `probe-ledger: file=${file} head=${head.slice(0, 12) || "none"} text=${key.split("|")[1] ?? ""} runs=${h.rounds.length} aggregate=${h.wins}/${h.losses}/${h.ties} verdict=${h.verdict}${extension > 0 ? ` extension=${extension}` : ""}`,
     "",
     "| run | time | head | wins | losses | ties | not judged |",
     "| ---: | --- | --- | ---: | ---: | ---: | ---: |",
@@ -561,6 +563,6 @@ export const formatHistory = (file: string, head: string, key: string, h: RunHis
   return lines.join("\n");
 };
 
-/** Machine lines of every probe report in a text, as `file` and `runs`. The audit reads them from the PR body and comments. */
-export const ledgerLinesIn = (text: string): { file: string; head: string; runs: number; verdict: string }[] =>
-  [...text.matchAll(/^probe-ledger: file=(\S+) head=(\S+) text=\S* runs=(\d+) aggregate=\S+ verdict=(\w+)/gm)].map((m) => ({ file: m[1] as string, head: m[2] as string, runs: Number(m[3]), verdict: m[4] as string }));
+/** Machine lines of every probe report in a text: file, text hash, run number and the sum so far. The audit reads them from the PR body and comments. */
+export const ledgerLinesIn = (text: string): { file: string; head: string; text: string; runs: number; verdict: string }[] =>
+  [...text.matchAll(/^probe-ledger: file=(\S+) head=(\S+) text=(\S*) runs=(\d+) aggregate=\S+ verdict=(\w+)/gm)].map((m) => ({ file: m[1] as string, head: m[2] as string, text: m[3] as string, runs: Number(m[4]), verdict: m[5] as string }));

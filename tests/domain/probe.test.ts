@@ -292,13 +292,17 @@ describe("probeTexts: an oversized text is probed through its changed sections",
 });
 
 describe("the run ledger", () => {
-  const key = ledgerKey("guide.md", "base text", "candidate text");
+  const key = ledgerKey("base text", "candidate text");
   const done = (id: string, wins: number, losses: number, ties = 0, over: Partial<RunRecord> = {}): RunRecord => ({ id, key, file: "guide.md", head: "abc123456789", time: `2026-01-01T10:0${id}:00Z`, state: "done", wins, losses, ties, errors: 0, ...over });
 
-  test("the key follows the texts, not the commit, and changes with either text", () => {
-    expect(ledgerKey("guide.md", "base text", "candidate text")).toBe(key);
-    expect(ledgerKey("guide.md", "base text", "candidate text 2")).not.toBe(key);
-    expect(ledgerKey("guide.md", "base 2", "candidate text")).not.toBe(key);
+  test("the key follows the texts, not the path, the file name or the commit, and changes with either text", () => {
+    expect(ledgerKey("base text", "candidate text")).toBe(key);
+    expect(ledgerKey("base text", "candidate text 2")).not.toBe(key);
+    expect(ledgerKey("base 2", "candidate text")).not.toBe(key);
+  });
+
+  test("whitespace alone does not make a new text, so reformatting cannot reset the count", () => {
+    expect(ledgerKey("base  text\n", " candidate\ttext\n\n")).toBe(key);
   });
 
   test("parseLedger skips a torn or foreign line and keeps the rest", () => {
@@ -346,7 +350,7 @@ describe("the run ledger", () => {
     const block = formatHistory("guide.md", "abc123456789ffff", key, h, 1);
     expect(block).toContain("| all | | | 5 | 9 | 0 | |");
     expect(block.match(/^\| \d+ \|/gm)).toHaveLength(2);
-    expect(ledgerLinesIn(block)).toEqual([{ file: "guide.md", head: "abc123456789", runs: 2, verdict: "loss" }]);
+    expect(ledgerLinesIn(block)).toEqual([{ file: "guide.md", head: "abc123456789", text: key.split("|")[1] as string, runs: 2, verdict: "loss" }]);
     expect(block).toContain("extension=1");
   });
 });

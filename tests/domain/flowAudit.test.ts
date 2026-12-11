@@ -413,7 +413,7 @@ describe("parseFlowAuditArgs", () => {
   });
 });
 
-const ledger = (file: string, runs: number, verdict: string, agg = "3/4/1") => `probe-ledger: file=${file} head=abcdef123456 text=0123456789ab runs=${runs} aggregate=${agg} verdict=${verdict}`;
+const ledger = (file: string, runs: number, verdict: string, agg = "3/4/1", text = "0123456789ab") => `probe-ledger: file=${file} head=abcdef123456 text=${text} runs=${runs} aggregate=${agg} verdict=${verdict}`;
 const verifyAt = (id: string, time: string, verdict: string) => comment(id, time, `[verify]\nran ${H2.slice(0, 7)}\nVERDICT: ${verdict}`);
 const auditAt = (id: string, time: string, verdict: string) => comment(id, time, `[flow-audit]\nHEAD: ${H2.slice(0, 7)}\nVERDICT: ${verdict}`);
 
@@ -427,9 +427,19 @@ describe("judge files, the probe run count and the verifier and auditor caps", (
   test("probeRuns reads the ledger lines of the body and the comments, per file", () => {
     const r = probeRuns({ prBody: ledger("a.md", 1, "loss"), items: [comment("c1", "t", ledger("a.md", 2, "tie")), comment("c2", "t", ledger("b.md", 1, "win"))] });
     expect(r).toEqual([
-      { file: "a.md", seen: [1, 2], maxRuns: 2, verdict: "tie" },
-      { file: "b.md", seen: [1], maxRuns: 1, verdict: "win" },
+      { file: "a.md", text: "0123456789ab", seen: [1, 2], maxRuns: 2, verdict: "tie", earlierTexts: 0 },
+      { file: "b.md", text: "0123456789ab", seen: [1], maxRuns: 1, verdict: "win", earlierTexts: 0 },
     ]);
+  });
+
+  test("a rethought text starts its own count: the newest report's text is the head's, the earlier one is only counted", () => {
+    const three = [1, 2, 3].map((n) => ledger("a.md", n, "loss", "3/4/1", "aaaaaaaaaaaa")).join("\n");
+    const body = `${three}\n${ledger("a.md", 1, "win", "5/1/0", "bbbbbbbbbbbb")}`;
+    expect(probeRuns({ prBody: body, items: [] })).toEqual([{ file: "a.md", text: "bbbbbbbbbbbb", seen: [1], maxRuns: 1, verdict: "win", earlierTexts: 1 }]);
+    // three losses on text A and a winning text B: no cap gap, no missing run; a run 1 of A does not satisfy B's run 1
+    expect(kinds(clean({ prBody: body }))).not.toContain("probe-round-cap");
+    expect(kinds(clean({ prBody: body }))).not.toContain("probe-runs-unreported");
+    expect(kinds(clean({ prBody: `${ledger("a.md", 1, "loss", "3/4/1", "aaaaaaaaaaaa")}\n${ledger("a.md", 2, "win", "5/1/0", "bbbbbbbbbbbb")}` }))).toContain("probe-runs-unreported");
   });
 
   test("a report of run 3 with no report of run 2 is a missing run", () => {

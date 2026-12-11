@@ -41,7 +41,7 @@ describe("bin/probe-harness.ts", () => {
     expect(readdirSync(dir).filter((f) => f.endsWith(".md")).sort()).toEqual(["base.md", "cand.md"]);
   });
   describe("the run ledger", () => {
-    const key = ledgerKey("cand.md", "Be brief.", "Be brief and lead with the answer.");
+    const key = ledgerKey("Be brief.", "Be brief and lead with the answer.");
     const rec = (id: string, wins: number, losses: number, state: RunRecord["state"] = "done"): RunRecord => ({ id, key, file: "cand.md", head: "abc123456789", time: `2026-01-01T10:0${id}:00Z`, state, wins, losses, ties: 0, errors: 0 });
     const ledgerWith = (...records: RunRecord[]) => {
       writeFileSync(join(dir, "runs.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n");
@@ -63,6 +63,12 @@ describe("bin/probe-harness.ts", () => {
       const r = run(...ledgerWith(rec("1", 3, 4), rec("2", 2, 5), rec("3", 1, 1)), "--extend-rounds", "1");
       expect(r.code).toBe(0);
       expect(r.out).toContain("this would be run 4");
+    });
+    test("a copy of the candidate under another name, or another path to it, shares the history", () => {
+      const args = ledgerWith(rec("1", 3, 4), rec("2", 2, 5), rec("3", 1, 1));
+      writeFileSync(join(dir, "cand2.md"), readFileSync(join(dir, "cand.md"), "utf8"));
+      const r = run(...args.map((a) => (a === "cand.md" ? "./cand2.md" : a)));
+      expect(r.code).toBe(3);
     });
     test("another text starts at run one", () => {
       writeFileSync(join(dir, "cand.md"), "Something else entirely.");

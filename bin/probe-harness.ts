@@ -24,8 +24,8 @@
 // between base and candidate are probed, each with a few lines of context (`probeTexts`). It is
 // refused, with the reason, only when those sections alone are still over the limit.
 //
-// Every real run is recorded in a ledger (--ledger, default probe-runs.jsonl in the git folder), keyed by the file and
-// the base and candidate texts, so a new commit on the same text does not reset the count. The report ends with the
+// Every real run is recorded in a ledger (--ledger, default probe-runs.jsonl in the git folder), keyed by the base and
+// candidate texts (whitespace collapsed, no path), so neither a new commit nor a copy under another name resets the count. The report ends with the
 // sum of ALL runs of that key: a rerun adds to the evidence and never replaces it. After PROBE_ROUND_CAP rounds that
 // did not win, with no win on the sum either, it refuses a further run (exit 3): rethink the text or ask the owner.
 //
@@ -150,7 +150,7 @@ const gitOut = (...cmd: string[]): string => {
 };
 const ledgerFile = options.ledger ?? join(gitOut("rev-parse", "--path-format=absolute", "--git-common-dir") || process.cwd(), "probe-runs.jsonl");
 const ledgerName = options.path ?? basename(options.candidateFile as string);
-const key = ledgerKey(ledgerName, fullBase, fullCandidate);
+const key = ledgerKey(fullBase, fullCandidate);
 const gitHead = gitOut("rev-parse", "HEAD");
 const history = historyOf(existsSync(ledgerFile) ? parseLedger(readFileSync(ledgerFile, "utf8")) : [], key);
 const gate = roundGate(history, options.extendRounds);

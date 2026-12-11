@@ -60,13 +60,13 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("`ARCHITECTURE.md`");
     expect(rules).toContain("`.env.example`");
     expect(rules).toContain("no doc change: internal only");
-    expect(rules).toContain("bun bin/probe-harness.ts --path <file> --base-ref origin/main");
+    expect(rules).toContain("bin/judge-from-base.sh) probe-harness --path <file> --base-ref origin/main");
     expect(rules).toContain("docs/probe-cases/");
     expect(rules).toContain("the repo is public");
   });
 
   test("the gate scripts run from the base, a probe is counted over all its runs, and the verifier and the audit stop after 3 rounds", () => {
-    expect(rules).toContain("`bin/judge-from-base.sh <name> <args>`, which reads them and the probe cases from origin/main");
+    expect(rules).toContain("the wrapper itself read from origin/main, which then reads the scripts and the probe cases from origin/main");
     expect(rules).toContain("The output lists the judge files a PR edits");
     expect(rules).toContain("never rerun until a run wins");
     expect(rules).toContain("after 3 rounds that did not win it stops (exit 3)");
@@ -99,7 +99,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
   });
 
   test("the verifier brief is built by a script from sources the writer did not write, on another model family when there is one", () => {
-    expect(rules).toContain("bun bin/verify-brief.ts brief --pr <pr>");
+    expect(rules).toContain("bin/judge-from-base.sh) verify-brief brief --pr <pr>");
     expect(rules).toContain("never from the PR description");
     expect(rules).toContain("at least one adversarial or escalation case per boundary");
     expect(rules).toContain("`Exercised: <ids>`");
@@ -109,7 +109,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain('--agent "$VERIFIER_AGENT" ${VERIFIER_MODEL:+--model "$VERIFIER_MODEL"}');
     expect(rules).toContain("stop if `$VERIFIER_AGENT` is empty");
     // an Agent tool verifier has no Orca agent to pick, but still gets the brief
-    expect(agentRules).toContain("bun bin/verify-brief.ts brief --pr <pr>");
+    expect(agentRules).toContain("bin/judge-from-base.sh) verify-brief brief --pr <pr>");
     expect(agentRules).not.toContain("VERIFIER_AGENT");
   });
 
@@ -143,7 +143,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
 
   test("review by behaviour: the risk classifier routes, docs need no reviewer, everything else does", () => {
     for (const text of [rules, STANDALONE_REVIEW_RULE]) {
-      expect(text).toContain("`bun bin/risk-class.ts --base origin/main`");
+      expect(text).toContain("bin/judge-from-base.sh) risk-class --base origin/main`");
       expect(text).toContain("not the folder");
       expect(text).toContain("`docs` (plain doc files outside the steering paths) gets no reviewer");
       expect(text).not.toContain("prose and comments only");

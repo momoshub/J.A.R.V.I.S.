@@ -15,8 +15,9 @@ const git = (...args: string[]) => {
   const res = Bun.spawnSync(["git", "-C", repo, ...args], { env });
   if (res.exitCode !== 0) throw new Error(res.stderr.toString());
 };
-const run = (...args: string[]) => {
-  const res = Bun.spawnSync(["bash", script, ...args], { cwd: repo, env: { ...env, JUDGE_BASE_REF: "base" } });
+const run = (...args: string[]) => runWith({}, ...args);
+const runWith = (extraEnv: Record<string, string>, ...args: string[]) => {
+  const res = Bun.spawnSync(["bash", script, ...args], { cwd: repo, env: { ...env, JUDGE_BASE_REF: "base", JUDGE_ALLOW_TEST_REF: "1", ...extraEnv } });
   return { code: res.exitCode, out: res.stdout.toString(), err: res.stderr.toString() };
 };
 const judge = (word: string) => `console.log("${word}", process.argv.slice(2).join(" ").replace(/\\/[^ ]*\\/docs\\/probe-cases/, "<base-cases>"));\n`;
@@ -50,6 +51,29 @@ describe("bin/judge-from-base.sh", () => {
     const r = run("probe-harness", "--cases", "docs/probe-cases");
     expect(r.code).toBe(2);
     expect(r.err).toContain("pinned");
+  });
+
+  test("--ledger is refused like --cases", () => {
+    const r = run("probe-harness", "--path", "g.md", "--ledger", "/tmp/fresh.jsonl");
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--ledger is pinned");
+  });
+
+  test("another ref is refused without the test flag, and so is the PR's own HEAD", () => {
+    for (const ref of ["HEAD", "base"]) {
+      const r = runWith({ JUDGE_ALLOW_TEST_REF: "", JUDGE_BASE_REF: ref }, "risk-class");
+      expect(r.code).toBe(2);
+      expect(r.err).toContain("always origin/main");
+      expect(r.out).toBe("");
+    }
+  });
+
+  test("with no override it fetches origin/main, and a failed fetch is an error, never a fallback to the worktree copy", () => {
+    git("remote", "add", "origin", join(repo, "no-such-remote"));
+    const res = Bun.spawnSync(["bash", script, "risk-class"], { cwd: repo, env });
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr.toString()).toContain("cannot fetch origin/main");
+    expect(res.stdout.toString()).toBe("");
   });
 
   test("an unknown script, or one the base does not have, is refused", () => {
