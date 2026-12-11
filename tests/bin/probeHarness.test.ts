@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ledgerKey, type RunRecord } from "../../src/domain/probe.ts";
@@ -179,6 +179,36 @@ echo "{\\"result\\":\\"$R\\",\\"usage\\":{\\"input_tokens\\":10,\\"output_tokens
       expect(readFileSync(join(dir, "r2.md"), "utf8")).toContain("| all |");
       // started + done per run
       expect(readFileSync(join(dir, "l.jsonl"), "utf8").trim().split("\n")).toHaveLength(4);
+    });
+
+    test("two runs at two lost rounds cannot both take the third: taking a round is one step under a lock", async () => {
+      const key = ledgerKey("Be brief.", "Be brief and lead with the answer.");
+      const lost = (id: string): RunRecord => ({ id, key, file: "cand.md", head: "abc", time: `2026-01-01T10:0${id}:00Z`, state: "done", wins: 1, losses: 3, ties: 0, errors: 0 });
+      writeFileSync(join(dir, "l.jsonl"), `${JSON.stringify(lost("1"))}\n${JSON.stringify(lost("2"))}\n`);
+      const bin = fakeClaude();
+      const start = (n: number) =>
+        Bun.spawn(["bun", script, "--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--max-cases", "1", "--runs", "1", "--ledger", join(dir, "l.jsonl"), "--out", join(dir, `r${n}.md`)], {
+          cwd: dir,
+          env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+      const procs = [0, 1, 2, 3, 4].map(start);
+      const codes = await Promise.all(procs.map((p) => p.exited));
+      expect(codes.filter((c) => c === 3)).toHaveLength(4);
+      expect(codes.filter((c) => c !== 3)).toHaveLength(1);
+      const started = readFileSync(join(dir, "l.jsonl"), "utf8").split("\n").filter((l) => l.includes('"state":"started"'));
+      expect(started).toHaveLength(1);
+      expect(existsSync(join(dir, "l.jsonl.lock"))).toBe(false);
+    });
+
+    test("a lock left by a dead process does not block for ever, and a fresh one is waited for", () => {
+      writeFileSync(join(dir, "l.jsonl"), "");
+      mkdirSync(join(dir, "l.jsonl.lock"));
+      const old = new Date(Date.now() - 120_000);
+      utimesSync(join(dir, "l.jsonl.lock"), old, old);
+      const r = runFake(fakeClaude(), "--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--max-cases", "1", "--runs", "1", "--ledger", join(dir, "l.jsonl"), "--out", join(dir, "r.md"));
+      expect(r.code).toBe(0);
     });
 
     test("a run that finds nothing to judge is still recorded, as a round that did not win", () => {

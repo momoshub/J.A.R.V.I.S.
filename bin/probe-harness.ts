@@ -25,12 +25,12 @@
 // refused, with the reason, only when those sections alone are still over the limit.
 //
 // Every real run is recorded in a ledger (--ledger, default probe-runs.jsonl in the git folder), keyed by the base and
-// candidate texts (whitespace collapsed, no path), so neither a new commit nor a copy under another name resets the count. The report ends with the
+// candidate texts (whitespace collapsed, no path), so neither a new commit nor a copy under another name resets the count. The round is taken under a lock folder next to the ledger, so two runs started together cannot both pass the cap. The report ends with the
 // sum of ALL runs of that key: a rerun adds to the evidence and never replaces it. After PROBE_ROUND_CAP rounds that
 // did not win, with no win on the sum either, it refuses a further run (exit 3): rethink the text or ask the owner.
 //
 // Exit: 0 report written (or dry run), 1 the run could not finish, 2 usage, 3 the round cap is reached.
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -159,6 +159,35 @@ const record = (r: RunRecord): void => {
   appendFileSync(ledgerFile, `${JSON.stringify(r)}\n`);
 };
 
+/** Taking a round is one step: with the lock held, read the ledger, decide, and append `started`, so two runs that both saw two lost rounds cannot both start the third. The lock is a folder (`mkdir` is atomic); one older than LOCK_STALE_MS belongs to a dead process and is taken over. */
+const LOCK_STALE_MS = 30_000;
+const LOCK_WAIT_MS = 15_000;
+const withLock = <T>(fn: () => T): T => {
+  const lock = `${ledgerFile}.lock`;
+  mkdirSync(dirname(ledgerFile), { recursive: true });
+  const until = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (err) {
+      if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) throw err;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+      } catch {
+        // released between the two calls: try again
+      }
+      if (Date.now() > until) return fail(`the ledger lock ${lock} is held and not released after ${LOCK_WAIT_MS / 1000}s`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+};
+
 const estimate = estimateSpend(baseText, candidateText, cases, options.runs);
 console.log(`comparing ${textLabel(baseName, baseText)} with ${textLabel(candidateName, candidateText)}`);
 console.log(formatEstimate(estimate, cases.length, options.runs));
@@ -227,7 +256,12 @@ const pool = async <T>(jobs: readonly (() => Promise<T>)[], limit: number): Prom
 const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const startedAt = new Date().toISOString();
 const base: RunRecord = { id: runId, key, file: ledgerName, head: gitHead, time: startedAt, state: "started", wins: 0, losses: 0, ties: 0, errors: 0 };
-record(base);
+const taken = withLock(() => {
+  const g = roundGate(historyOf(existsSync(ledgerFile) ? parseLedger(readFileSync(ledgerFile, "utf8")) : [], key), options.extendRounds);
+  if (g.ok) record(base);
+  return g;
+});
+if (!taken.ok) fail(taken.message, 3);
 const sandbox = mkdtempSync(join(tmpdir(), "jarvis-probe-"));
 try {
   const jobs = cases.flatMap((c) =>

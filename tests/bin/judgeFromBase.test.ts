@@ -59,6 +59,20 @@ describe("bin/judge-from-base.sh", () => {
     expect(r.err).toContain("--ledger is pinned");
   });
 
+  test("--extend-rounds is refused, and every pinned flag is refused in its --flag=value form too", () => {
+    for (const args of [["--extend-rounds", "1"], ["--extend-rounds=1"]]) {
+      const r = run("probe-harness", "--path", "g.md", ...args);
+      expect(r.code).toBe(2);
+      expect(r.err).toContain("owner's to grant");
+    }
+    for (const a of ["--cases=docs/probe-cases", "--ledger=/tmp/fresh.jsonl", "--base-ref=origin/main~1"]) {
+      const r = run("probe-harness", "--path", "g.md", a);
+      expect(r.code).toBe(2);
+      expect(r.err).toContain("pinned");
+    }
+    expect(run("probe-harness", "--path", "g.md", "--base-ref=origin/main").code).toBe(0);
+  });
+
   test("--base-ref is pinned to origin/main, in either spelling of it", () => {
     const r = run("probe-harness", "--path", "g.md", "--base-ref", "origin/main~1");
     expect(r.code).toBe(2);
