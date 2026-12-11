@@ -59,6 +59,13 @@ describe("bin/judge-from-base.sh", () => {
     expect(r.err).toContain("--ledger is pinned");
   });
 
+  test("--base-ref is pinned to origin/main, in either spelling of it", () => {
+    const r = run("probe-harness", "--path", "g.md", "--base-ref", "origin/main~1");
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--base-ref is pinned");
+    expect(run("probe-harness", "--path", "g.md", "--base-ref", "origin/main").code).toBe(0);
+  });
+
   test("another ref is refused without the test flag, and so is the PR's own HEAD", () => {
     for (const ref of ["HEAD", "base"]) {
       const r = runWith({ JUDGE_ALLOW_TEST_REF: "", JUDGE_BASE_REF: ref }, "risk-class");

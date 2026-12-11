@@ -379,7 +379,7 @@ export const computeGaps = (input: FlowAuditInput): Gap[] => {
 
   // judge files: the run that judged this PR must have read them from the base, and they get a closer look
   const judges = judgeFilesIn(input.files);
-  if (judges.length > 0) add("judge-files-edited", `the PR edits ${judges.join(", ")}: the scripts, rules or cases that judge it. Find where the risk class, probe and verifier brief were run from the base (bin/judge-from-base.sh prints a \`judge: <name> from origin/main\` line) and read these edits first`);
+  if (judges.length > 0) add("judge-files-edited", `the PR edits ${judges.join(", ")}: the scripts, rules or cases that judge it. Find where the risk class, probe and verifier brief were run from the base (bin/judge-from-base.sh prints a \`judge: <name> from origin/main (<sha>)\` line: check that the sha was origin/main's when it ran, not only that the line exists) and read these edits first`);
 
   // probe runs per file: every report carries the count of runs so far and their sum, so a missing run or a fourth one shows
   for (const r of probeRuns(input)) {
@@ -390,26 +390,31 @@ export const computeGaps = (input: FlowAuditInput): Gap[] => {
   return gaps.map((g, i) => ({ id: `G${i + 1}`, ...g }));
 };
 
-/** What the probe reports in a PR say per file: the run numbers they carry (`runs=N` of the ledger line) and the newest sum, of the text the newest report names (the head's). A rethought text starts its own count, so the earlier texts of the file are only counted in `earlierTexts`. Reports are read in order: the PR body, then its comments oldest first. */
-export const probeRuns = (input: Pick<FlowAuditInput, "prBody" | "items">): { file: string; text: string; seen: number[]; maxRuns: number; verdict: string; earlierTexts: number }[] => {
-  const byFileText = new Map<string, { file: string; text: string; seen: Set<number>; maxRuns: number; verdict: string; order: number }>();
+/** What the probe reports in a PR say, one group per file and text: the run numbers they carry (`runs=N` of the ledger line) and the newest sum. Per file one group is the head's: the one a report names with the head sha, else the newest (the comments oldest first, then the PR body, which is edited last); the other texts are earlier ones. Every group is checked, since a run left out of an earlier text is a rerun as much as one of the head's. */
+export const probeRuns = (input: Pick<FlowAuditInput, "prBody" | "items"> & { head?: string }): { file: string; text: string; seen: number[]; maxRuns: number; verdict: string; current: boolean; earlierTexts: number }[] => {
+  type G = { file: string; text: string; seen: Set<number>; maxRuns: number; verdict: string; order: number; atHead: boolean };
+  const groups = new Map<string, G>();
   let order = 0;
-  for (const body of [input.prBody, ...input.items.map((i) => i.body)]) {
+  const bodies = [...[...input.items].sort((a, b) => ms(a.time) - ms(b.time)).map((i) => i.body), input.prBody];
+  for (const body of bodies) {
     for (const l of ledgerLinesIn(body)) {
       const k = `${l.file}\0${l.text}`;
-      const e = byFileText.get(k) ?? { file: l.file, text: l.text, seen: new Set<number>(), maxRuns: 0, verdict: l.verdict, order: 0 };
-      e.seen.add(l.runs);
-      e.order = order++;
-      if (l.runs >= e.maxRuns) Object.assign(e, { maxRuns: l.runs, verdict: l.verdict });
-      byFileText.set(k, e);
+      const g = groups.get(k) ?? { file: l.file, text: l.text, seen: new Set<number>(), maxRuns: 0, verdict: l.verdict, order: 0, atHead: false };
+      g.seen.add(l.runs);
+      g.order = order++;
+      if (input.head && l.head !== "none" && input.head.toLowerCase().startsWith(l.head.toLowerCase())) g.atHead = true;
+      if (l.runs >= g.maxRuns) Object.assign(g, { maxRuns: l.runs, verdict: l.verdict });
+      groups.set(k, g);
     }
   }
-  const files = [...new Set([...byFileText.values()].map((e) => e.file))];
-  return files.map((file) => {
-    const texts = [...byFileText.values()].filter((e) => e.file === file).sort((a, b) => a.order - b.order);
-    const cur = texts[texts.length - 1] as (typeof texts)[number];
-    return { file, text: cur.text, seen: [...cur.seen].sort((a, b) => a - b), maxRuns: cur.maxRuns, verdict: cur.verdict, earlierTexts: texts.length - 1 };
-  });
+  const all = [...groups.values()];
+  return all
+    .map((g) => {
+      const mine = all.filter((x) => x.file === g.file);
+      const pick = [...mine].sort((a, b) => Number(a.atHead) - Number(b.atHead) || a.order - b.order).pop() as G;
+      return { file: g.file, text: g.text, seen: [...g.seen].sort((a, b) => a - b), maxRuns: g.maxRuns, verdict: g.verdict, current: pick === g, earlierTexts: mine.length - 1 };
+    })
+    .sort((a, b) => a.file.localeCompare(b.file) || Number(b.current) - Number(a.current));
 };
 
 // --- the brief ------------------------------------------------------------------------------
@@ -494,7 +499,7 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     "",
     (() => {
       const runs = probeRuns(input);
-      return runs.length === 0 ? "(no report with a ledger line is attached: a probe figure with no ledger line has no run count behind it)" : table(["file", "text (newest report)", "runs the reports carry", "newest report counts", "sum of all runs", "earlier texts of the file"], runs.map((r) => [r.file, r.text, r.seen.join(", "), String(r.maxRuns), r.verdict, String(r.earlierTexts)]));
+      return runs.length === 0 ? "(no report with a ledger line is attached: a probe figure with no ledger line has no run count behind it)" : table(["file", "text", "the head's text", "runs the reports carry", "newest report counts", "sum of all runs"], runs.map((r) => [r.file, r.text, r.current ? "yes" : "earlier", r.seen.join(", "), String(r.maxRuns), r.verdict]));
     })(),
     "",
     "## Round diffs (what each fix round changed, by git)",

@@ -427,19 +427,36 @@ describe("judge files, the probe run count and the verifier and auditor caps", (
   test("probeRuns reads the ledger lines of the body and the comments, per file", () => {
     const r = probeRuns({ prBody: ledger("a.md", 1, "loss"), items: [comment("c1", "t", ledger("a.md", 2, "tie")), comment("c2", "t", ledger("b.md", 1, "win"))] });
     expect(r).toEqual([
-      { file: "a.md", text: "0123456789ab", seen: [1, 2], maxRuns: 2, verdict: "tie", earlierTexts: 0 },
-      { file: "b.md", text: "0123456789ab", seen: [1], maxRuns: 1, verdict: "win", earlierTexts: 0 },
+      { file: "a.md", text: "0123456789ab", seen: [1, 2], maxRuns: 2, verdict: "tie", current: true, earlierTexts: 0 },
+      { file: "b.md", text: "0123456789ab", seen: [1], maxRuns: 1, verdict: "win", current: true, earlierTexts: 0 },
     ]);
   });
 
   test("a rethought text starts its own count: the newest report's text is the head's, the earlier one is only counted", () => {
     const three = [1, 2, 3].map((n) => ledger("a.md", n, "loss", "3/4/1", "aaaaaaaaaaaa")).join("\n");
     const body = `${three}\n${ledger("a.md", 1, "win", "5/1/0", "bbbbbbbbbbbb")}`;
-    expect(probeRuns({ prBody: body, items: [] })).toEqual([{ file: "a.md", text: "bbbbbbbbbbbb", seen: [1], maxRuns: 1, verdict: "win", earlierTexts: 1 }]);
+    expect(probeRuns({ prBody: body, items: [] }).map((g) => [g.text, g.current])).toEqual([["bbbbbbbbbbbb", true], ["aaaaaaaaaaaa", false]]);
     // three losses on text A and a winning text B: no cap gap, no missing run; a run 1 of A does not satisfy B's run 1
     expect(kinds(clean({ prBody: body }))).not.toContain("probe-round-cap");
     expect(kinds(clean({ prBody: body }))).not.toContain("probe-runs-unreported");
     expect(kinds(clean({ prBody: `${ledger("a.md", 1, "loss", "3/4/1", "aaaaaaaaaaaa")}\n${ledger("a.md", 2, "win", "5/1/0", "bbbbbbbbbbbb")}` }))).toContain("probe-runs-unreported");
+  });
+
+  test("every text is checked, not only the head's: the newest text in the body with runs left out, an older text in a comment", () => {
+    const old = [1, 2, 3].map((n) => ledger("a.md", n, "loss", "3/4/1", "aaaaaaaaaaaa")).join("\n");
+    const body = ledger("a.md", 3, "win", "5/1/0", "bbbbbbbbbbbb");
+    const input = clean({ prBody: body, items: [...clean().items, comment("comment-9", "2026-01-01T09:00:00Z", old)] });
+    const runs = probeRuns({ prBody: body, items: input.items });
+    expect(runs.find((g) => g.text === "bbbbbbbbbbbb")?.current).toBe(true);
+    const gaps = computeGaps(input).filter((g) => g.kind === "probe-runs-unreported");
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]?.detail).toContain("run 1, 2");
+  });
+
+  test("the group a report names with the head sha is the head's, whatever the order", () => {
+    const a = ledger("a.md", 1, "loss", "3/4/1", "aaaaaaaaaaaa").replace("head=abcdef123456", `head=${H2.slice(0, 12)}`);
+    const b = ledger("a.md", 1, "win", "5/1/0", "bbbbbbbbbbbb");
+    expect(probeRuns({ prBody: b, items: [comment("c", "t", a)], head: H2 }).find((g) => g.current)?.text).toBe("aaaaaaaaaaaa");
   });
 
   test("a report of run 3 with no report of run 2 is a missing run", () => {
