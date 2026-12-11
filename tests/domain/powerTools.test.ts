@@ -85,7 +85,7 @@ describe("reviewPrompt", () => {
 
   test("never skips a merged or closed PR - it is reviewed like any other", () => {
     const p = reviewPrompt([URL], "Jarvis");
-    expect(p).toContain("NEVER skip a PR: merged or closed ones are reviewed the same way");
+    expect(p).toContain("A merged or closed PR is reviewed the same way");
     expect(p).toContain("If the PR already landed, say so in line 1");
     // the old behavior - bail out on a merged PR - must be gone
     expect(p).not.toMatch(/skip a pr that is already merged/i);

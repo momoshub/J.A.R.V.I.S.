@@ -194,7 +194,7 @@ describe("buildSystemPrompt", () => {
     expect(p).toContain("Running my own commands");
     expect(p).toContain("/bin/jarvis-run.sh http://127.0.0.1:2002/api/commands/run [--show] <command and its arguments>");
     expect(p).toContain("Pass `--show` when the person directly asked for that command");
-    expect(p).toContain("NEVER pass it when you run a command on your own");
+    expect(p).toContain("Leave it off when you run a command on your own");
     expect(p).toContain("X/jarvis");
     expect(p).toContain("It already carries who you are talking to");
   });
@@ -330,7 +330,7 @@ describe("buildSystemPrompt", () => {
       runTicket: "tkt",
     });
     expect(p).toContain("X/jarvis help");
-    expect(p).toContain("NEVER read your own source code to work out what you can do");
+    expect(p).toContain("Do not read your own source code to work out what you can do");
   });
 
   test("and does not go rummaging in its own repo at all", () => {
@@ -745,7 +745,7 @@ describe("sandboxed shell note", () => {
     const out = buildSystemPrompt({ learnings: [], sandboxed: true });
     expect(out).toContain(SANDBOX_SHELL_NOTE);
     expect(out).toContain("one plain command per Bash call");
-    expect(out).toContain("after ANY denial you MUST retry as split plain single commands");
+    expect(out).toContain("after a denial, retry as split plain single commands");
   });
 
   test("a sandboxed turn is told the allow-list matches by prefix: no git -C, no sed -i, quote shell characters, a denial is one command", () => {

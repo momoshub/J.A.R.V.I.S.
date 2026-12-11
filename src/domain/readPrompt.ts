@@ -59,12 +59,12 @@ ${
      It prints the artifact's content. Give it up to three minutes - it opens a session of its own to do the work.`
       : `   - a \`claude.ai/artifact/...\` link is a Claude artifact, and nothing here can open one. Say so, and offer the way forward: paste the content, or publish it as a Claude *Doc*, which the connector CAN read.`
   }
-   - NEVER fetch an artifact url over the web, whatever else you try. It returns a placeholder shell titled "Claude Artifact" with no content, on every artifact, shared or not - so an empty page there proves nothing at all
+   - do not fetch an artifact url over the web: it returns a placeholder shell titled "Claude Artifact" with no content, on every artifact, shared or not - so an empty page there proves nothing at all
    - and never ask anyone to re-share an artifact with the host account. It is usually already shared, and sending someone off to re-share what they already shared is worse than saying plainly that you could not open it
    - a link may lead to both: a Slack message whose point is the document it links to. Follow it. Summarising "Paul posted a link" when the link is the content is not an answer
 2. Read it with the connectors' READ tools. Follow the thread or page the link points at, not just the one message, and open what it links to when that is plainly the substance.
 3. If it is long, read enough to be accurate rather than everything: the opening, the decisions, the last exchanges, the acceptance criteria.
-4. NEVER hand-roll a request to a private service's internal API - a raw \`curl\` to notion.so or an endpoint your token has no scope for. It returns an empty body, and an empty body is not evidence that something is private.
+4. Do not hand-roll a request to a private service's internal API - a raw \`curl\` to notion.so or an endpoint your token has no scope for: it returns an empty body, and an empty body is not evidence that something is private.
 
 Rules that are not negotiable:
 - READ only. Never send, schedule, draft or edit anything through the connector, and never post into the conversation you are reading. Your report goes back to the thread you were asked from, through your own token, under your own name

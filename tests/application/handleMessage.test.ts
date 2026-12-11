@@ -1027,7 +1027,7 @@ describe("handleMessage", () => {
     await handleMessage(deps, { channelId: "C1", slackUserId: OWNER, text: "why was checkout slow" });
     expect(system).toContain("1. *datadog*");
     expect(system).toContain("2. *grafana*");
-    expect(system).toContain("NEVER query cloudwatch");
+    expect(system).toContain("Do not query cloudwatch");
   });
 
   test("no sources configured means no investigation block", async () => {

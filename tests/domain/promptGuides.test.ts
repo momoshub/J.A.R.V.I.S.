@@ -55,7 +55,7 @@ describe("how-to guides", () => {
       expect(prompt).toContain(g.summary);
     }
     // the guards that must hold unread stay always on
-    expect(prompt).toContain("NEVER cloudwatch by hand");
+    expect(prompt).toContain("no cloudwatch by hand");
     expect(prompt).toContain("`cloudwatch` command is the only allowed path");
     expect(prompt).toContain("set a `watch` instead");
     // the commands themselves and the closing rules are still there
@@ -78,7 +78,7 @@ describe("how-to guides", () => {
     );
     expect(datadog?.summary).toContain("datadog");
     expect(datadog?.summary).not.toContain("grafana");
-    expect(datadog?.summary).toContain("NEVER cloudwatch by hand");
+    expect(datadog?.summary).toContain("no cloudwatch by hand");
     expect(datadog?.summary).toContain("`cloudwatch` command is the only allowed path");
   });
 

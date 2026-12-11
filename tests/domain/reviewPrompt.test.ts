@@ -138,7 +138,7 @@ describe("reviewPrompt comment shape", () => {
 
   test("known content is not said again, and it is read first", () => {
     const p = reviewPrompt([PR], "Bot");
-    expect(p).toContain("READ the description and every existing comment before you review");
+    expect(p).toContain("Read the description and every existing comment first");
     expect(p).toContain("no summary of the diff");
   });
 

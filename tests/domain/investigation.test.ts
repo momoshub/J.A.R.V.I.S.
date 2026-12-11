@@ -42,7 +42,7 @@ describe("investigationRules", () => {
 
   test("discovers the datasources rather than assuming loki", () => {
     const r = investigationRules(["grafana"], "/bin/grafana-get.sh");
-    expect(r).toContain("ALWAYS start with `gcx datasources list`");
+    expect(r).toContain("Start with `gcx datasources list`");
     expect(r).toContain("the type decides how you query it");
     expect(r).toContain("Never assume which is there");
   });
@@ -69,7 +69,7 @@ describe("investigationRules", () => {
   test("cloudwatch is refused by hand whatever the order is, and the command is the one allowed path", () => {
     for (const order of [["grafana"], ["datadog"], ["datadog", "grafana"]]) {
       const r = investigationRules(order);
-      for (const denied of DENIED_LOG_SOURCES) expect(r).toContain(`NEVER query ${denied} by hand`);
+      for (const denied of DENIED_LOG_SOURCES) expect(r).toContain(`Do not query ${denied} by hand`);
       expect(r).toContain("bills per GB scanned");
       expect(r).toContain("`cloudwatch` command is the only allowed path");
       expect(r).toContain("confirm");
