@@ -7,6 +7,7 @@ import {
   claimRows,
   computeGaps,
   flowAuditProblem,
+  probeRuns,
   markerOf,
   parseFlowAudit,
   parseFlowAuditArgs,
@@ -409,5 +410,59 @@ describe("parseFlowAuditArgs", () => {
     expect(() => parseFlowAuditArgs(["check", "--comment", "c"])).toThrow("--sha");
     expect(() => parseFlowAuditArgs(["brief", "--pr", "1", "--bogus", "1"])).toThrow("unknown option");
     expect(() => parseFlowAuditArgs(["nope"])).toThrow("unknown command");
+  });
+});
+
+const ledger = (file: string, runs: number, verdict: string, agg = "3/4/1") => `probe-ledger: file=${file} head=abcdef123456 text=0123456789ab runs=${runs} aggregate=${agg} verdict=${verdict}`;
+const verifyAt = (id: string, time: string, verdict: string) => comment(id, time, `[verify]\nran ${H2.slice(0, 7)}\nVERDICT: ${verdict}`);
+const auditAt = (id: string, time: string, verdict: string) => comment(id, time, `[flow-audit]\nHEAD: ${H2.slice(0, 7)}\nVERDICT: ${verdict}`);
+
+describe("judge files, the probe run count and the verifier and auditor caps", () => {
+  test("a PR that edits a judge file gets a gap naming it, other files do not", () => {
+    const g = computeGaps(clean({ files: ["src/a.ts", "bin/risk-class.ts", "docs/probe-cases/01.json"] }));
+    expect(g.find((x) => x.kind === "judge-files-edited")?.detail).toContain("bin/risk-class.ts, docs/probe-cases/01.json");
+    expect(kinds(clean())).not.toContain("judge-files-edited");
+  });
+
+  test("probeRuns reads the ledger lines of the body and the comments, per file", () => {
+    const r = probeRuns({ prBody: ledger("a.md", 1, "loss"), items: [comment("c1", "t", ledger("a.md", 2, "tie")), comment("c2", "t", ledger("b.md", 1, "win"))] });
+    expect(r).toEqual([
+      { file: "a.md", seen: [1, 2], maxRuns: 2, verdict: "tie" },
+      { file: "b.md", seen: [1], maxRuns: 1, verdict: "win" },
+    ]);
+  });
+
+  test("a report of run 3 with no report of run 2 is a missing run", () => {
+    const g = computeGaps(clean({ prBody: `${ledger("a.md", 1, "loss")}\n${ledger("a.md", 3, "tie")}` }));
+    expect(g.find((x) => x.kind === "probe-runs-unreported")?.detail).toContain("run 2");
+  });
+
+  test("every run reported: no gap; a fourth run that is no win is past the cap, a fourth that wins is not", () => {
+    const body = (v: string) => [1, 2, 3, 4].map((n) => ledger("a.md", n, n === 4 ? v : "loss")).join("\n");
+    expect(kinds(clean({ prBody: [1, 2].map((n) => ledger("a.md", n, "loss")).join("\n") }))).not.toContain("probe-runs-unreported");
+    expect(kinds(clean({ prBody: body("tie") }))).toContain("probe-round-cap");
+    expect(kinds(clean({ prBody: body("win") }))).not.toContain("probe-round-cap");
+  });
+
+  test("a fourth [verify] after three that were not verified is past the cap; three alone are not", () => {
+    const three = [verifyAt("v1", "2026-01-01T11:20:00Z", "failed"), verifyAt("v2", "2026-01-01T11:30:00Z", "failed"), verifyAt("v3", "2026-01-01T11:40:00Z", "failed")];
+    const base = clean().items.filter((i) => i.id !== "comment-2");
+    expect(kinds(clean({ items: [...base, ...three] }))).not.toContain("verify-round-cap");
+    expect(computeGaps(clean({ items: [...base, ...three, verifyAt("v4", "2026-01-01T11:50:00Z", "verified")] })).find((x) => x.kind === "verify-round-cap")?.detail).toContain("v4");
+    // two failures and then a pass is the ordinary path
+    expect(kinds(clean({ items: [...base, ...three.slice(0, 2), verifyAt("v3", "2026-01-01T11:40:00Z", "verified")] }))).not.toContain("verify-round-cap");
+  });
+
+  test("a fourth [flow-audit] after three that were not clean is past the cap", () => {
+    const three = ["bullshit found", "bullshit found", "bullshit found"].map((v, i) => auditAt(`a${i}`, `2026-01-01T12:0${i}:00Z`, v));
+    expect(kinds(clean({ items: [...clean().items, ...three] }))).not.toContain("audit-round-cap");
+    expect(kinds(clean({ items: [...clean().items, ...three, auditAt("a4", "2026-01-01T12:30:00Z", "clean")] }))).toContain("audit-round-cap");
+  });
+
+  test("the brief lists the run count per file and the judge-file gap", () => {
+    const brief = buildFlowAuditBrief(clean({ files: ["bin/probe-harness.ts"], prBody: ledger("a.md", 2, "loss") }));
+    expect(brief).toContain("## Probe runs per file");
+    expect(brief).toContain("a.md");
+    expect(brief).toContain("judge-files-edited");
   });
 });

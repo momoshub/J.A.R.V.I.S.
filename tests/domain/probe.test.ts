@@ -9,7 +9,15 @@ import {
   DEFAULT_RUNS,
   estimateSpend,
   formatEstimate,
+  formatHistory,
+  historyOf,
   judgePrompt,
+  ledgerKey,
+  ledgerLinesIn,
+  parseLedger,
+  PROBE_ROUND_CAP,
+  type RunRecord,
+  roundGate,
   loadCases,
   outcomeOf,
   type PairResult,
@@ -280,5 +288,65 @@ describe("probeTexts: an oversized text is probed through its changed sections",
     const r = probeTexts(base, base, MAX);
     expect(r).toMatchObject({ ok: false });
     if (!r.ok) expect(r.message).toContain("no changed section");
+  });
+});
+
+describe("the run ledger", () => {
+  const key = ledgerKey("guide.md", "base text", "candidate text");
+  const done = (id: string, wins: number, losses: number, ties = 0, over: Partial<RunRecord> = {}): RunRecord => ({ id, key, file: "guide.md", head: "abc123456789", time: `2026-01-01T10:0${id}:00Z`, state: "done", wins, losses, ties, errors: 0, ...over });
+
+  test("the key follows the texts, not the commit, and changes with either text", () => {
+    expect(ledgerKey("guide.md", "base text", "candidate text")).toBe(key);
+    expect(ledgerKey("guide.md", "base text", "candidate text 2")).not.toBe(key);
+    expect(ledgerKey("guide.md", "base 2", "candidate text")).not.toBe(key);
+  });
+
+  test("parseLedger skips a torn or foreign line and keeps the rest", () => {
+    const good = JSON.stringify(done("1", 3, 4));
+    expect(parseLedger(`${good}\n{"id":"2","key"\nnot json\n{"x":1}\n${good}`)).toHaveLength(2);
+  });
+
+  test("the verdict is the sum of all runs, not the last or the best: 3/4 then 2/5 then 9/6 is a win only on the sum", () => {
+    const h = historyOf([done("1", 3, 4), done("2", 2, 5), done("3", 9, 6)], key);
+    expect([h.wins, h.losses, h.ties, h.rounds.length]).toEqual([14, 15, 0, 3]);
+    expect(h.verdict).toBe("loss");
+    expect(h.notWinning).toBe(2); // the 9/6 run won by itself: only the sum says loss
+  });
+
+  test("a run that started and never finished counts as a round, once, and adds no votes", () => {
+    const records = [done("1", 3, 4), { ...done("2", 0, 0), state: "started" as const }, { ...done("3", 5, 1), id: "3" }, { ...done("3", 5, 1), state: "started" as const }];
+    const h = historyOf(records, key);
+    expect(h.rounds).toHaveLength(3);
+    expect([h.wins, h.losses]).toEqual([8, 5]);
+    expect(h.notWinning).toBe(2);
+  });
+
+  test("records of another key are not counted", () => {
+    expect(historyOf([done("1", 0, 9, 0, { key: "other|a|b" })], key).rounds).toHaveLength(0);
+  });
+
+  test("the gate allows runs until three rounds did not win, then stops with the sum and the way out", () => {
+    expect(roundGate(historyOf([], key))).toEqual({ ok: true, round: 1 });
+    expect(roundGate(historyOf([done("1", 3, 4), done("2", 2, 5)], key))).toEqual({ ok: true, round: 3 });
+    const stopped = roundGate(historyOf([done("1", 3, 4), done("2", 2, 5), done("3", 4, 4)], key));
+    expect(stopped.ok).toBe(false);
+    expect(!stopped.ok && stopped.message).toContain("9 wins, 13 losses");
+    expect(!stopped.ok && stopped.message).toContain("--extend-rounds");
+  });
+
+  test("three non-winning rounds whose sum wins do not stop the gate; an approved extension opens the next round", () => {
+    expect(roundGate(historyOf([done("1", 1, 2), done("2", 1, 2), done("3", 9, 9, 0, { time: "2026-01-01T10:09:00Z" }), done("4", 30, 0)], key)).ok).toBe(true);
+    const h = historyOf([done("1", 3, 4), done("2", 2, 5), done("3", 4, 4)], key);
+    expect(roundGate(h, 1)).toEqual({ ok: true, round: 4 });
+    expect(PROBE_ROUND_CAP).toBe(3);
+  });
+
+  test("the report block has a machine line the flow audit reads back, a row per run and the sum", () => {
+    const h = historyOf([done("1", 3, 4), done("2", 2, 5)], key);
+    const block = formatHistory("guide.md", "abc123456789ffff", key, h, 1);
+    expect(block).toContain("| all | | | 5 | 9 | 0 | |");
+    expect(block.match(/^\| \d+ \|/gm)).toHaveLength(2);
+    expect(ledgerLinesIn(block)).toEqual([{ file: "guide.md", head: "abc123456789", runs: 2, verdict: "loss" }]);
+    expect(block).toContain("extension=1");
   });
 });

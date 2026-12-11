@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ledgerKey, type RunRecord } from "../../src/domain/probe.ts";
 
 const script = resolve(import.meta.dir, "..", "..", "bin", "probe-harness.ts");
 
@@ -38,6 +39,37 @@ describe("bin/probe-harness.ts", () => {
     expect(r.out).toMatch(/5 cases x 2 runs x 2 versions \+ 10 judgements = 30 model calls, about [\d,]+ input and [\d,]+ output tokens/);
     expect(r.out).toContain("dry run: cases lead-with-answer");
     expect(readdirSync(dir).filter((f) => f.endsWith(".md")).sort()).toEqual(["base.md", "cand.md"]);
+  });
+  describe("the run ledger", () => {
+    const key = ledgerKey("cand.md", "Be brief.", "Be brief and lead with the answer.");
+    const rec = (id: string, wins: number, losses: number, state: RunRecord["state"] = "done"): RunRecord => ({ id, key, file: "cand.md", head: "abc123456789", time: `2026-01-01T10:0${id}:00Z`, state, wins, losses, ties: 0, errors: 0 });
+    const ledgerWith = (...records: RunRecord[]) => {
+      writeFileSync(join(dir, "runs.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+      return ["--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--ledger", join(dir, "runs.jsonl"), "--dry-run"];
+    };
+    test("a dry run names the earlier runs and which run this would be, and records nothing", () => {
+      const r = run(...ledgerWith(rec("1", 3, 4)));
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("1 earlier run of this text, together 3 wins, 4 losses, 0 ties (loss); this would be run 2");
+      expect(readFileSync(join(dir, "runs.jsonl"), "utf8").trim().split("\n")).toHaveLength(1);
+    });
+    test("after three rounds that did not win, a further run exits 3 before any model call", () => {
+      const r = run(...ledgerWith(rec("1", 3, 4), rec("2", 2, 5), rec("3", 1, 1, "started")));
+      expect(r.code).toBe(3);
+      expect(r.err).toContain("stop: 3 runs of this text so far, 3 not a win");
+      expect(r.err).toContain("--extend-rounds");
+    });
+    test("--extend-rounds, which the report names, lets the next round start", () => {
+      const r = run(...ledgerWith(rec("1", 3, 4), rec("2", 2, 5), rec("3", 1, 1)), "--extend-rounds", "1");
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("this would be run 4");
+    });
+    test("another text starts at run one", () => {
+      writeFileSync(join(dir, "cand.md"), "Something else entirely.");
+      const r = run(...ledgerWith(rec("1", 3, 4), rec("2", 2, 5), rec("3", 1, 1)));
+      expect(r.code).toBe(0);
+      expect(r.out).not.toContain("earlier run");
+    });
   });
   test("--max-cases and --runs shrink the plan", () => {
     const r = run("--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--max-cases", "2", "--runs", "1", "--dry-run");
@@ -129,6 +161,24 @@ echo "{\\"result\\":\\"$R\\",\\"usage\\":{\\"input_tokens\\":10,\\"output_tokens
         expect(env).not.toContain("GH_TOKEN");
         expect(env).not.toContain("BOT_WORKER_HOME");
       }
+    });
+
+    test("every real run is recorded and the report ends with the sum of all runs of the text", () => {
+      const args = ["--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--max-cases", "1", "--runs", "1", "--ledger", join(dir, "l.jsonl")];
+      const first = runFake(fakeClaude(), ...args, "--out", join(dir, "r1.md"));
+      const second = runFake(fakeClaude(), ...args, "--out", join(dir, "r2.md"));
+      expect(first.out).toContain("runs=1 ");
+      expect(second.out).toContain("this would be run 2");
+      expect(second.out).toContain("runs=2 ");
+      expect(readFileSync(join(dir, "r2.md"), "utf8")).toContain("| all |");
+      // started + done per run
+      expect(readFileSync(join(dir, "l.jsonl"), "utf8").trim().split("\n")).toHaveLength(4);
+    });
+
+    test("a run that finds nothing to judge is still recorded, as a round that did not win", () => {
+      const r = runFake(fakeClaude(true), "--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--max-cases", "1", "--runs", "1", "--ledger", join(dir, "l.jsonl"), "--out", join(dir, "r.md"));
+      expect(r.code).toBe(1);
+      expect(readFileSync(join(dir, "l.jsonl"), "utf8")).toContain('"state":"done"');
     });
 
     test("every pair failing exits 1", () => {

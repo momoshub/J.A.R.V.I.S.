@@ -24,8 +24,13 @@
 // between base and candidate are probed, each with a few lines of context (`probeTexts`). It is
 // refused, with the reason, only when those sections alone are still over the limit.
 //
-// Exit: 0 report written (or dry run), 1 the run could not finish, 2 usage.
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+// Every real run is recorded in a ledger (--ledger, default probe-runs.jsonl in the git folder), keyed by the file and
+// the base and candidate texts, so a new commit on the same text does not reset the count. The report ends with the
+// sum of ALL runs of that key: a rerun adds to the evidence and never replaces it. After PROBE_ROUND_CAP rounds that
+// did not win, with no win on the sum either, it refuses a further run (exit 3): rethink the text or ask the owner.
+//
+// Exit: 0 report written (or dry run), 1 the run could not finish, 2 usage, 3 the round cap is reached.
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
@@ -34,6 +39,13 @@ import {
   contrastOf,
   estimateSpend,
   formatEstimate,
+  formatHistory,
+  historyOf,
+  ledgerKey,
+  parseLedger,
+  roundGate,
+  type RunRecord,
+  tally,
   judgePrompt,
   loadCases,
   type Outcome,
@@ -131,10 +143,28 @@ try {
   fail(err instanceof Error ? err.message : `cannot load cases in ${options.casesDir}`);
 }
 
+// the ledger: every run of this text, whoever started it, in one file the worktrees of a repository share
+const gitOut = (...cmd: string[]): string => {
+  const proc = Bun.spawnSync({ cmd: ["git", ...cmd], stdout: "pipe", stderr: "pipe" });
+  return proc.exitCode === 0 ? new TextDecoder().decode(proc.stdout).trim() : "";
+};
+const ledgerFile = options.ledger ?? join(gitOut("rev-parse", "--path-format=absolute", "--git-common-dir") || process.cwd(), "probe-runs.jsonl");
+const ledgerName = options.path ?? basename(options.candidateFile as string);
+const key = ledgerKey(ledgerName, fullBase, fullCandidate);
+const gitHead = gitOut("rev-parse", "HEAD");
+const history = historyOf(existsSync(ledgerFile) ? parseLedger(readFileSync(ledgerFile, "utf8")) : [], key);
+const gate = roundGate(history, options.extendRounds);
+const record = (r: RunRecord): void => {
+  mkdirSync(dirname(ledgerFile), { recursive: true });
+  appendFileSync(ledgerFile, `${JSON.stringify(r)}\n`);
+};
+
 const estimate = estimateSpend(baseText, candidateText, cases, options.runs);
 console.log(`comparing ${textLabel(baseName, baseText)} with ${textLabel(candidateName, candidateText)}`);
 console.log(formatEstimate(estimate, cases.length, options.runs));
 if (baseText === candidateText) console.log("note: base and candidate are identical, expect ties");
+if (history.rounds.length > 0) console.log(`ledger: ${history.rounds.length} earlier run${history.rounds.length === 1 ? "" : "s"} of this text, together ${history.wins} wins, ${history.losses} losses, ${history.ties} ties (${history.verdict}); this would be run ${history.rounds.length + 1}`);
+if (!gate.ok) fail(gate.message, 3);
 if (options.dryRun) {
   console.log(`dry run: cases ${cases.map((c) => c.id).join(", ")}; no model called`);
   process.exit(0);
@@ -194,6 +224,10 @@ const pool = async <T>(jobs: readonly (() => Promise<T>)[], limit: number): Prom
   return out;
 };
 
+const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const startedAt = new Date().toISOString();
+const base: RunRecord = { id: runId, key, file: ledgerName, head: gitHead, time: startedAt, state: "started", wins: 0, losses: 0, ties: 0, errors: 0 };
+record(base);
 const sandbox = mkdtempSync(join(tmpdir(), "jarvis-probe-"));
 try {
   const jobs = cases.flatMap((c) =>
@@ -226,11 +260,15 @@ try {
     results,
     usage: spent,
   });
+  const mine = tally(results);
+  record({ ...base, state: "done", wins: mine.candidate, losses: mine.base, ties: mine.tie, errors: mine.errors });
+  const all = historyOf(parseLedger(readFileSync(ledgerFile, "utf8")), key);
+  const ledgerBlock = `\n## Run ledger\n\nEvery run of this text is counted; the verdict is the sum, not the best run.\n\n${formatHistory(ledgerName, gitHead, key, all, options.extendRounds)}\n`;
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   const out = options.out ?? join(tmpdir(), `probe-${stamp}.md`);
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, report);
-  console.log(`\n${report}`);
+  writeFileSync(out, report + ledgerBlock);
+  console.log(`\n${report}${ledgerBlock}`);
   console.log(`report written to ${out}`);
   if (results.every((r) => "error" in r)) fail("every pair failed, so the report says nothing");
 } finally {

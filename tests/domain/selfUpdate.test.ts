@@ -65,6 +65,15 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("the repo is public");
   });
 
+  test("the gate scripts run from the base, a probe is counted over all its runs, and the verifier and the audit stop after 3 rounds", () => {
+    expect(rules).toContain("`bin/judge-from-base.sh <name> <args>`, which reads them and the probe cases from origin/main");
+    expect(rules).toContain("The output lists the judge files a PR edits");
+    expect(rules).toContain("never rerun until a run wins");
+    expect(rules).toContain("after 3 rounds that did not win it stops (exit 3)");
+    expect(rules).toContain("At most 3 verify rounds: a third `[verify]` that is still not `VERDICT: verified` ends it");
+    expect(rules).toContain("At most 3 audit rounds: a third `[flow-audit]` that is still `VERDICT: bullshit found` ends it");
+  });
+
   test("a verifier runs every PR but docs and the writer never calls its own PR verified", () => {
     expect(rules).toContain("verifier (every class but `docs`, like the reviewer)");
     expect(rules).toContain(".claude/skills/verify/SKILL.md");
