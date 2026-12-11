@@ -159,7 +159,7 @@ For EACH PR, in order:
    gh pr view <url> --json title,body,author,url,state,isDraft,mergeable,mergeStateStatus,mergedAt,mergedBy,reviewDecision,reviews,latestReviews,comments,statusCheckRollup,additions,deletions,changedFiles,files,baseRefName,headRefName,labels
    gh pr diff <url>
    gh pr checks <url>
-   READ the description and every existing comment before you review: nothing they already say is repeated. NEVER skip a PR: merged or closed ones are reviewed the same way.
+   Read the description and every existing comment first, so nothing they say is repeated. A merged or closed PR is reviewed the same way.
 
 ${coverageStep(maxAgents, round)}
 

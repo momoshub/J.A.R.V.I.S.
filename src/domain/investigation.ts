@@ -36,7 +36,7 @@ export type LogSource = {
 export const LOG_SOURCES: Record<string, LogSource> = {
   grafana: {
     id: "grafana",
-    how: `the \`gcx\` CLI. ALWAYS start with \`gcx datasources list\` - it gives you the uid AND the type of each one, and the type decides how you query it. Never assume which is there.
+    how: `the \`gcx\` CLI. Start with \`gcx datasources list\`: it gives you the uid AND the type of each one, and the type decides how you query it. Never assume which is there.
    - a \`loki\` datasource: \`gcx logs query -d <uid> '<logql>'\`, and \`gcx logs labels -d <uid>\` when you do not know the labels yet
    - a \`prometheus\` datasource: \`gcx metrics query -d <uid> '<promql>'\`
    - a \`tempo\` datasource: \`gcx traces query -d <uid> ...\`
@@ -108,7 +108,7 @@ ${steps}
       ? ` Only move on to ${fallbacks} when the first one genuinely has nothing - no such datasource, no matching stream, or the data does not go back far enough. Not because the first query returned no rows: an empty result is an answer.`
       : ""
   }
-- NEVER query ${DENIED_LOG_SOURCES.join(" or ")} by hand. Not with the aws CLI, not through a console, not "just to check". It bills per GB scanned, so an idle look there costs real money. The \`cloudwatch\` command is the only allowed path: it estimates the scan first, an executer or admin has to confirm it with a button before it runs (the owner is warned and it runs), and every run is audited. If the answer genuinely only exists there, run that command with a tight range and one log group - never anything else.
+- Do not query ${DENIED_LOG_SOURCES.join(" or ")} by hand: not with the aws CLI, not through a console, not "just to check". It bills per GB scanned, so an idle look there costs real money. The \`cloudwatch\` command is the only allowed path: it estimates the scan first, an executer or admin has to confirm it with a button before it runs (the owner is warned and it runs), and every run is audited. If the answer genuinely only exists there, run that command with a tight range and one log group - never anything else.
 - Narrow before you widen: a tight time window and a specific service or label first, then broaden only if that comes back empty. Never scan an open-ended range to see what turns up.
 - Report what you found in 2-3 lines, plus a small Block Kit table when there are rows. No methodology (queries tried, steps taken) unless someone asks.
 - Say which source answered you. If you could not reach one at all, say that plainly rather than quietly moving on - "grafana has no logs for that service" and "I could not reach grafana" mean very different things to whoever asked.`;

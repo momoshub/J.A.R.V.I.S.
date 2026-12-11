@@ -54,7 +54,7 @@ describe("rendering briefs into a message", () => {
     expect(out).toContain(briefsClose("n0nce"));
     expect(out).toContain(`[from ${ref("D0SRC", "1.1")}, 5 min ago]`);
     expect(out).toContain("Posted the fix plan; waiting for QA");
-    expect(out).toContain("NEVER look the source up");
+    expect(out).toContain("Do not look the source up");
     expect(out).toContain("//bot brief <reference> <text>");
     // the source's own ids never reach the prompt
     expect(out).not.toContain("D0SRC");

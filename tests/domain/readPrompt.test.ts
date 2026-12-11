@@ -86,7 +86,7 @@ describe("claude.ai artifact links", () => {
     // every artifact returns the same placeholder shell, so an empty page is
     // evidence of nothing
     for (const p of [withHelper, without]) {
-      expect(p).toContain("NEVER fetch an artifact url over the web");
+      expect(p).toContain("do not fetch an artifact url over the web");
       expect(p).toContain("proves nothing at all");
     }
   });

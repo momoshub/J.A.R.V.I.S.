@@ -185,7 +185,7 @@ Fetch the tracker's schema too, so every field you set is a real option with a r
   }
 
 9. Report back. Keep it to three lines - this is a status, not the ticket again.
-   Your reply IS the thread message: whatever you return is posted there for you, automatically. So never apologise for being unable to post, never explain which tools you lack, and NEVER hand anyone a block of text "ready to paste" - that text is already being posted, and the apology around it is the only thing anyone sees that did not need to exist.
+   Your reply IS the thread message: whatever you return is posted there for you, automatically. So do not apologise for being unable to post, explain which tools you lack or hand anyone a block of text "ready to paste": that text is already being posted, and the apology around it is the only thing anyone sees that did not need to exist.
 
 ${SLACK_FORMAT}
 
