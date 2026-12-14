@@ -207,7 +207,7 @@ describe("the tick settles what code can, and says so in one digest message", ()
 
 describe("a lapsed worker watch whose work is done", () => {
   test("is not armed again, and the idle worker is stopped so its dispatch settles", async () => {
-    for (const why of ["pr-merged", "pr-closed", "claim-released"] as const) {
+    for (const why of ["pr-merged", "pr-closed", "journey-ended", "claim-released", "cancelled"] as const) {
       const s = setup();
       s.set.refusal(why);
       s.set.lapsed([watch({ id: 4 })]);
@@ -247,6 +247,28 @@ describe("a lapsed worker watch whose work is done", () => {
     await s.coordinator.tick();
     expect(s.stopped).toEqual([]);
     expect(s.posts).toEqual([]);
+  });
+  test("`stopRearm` on a dispatch: its lapsed watch is refused as cancelled, another dispatch's is not", async () => {
+    const seen: unknown[] = [];
+    const s = setup(NOON, {
+      jobFacts: async () => ({ prs: ["open"] }),
+      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, _d, job) => (seen.push(job), { id: 5 }) },
+    });
+    s.coordinator.stopRearm("ctx_other");
+    await s.coordinator.tick();
+    expect(seen).toEqual([{ prs: ["open"] }]);
+    s.coordinator.stopRearm("ctx_w1");
+    s.clock.t += 25 * HOUR_MS;
+    await s.coordinator.tick();
+    expect(seen[1]).toEqual({ prs: ["open"], cancelled: true });
+    // with no readable facts at all the cancel still counts
+    const t = setup(NOON, {
+      jobFacts: async () => undefined,
+      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, _d, job) => (seen.push(job), { id: 5 }) },
+    });
+    t.coordinator.stopRearm("ctx_w1");
+    await t.coordinator.tick();
+    expect(seen[2]).toEqual({ cancelled: true });
   });
   test("what the job facts say reaches the re-arm; unreadable facts refuse nothing", async () => {
     const seen: unknown[] = [];
@@ -303,6 +325,15 @@ describe("rearmWorkerWatch: the real repo", () => {
     w.settle(old.id, "expired", T0);
     expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { prs: ["merged"] })).toEqual({ refused: "pr-merged" });
     expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { claimReleased: true })).toEqual({ refused: "claim-released" });
+    expect(w.waiting()).toHaveLength(0);
+    expect("id" in rearmWorkerWatch(w, old, T0, "ctx_w1", { prs: ["open"] })).toBe(true);
+  });
+  test("a dropped journey or a cancel refuses at once and arms nothing; a live job still re-arms", () => {
+    const { w, base } = mk();
+    const old = w.add(base, T0);
+    w.settle(old.id, "expired", T0);
+    expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { journeyEnded: true })).toEqual({ refused: "journey-ended" });
+    expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { cancelled: true })).toEqual({ refused: "cancelled" });
     expect(w.waiting()).toHaveLength(0);
     expect("id" in rearmWorkerWatch(w, old, T0, "ctx_w1", { prs: ["open"] })).toBe(true);
   });
@@ -951,6 +982,22 @@ describe("writer claims on the tick", () => {
     expect(claims.live().map((c) => c.key)).toEqual(["bug:30", "bug:32"]);
     expect(asked).toEqual([["ctx_done", "ctx_running"]]);
     expect(s.posts[0]!.text).toContain("released the claim on bug:29: its worker ctx_done is gone");
+  });
+
+  test("a worker Orca says exited loses its claims and its lapsed watch is not re-armed, in the same tick", async () => {
+    const db = new Database(":memory:");
+    migrate(db);
+    const claims = createWriterClaimRepo(db);
+    const rearmed: string[] = [];
+    const s = setup(NOON, {
+      claims: { live: claims.live, release: (id, why) => claims.release(id, why, NOON), ended: async (ids) => new Set(ids.filter((d) => d === "ctx_w1")) },
+      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, d) => (rearmed.push(d), { id: 5 }) },
+    });
+    take(claims, "bug:73", "ctx_w1");
+    await s.coordinator.tick();
+    expect(claims.live()).toEqual([]);
+    expect(claims.ofDispatch("ctx_w1")[0]).toMatchObject({ released: true, releasedWhy: "its worker is gone" });
+    expect(rearmed).toEqual([]);
   });
 
   test("Orca unreachable (the check throws) releases nothing and the tick goes on", async () => {

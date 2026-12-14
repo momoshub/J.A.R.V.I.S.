@@ -100,13 +100,17 @@ export const MAX_WORKER_REARMS = 6;
 const REFUSAL_EN: Readonly<Record<RearmRefusal, string>> = {
   "pr-merged": "its PR is merged",
   "pr-closed": "its PR is closed",
+  "journey-ended": "its journey is done or dropped",
   "claim-released": "its claim is released",
+  cancelled: "re-arming was cancelled for it",
   cap: `already re-armed ${MAX_WORKER_REARMS} times`,
 };
 const REFUSAL_VI: Readonly<Record<RearmRefusal, string>> = {
   "pr-merged": "PR của nó đã merge",
   "pr-closed": "PR của nó đã đóng",
+  "journey-ended": "journey của nó đã xong hoặc đã bỏ",
   "claim-released": "claim của nó đã được nhả",
+  cancelled: "đã hủy việc bật lại cho nó",
   cap: `đã bật lại ${MAX_WORKER_REARMS} lần`,
 };
 
@@ -298,10 +302,14 @@ export type JobFacts = {
   readonly prs?: readonly ("open" | "merged" | "closed")[];
   /** The job had a claim bound to this dispatch and it has been released: the work was handed in or called off. */
   readonly claimReleased?: boolean;
+  /** A journey claimed for this dispatch (`journey:<id>`) is `done` or `dropped`: the job was finished or called off, whatever its claim and PRs say. */
+  readonly journeyEnded?: boolean;
+  /** The owner said `coordinator stop-rearm <dispatch>`: this dispatch's watch is never armed again. */
+  readonly cancelled?: boolean;
 };
 
 /** Why a lapsed worker watch is not armed again. `pr-merged`, `pr-closed` and `claim-released` mean the work is done; `cap` only that the chain ran its course. */
-export type RearmRefusal = "pr-merged" | "pr-closed" | "claim-released" | "cap";
+export type RearmRefusal = "pr-merged" | "pr-closed" | "journey-ended" | "claim-released" | "cancelled" | "cap";
 
 export type RearmPlan = {
   /** When the new watch runs out. */
@@ -347,8 +355,8 @@ export const workIsDone = (why: RearmRefusal): boolean => why !== "cap";
  * 30 days in all, and at most `MAX_GRANT_CHILDREN` waiting children per parent. Past either, the new
  * watch is plain: it still follows the worker, it just writes nowhere beyond its own thread.
  *
- * `chain` (the lapse path only) adds the refusals: the job's PR merged or closed (none of its PRs still open),
- * its claim released, or `MAX_WORKER_REARMS` re-arms already made in the chain. A worker that sat idle at its prompt
+ * `chain` (the lapse path only) adds the refusals: re-arming cancelled for the dispatch, the job's PR merged or closed (none of its PRs still open),
+ * its journey done or dropped, its claim released, or `MAX_WORKER_REARMS` re-arms already made in the chain. A worker that sat idle at its prompt
  * after reporting never settles, so without them its watch would be armed again every 12 hours for ever.
  */
 export const rearmPlan = (
@@ -363,16 +371,19 @@ export const rearmPlan = (
   const plan = { grant, deadlineAt: grant ? Math.min(now + REARM_DEADLINE_MS, chainEnd) : now + REARM_DEADLINE_MS };
   if (!chain) return plan;
   const prs = chain.job?.prs ?? [];
-  const refused: RearmRefusal | undefined =
-    prs.length > 0 && !prs.includes("open")
+  const refused: RearmRefusal | undefined = chain.job?.cancelled
+    ? "cancelled"
+    : prs.length > 0 && !prs.includes("open")
       ? prs.includes("merged")
         ? "pr-merged"
         : "pr-closed"
-      : chain.job?.claimReleased
-        ? "claim-released"
-        : chain.rearms >= MAX_WORKER_REARMS
-          ? "cap"
-          : undefined;
+      : chain.job?.journeyEnded
+        ? "journey-ended"
+        : chain.job?.claimReleased
+          ? "claim-released"
+          : chain.rearms >= MAX_WORKER_REARMS
+            ? "cap"
+            : undefined;
   return refused ? { ...plan, refused } : plan;
 };
 

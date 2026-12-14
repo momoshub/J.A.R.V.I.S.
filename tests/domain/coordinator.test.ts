@@ -207,11 +207,20 @@ describe("rearmPlan: a worker watch is not armed again once its work is done", (
     expect(plan({ rearms: MAX_WORKER_REARMS }).refused).toBe("cap");
     expect(plan({ rearms: MAX_WORKER_REARMS + 3, job: { prs: ["open"] } }).refused).toBe("cap");
   });
+  test("a done or dropped journey refuses, an open PR beside it does not keep the watch going", () => {
+    expect(plan({ rearms: 0, job: { journeyEnded: true } }).refused).toBe("journey-ended");
+    expect(plan({ rearms: 0, job: { journeyEnded: true, prs: ["open"] } }).refused).toBe("journey-ended");
+    expect(plan({ rearms: 0, job: { journeyEnded: true, prs: ["merged"] } }).refused).toBe("pr-merged");
+  });
+  test("a re-arm cancelled for the dispatch refuses first, whatever else is known", () => {
+    expect(plan({ rearms: 0, job: { cancelled: true, prs: ["open"] } }).refused).toBe("cancelled");
+    expect(plan({ rearms: 0, job: { cancelled: true } }).refused).toBe("cancelled");
+  });
   test("without `chain` (a critical or reply re-arm) nothing is ever refused", () => {
     expect(rearmPlan(plain, NOW, NOW - DAY_MS, 0).refused).toBeUndefined();
   });
   test("only a finished job has its idle worker stopped; the cap alone does not", () => {
-    expect(["pr-merged", "pr-closed", "claim-released"].every((w) => workIsDone(w as "pr-merged"))).toBe(true);
+    expect(["pr-merged", "pr-closed", "journey-ended", "claim-released", "cancelled"].every((w) => workIsDone(w as "pr-merged"))).toBe(true);
     expect(workIsDone("cap")).toBe(false);
   });
   test("parsePrStates reads gh's list and view output, and nothing from garbage", () => {
