@@ -47,6 +47,7 @@ describe("Slack proxy policy", () => {
       ["chat.update", "channel"],
       ["reactions.add", "channel"],
       ["files.completeUploadExternal", "channel_id"],
+      ["assistant.threads.setTitle", "channel_id"],
     ] as const) {
       expect(checkSlackCall(method, { [param]: own.channel, text: "hi" }, own).ok).toBe(true);
       const elsewhere = checkSlackCall(method, { [param]: "C0OTHER0001", text: "hi" }, own);
@@ -206,6 +207,17 @@ describe("chat.update outside the turn's channel", () => {
   test("the same channel is unchanged and needs no lookup", () => {
     const call = checkSlackCall("chat.update", { channel: owner.channel, ts: "77.7", text: "x" }, owner);
     expect(call.ok && call.ownMessageIn).toBeUndefined();
+  });
+
+  test("assistant.threads.setTitle: allowed in the turn's channel, refused elsewhere for a non-owner, passes cross-channel for the owner", () => {
+    const params = { channel_id: "C0OTHER0001", thread_ts: "55.5", title: "Quarterly report" };
+    expect(checkSlackCall("assistant.threads.setTitle", { ...params, channel_id: own.channel }, own)).toMatchObject({ ok: true });
+    const refused = checkSlackCall("assistant.threads.setTitle", params, member);
+    expect(refused).toMatchObject({ ok: false, status: 403 });
+    expect(!refused.ok && refused.error).toContain("channel_not_allowed");
+    const call = checkSlackCall("assistant.threads.setTitle", params, owner);
+    expect(call.ok && call.params).toEqual(params);
+    expect(call.ok && call.crossChannel).toBe(true);
   });
 
   test("an owner's reaction elsewhere passes, marked cross-channel; a non-owner's is refused", () => {

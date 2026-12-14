@@ -1018,8 +1018,8 @@ command or act on GitHub, and a command ticket cannot call Slack.
 | | methods |
 |---|---|
 | read, any channel | `conversations.history`, `conversations.replies`, `conversations.info`, `conversations.list` (public channels), `conversations.join` (public channels), `users.info`, `usergroups.list` |
-| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal` |
-| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
+| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal`, `assistant.threads.setTitle` |
+| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, `assistant.threads.setTitle`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
 | added by the owner | whatever `slack-methods` has added (a read, or a write locked to the turn's channel like the built-in writes, except in the owner's turn); stored in the `slack_extra_methods` setting, the built-in rows above cannot be removed |
 | files | a private file is `bin/slack-file.sh`, through `POST /api/slack/file`: Slack file urls only, and the token never follows a redirect off Slack |
 

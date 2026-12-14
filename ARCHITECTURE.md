@@ -103,7 +103,7 @@ no classes.
   thread, `thread_ts=none` posts at the top level; `chat.update` on a message
   the bot stored as an approval notice is refused, looked up in the database
   with `db/noticeLookup.ts`) and calls Slack with the
-  token it holds. In an owner's turn only, every channel-scoped write (`chat.postMessage`, `files.completeUploadExternal`,
+  token it holds. In an owner's turn only, every channel-scoped write (`chat.postMessage`, `files.completeUploadExternal`, `assistant.threads.setTitle`,
   `reactions.add` and the writes the owner added with `slack-methods`) may name another channel (by channel id,
   never a user id) and thread, and `chat.update` may also target a message in
   another channel, and only when the bot reads it back (`conversations.history`, else

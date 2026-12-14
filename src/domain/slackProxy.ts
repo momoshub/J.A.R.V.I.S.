@@ -13,7 +13,7 @@
  * exfiltration channel of its own.
  *
  * A write in another channel is not allowed here, except in an owner's turn: every channel-scoped write
- * (`chat.postMessage`, `files.completeUploadExternal`, `reactions.add`, and the owner's own extras,
+ * (`chat.postMessage`, `files.completeUploadExternal`, `reactions.add`, `assistant.threads.setTitle`, and the owner's own extras,
  * each by its own channel parameter) may name any channel id (`C`/`G`/`D`, the shape `post` accepts, never a `U` user id)
  * and thread, since the owner can already have the `post` command write anywhere; the call comes back marked `crossChannel` so the proxy logs
  * it. `chat.update` may edit a message the bot itself wrote anywhere (a bad `post` has to be fixable
@@ -58,6 +58,7 @@ const WRITE_METHODS: Readonly<Record<string, string | undefined>> = {
   "reactions.add": "channel",
   "files.getUploadURLExternal": undefined,
   "files.completeUploadExternal": "channel_id",
+  "assistant.threads.setTitle": "channel_id",
 };
 
 /** The methods this proxy will ever call, for help text and docs. */
