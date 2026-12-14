@@ -52,7 +52,7 @@ export const COORDINATOR_COMMANDS: readonly CommandDef[] = [
       }
       if (sub === "stop-rearm") {
         const dispatch = args[0] ?? "";
-        if (!/^ctx_[A-Za-z0-9_-]+$/.test(dispatch)) return `\`${prefix} coordinator stop-rearm <ctx_...>\` - the dispatch id \`worker-start\` printed.`;
+        if (!/^ctx_[A-Za-z0-9_-]{1,64}$/.test(dispatch)) return `\`${prefix} coordinator stop-rearm <ctx_...>\` - the dispatch id \`worker-start\` printed.`;
         coordinator.stopRearm(dispatch);
         return `Will not re-arm the watch on ${dispatch} again. A watch still waiting on it runs out on its own (\`${prefix} watch cancel <id>\` ends it now).`;
       }

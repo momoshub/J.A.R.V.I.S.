@@ -49,7 +49,7 @@ export const createJobFacts =
       const name = rest.join(":");
       if (kind === "branch" && name) {
         asks.push({ cmd: ["gh", "pr", "list", "--head", name, "--state", "all", "--json", "state,createdAt", "--limit", String(BRANCH_LIST_LIMIT)], since: claim.createdAt });
-        for (const owner of deps.owners ?? []) {
+        for (const owner of new Set((deps.owners ?? []).filter((o) => o !== ""))) {
           asks.push({ cmd: ["gh", "search", "prs", "--owner", owner, "--head", name, "--json", "state,createdAt", "--limit", String(BRANCH_LIST_LIMIT)], since: claim.createdAt });
         }
       } else if (kind === "journey" && /^\d+$/.test(name)) {

@@ -43,6 +43,7 @@ describe("coordinator command", () => {
     expect(await run(deps, "coordinator stop-rearm ctx_2dbce3064fde")).toContain("Will not re-arm");
     expect(await run(deps, "coordinator stop-rearm")).toContain("coordinator stop-rearm <ctx_...>");
     expect(await run(deps, "coordinator stop-rearm 12")).toContain("dispatch id");
+    expect(await run(deps, `coordinator stop-rearm ctx_${"a".repeat(65)}`)).toContain("dispatch id");
     expect(calls).toEqual(["stop-rearm:ctx_2dbce3064fde"]);
     expect(await run(deps, "coordinator help")).toContain("coordinator stop-rearm <ctx_...>");
   });

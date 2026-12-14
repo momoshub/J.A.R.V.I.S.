@@ -60,6 +60,11 @@ describe("createJobFacts", () => {
     await facts("ctx_w1");
     expect(asked.map((c) => c[1])).toEqual(["pr"]);
   });
+  test("a repeated or empty owner is asked once, or not at all", async () => {
+    const { facts, asked } = mk([row("branch:fix/x")], { "gh pr list": { code: 0, stdout: "[]" }, "gh search prs": { code: 0, stdout: "[]" } }, [], { owners: ["acme", "acme", ""] });
+    await facts("ctx_w1");
+    expect(asked.map((c) => c[1])).toEqual(["pr", "search"]);
+  });
   test("a branch claim asks for the PR by its head branch; merged and a release by the worker's end both show", async () => {
     const { facts, asked } = mk([row("branch:fix/x", true, "its worker ended")], { "gh pr list": { code: 0, stdout: prs(["MERGED", AFTER]) } });
     expect(await facts("ctx_w1")).toEqual({ prs: ["merged"], claimReleased: true });
