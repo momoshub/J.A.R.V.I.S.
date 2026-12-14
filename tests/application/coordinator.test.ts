@@ -31,6 +31,15 @@ const watch = (over: Partial<Watch> = {}): Watch => ({
   deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, timeouts: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, critical: false, alert: "", successorOf: 0, replyChannel: "", replyRoot: "", replyFrom: "", replyAfter: "", ...over,
 });
 
+// A watch dep that records any write a re-arm would make. Built as a variable, so the extra members
+// pass the type check: code that still called `rearm` or `add` would land here and fail by assertion.
+const watchStub = (waiting: () => Watch[], lapsedSince: (since: number) => Watch[], writes: string[]) => ({
+  waiting,
+  lapsedSince,
+  rearm: (w: Watch) => (writes.push(`rearm #${w.id}`), { id: 999 }),
+  add: () => (writes.push("add"), { id: 999 }),
+});
+
 const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
   const db = new Database(":memory:");
   migrate(db);
@@ -45,6 +54,9 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
   const turns: CoordinatorTurnRequest[] = [];
   const renewed: string[] = [];
   const stopped: string[] = [];
+  // Every watch write the old code could make: the coordinator has no write dep any more, so these
+  // are only here to make a re-arm that comes back show up as a recorded call, not a swallowed TypeError.
+  const watchWrites: string[] = [];
   let facts: JobFacts | undefined;
   let stopResult = true;
   let tickets: { id: string; dispatchId: string; boundAt: number; expiresAt: number }[] = [];
@@ -83,7 +95,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
         return { ok: true, expiresAt: clock.t + 3 * HOUR_MS };
       },
     },
-    watches: { waiting: () => waiting, lapsedSince: () => lapsed },
+    watches: watchStub(() => waiting, () => lapsed, watchWrites),
     jobFacts: async () => facts,
     stopWorker: async (d) => (stopped.push(d), stopResult),
     scan: async () => scan,
@@ -101,7 +113,7 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
     ...over,
   });
   return {
-    coordinator, repo, journeys, clock, flags, posts, replies, updates, asked, settled, turns, renewed, stopped,
+    coordinator, repo, journeys, clock, flags, posts, replies, updates, asked, settled, turns, renewed, stopped, watchWrites,
     set: {
       facts: (f: JobFacts | undefined) => (facts = f),
       stopResult: (ok: boolean) => (stopResult = ok),
@@ -191,6 +203,7 @@ describe("the tick settles what code can, and says so in one digest message", ()
         await s.coordinator.tick();
         s.clock.t += 13 * HOUR_MS;
       }
+      expect(s.watchWrites).toEqual([]);
       expect(s.stopped).toEqual([]);
       expect(s.posts).toEqual([]);
     }
@@ -205,6 +218,7 @@ describe("a lapsed worker watch whose work is done", () => {
       s.set.lapsed([watch({ id: 4 })]);
       await s.coordinator.tick();
       expect(s.stopped).toEqual(["ctx_w1"]);
+      expect(s.watchWrites).toEqual([]);
       expect(s.posts[0]!.text).toContain("the watch on worker ctx_w1 (#4) ran out and is closed for good");
       expect(s.posts[0]!.text).toContain("stopped the idle worker");
       // once a day per worker: the next tick neither asks nor stops again
@@ -268,11 +282,18 @@ describe("the lapse path against the real repo", () => {
     const b = repo.add(base, T0);
     repo.settle(a.id, "expired", T0);
     repo.settle(b.id, "expired", T0);
-    const s = setup(NOON, { watches: { waiting: () => repo.waiting(), lapsedSince: (since) => repo.lapsedSince(since) }, jobFacts: async () => undefined });
+    const writes: string[] = [];
+    // the real repo underneath, with a recording rearm/add on top: old code would call them and add rows
+    const watches = {
+      ...watchStub(() => repo.waiting(), (since) => repo.lapsedSince(since), writes),
+      rearm: (w: Watch) => (writes.push(`rearm #${w.id}`), { id: repo.add({ ...base, deadlineAt: s.clock.t + HOUR_MS }, s.clock.t).id }),
+    };
+    const s = setup(NOON, { watches, jobFacts: async () => ({ prs: ["open"] }) });
     for (let i = 0; i < 10; i++) {
       await s.coordinator.tick();
       s.clock.t += 13 * HOUR_MS;
     }
+    expect(writes).toEqual([]);
     expect(db.query("SELECT COUNT(*) AS n FROM watches").get()).toEqual({ n: 2 });
     expect(repo.waiting()).toHaveLength(0);
   });
