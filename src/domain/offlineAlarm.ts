@@ -39,8 +39,9 @@ export const OFFLINE_ALARM_REQUEST_TIMEOUT_MS = 20_000;
  * back with emoji turned into shortcodes, so a literal 🔌 would never match.
  * Any name, not the current one: a notice armed by an older build ("Jarvis")
  * or before a rename must still be cancelled, or it fires while we are online.
+ * The `s` flag lets the name hold a newline: `.` alone stops at one.
  */
-const ARMED_NOTICE = /^:electric_plug: .+ is offline - the host lost its connection\./;
+const ARMED_NOTICE = /^:electric_plug: .+ is offline - the host lost its connection\./s;
 
 const OFFLINE_BLOCK = "jv-offline:";
 const ONLINE_BLOCK = "jv-online:";

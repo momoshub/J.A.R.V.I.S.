@@ -41,6 +41,10 @@ describe("offline notice", () => {
     expect(isArmedNotice(":electric_plug: Jarvis is offline - the host lost its connection. Last heartbeat x.")).toBe(true);
   });
 
+  test("a name with a newline in it is still matched", () => {
+    expect(isArmedNotice(offlineNotice(1, "Fri\nday").text)).toBe(true);
+  });
+
   test("anything else is not ours", () => {
     expect(openOfflineBeat(undefined)).toBeUndefined();
     expect(openOfflineBeat([{ type: "section", block_id: "abc" }, { type: "divider" }])).toBeUndefined();

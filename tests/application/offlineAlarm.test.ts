@@ -75,6 +75,22 @@ describe("offline alarm", () => {
     expect(s.armed[0]?.text).toContain("Friday is offline");
   });
 
+  test("reads the name on every tick, and cancels the notice armed under the old one", async () => {
+    let name = "Jarvis";
+    const s = fakeSlack();
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => name, slack: s.slack, clock: () => 1 });
+    await alarm.tick();
+    expect(s.armed[0]?.text).toContain("Jarvis is offline");
+    name = "Fri\nday";
+    await alarm.tick();
+    expect(s.armed).toHaveLength(1);
+    expect(s.armed[0]?.text).toContain("Fri\nday is offline");
+    name = "Friday";
+    await alarm.tick();
+    expect(s.armed).toHaveLength(1);
+    expect(s.armed[0]?.text).toContain("Friday is offline");
+  });
+
   test("cancels a notice a previous process left armed, and leaves other scheduled messages alone", async () => {
     const s = fakeSlack();
     s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(1, "Jarvis").text });
