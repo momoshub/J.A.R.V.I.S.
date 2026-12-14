@@ -38,6 +38,8 @@ export type OfflineAlarmDeps = {
   readonly channel: string;
   readonly slack: OfflineAlarmSlack;
   readonly clock: Clock;
+  /** The persona's current name, read at each tick so a dashboard rename shows on the next notice. */
+  readonly botName: () => string;
   readonly leadMs?: number;
   /** The most a stop waits on `disarm`, so a stalled network cannot hold shutdown. */
   readonly disarmWaitMs?: number;
@@ -72,14 +74,14 @@ export const createOfflineAlarm = (deps: OfflineAlarmDeps): OfflineAlarm => {
     for (const m of await deps.slack.recent(deps.channel)) {
       const beat = openOfflineBeat(m.blocks);
       if (beat === undefined) continue;
-      await deps.slack.update(deps.channel, m.ts, onlineNotice(beat, deps.clock()));
+      await deps.slack.update(deps.channel, m.ts, onlineNotice(beat, deps.clock(), deps.botName()));
       log(`closed the offline notice ${m.ts}`);
     }
   };
 
   const rearm = async (): Promise<void> => {
     const now = deps.clock();
-    const fresh = await deps.slack.schedule(deps.channel, Math.floor((now + leadMs) / 1000), offlineNotice(now));
+    const fresh = await deps.slack.schedule(deps.channel, Math.floor((now + leadMs) / 1000), offlineNotice(now, deps.botName()));
     const listed = await deps.slack.scheduled(deps.channel);
     // If the list cannot see what we just armed, it cannot see the old ones
     // either, and every tick would add a notice that fires while we are online.

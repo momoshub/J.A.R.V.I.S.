@@ -1911,6 +1911,7 @@ const main = async () => {
           }),
         ),
         clock: Date.now,
+        botName: () => profile().name,
         log: (l) => console.error(`[offline-alarm] ${l}`),
       })
     : undefined;

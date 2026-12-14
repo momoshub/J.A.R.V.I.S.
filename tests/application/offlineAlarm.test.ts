@@ -42,7 +42,7 @@ describe("offline alarm", () => {
   test("keeps exactly one notice armed, a lead ahead of now", async () => {
     let now = 1_000_000;
     const s = fakeSlack();
-    const alarm = createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => now, leadMs: 600_000 });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => now, leadMs: 600_000 });
     await alarm.tick();
     now += 60_000;
     await alarm.tick();
@@ -52,15 +52,33 @@ describe("offline alarm", () => {
 
   test("arms the new one before cancelling the old, so nothing is ever unarmed", async () => {
     const s = fakeSlack();
-    const alarm = createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => 1 });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => 1 });
     await alarm.tick();
     expect(s.calls.indexOf("schedule")).toBeLessThan(s.calls.indexOf("scheduled"));
   });
 
+  test("a Friday instance arms and closes notices under its own name", async () => {
+    const beat = 1_000_000;
+    const s = fakeSlack({ recent: [{ ts: "1.1", blocks: offlineNotice(beat, "Friday").blocks }] });
+    await createOfflineAlarm({ channel: "C1", botName: () => "Friday", slack: s.slack, clock: () => beat + 7 * 60_000 }).tick();
+    expect(s.armed[0]?.text).toContain("Friday is offline");
+    expect(s.armed[0]?.text).not.toContain("Jarvis");
+    expect(s.updates[0]?.msg.text).toContain("Friday is back online");
+    expect(s.updates[0]?.msg.text).not.toContain("Jarvis");
+  });
+
+  test("a leftover notice armed under another name (an older build, a rename) is still cancelled", async () => {
+    const s = fakeSlack();
+    s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(1, "Jarvis").text });
+    await createOfflineAlarm({ channel: "C1", botName: () => "Friday", slack: s.slack, clock: () => 5_000 }).tick();
+    expect(s.armed.map((a) => a.id)).toEqual(["Q1"]);
+    expect(s.armed[0]?.text).toContain("Friday is offline");
+  });
+
   test("cancels a notice a previous process left armed, and leaves other scheduled messages alone", async () => {
     const s = fakeSlack();
-    s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(1).text });
-    await createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => 5_000 }).tick();
+    s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(1, "Jarvis").text });
+    await createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => 5_000 }).tick();
     expect(s.armed.map((a) => a.id)).toEqual(["Q1"]);
     expect(s.calls.filter((c) => c === "unschedule")).toHaveLength(1);
   });
@@ -69,7 +87,7 @@ describe("offline alarm", () => {
     let offline = false;
     const lines: string[] = [];
     const s = fakeSlack({ offline: () => offline });
-    const alarm = createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => 1, log: (l) => lines.push(l) });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => 1, log: (l) => lines.push(l) });
     await alarm.tick();
     offline = true;
     await alarm.tick();
@@ -85,12 +103,12 @@ describe("offline alarm", () => {
     const beat = 10 * 60_000;
     const s = fakeSlack({
       recent: [
-        { ts: "1.1", blocks: offlineNotice(beat).blocks },
-        { ts: "2.2", blocks: onlineNotice(1, 2).blocks },
+        { ts: "1.1", blocks: offlineNotice(beat, "Jarvis").blocks },
+        { ts: "2.2", blocks: onlineNotice(1, 2, "Jarvis").blocks },
         { ts: "3.3" },
       ],
     });
-    await createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => beat + 7 * 60_000 }).tick();
+    await createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => beat + 7 * 60_000 }).tick();
     expect(s.updates.map((u) => u.ts)).toEqual(["1.1"]);
     expect(s.updates[0]?.msg.text).toContain("about 7 min");
   });
@@ -98,7 +116,7 @@ describe("offline alarm", () => {
   test("a list that cannot see the fresh notice deletes it instead of piling notices up", async () => {
     const lines: string[] = [];
     const s = fakeSlack({ blindList: true });
-    const alarm = createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => 1, log: (l) => lines.push(l) });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => 1, log: (l) => lines.push(l) });
     for (let i = 0; i < 5; i++) await alarm.tick();
     expect(s.calls.filter((c) => c === "schedule")).toHaveLength(5);
     expect(s.armed).toHaveLength(0);
@@ -108,9 +126,9 @@ describe("offline alarm", () => {
   test("a notice Slack is posting right now cannot be cancelled: the same tick still closes what was posted", async () => {
     const beat = 1_000;
     const lines: string[] = [];
-    const s = fakeSlack({ failUnschedule: true, recent: [{ ts: "1.1", blocks: offlineNotice(beat).blocks }] });
-    s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(beat).text });
-    const alarm = createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => beat + 60_000, log: (l) => lines.push(l) });
+    const s = fakeSlack({ failUnschedule: true, recent: [{ ts: "1.1", blocks: offlineNotice(beat, "Jarvis").blocks }] });
+    s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(beat, "Jarvis").text });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => beat + 60_000, log: (l) => lines.push(l) });
     await alarm.tick();
     expect(lines.some((l) => l.includes("could not cancel OLD"))).toBe(true);
     expect(s.updates.map((u) => u.ts)).toEqual(["1.1"]);
@@ -121,7 +139,7 @@ describe("offline alarm", () => {
     const gate = new Promise<void>((r) => (release = r));
     const s = fakeSlack();
     const slow: OfflineAlarmSlack = { ...s.slack, schedule: async (...a) => (await gate, s.slack.schedule(...a)) };
-    const alarm = createOfflineAlarm({ channel: "C1", slack: slow, clock: () => 1 });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: slow, clock: () => 1 });
     const first = alarm.tick();
     await alarm.tick();
     release();
@@ -131,7 +149,7 @@ describe("offline alarm", () => {
 
   test("disarm cancels every armed notice and nothing else, and ticks stop", async () => {
     const s = fakeSlack();
-    const alarm = createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => 1 });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => 1 });
     await alarm.tick();
     await alarm.disarm();
     await alarm.tick();
@@ -143,9 +161,9 @@ describe("offline alarm", () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => (release = r));
     const s = fakeSlack();
-    s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(1).text });
+    s.armed.push({ id: "OLD", postAt: 1, text: offlineNotice(1, "Jarvis").text });
     const slow: OfflineAlarmSlack = { ...s.slack, schedule: async (...a) => (await gate, s.slack.schedule(...a)) };
-    const alarm = createOfflineAlarm({ channel: "C1", slack: slow, clock: () => 1 });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: slow, clock: () => 1 });
     const ticking = alarm.tick();
     const disarming = alarm.disarm();
     release();
@@ -156,7 +174,7 @@ describe("offline alarm", () => {
   test("disarm keeps cancelling past one that fails", async () => {
     const lines: string[] = [];
     const s = fakeSlack();
-    s.armed.push({ id: "A", postAt: 1, text: offlineNotice(1).text }, { id: "B", postAt: 1, text: offlineNotice(2).text });
+    s.armed.push({ id: "A", postAt: 1, text: offlineNotice(1, "Jarvis").text }, { id: "B", postAt: 1, text: offlineNotice(2, "Jarvis").text });
     let first = true;
     const flaky: OfflineAlarmSlack = {
       ...s.slack,
@@ -168,7 +186,7 @@ describe("offline alarm", () => {
         return s.slack.unschedule(c, id);
       },
     };
-    await createOfflineAlarm({ channel: "C1", slack: flaky, clock: () => 1, log: (l) => lines.push(l) }).disarm();
+    await createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: flaky, clock: () => 1, log: (l) => lines.push(l) }).disarm();
     expect(s.armed.map((a) => a.id)).toEqual(["A"]);
     expect(lines[0]).toContain("could not cancel A");
   });
@@ -176,7 +194,7 @@ describe("offline alarm", () => {
   test("disarm offline only logs", async () => {
     const lines: string[] = [];
     const s = fakeSlack({ offline: () => true });
-    await createOfflineAlarm({ channel: "C1", slack: s.slack, clock: () => 1, log: (l) => lines.push(l) }).disarm();
+    await createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: s.slack, clock: () => 1, log: (l) => lines.push(l) }).disarm();
     expect(lines[0]).toContain("could not disarm");
   });
 
@@ -184,7 +202,7 @@ describe("offline alarm", () => {
     const lines: string[] = [];
     const s = fakeSlack();
     const stalled: OfflineAlarmSlack = { ...s.slack, scheduled: () => new Promise(() => {}) };
-    const alarm = createOfflineAlarm({ channel: "C1", slack: stalled, clock: () => 1, disarmWaitMs: 20, log: (l) => lines.push(l) });
+    const alarm = createOfflineAlarm({ channel: "C1", botName: () => "Jarvis", slack: stalled, clock: () => 1, disarmWaitMs: 20, log: (l) => lines.push(l) });
     await alarm.disarm();
     expect(lines[0]).toContain("timed out");
   });

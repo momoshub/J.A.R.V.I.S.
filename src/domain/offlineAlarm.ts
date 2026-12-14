@@ -34,11 +34,13 @@ export const OFFLINE_ALARM_TICK_MS = 60_000;
 export const OFFLINE_ALARM_REQUEST_TIMEOUT_MS = 20_000;
 
 /**
- * First words of every armed notice: how our scheduled messages are told apart.
+ * How our armed notices are told apart: the shortcode, any name, the fixed words.
  * A shortcode, not the emoji: `chat.scheduledMessages.list` hands the text
  * back with emoji turned into shortcodes, so a literal 🔌 would never match.
+ * Any name, not the current one: a notice armed by an older build ("Jarvis")
+ * or before a rename must still be cancelled, or it fires while we are online.
  */
-export const OFFLINE_PREFIX = ":electric_plug: Jarvis is offline";
+const ARMED_NOTICE = /^:electric_plug: .+ is offline - the host lost its connection\./;
 
 const OFFLINE_BLOCK = "jv-offline:";
 const ONLINE_BLOCK = "jv-online:";
@@ -69,18 +71,18 @@ export const outageLength = (ms: number): string => {
 };
 
 /** The notice armed at `lastBeatMs`, posted by Slack only if nobody cancels it. */
-export const offlineNotice = (lastBeatMs: number): AlarmMessage =>
+export const offlineNotice = (lastBeatMs: number, botName: string): AlarmMessage =>
   section(
     `${OFFLINE_BLOCK}${lastBeatMs}`,
-    `${OFFLINE_PREFIX} - the host lost its connection. Last heartbeat ${at(lastBeatMs)}. ` +
+    `:electric_plug: ${botName} is offline - the host lost its connection. Last heartbeat ${at(lastBeatMs)}. ` +
       "I will edit this message when I am back. If you wrote to me meanwhile and get no answer, send it again then.",
   );
 
 /** What the notice becomes once the host is back. */
-export const onlineNotice = (lastBeatMs: number, nowMs: number): AlarmMessage =>
+export const onlineNotice = (lastBeatMs: number, nowMs: number, botName: string): AlarmMessage =>
   section(
     `${ONLINE_BLOCK}${lastBeatMs}`,
-    `✅ Jarvis is back online - offline for about ${outageLength(nowMs - lastBeatMs)} (since ${at(lastBeatMs)}). ` +
+    `✅ ${botName} is back online - offline for about ${outageLength(nowMs - lastBeatMs)} (since ${at(lastBeatMs)}). ` +
       "If you wrote to me in that window and got no answer, send it again.",
   );
 
@@ -96,4 +98,4 @@ export const openOfflineBeat = (blocks: readonly unknown[] | undefined): number 
 };
 
 /** Is this scheduled message one of our armed notices? */
-export const isArmedNotice = (text: string | undefined): boolean => (text ?? "").startsWith(OFFLINE_PREFIX);
+export const isArmedNotice = (text: string | undefined): boolean => ARMED_NOTICE.test(text ?? "");
