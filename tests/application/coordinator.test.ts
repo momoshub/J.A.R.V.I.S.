@@ -207,7 +207,7 @@ describe("the tick settles what code can, and says so in one digest message", ()
 
 describe("a lapsed worker watch whose work is done", () => {
   test("is not armed again, and the idle worker is stopped so its dispatch settles", async () => {
-    for (const why of ["pr-merged", "pr-closed", "journey-ended", "claim-released", "cancelled"] as const) {
+    for (const why of ["pr-merged", "pr-closed", "journey-ended", "claim-released"] as const) {
       const s = setup();
       s.set.refusal(why);
       s.set.lapsed([watch({ id: 4 })]);
@@ -228,6 +228,15 @@ describe("a lapsed worker watch whose work is done", () => {
     s.set.lapsed([watch({ id: 4 })]);
     await s.coordinator.tick();
     expect(s.posts[0]!.text).toContain("could not stop the idle worker");
+  });
+  test("a cancel by the owner stops no worker and says nothing about stopping it", async () => {
+    const s = setup();
+    s.set.refusal("cancelled");
+    s.set.lapsed([watch({ id: 4 })]);
+    await s.coordinator.tick();
+    expect(s.stopped).toEqual([]);
+    expect(s.posts[0]!.text).toContain("did not re-arm the lapsed watch on worker ctx_w1 (#4)");
+    expect(s.posts[0]!.text).not.toContain("idle worker");
   });
   test("the re-arm cap alone stops nothing: the work may not be done", async () => {
     const s = setup();

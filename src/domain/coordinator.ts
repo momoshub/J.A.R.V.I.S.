@@ -138,7 +138,7 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     renewedTicket: (id, dispatchId, lapsed, left) => `renewed worker ticket ${id} for ${dispatchId}${lapsed ? " (it had lapsed)" : ""}: good for ${left} more`,
     rearmedWatch: (d, oldId, newId) => `re-armed the lapsed watch on worker ${d} (#${oldId}, now #${newId})`,
     notRearmedWatch: (d, oldId, why, stopped) =>
-      `did not re-arm the lapsed watch on worker ${d} (#${oldId}): ${REFUSAL_EN[why]}${stopped ? "; stopped the idle worker" : why === "cap" ? "" : "; could not stop the idle worker, it stays open"}`,
+      `did not re-arm the lapsed watch on worker ${d} (#${oldId}): ${REFUSAL_EN[why]}${stopped ? "; stopped the idle worker" : !workIsDone(why) ? "" : "; could not stop the idle worker, it stays open"}`,
     blockerPut: (prod, id, kind, text) => `${prod ? "prod " : ""}blocker #${id} (${kind}) put to you: ${text}`,
     blockerClosed: (id, why) => `prod blocker #${id} closed: ${why}`,
     nowFixed: "now fixed by me (urgent, low-risk)",
@@ -170,7 +170,7 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     renewedTicket: (id, dispatchId, lapsed, left) => `đã gia hạn ticket worker ${id} cho ${dispatchId}${lapsed ? " (đã hết hạn)" : ""}: dùng được thêm ${left}`,
     rearmedWatch: (d, oldId, newId) => `đã bật lại watch hết hạn trên worker ${d} (#${oldId}, nay là #${newId})`,
     notRearmedWatch: (d, oldId, why, stopped) =>
-      `không bật lại watch hết hạn trên worker ${d} (#${oldId}): ${REFUSAL_VI[why]}${stopped ? "; đã dừng worker đang rảnh" : why === "cap" ? "" : "; không dừng được worker đang rảnh, nó vẫn mở"}`,
+      `không bật lại watch hết hạn trên worker ${d} (#${oldId}): ${REFUSAL_VI[why]}${stopped ? "; đã dừng worker đang rảnh" : !workIsDone(why) ? "" : "; không dừng được worker đang rảnh, nó vẫn mở"}`,
     blockerPut: (prod, id, kind, text) => `đã hỏi anh việc vướng${prod ? " prod" : ""} #${id} (${kind}): ${text}`,
     blockerClosed: (id, why) => `việc vướng prod #${id} đã đóng: ${why}`,
     nowFixed: "em đã tự sửa xong (gấp, rủi ro thấp)",
@@ -308,7 +308,7 @@ export type JobFacts = {
   readonly cancelled?: boolean;
 };
 
-/** Why a lapsed worker watch is not armed again. `pr-merged`, `pr-closed` and `claim-released` mean the work is done; `cap` only that the chain ran its course. */
+/** Why a lapsed worker watch is not armed again. `pr-merged`, `pr-closed`, `journey-ended` and `claim-released` mean the work is done; `cancelled` (the owner said so) and `cap` only that re-arming ends. */
 export type RearmRefusal = "pr-merged" | "pr-closed" | "journey-ended" | "claim-released" | "cancelled" | "cap";
 
 export type RearmPlan = {
@@ -346,8 +346,8 @@ export const parsePrStates = (stdout: string, since?: number): ("open" | "merged
   return states.map((st) => (st === "MERGED" ? "merged" : st === "CLOSED" ? "closed" : "open"));
 };
 
-/** The refusal that means the job is finished, so the idle worker behind the watch is stopped. */
-export const workIsDone = (why: RearmRefusal): boolean => why !== "cap";
+/** The refusal that means the job is finished, so the idle worker behind the watch is stopped. `cap` and `cancelled` only end the re-arming: the worker is left alone. */
+export const workIsDone = (why: RearmRefusal): boolean => why !== "cap" && why !== "cancelled";
 
 /**
  * How a lapsed `watch worker` is armed again. The grant it carries is the one a fired turn's re-arm

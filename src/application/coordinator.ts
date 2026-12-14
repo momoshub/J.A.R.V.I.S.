@@ -524,7 +524,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     }
   };
 
-  /** A `watch worker` that ran out under a worker nobody found dead is armed again, once a day per worker, unless its job is done (PR merged or closed, claim released) or the chain ran out of re-arms. */
+  /** A `watch worker` that ran out under a worker nobody found dead is armed again, once a day per worker, unless its job is done (PR merged or closed, journey done or dropped, claim released), the owner cancelled it or the chain ran out of re-arms. */
   const watchesStep = async (now: number, deadDispatches: ReadonlySet<string>): Promise<void> => {
     const waiting = deps.watches.waiting();
     for (const w of deps.watches.lapsedSince(now - DAY_MS)) {

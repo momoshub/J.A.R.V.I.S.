@@ -220,8 +220,9 @@ describe("rearmPlan: a worker watch is not armed again once its work is done", (
     expect(rearmPlan(plain, NOW, NOW - DAY_MS, 0).refused).toBeUndefined();
   });
   test("only a finished job has its idle worker stopped; the cap alone does not", () => {
-    expect(["pr-merged", "pr-closed", "journey-ended", "claim-released", "cancelled"].every((w) => workIsDone(w as "pr-merged"))).toBe(true);
+    expect(["pr-merged", "pr-closed", "journey-ended", "claim-released"].every((w) => workIsDone(w as "pr-merged"))).toBe(true);
     expect(workIsDone("cap")).toBe(false);
+    expect(workIsDone("cancelled")).toBe(false);
   });
   test("parsePrStates reads gh's list and view output, and nothing from garbage", () => {
     expect(parsePrStates('[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]')).toEqual(["merged", "open", "closed"]);
