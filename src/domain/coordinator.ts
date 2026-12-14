@@ -82,8 +82,7 @@ export type Words = {
   readonly selfFixDm: (key: string, line: string) => string;
   readonly closedJourney: (id: number, title: string) => string;
   readonly renewedTicket: (id: string, dispatchId: string, lapsed: boolean, left: string) => string;
-  readonly rearmedWatch: (dispatchId: string, oldId: number, newId: number) => string;
-  readonly notRearmedWatch: (dispatchId: string, oldId: number, why: RearmRefusal, stopped: boolean) => string;
+  readonly finishedWorker: (dispatchId: string, oldId: number, why: JobDone, stopped: boolean) => string;
   readonly blockerPut: (prod: boolean, id: number, kind: string, text: string) => string;
   readonly blockerClosed: (id: number, why: string) => string;
   readonly nowFixed: string;
@@ -94,20 +93,15 @@ export type Words = {
   readonly chatFailed: string;
 };
 
-/** A re-arm chain of one dispatch's worker watch is armed again at most this many times (6 x 12h = 3 days), counted by the dispatch's lapsed watches. */
-export const MAX_WORKER_REARMS = 6;
-
-const REFUSAL_EN: Readonly<Record<RearmRefusal, string>> = {
+const REFUSAL_EN: Readonly<Record<JobDone, string>> = {
   "pr-merged": "its PR is merged",
   "pr-closed": "its PR is closed",
   "claim-released": "its claim is released",
-  cap: `already re-armed ${MAX_WORKER_REARMS} times`,
 };
-const REFUSAL_VI: Readonly<Record<RearmRefusal, string>> = {
+const REFUSAL_VI: Readonly<Record<JobDone, string>> = {
   "pr-merged": "PR của nó đã merge",
   "pr-closed": "PR của nó đã đóng",
   "claim-released": "claim của nó đã được nhả",
-  cap: `đã bật lại ${MAX_WORKER_REARMS} lần`,
 };
 
 const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
@@ -132,9 +126,8 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     selfFixDm: (key, line) => `*${name}* - fixed a prod item myself (urgent and low-risk, inside your role): ${line} (\`${key}\`)`,
     closedJourney: (id, title) => `closed journey #${id} "${title}": it sat at 100%`,
     renewedTicket: (id, dispatchId, lapsed, left) => `renewed worker ticket ${id} for ${dispatchId}${lapsed ? " (it had lapsed)" : ""}: good for ${left} more`,
-    rearmedWatch: (d, oldId, newId) => `re-armed the lapsed watch on worker ${d} (#${oldId}, now #${newId})`,
-    notRearmedWatch: (d, oldId, why, stopped) =>
-      `did not re-arm the lapsed watch on worker ${d} (#${oldId}): ${REFUSAL_EN[why]}${stopped ? "; stopped the idle worker" : why === "cap" ? "" : "; could not stop the idle worker, it stays open"}`,
+    finishedWorker: (d, oldId, why, stopped) =>
+      `the watch on worker ${d} (#${oldId}) ran out and is closed for good; its job is done (${REFUSAL_EN[why]}): ${stopped ? "stopped the idle worker" : "could not stop the idle worker, it stays open"}`,
     blockerPut: (prod, id, kind, text) => `${prod ? "prod " : ""}blocker #${id} (${kind}) put to you: ${text}`,
     blockerClosed: (id, why) => `prod blocker #${id} closed: ${why}`,
     nowFixed: "now fixed by me (urgent, low-risk)",
@@ -164,9 +157,8 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     selfFixDm: (key, line) => `*${name}* - em vừa tự sửa một việc prod (gấp và rủi ro thấp, trong quyền của anh): ${line} (\`${key}\`)`,
     closedJourney: (id, title) => `đã đóng journey #${id} "${title}": đã 100% mà chưa ai đóng`,
     renewedTicket: (id, dispatchId, lapsed, left) => `đã gia hạn ticket worker ${id} cho ${dispatchId}${lapsed ? " (đã hết hạn)" : ""}: dùng được thêm ${left}`,
-    rearmedWatch: (d, oldId, newId) => `đã bật lại watch hết hạn trên worker ${d} (#${oldId}, nay là #${newId})`,
-    notRearmedWatch: (d, oldId, why, stopped) =>
-      `không bật lại watch hết hạn trên worker ${d} (#${oldId}): ${REFUSAL_VI[why]}${stopped ? "; đã dừng worker đang rảnh" : why === "cap" ? "" : "; không dừng được worker đang rảnh, nó vẫn mở"}`,
+    finishedWorker: (d, oldId, why, stopped) =>
+      `watch trên worker ${d} (#${oldId}) đã hết hạn và đóng hẳn; việc đã xong (${REFUSAL_VI[why]}): ${stopped ? "đã dừng worker đang rảnh" : "không dừng được worker đang rảnh, nó vẫn mở"}`,
     blockerPut: (prod, id, kind, text) => `đã hỏi anh việc vướng${prod ? " prod" : ""} #${id} (${kind}): ${text}`,
     blockerClosed: (id, why) => `việc vướng prod #${id} đã đóng: ${why}`,
     nowFixed: "em đã tự sửa xong (gấp, rủi ro thấp)",
@@ -283,7 +275,7 @@ export const lapsedWorkerDispatch = (w: LapsedWatch, dispatchIds: readonly strin
 export const dispatchIdsOf = (check: string): string[] =>
   check.includes("orca-worker-wait") ? [...check.matchAll(/'(ctx_[A-Za-z0-9_-]+)'/g)].map((m) => m[1] ?? "") : [];
 
-/** A re-armed worker watch runs this long before it needs arming again. */
+/** A critical watch armed again after its fired turn failed runs this long before it needs arming again. */
 export const REARM_DEADLINE_MS = 12 * HOUR_MS;
 /** One fired watch sets at most this many children that inherit its grant (the rule of `watch` in a fired turn). */
 export const MAX_GRANT_CHILDREN = 5;
@@ -292,7 +284,7 @@ const CHAIN_END_MARGIN_MS = MINUTE_MS;
 /** The longest one watch, and so one re-arm chain counted from its first watch, may last. */
 export const CHAIN_MAX_MS = 30 * DAY_MS;
 
-/** What is known of the job a lapsed worker watch follows, read from its claim and PR. */
+/** What is known of the job a lapsed worker watch followed, read from its claim and PR. */
 export type JobFacts = {
   /** States of the job's PRs (the claim's branch, the journey's PR links). Empty when none is known. */
   readonly prs?: readonly ("open" | "merged" | "closed")[];
@@ -300,16 +292,14 @@ export type JobFacts = {
   readonly claimReleased?: boolean;
 };
 
-/** Why a lapsed worker watch is not armed again. `pr-merged`, `pr-closed` and `claim-released` mean the work is done; `cap` only that the chain ran its course. */
-export type RearmRefusal = "pr-merged" | "pr-closed" | "claim-released" | "cap";
+/** Why a lapsed worker watch's job counts as done: its PR merged or closed, or its claim released. */
+export type JobDone = "pr-merged" | "pr-closed" | "claim-released";
 
 export type RearmPlan = {
   /** When the new watch runs out. */
   readonly deadlineAt: number;
   /** Carry the write grant over (never wider than the lapsed watch's, never past the chain's 30 days). */
   readonly grant: boolean;
-  /** Set when the watch is not to be armed again at all. */
-  readonly refused?: RearmRefusal;
 };
 
 /**
@@ -338,42 +328,33 @@ export const parsePrStates = (stdout: string, since?: number): ("open" | "merged
   return states.map((st) => (st === "MERGED" ? "merged" : st === "CLOSED" ? "closed" : "open"));
 };
 
-/** The refusal that means the job is finished, so the idle worker behind the watch is stopped. */
-export const workIsDone = (why: RearmRefusal): boolean => why !== "cap";
+/**
+ * Whether the job a lapsed worker watch followed is finished: none of its PRs still open (merged wins over closed), or its
+ * claim released. Unknown facts say nothing, so they never count as done.
+ */
+export const jobDone = (job: JobFacts | undefined): JobDone | undefined => {
+  const prs = job?.prs ?? [];
+  if (prs.length > 0 && !prs.includes("open")) return prs.includes("merged") ? "pr-merged" : "pr-closed";
+  return job?.claimReleased ? "claim-released" : undefined;
+};
 
 /**
- * How a lapsed `watch worker` is armed again. The grant it carries is the one a fired turn's re-arm
- * would inherit, under the same limits: counted from the FIRST watch of the chain (`rootCreatedAt`),
- * 30 days in all, and at most `MAX_GRANT_CHILDREN` waiting children per parent. Past either, the new
- * watch is plain: it still follows the worker, it just writes nowhere beyond its own thread.
+ * How a critical watch whose fired turn failed is armed again. The grant it carries is the one a fired turn's re-arm
+ * inherits, under the same limits: counted from the FIRST watch of the chain (`rootCreatedAt`), 30 days in all, and at
+ * most `MAX_GRANT_CHILDREN` waiting children per parent. Past either, the new watch is plain.
  *
- * `chain` (the lapse path only) adds the refusals: the job's PR merged or closed (none of its PRs still open),
- * its claim released, or `MAX_WORKER_REARMS` re-arms already made in the chain. A worker that sat idle at its prompt
- * after reporting never settles, so without them its watch would be armed again every 12 hours for ever.
+ * A watch that lapsed (ran past its `--until`, or its check kept failing) is NEVER armed again: its hand-back already
+ * told the thread once, and a second watch would hand back the same lapse every 12 hours (bug #72).
  */
 export const rearmPlan = (
   w: { readonly writeTargets: readonly unknown[]; readonly createdBy: string },
   now: number,
   rootCreatedAt: number,
   waitingChildren: number,
-  chain?: { readonly rearms: number; readonly job?: JobFacts },
 ): RearmPlan => {
   const chainEnd = rootCreatedAt + CHAIN_MAX_MS;
   const grant = !!w.createdBy && w.writeTargets.length > 0 && chainEnd - now > CHAIN_END_MARGIN_MS && waitingChildren < MAX_GRANT_CHILDREN;
-  const plan = { grant, deadlineAt: grant ? Math.min(now + REARM_DEADLINE_MS, chainEnd) : now + REARM_DEADLINE_MS };
-  if (!chain) return plan;
-  const prs = chain.job?.prs ?? [];
-  const refused: RearmRefusal | undefined =
-    prs.length > 0 && !prs.includes("open")
-      ? prs.includes("merged")
-        ? "pr-merged"
-        : "pr-closed"
-      : chain.job?.claimReleased
-        ? "claim-released"
-        : chain.rearms >= MAX_WORKER_REARMS
-          ? "cap"
-          : undefined;
-  return refused ? { ...plan, refused } : plan;
+  return { grant, deadlineAt: grant ? Math.min(now + REARM_DEADLINE_MS, chainEnd) : now + REARM_DEADLINE_MS };
 };
 
 // ---------------------------------------------------------------- pull requests
