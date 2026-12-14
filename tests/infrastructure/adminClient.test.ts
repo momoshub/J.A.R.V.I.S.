@@ -48,6 +48,24 @@ describe("every message the admin client writes is signed", () => {
     expect(signedBy(calls[0])).toBe(DEFAULT_BOT_NAME);
   });
 
+  test("a blank instance name signs as the default bot name too", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const client = { chat: { postMessage: async (a: Record<string, unknown>) => (calls.push(a), { ts: "1.0" }) } } as unknown as WebClient;
+    await createSlackAdmin(client, () => "  ").post("C1", "hi");
+    expect(signedBy(calls[0])).toBe(DEFAULT_BOT_NAME);
+  });
+
+  test("the instance name is read at sign time, so a rename applies to the next post", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const client = { chat: { postMessage: async (a: Record<string, unknown>) => (calls.push(a), { ts: "1.0" }) } } as unknown as WebClient;
+    let name = "Friday";
+    const admin = createSlackAdmin(client, () => name);
+    await admin.post("C1", "one");
+    name = "Saturday";
+    await admin.post("C1", "two");
+    expect(calls.map(signedBy)).toEqual(["Friday", "Saturday"]);
+  });
+
   test("the poster names itself", async () => {
     const { calls, admin } = fake();
     await admin.post("C1", "⏰ reminder", undefined, "reminder");

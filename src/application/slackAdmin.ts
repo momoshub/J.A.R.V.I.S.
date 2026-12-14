@@ -126,8 +126,8 @@ export type SlackAdminPort = {
   workspaceUrl?: () => Promise<string | undefined>;
   /**
    * Edit one of the bot's own messages. Every post and edit below carries the
-   * signature footer (domain/messageFooter.ts): `by` names who wrote it, plain
-   * Jarvis when left out, and an edit rebuilds the footer as it was (no
+   * signature footer (domain/messageFooter.ts): `by` names who wrote it (the
+   * instance's bot name when left out), and an edit rebuilds the footer as it was (no
    * "updated" stamp). `by` of `UNSIGNED` (null) - for a message that is not in
    * the turn's own thread, like a console edit - leaves the footer off.
    */

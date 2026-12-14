@@ -26,6 +26,7 @@ describe("footerLine", () => {
 
   test("nothing reported means just the signature", () => {
     expect(footerLine(SIGNATURES.innerChild)).toBe("inner child Jarvis");
+    expect(footerLine("x".repeat(5000))).toBe("x".repeat(60));
     expect(footerLine("watch", "  ")).toBe("watch");
   });
 

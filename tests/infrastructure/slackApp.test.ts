@@ -90,6 +90,8 @@ const fakeStreamer = (rec: Recorded, ts = "222.2"): Streamer => ({
 });
 
 const build = (opts: {
+  /** The instance name, read live at sign time; defaults to a fixed "Friday". */
+  botName?: () => string;
   llm: LlmPort;
   streamUpdates: boolean;
   rec?: Recorded;
@@ -142,7 +144,7 @@ const build = (opts: {
     botToken: "x",
     appToken: "x",
     streamUpdates: opts.streamUpdates,
-    botName: "Friday",
+    botName: opts.botName ?? (() => "Friday"),
     thinkingLabels: () => opts.thinkingLabels ?? ["thinking.."],
     commandPrefix: "//bot",
     slashCommand: "/bot",
@@ -588,6 +590,22 @@ describe("createHandler streaming truth table", () => {
     // the one rewrite that signs it, never a reply_broadcast
     expect(updates).toHaveLength(1);
     expect(updates[0]?.reply_broadcast).toBeUndefined();
+  });
+
+  test("a rename between two turns signs the second reply with the new name, with no restart", async () => {
+    let name = "Friday";
+    const { handle, msg, updates } = build({
+      llm: streamingLlm("hello there", [{ type: "text", delta: "hello there" }]),
+      streamUpdates: true,
+      botName: () => name,
+    });
+    await handle(msg("hi", "000.9"));
+    name = "Saturday";
+    await handle(msg("hi again", "000.10", "000.10"));
+    const signs = updates.map((u) => (u.blocks as { elements?: { text?: string }[] }[]).at(-1)?.elements?.[0]?.text);
+    expect(signs).toHaveLength(2);
+    expect(signs[0]).toStartWith("Friday");
+    expect(signs[1]).toStartWith("Saturday");
   });
 
   test("a streamed reply in its own thread is signed with the instance name, with no stamp, even with nothing to collapse", async () => {

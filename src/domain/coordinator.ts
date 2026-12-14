@@ -23,7 +23,7 @@ import { WORKER_LIFETIME_MAX_MS } from "./workerTicket.ts";
 /**
  * What the coordinator is called when `COORDINATOR_NAME` is not set. Every instance
  * is personalized through config, so the name it signs with and answers to is a
- * setting, never a constant (normal threads sign "Jarvis").
+ * setting, never a constant (normal threads sign the instance's bot name).
  */
 export const DEFAULT_COORDINATOR_NAME = "Coordinator";
 

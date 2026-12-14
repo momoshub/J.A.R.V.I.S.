@@ -151,8 +151,8 @@ export type SlackAppConfig = {
   appToken: string;
   /** Stream replies live via chat.startStream. Falls back to a single post. */
   streamUpdates: boolean;
-  /** Bot display name, for log lines. */
-  botName: string;
+  /** Bot display name, read live (a dashboard rename applies without a restart): signs the reply footers and names the bot in log lines. */
+  botName: () => string;
   /** Live list of labels for the status header and the thinking line (read on every pick so edits apply). */
   thinkingLabels: () => readonly string[];
   /** Silence before a thinking line appears; defaults to THINKING_AFTER_MS. */
@@ -725,7 +725,7 @@ export const createHandler =
       closingOutcome = result.kind === "reply" ? "posted" : "dropped-no-reply";
       // The reply goes into the turn's own thread, so it is signed.
       const footer = footerLine(
-        (result.kind === "reply" ? result.by : undefined) ?? config.botName,
+        (result.kind === "reply" ? result.by : undefined) ?? config.botName(),
         stream?.usage ? usageFooter(stream.usage) : undefined,
         result.kind === "reply" ? result.trigger : undefined,
       );
@@ -883,7 +883,7 @@ export const createHandler =
         ? "that one ran past my time limit for a single turn, so I lost it. it usually means I was digging through a lot - ask me again with a narrower scope, or hand it to an Orca worker, which has no such limit"
         : "Sorry, I hit an error handling that. Please try again in a moment.";
       await msg
-        .say({ ...signedText(text, footerLine(config.botName)), thread_ts: msg.threadTs })
+        .say({ ...signedText(text, footerLine(config.botName())), thread_ts: msg.threadTs })
         .catch(() => msg.say({ text, thread_ts: msg.threadTs }))
         .catch(logAndIgnore("error reply to thread"));
     } finally {
@@ -1553,7 +1553,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
     }
   };
   const gateModel = deps.gatePolicy
-    ? createGateModel({ llm: deps.llm, policy: deps.gatePolicy, botName: () => config.botName })
+    ? createGateModel({ llm: deps.llm, policy: deps.gatePolicy, botName: config.botName })
     : undefined;
   const followGate = createFollowGate<GateItem>({
     settings: () => gateSettings((k) => deps.settings?.get(k)),
@@ -2393,7 +2393,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
         // A watchdog is not a reason to keep an otherwise-finished process alive.
         watchdog.unref?.();
       }
-      log(`${config.botName} is online via ${config.inbox ? "the gateway inbox" : "Socket Mode"}.${config.streamUpdates ? " streaming on." : ""}`);
+      log(`${config.botName()} is online via ${config.inbox ? "the gateway inbox" : "Socket Mode"}.${config.streamUpdates ? " streaming on." : ""}`);
     },
     stop: async () => {
       if (watchdog) clearInterval(watchdog);

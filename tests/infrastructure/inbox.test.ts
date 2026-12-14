@@ -429,7 +429,7 @@ describe("a reply cut off by a restart", () => {
       botToken: "x",
       appToken: "x",
       streamUpdates: true,
-      botName: "Bot",
+      botName: () => "Bot",
       thinkingLabels: () => [".."],
       commandPrefix: "//bot",
       slashCommand: "/bot",

@@ -65,12 +65,15 @@ export const hostOffsetMin = (ms: number): number => -new Date(ms).getTimezoneOf
 export const triggerLabel = (kind?: InternalKind): string | undefined =>
   kind && kind !== "brief" ? `triggered by ${kind}` : undefined;
 
+/** Longest signer name the footer keeps, so a long configured bot name cannot push the context block past Slack's 3000 characters. */
+const SIGNER_MAX = 60;
+
 /**
  * The whole line: signature, then what triggered the turn when it was not a
  * person chatting, then what the turn reported (model, tokens, cost, time).
  */
 export const footerLine = (by: string, detail?: string, trigger?: InternalKind): string =>
-  [by.trim() || DEFAULT_BOT_NAME, triggerLabel(trigger), detail?.trim()].filter(Boolean).join(" · ");
+  [by.trim().slice(0, SIGNER_MAX) || DEFAULT_BOT_NAME, triggerLabel(trigger), detail?.trim()].filter(Boolean).join(" · ");
 
 /** The footer as its own context block. */
 export const footerBlock = (line: string): Block => ({
