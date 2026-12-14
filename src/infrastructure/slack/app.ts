@@ -725,7 +725,7 @@ export const createHandler =
       closingOutcome = result.kind === "reply" ? "posted" : "dropped-no-reply";
       // The reply goes into the turn's own thread, so it is signed.
       const footer = footerLine(
-        (result.kind === "reply" ? result.by : undefined) ?? SIGNATURES.jarvis,
+        (result.kind === "reply" ? result.by : undefined) ?? config.botName,
         stream?.usage ? usageFooter(stream.usage) : undefined,
         result.kind === "reply" ? result.trigger : undefined,
       );
@@ -883,7 +883,7 @@ export const createHandler =
         ? "that one ran past my time limit for a single turn, so I lost it. it usually means I was digging through a lot - ask me again with a narrower scope, or hand it to an Orca worker, which has no such limit"
         : "Sorry, I hit an error handling that. Please try again in a moment.";
       await msg
-        .say({ ...signedText(text, footerLine(SIGNATURES.jarvis)), thread_ts: msg.threadTs })
+        .say({ ...signedText(text, footerLine(config.botName)), thread_ts: msg.threadTs })
         .catch(() => msg.say({ text, thread_ts: msg.threadTs }))
         .catch(logAndIgnore("error reply to thread"));
     } finally {

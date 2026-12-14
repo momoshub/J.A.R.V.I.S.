@@ -7,7 +7,7 @@
  * no telling which part of the process had said what. So a message in the
  * session's own thread carries a signature.
  *
- * One line: `Jarvis · triggered by <kind> · <usage, when a turn reported it>`.
+ * One line: `<bot name> · triggered by <kind> · <usage, when a turn reported it>`.
  * There is no "updated <time>" stamp: an edit keeps or rebuilds the footer as
  * it was (Kai, 2026-11-27). `triggered by <kind>` (nudge, tell, watch,
  * loop, orca) appears only when one of the bot's own senders started the turn
@@ -25,11 +25,16 @@
  */
 import { type Block, MAX_BLOCKS } from "./blockKit.ts";
 import type { InternalKind } from "./internalMessages.ts";
+import { DEFAULT_BOT_NAME } from "./personality.ts";
 import { SECTION_LIMIT, toSlackMarkdown } from "./slackFormat.ts";
 
-/** Who signs what. Anything not listed here is plain Jarvis. */
+/**
+ * Who signs what besides the bot itself. The bot's own replies sign with the
+ * instance's configured name (`profile().name`, passed in by the caller), so a
+ * renamed instance never signs as somebody else; a blank one falls back to
+ * `DEFAULT_BOT_NAME`.
+ */
 export const SIGNATURES = {
-  jarvis: "Jarvis",
   innerChild: "inner child Jarvis",
   command: "command",
   watch: "watch",
@@ -65,7 +70,7 @@ export const triggerLabel = (kind?: InternalKind): string | undefined =>
  * person chatting, then what the turn reported (model, tokens, cost, time).
  */
 export const footerLine = (by: string, detail?: string, trigger?: InternalKind): string =>
-  [by.trim() || SIGNATURES.jarvis, triggerLabel(trigger), detail?.trim()].filter(Boolean).join(" · ");
+  [by.trim() || DEFAULT_BOT_NAME, triggerLabel(trigger), detail?.trim()].filter(Boolean).join(" · ");
 
 /** The footer as its own context block. */
 export const footerBlock = (line: string): Block => ({

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_BOT_NAME } from "../../src/domain/personality.ts";
 import type { WebClient } from "@slack/web-api";
 import { createSlackAdmin } from "../../src/infrastructure/slack/adminClient.ts";
 import { FOOTER_BLOCK_ID, footerLine, UNSIGNED } from "../../src/domain/messageFooter.ts";
@@ -23,21 +24,28 @@ const fake = (refuse?: (a: Record<string, unknown>) => boolean) => {
       update: async (a: Record<string, unknown>) => void calls.push(["update", a]),
     },
   } as unknown as WebClient;
-  return { calls, admin: createSlackAdmin(client) };
+  return { calls, admin: createSlackAdmin(client, () => "Friday") };
 };
 
 const footerOf = (a: Record<string, unknown> | undefined): Block | undefined => (a?.blocks as Block[] | undefined)?.at(-1);
 const signedBy = (a: Record<string, unknown> | undefined): string | undefined => footerOf(a)?.elements?.[0]?.text;
 
 describe("every message the admin client writes is signed", () => {
-  test("a plain post is a markdown block plus a footer signed Jarvis", async () => {
+  test("a plain post is a markdown block plus a footer signed with the instance name", async () => {
     const { calls, admin } = fake();
     await admin.post("C1", "hello **there**", "100.1");
     const [, a] = calls[0]!;
     expect(a).toMatchObject({ channel: "C1", thread_ts: "100.1", text: "hello *there*" });
     expect((a.blocks as Block[])[0]).toMatchObject({ type: "markdown", text: "hello **there**" });
     expect(footerOf(a)).toMatchObject({ type: "context", block_id: FOOTER_BLOCK_ID });
-    expect(signedBy(a)).toBe("Jarvis");
+    expect(signedBy(a)).toBe("Friday");
+  });
+
+  test("with no instance name it signs as the default bot name, never Jarvis", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const client = { chat: { postMessage: async (a: Record<string, unknown>) => (calls.push(a), { ts: "1.0" }) } } as unknown as WebClient;
+    await createSlackAdmin(client).post("C1", "hi");
+    expect(signedBy(calls[0])).toBe(DEFAULT_BOT_NAME);
   });
 
   test("the poster names itself", async () => {
@@ -81,8 +89,8 @@ describe("every message the admin client writes is signed", () => {
     };
     await admin.post("D1", "done", "100.1", undefined, usage);
     await admin.post("D1", "done", "100.1", "watch", usage);
-    expect(signedBy(calls[0]?.[1])).toBe(footerLine("Jarvis", usageFooter(usage)));
-    expect(signedBy(calls[0]?.[1])).toBe("Jarvis · claude-opus-5-5 · in 95.9k · out 10.6k · cache r 1.6M w 20.4k · $1.30 · 3m 16s");
+    expect(signedBy(calls[0]?.[1])).toBe(footerLine("Friday", usageFooter(usage)));
+    expect(signedBy(calls[0]?.[1])).toBe("Friday · claude-opus-5-5 · in 95.9k · out 10.6k · cache r 1.6M w 20.4k · $1.30 · 3m 16s");
     expect(signedBy(calls[1]?.[1])).toStartWith("watch · claude-opus-5-5 · ");
   });
 
@@ -140,7 +148,7 @@ describe("every message the admin client writes is signed", () => {
     await admin.settleInteractive("C1", "6.6", "approved by <@U1>", "command");
     expect(calls[0]?.[0]).toBe("update");
     expect(calls[0]?.[1]).toMatchObject({ channel: "C1", ts: "5.5", text: "draining: 2 turns left" });
-    expect(signedBy(calls[0]?.[1])).toBe(footerLine("Jarvis"));
+    expect(signedBy(calls[0]?.[1])).toBe(footerLine("Friday"));
     expect(signedBy(calls[0]?.[1])).not.toContain("updated");
     expect((calls[1]?.[1].blocks as Block[]).map((b) => b.type)).toEqual(["markdown", "context"]);
     expect(signedBy(calls[1]?.[1])).toBe(footerLine("command"));
@@ -231,7 +239,7 @@ describe("every message the admin client writes is signed", () => {
     for (const [, a] of calls) {
       const types = (a.blocks as Block[]).map((b) => b.type);
       expect(types.slice(-2)).toEqual(["actions", "context"]);
-      expect(signedBy(a)).toBe("Jarvis");
+      expect(signedBy(a)).toBe("Friday");
     }
   });
 });

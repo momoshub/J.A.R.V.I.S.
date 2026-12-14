@@ -15,7 +15,8 @@ import type { ConnectionHealth } from "../../domain/connectionHealth.ts";
 import { gatewayHealth } from "../../domain/inbox.ts";
 import { envelopeThread, unnotified } from "../../domain/drainNotice.ts";
 import { toSlackMarkdown } from "../../domain/slackFormat.ts";
-import { footerLine, SIGNATURES, withFooter } from "../../domain/messageFooter.ts";
+import { footerLine, withFooter } from "../../domain/messageFooter.ts";
+import { DEFAULT_BOT_NAME } from "../../domain/personality.ts";
 import type { InboxRepo, InboxRow, Interrupted } from "../inbox/inboxRepo.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
 
@@ -296,6 +297,8 @@ export const tidyInterrupted = async (
   row: Interrupted,
   notice: string,
   log: (line: string) => void = () => undefined,
+  /** The instance's configured name, which signs the rewritten notice. */
+  by: string = DEFAULT_BOT_NAME,
 ): Promise<void> => {
   const fail = (what: string, ts: string) => (err: unknown) =>
     log(`${what} ${row.channel}/${ts} failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -309,7 +312,7 @@ export const tidyInterrupted = async (
           text: notice,
           // The markdown block is what a stopped stream accepts; the footer
           // rides under it, signed like every other message.
-          blocks: withFooter([{ type: "markdown", text: toSlackMarkdown(notice) }], footerLine(SIGNATURES.jarvis)),
+          blocks: withFooter([{ type: "markdown", text: toSlackMarkdown(notice) }], footerLine(by)),
         })
         .catch(fail("rewrite", ts));
     } else {

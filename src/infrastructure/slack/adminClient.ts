@@ -8,7 +8,8 @@ import { splitForBlocks, toMrkdwn } from "../../domain/slackFormat.ts";
 import { toBlockMessage } from "../../domain/blockKit.ts";
 import { type MessageBlock, visibleText } from "../../domain/slackMessageText.ts";
 import { noticeFingerprint } from "../../domain/noticeFingerprint.ts";
-import { footerBlock, footerLine, sectionChunks, signedSections, signedText, SIGNATURES, UNSIGNED, withFooter } from "../../domain/messageFooter.ts";
+import { footerBlock, footerLine, sectionChunks, signedSections, signedText, UNSIGNED, withFooter } from "../../domain/messageFooter.ts";
+import { DEFAULT_BOT_NAME } from "../../domain/personality.ts";
 import type { SlackMember } from "../../domain/slackMembers.ts";
 import type { InternalKind } from "../../domain/internalMessages.ts";
 import { type FooterUsage, usageFooter } from "../../domain/usageFooter.ts";
@@ -79,11 +80,12 @@ const mapPool = async <T, R>(items: T[], n: number, fn: (item: T) => Promise<R>)
   return out;
 };
 
-export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
+/** `botName` signs every post that names no other signer: the instance's configured name. */
+export const createSlackAdmin = (client: WebClient, botName: () => string = () => DEFAULT_BOT_NAME): SlackAdminPort => {
   const nameCache = new Map<string, string>();
   /** The grey signature line every post carries; `undefined` (`by` of `UNSIGNED`) for a message outside the turn's own thread. */
   const signature = (by?: string, usage?: FooterUsage | string, trigger?: InternalKind): string =>
-    footerLine(by ?? SIGNATURES.jarvis, typeof usage === "string" ? usage : usage ? usageFooter(usage) : undefined, trigger);
+    footerLine(by ?? botName(), typeof usage === "string" ? usage : usage ? usageFooter(usage) : undefined, trigger);
   const footer = (by?: string | null, usage?: FooterUsage | string, trigger?: InternalKind): string | undefined =>
     by === UNSIGNED ? undefined : signature(by, usage, trigger);
   let botUserId: string | undefined;

@@ -371,9 +371,11 @@ describe("a reply cut off by a restart", () => {
       api,
       { id: 1, channel: "D1", streamTs: ["300.1", "300.2"], outcome: "redeliver", retried: false },
       notice,
+      undefined,
+      "Friday",
     );
-    // the markdown block a stopped stream needs, then the signed footer
-    const blocks = [{ type: "markdown", text: notice }, footerBlock(footerLine("Jarvis"))];
+    // the markdown block a stopped stream needs, then the footer signed with the instance name
+    const blocks = [{ type: "markdown", text: notice }, footerBlock(footerLine("Friday"))];
     expect(calls).toEqual([
       ["chat.stopStream", { channel: "D1", ts: "300.1" }],
       ["chat.update", { channel: "D1", ts: "300.1", text: notice, blocks }],

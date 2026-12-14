@@ -142,7 +142,7 @@ const build = (opts: {
     botToken: "x",
     appToken: "x",
     streamUpdates: opts.streamUpdates,
-    botName: "Jarvis",
+    botName: "Friday",
     thinkingLabels: () => opts.thinkingLabels ?? ["thinking.."],
     commandPrefix: "//bot",
     slashCommand: "/bot",
@@ -590,7 +590,7 @@ describe("createHandler streaming truth table", () => {
     expect(updates[0]?.reply_broadcast).toBeUndefined();
   });
 
-  test("a streamed reply in its own thread is signed Jarvis, with no stamp, even with nothing to collapse", async () => {
+  test("a streamed reply in its own thread is signed with the instance name, with no stamp, even with nothing to collapse", async () => {
     const { handle, msg, updates } = build({
       llm: streamingLlm("hello there", [{ type: "text", delta: "hello there" }]),
       streamUpdates: true,
@@ -600,7 +600,7 @@ describe("createHandler streaming truth table", () => {
     const blocks = updates[0]?.blocks as { type: string; block_id?: string; elements?: { text?: string }[] }[];
     const footer = blocks.at(-1);
     expect(footer).toMatchObject({ type: "context", block_id: FOOTER_BLOCK_ID });
-    expect(footer?.elements?.[0]?.text).toStartWith("Jarvis");
+    expect(footer?.elements?.[0]?.text).toStartWith("Friday");
     expect(footer?.elements?.[0]?.text).not.toContain("updated");
   });
 
@@ -1046,7 +1046,7 @@ describe("createHandler streaming truth table", () => {
         expect(u?.ts).toBe("333.3");
         expect((u?.blocks as unknown[]).slice(0, 1)).toEqual(blocks);
         expect(footerOf(u as Record<string, unknown>)).toHaveLength(1);
-        expect(footerOf(u as Record<string, unknown>)[0]?.elements?.[0]?.text).toContain("Jarvis");
+        expect(footerOf(u as Record<string, unknown>)[0]?.elements?.[0]?.text).toContain("Friday");
         expect(r.said).toHaveLength(0);
         expect(r.deletes).toHaveLength(0);
       });

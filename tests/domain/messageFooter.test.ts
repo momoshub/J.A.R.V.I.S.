@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_BOT_NAME } from "../../src/domain/personality.ts";
 import {
   FOOTER_BLOCK_ID,
   footerBlock,
@@ -28,8 +29,8 @@ describe("footerLine", () => {
     expect(footerLine("watch", "  ")).toBe("watch");
   });
 
-  test("a blank signature is still signed, as Jarvis", () => {
-    expect(footerLine(" ")).toBe("Jarvis");
+  test("a blank signature is still signed, as the default bot name", () => {
+    expect(footerLine(" ")).toBe(DEFAULT_BOT_NAME);
   });
 
   test("there is no \"updated\" stamp, however the line is built", () => {
