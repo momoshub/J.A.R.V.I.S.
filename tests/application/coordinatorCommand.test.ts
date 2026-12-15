@@ -46,6 +46,7 @@ describe("coordinator command", () => {
     expect(await run(deps, `coordinator stop-rearm ctx_${"a".repeat(65)}`)).toContain("dispatch id");
     expect(calls).toEqual(["stop-rearm:ctx_2dbce3064fde"]);
     expect(await run(deps, "coordinator help")).toContain("coordinator stop-rearm <ctx_...>");
+    expect(await run(deps, "coordinator help")).toContain("does not stop the worker");
   });
 
   test("fixed without a granted self-fix says so and reports nothing as done", async () => {
