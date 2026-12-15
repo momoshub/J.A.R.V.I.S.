@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   answeredIn,
+  freshAskIn,
+  questionsAnywhere,
   ORCA_QUESTION_TAG,
   QUESTION_CHARS,
   questionsIn,
@@ -127,5 +129,40 @@ describe("questionTurnText", () => {
   test("a huge question is clipped", () => {
     const text = questionTurnText({ id: "m", runId: "r", dispatchId: "d", taskId: "", question: "x".repeat(QUESTION_CHARS + 50), options: [] });
     expect(text).toContain("[clipped 50 chars]");
+  });
+});
+
+describe("questionsAnywhere", () => {
+  test("every question to any Run, oldest first, each with its Run; other mail is skipped", () => {
+    const a = question({ id: "msg_a" });
+    const b = question({ id: "msg_b", to_handle: "run:run_other", from_handle: "dispatch:ctx_other" });
+    const note = question({ id: "msg_c", type: "status", to_handle: "dispatch:ctx_other" });
+    const out = questionsAnywhere(mailbox([b, a, note]));
+    expect(out?.map((q) => [q.id, q.runId])).toEqual([
+      ["msg_a", "run_ba4d4d4f68dc"],
+      ["msg_b", "run_other"],
+    ]);
+    expect(questionsAnywhere("nope")).toBeUndefined();
+  });
+});
+
+describe("freshAskIn", () => {
+  const CTX = "ctx_1388304a35aa";
+  const at = (iso: string) => Date.parse(iso);
+  const ask = (over: Record<string, unknown> = {}) => question({ created_at: "2026-12-15T03:24:39Z", ...over });
+
+  test("an unanswered question asked after the arm time is returned", () => {
+    expect(freshAskIn(mailbox([ask()]), CTX, at("2026-12-15T03:00:00Z"))).toBe("stop or post?");
+  });
+
+  test("a question asked before the arm time is the wait that was skipped", () => {
+    expect(freshAskIn(mailbox([ask()]), CTX, at("2026-12-15T03:30:00Z"))).toBeUndefined();
+  });
+
+  test("an answered question, another worker's question and a non-mailbox give nothing", () => {
+    const reply = { id: "msg_r", type: "status", thread_id: "msg_56b31ec3a799", from_handle: "run:run_ba4d4d4f68dc" };
+    expect(freshAskIn(mailbox([ask(), reply]), CTX, 0)).toBeUndefined();
+    expect(freshAskIn(mailbox([ask()]), "ctx_other", 0)).toBeUndefined();
+    expect(freshAskIn("garbage", CTX, 0)).toBeUndefined();
   });
 });

@@ -155,7 +155,7 @@ no classes.
   reviewing the delta since the last reviewed head; it stops on merge or close,
   after the round cap and after an idle week (see "Review rounds" in CLAUDE.md); `orcaQuestions` reads the Orca mailbox of every Run a thread
   started a worker in (linked from the turn's tool trace as `worker-start`
-  prints it) and hands each question a worker is still blocked on to that
+  prints it, or by the writer claim bound to the dispatch) and hands each question a worker is still blocked on to that
   thread as a turn that answers it with `orca orchestration reply`, once per
   question (`orca_questions`);
   `learningHarvest` (off unless `learning_harvest` is on) reviews recent person-written turns every 30 minutes on a small model and PROPOSES facts (through `learningApproval`) and skill drafts (`skill_drafts`, its own Approve / Reject DM, written through `editAdapterFile` on approval): only public-channel turns a person typed (`turn_log.typed`) are reviewed and every proposal must quote that person's own words, a daily cap and dedupe bound it, and nothing is saved without the owner's press;

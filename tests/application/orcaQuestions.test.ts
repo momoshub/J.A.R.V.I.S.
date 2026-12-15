@@ -247,3 +247,48 @@ describe("tick", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("a worker no thread linked", () => {
+  const OTHER_RUN = "run_cccccc";
+  const unlinkedAsk = { ...QUESTION, id: "msg_u1", to_handle: `run:${OTHER_RUN}`, from_handle: "dispatch:ctx_dddddd", payload: JSON.stringify({ dispatchId: "ctx_dddddd", question: "open round 4?" }) };
+  const buildSweep = (claim: OrcaQuestionDeps["claimThread"]) =>
+    build({
+      claimThread: claim,
+      orca: async (args) => {
+        calls.push([...args]);
+        if (args[1] === "worker-show") return { code: 0, stdout: workerShow };
+        if (args.includes("--terminal")) return { code: 0, stdout: workerBox };
+        return { code: 0, stdout: mailbox([unlinkedAsk]) };
+      },
+    });
+
+  beforeEach(() => {
+    workerBox = mailbox([unlinkedAsk]);
+  });
+
+  test("its ask reaches the thread its claim names, though no worker-start was ever observed", async () => {
+    await buildSweep((d) => (d === "ctx_dddddd" ? THREAD : undefined)).tick();
+    await flush();
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ ...THREAD, unprompted: true });
+    expect(turns[0]?.text).toContain("open round 4?");
+    expect(repo.question("msg_u1")?.state).toBe("delivered");
+  });
+
+  test("with no claim either it stays undelivered, and is tried again on the next poll", async () => {
+    const b = buildSweep(() => undefined);
+    await b.tick();
+    now += ORCA_QUESTION_POLL_MS;
+    await b.tick();
+    await flush();
+    expect(turns).toHaveLength(0);
+    expect(repo.question("msg_u1")).toBeUndefined();
+  });
+
+  test("a Run that is linked is read once, by its own mailbox, not again by the sweep", async () => {
+    repo.link(OTHER_RUN, THREAD, now);
+    await buildSweep(() => THREAD).tick();
+    await flush();
+    expect(turns).toHaveLength(1);
+  });
+});

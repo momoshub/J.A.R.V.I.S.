@@ -612,6 +612,24 @@ describe("an idle worker that never reported", () => {
       expect(orcaWorkerEvent(noWait, NOW, never).kind).toBe("running");
     });
 
+    test("a new ask after the arm time fires as WAITING, with the wait still open or the worker already stopped", () => {
+      const ask = "open review round 4?";
+      const ev = orcaWorkerEvent(parked({ lastOutputAt: NOW - 60_000 }), NOW, ARMED, ask);
+      expect(ev).toEqual({ kind: "waiting", detail: `asked a new question: ${ask}` });
+      const stopped = JSON.stringify({
+        ok: true,
+        result: { runId: "run_1", projection: { outcome: "finished_unverified", liveness: { verdict: "live" } }, terminal: { lastOutputAt: NOW - 60_000 } },
+      });
+      expect(orcaWorkerEvent(stopped, NOW, ARMED, ask)).toEqual({ kind: "waiting", detail: `asked a new question: ${ask}, run run_1` });
+      // no new ask: the wait it was armed for stays skipped
+      expect(orcaWorkerEvent(parked({ lastOutputAt: NOW - 60_000 }), NOW, ARMED, undefined).kind).toBe("running");
+    });
+
+    test("an ask never turns a finished worker into a wait", () => {
+      const done = JSON.stringify({ ok: true, result: { projection: { outcome: "succeeded" } } });
+      expect(orcaWorkerEvent(done, NOW, ARMED, "late question").kind).toBe("finished");
+    });
+
     test("finished and died are untouched", () => {
       const done = JSON.stringify({ ok: true, result: { projection: { outcome: "succeeded" } } });
       expect(orcaWorkerEvent(done, NOW, ARMED).kind).toBe("finished");

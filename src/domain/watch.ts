@@ -517,8 +517,13 @@ const SETTLED_STATES = new Set(["succeeded", "failed", "cancelled", "canceled"])
  * hand-back stays quiet until the worker has produced new output. A
  * `pastWaitAt` no output can pass (`Number.MAX_SAFE_INTEGER`, a bare
  * `--past-wait`) never fires idle.
+ *
+ * `freshAsk` (the text of a question the worker put to its coordinator AFTER
+ * `pastWaitAt`, still unanswered; `freshAskIn` in orcaQuestions.ts) fires
+ * WAITING even under `--past-wait`: that flag skips only the wait that existed
+ * when it was armed, never a new one.
  */
-export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: number): WorkerEvent => {
+export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: number, freshAsk?: string): WorkerEvent => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -543,6 +548,10 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
   const outcome = str(projection.outcome) ?? (state && SETTLED_STATES.has(state) ? state : undefined);
   if (outcome && !stopped && !OPEN_OUTCOMES.has(outcome) && !UNREPORTED_OUTCOMES.has(outcome)) {
     return { kind: "finished", detail: `outcome ${outcome}${inRun}` };
+  }
+
+  if (pastWaitAt !== undefined && freshAsk !== undefined) {
+    return { kind: "waiting", detail: `asked a new question: ${freshAsk.slice(0, 200)}${inRun}` };
   }
 
   const attention = [
