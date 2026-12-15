@@ -49,6 +49,7 @@ describe("loadConfig", () => {
 
   test("the coordinator ticks every 30 min, quiet 22 -> 5 in UTC+7, stale after 3 days, prod asked again every 30 min; each is configurable and 0 is off", () => {
     expect(loadConfig(base).coordinator).toEqual({
+      enabled: true,
       name: "Coordinator",
       intervalMs: 30 * 60_000,
       staleJourneyMs: 3 * 24 * 60 * 60_000,
@@ -66,6 +67,21 @@ describe("loadConfig", () => {
       quietStartHour: 23,
       tzOffsetMin: 0,
     });
+  });
+
+  test("COORDINATOR and SELF_FIX are on unless set to off (any case, trimmed); nothing else turns them off", () => {
+    expect([loadConfig(base).coordinator.enabled, loadConfig(base).selfFixEnabled]).toEqual([true, true]);
+    for (const v of ["off", "OFF", "  Off  "]) {
+      expect(loadConfig({ ...base, COORDINATOR: v }).coordinator.enabled).toBe(false);
+      expect(loadConfig({ ...base, SELF_FIX: v }).selfFixEnabled).toBe(false);
+    }
+    for (const v of ["", "on", "0", "false", "no"]) {
+      expect(loadConfig({ ...base, COORDINATOR: v }).coordinator.enabled).toBe(true);
+      expect(loadConfig({ ...base, SELF_FIX: v }).selfFixEnabled).toBe(true);
+    }
+    // independent of each other
+    expect(loadConfig({ ...base, COORDINATOR: "off" }).selfFixEnabled).toBe(true);
+    expect(loadConfig({ ...base, SELF_FIX: "off" }).coordinator.enabled).toBe(true);
   });
 
   test("workers start in their own folder: ~/.jarvis/worker-home by default, blank included, ~ expanded", () => {

@@ -31,11 +31,13 @@ export type BugReportApprovalDeps = {
   slack?: SlackAdminPort;
   clock: Clock;
   ownerSlackId: string;
+  /** `SELF_FIX=off`: an Approve starts no fix, so it is refused and the report stays pending. */
+  selfFixOff?: boolean;
 };
 
 export type BugPressOutcome =
   | { readonly kind: "unknown" }
-  | { readonly kind: "refused"; readonly why: "not-owner" | "wrong-message"; readonly id: number }
+  | { readonly kind: "refused"; readonly why: "not-owner" | "wrong-message" | "self-fix-off"; readonly id: number }
   | { readonly kind: "decided"; readonly id: number; readonly state: BugReport["state"] }
   /** Approved just now: the owner's DM thread to run the fix in, and what to tell the turn. */
   | { readonly kind: "approved"; readonly id: number; readonly channel: string; readonly threadTs: string; readonly brief: string }
@@ -61,6 +63,7 @@ export const decideBugReportPress = async (
   if (!b.noticeChannel || !b.noticeTs || press.channel !== b.noticeChannel || press.messageTs !== b.noticeTs) {
     return { kind: "refused", why: "wrong-message", id: b.id };
   }
+  if (deps.selfFixOff && press.actionId === BUG_APPROVE_ACTION) return { kind: "refused", why: "self-fix-off", id: b.id };
   if (b.state === "approved" && isDelegatedApproval(b.decidedBy) && press.actionId === BUG_REJECT_ACTION) {
     if (!deps.bugReports.revokeDelegated(b.id, deps.clock())) return { kind: "decided", id: b.id, state: b.state };
     await deps.slack
@@ -84,7 +87,9 @@ export const bugPressNotice = (o: BugPressOutcome): string | undefined =>
   o.kind === "refused"
     ? o.why === "not-owner"
       ? "Only the owner decides a bug report. Nothing changed."
-      : `Bug #${o.id} is decided from the DM it was asked in. Nothing changed.`
+      : o.why === "self-fix-off"
+        ? `Self-fix is off (SELF_FIX=off): bug #${o.id} is not approved and no fix starts. Nothing changed.`
+        : `Bug #${o.id} is decided from the DM it was asked in. Nothing changed.`
     : o.kind === "decided"
       ? `Bug #${o.id} is already ${o.state}. Nothing changed.`
       : undefined;

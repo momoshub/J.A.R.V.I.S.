@@ -875,6 +875,14 @@ describe("inner-child command", () => {
     expect(await run(deps, "inner-child status")).toContain("autofix: *on*");
   });
 
+  test("SELF_FIX=off: status says autofix is off whatever the setting is, and turning it on says nothing will be fixed", async () => {
+    const deps = withRepo();
+    deps.selfFixOff = true;
+    deps.settings!.set("inner_child_autofix", "on");
+    expect(await run(deps, "inner-child status")).toContain("autofix: off - self-fix is off");
+    expect(await run(deps, "inner-child autofix on")).toContain("nothing is fixed");
+  });
+
   test("autofix on|off needs settings:manage and writes the setting", async () => {
     const deps = withRepo();
     expect(await run(deps, "inner-child autofix on", pal())).toContain("not allowed");
@@ -1060,5 +1068,15 @@ describe("a refused login on a review", () => {
     const out = await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
     expect(out).not.toContain("login was refused");
     expect(out).toContain("boom");
+  });
+});
+
+describe("coordinator and unblock commands with COORDINATOR=off", () => {
+  test("both say the coordinator is off and change nothing", async () => {
+    const deps = build();
+    deps.coordinatorOff = true;
+    const ask = { fromBrainRun: true } as const;
+    expect(await dispatchCommand(deps, actor(), "C1", "coordinator status", ask)).toContain("COORDINATOR=off");
+    expect(await dispatchCommand(deps, actor(), "C1", 'unblock --thread x --for U1 --need "y"', ask)).toContain("COORDINATOR=off");
   });
 });

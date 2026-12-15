@@ -207,7 +207,7 @@ no classes.
   re-reads the row after its check, so a watch cancelled meanwhile stays quiet.
   None of them hold a session or a queue slot while they wait.
 - **Coordinator.** `coordinator` (`application/coordinator.ts`, rules in `domain/coordinator.ts`,
-  state in `db/coordinatorRepo.ts`, `COORDINATOR_INTERVAL_MS`, default 30 min, 0 = off) is
+  state in `db/coordinatorRepo.ts`, `COORDINATOR_INTERVAL_MS`, default 30 min, 0 = off; `COORDINATOR=off` removes it entirely: no tick, chat, buttons or auto-approval; `SELF_FIX=off` separately stops any automatic fix turn) is
   the owner's housekeeping coordinator and lives only in the owner's DM; every
   message it posts is signed with its display name, `COORDINATOR_NAME` (default
   "Coordinator", set per instance). It is a tick, not a process, and it keeps
