@@ -207,7 +207,8 @@ const schema = z
     COORDINATOR: z.string().optional(),
     // `off` (same reading) stops the bot from fixing itself on its own: no fix turn starts when a
     // bug report is approved (a report is still filed and the owner told, with a note), and the
-    // inner child's autofix stays off whatever its setting says. Anything else leaves it on.
+    // coordinator's prod self-fix route is closed and the inner child's autofix stays off whatever its
+    // setting says. Anything else leaves it on.
     SELF_FIX: z.string().optional(),
     COORDINATOR_INTERVAL_MS: z.coerce.number().int().min(0).default(DEFAULT_INTERVAL_MS),
     // An open journey untouched this long (ms) is stale and handed to the coordinator's turn. Default 3 days.

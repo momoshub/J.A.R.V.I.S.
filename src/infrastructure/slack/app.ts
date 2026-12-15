@@ -1076,7 +1076,17 @@ export const createKitListeners = (
     await ack();
     const by = body.user?.id;
     const value = action.value;
-    if (!by || !value || !coordinatorApproval) return;
+    if (!by || !value) return;
+    if (!coordinatorApproval) {
+      // COORDINATOR=off: a press on a notice from before the switch says so, instead of vanishing.
+      const off = body.channel?.id;
+      if (off) {
+        await (client as KitClient).chat
+          .postEphemeral?.({ channel: off, user: by, thread_ts: body.message?.thread_ts ?? body.message?.ts, text: "The coordinator is off (COORDINATOR=off). Nothing changed." })
+          .catch(logAndIgnore("coordinator off press notice"));
+      }
+      return;
+    }
     try {
       const outcome = await decideCoordinatorPress(coordinatorApproval, {
         slackUserId: by,
