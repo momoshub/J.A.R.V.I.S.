@@ -800,7 +800,8 @@ const main = async () => {
   const coordinatorRepo = createCoordinatorRepo(db);
   // One writer per job: the claims a session takes before `worker-start`. Released by the `watch worker` hook when the
   // worker ends, and by the coordinator's tick for one whose worker is gone without that hook firing.
-  const writerClaims = createWriterClaims(clock, createWriterClaimRepo(db));
+  const writerClaimRepo = createWriterClaimRepo(db);
+  const writerClaims = createWriterClaims(clock, writerClaimRepo);
   const coordinatorPrProbe = createCoordinatorPrProbe({
     gh: defaultRunner(repoPath),
     authors: [config.selfPrAccounts?.author, config.githubApp.slug ? `${config.githubApp.slug}[bot]` : undefined].filter(
@@ -1464,6 +1465,11 @@ const main = async () => {
         terminal: async () => {
           const env = orcaTurnEnv(await orcaTerminal.status());
           return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
+        },
+        workerHome,
+        claimThread: (dispatchId) => {
+          const live = writerClaimRepo.ofDispatch(dispatchId).find((c) => !c.released && c.claim.channelId && c.claim.threadTs);
+          return live ? { channelId: live.claim.channelId, threadTs: live.claim.threadTs, slackUserId: live.claim.actor } : undefined;
         },
         runTurn: deps.runTurn!,
         mayRun: (id) => id === config.ownerSlackId || !!users.get(id),
