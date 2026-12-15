@@ -68,6 +68,24 @@ const messagesOf = (stdout: string): Record<string, unknown>[] | undefined => {
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
+const questionOf = (m: Record<string, unknown>, runId: string): OrcaQuestion | undefined => {
+  const id = str(m.id);
+  if (!id) return undefined;
+  const payload = parse(str(m.payload));
+  const p = isRecord(payload) ? payload : {};
+  const fromDispatch = str(m.from_handle).startsWith("dispatch:") ? str(m.from_handle).slice("dispatch:".length) : "";
+  const dispatchId = str(p.dispatchId) || fromDispatch;
+  if (!dispatchId) return undefined;
+  return {
+    id,
+    runId,
+    dispatchId,
+    taskId: str(p.taskId),
+    question: str(p.question) || str(m.body),
+    options: Array.isArray(p.options) ? p.options.filter((o): o is string => typeof o === "string") : [],
+  };
+};
+
 /**
  * The questions in a Run's mailbox (`inbox --terminal run:<id> --full --json`),
  * oldest first. Only `question` messages addressed to this Run count. Undefined
@@ -79,24 +97,53 @@ export const questionsIn = (stdout: string, runId: string): OrcaQuestion[] | und
   const out: OrcaQuestion[] = [];
   for (const m of messages) {
     if (m.type !== "question" || m.to_handle !== `run:${runId}`) continue;
-    const id = str(m.id);
-    if (!id) continue;
-    const payload = parse(str(m.payload));
-    const p = isRecord(payload) ? payload : {};
-    const fromDispatch = str(m.from_handle).startsWith("dispatch:") ? str(m.from_handle).slice("dispatch:".length) : "";
-    const dispatchId = str(p.dispatchId) || fromDispatch;
-    if (!dispatchId) continue;
-    out.push({
-      id,
-      runId,
-      dispatchId,
-      taskId: str(p.taskId),
-      question: str(p.question) || str(m.body),
-      options: Array.isArray(p.options) ? p.options.filter((o): o is string => typeof o === "string") : [],
-    });
+    const q = questionOf(m, runId);
+    if (q) out.push(q);
   }
   // The mailbox lists newest first; questions go out in the order they were asked.
   return out.reverse();
+};
+
+/**
+ * Every question to any Run in an all-mailboxes read (`inbox --full --json`
+ * with no filter), oldest first, each with the Run it was addressed to. The
+ * sweep for workers no thread linked; only a question sent by the dispatch it names (a worker-start the bridge never saw).
+ */
+export const questionsAnywhere = (stdout: string): OrcaQuestion[] | undefined => {
+  const messages = messagesOf(stdout);
+  if (!messages) return undefined;
+  const out: OrcaQuestion[] = [];
+  for (const m of messages) {
+    const to = str(m.to_handle);
+    if (m.type !== "question" || !to.startsWith("run:")) continue;
+    const q = questionOf(m, to.slice("run:".length));
+    // A real ask is sent by its own dispatch; a payload naming another one is forged or confused.
+    if (q && m.from_handle === `dispatch:${q.dispatchId}`) out.push(q);
+  }
+  return out.reverse();
+};
+
+/**
+ * The text of the newest question `dispatchId` asked after `since` (epoch ms)
+ * that nobody has answered yet, read from the Run's whole mailbox
+ * (`inbox --run <id> --full --json`, which holds the replies too). Undefined
+ * when there is none, or the output is not a mailbox. `watch worker --past-wait`
+ * uses it: the wait it skips is the one that existed when it was armed, so a
+ * question asked later must still fire it.
+ */
+export const freshAskIn = (stdout: string, dispatchId: string, since: number): string | undefined => {
+  const messages = messagesOf(stdout);
+  if (!messages) return undefined;
+  for (const m of messages) {
+    if (m.type !== "question" || m.from_handle !== `dispatch:${dispatchId}`) continue;
+    const at = Date.parse(str(m.created_at));
+    if (!(at > since)) continue;
+    const id = str(m.id);
+    if (!id || messages.some((o) => o.thread_id === id && o.id !== id)) continue;
+    const q = questionOf(m, "");
+    return q?.question || "(empty question)";
+  }
+  return undefined;
 };
 
 /**
