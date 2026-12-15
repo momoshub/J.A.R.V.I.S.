@@ -550,7 +550,9 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
     return { kind: "finished", detail: `outcome ${outcome}${inRun}` };
   }
 
-  if (pastWaitAt !== undefined && freshAsk !== undefined) {
+  const goneLiveness = (isObj(projection.liveness) ? str(projection.liveness.verdict) : undefined) ?? str(r.liveness);
+  const dead = stopped !== undefined || (goneLiveness !== undefined && goneLiveness !== "live" && !UNSURE_LIVENESS.has(goneLiveness));
+  if (pastWaitAt !== undefined && freshAsk !== undefined && !dead) {
     return { kind: "waiting", detail: `asked a new question: ${freshAsk.slice(0, 200)}${inRun}` };
   }
 

@@ -625,6 +625,13 @@ describe("an idle worker that never reported", () => {
       expect(orcaWorkerEvent(parked({ lastOutputAt: NOW - 60_000 }), NOW, ARMED, undefined).kind).toBe("running");
     });
 
+    test("an ask from a worker that then died or was stopped is DIED, not a wait", () => {
+      const gone = JSON.stringify({ ok: true, result: { projection: { outcome: "in_progress", liveness: { verdict: "exited" } } } });
+      expect(orcaWorkerEvent(gone, NOW, ARMED, "late question").kind).toBe("died");
+      const stopped = JSON.stringify({ ok: true, result: { state: "stopped", projection: { outcome: "in_progress" } } });
+      expect(orcaWorkerEvent(stopped, NOW, ARMED, "late question").kind).toBe("died");
+    });
+
     test("an ask never turns a finished worker into a wait", () => {
       const done = JSON.stringify({ ok: true, result: { projection: { outcome: "succeeded" } } });
       expect(orcaWorkerEvent(done, NOW, ARMED, "late question").kind).toBe("finished");

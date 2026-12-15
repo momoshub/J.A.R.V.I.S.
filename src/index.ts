@@ -1466,6 +1466,7 @@ const main = async () => {
           const env = orcaTurnEnv(await orcaTerminal.status());
           return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
         },
+        workerHome,
         claimThread: (dispatchId) => {
           const live = writerClaimRepo.ofDispatch(dispatchId).find((c) => !c.released && c.claim.channelId && c.claim.threadTs);
           return live ? { channelId: live.claim.channelId, threadTs: live.claim.threadTs, slackUserId: live.claim.actor } : undefined;

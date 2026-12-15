@@ -135,7 +135,7 @@ describe("questionTurnText", () => {
 describe("questionsAnywhere", () => {
   test("every question to any Run, oldest first, each with its Run; other mail is skipped", () => {
     const a = question({ id: "msg_a" });
-    const b = question({ id: "msg_b", to_handle: "run:run_other", from_handle: "dispatch:ctx_other" });
+    const b = question({ id: "msg_b", to_handle: "run:run_other", from_handle: "dispatch:ctx_other", payload: JSON.stringify({ dispatchId: "ctx_other", question: "q" }) });
     const note = question({ id: "msg_c", type: "status", to_handle: "dispatch:ctx_other" });
     const out = questionsAnywhere(mailbox([b, a, note]));
     expect(out?.map((q) => [q.id, q.runId])).toEqual([
@@ -143,6 +143,9 @@ describe("questionsAnywhere", () => {
       ["msg_b", "run_other"],
     ]);
     expect(questionsAnywhere("nope")).toBeUndefined();
+    // a payload naming a dispatch other than the sender is dropped
+    const forged = question({ id: "msg_f", from_handle: "dispatch:ctx_sender" });
+    expect(questionsAnywhere(mailbox([forged]))).toEqual([]);
   });
 });
 

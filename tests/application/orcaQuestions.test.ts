@@ -251,9 +251,11 @@ describe("tick", () => {
 describe("a worker no thread linked", () => {
   const OTHER_RUN = "run_cccccc";
   const unlinkedAsk = { ...QUESTION, id: "msg_u1", to_handle: `run:${OTHER_RUN}`, from_handle: "dispatch:ctx_dddddd", payload: JSON.stringify({ dispatchId: "ctx_dddddd", question: "open round 4?" }) };
-  const buildSweep = (claim: OrcaQuestionDeps["claimThread"]) =>
+  const OWN = JSON.stringify({ ok: true, result: { stage: "running", workspace: "wt1::/home/bot/worker-home-writer" } });
+  const buildSweep = (claim: OrcaQuestionDeps["claimThread"], workerHome: string | undefined = "/home/bot/worker-home") =>
     build({
       claimThread: claim,
+      workerHome,
       orca: async (args) => {
         calls.push([...args]);
         if (args[1] === "worker-show") return { code: 0, stdout: workerShow };
@@ -264,6 +266,7 @@ describe("a worker no thread linked", () => {
 
   beforeEach(() => {
     workerBox = mailbox([unlinkedAsk]);
+    workerShow = OWN;
   });
 
   test("its ask reaches the thread its claim names, though no worker-start was ever observed", async () => {
@@ -273,6 +276,26 @@ describe("a worker no thread linked", () => {
     expect(turns[0]).toMatchObject({ ...THREAD, unprompted: true });
     expect(turns[0]?.text).toContain("open round 4?");
     expect(repo.question("msg_u1")?.state).toBe("delivered");
+  });
+
+  test("a claim alone is no authority: a dispatch outside the bot's worker homes, or no worker home, is not followed", async () => {
+    workerShow = JSON.stringify({ ok: true, result: { stage: "running", workspace: "wt2::/Users/someone/project" } });
+    await buildSweep(() => THREAD).tick();
+    now += ORCA_QUESTION_POLL_MS;
+    await buildSweep(() => THREAD, undefined).tick();
+    await flush();
+    expect(turns).toHaveLength(0);
+  });
+
+  test("a question whose sender is not the dispatch it names is not swept up", async () => {
+    const forged = { ...unlinkedAsk, from_handle: "dispatch:ctx_other" };
+    await build({
+      claimThread: () => THREAD,
+      workerHome: "/home/bot/worker-home",
+      orca: async (args) => ({ code: 0, stdout: args[1] === "worker-show" ? OWN : mailbox([forged]) }),
+    }).tick();
+    await flush();
+    expect(turns).toHaveLength(0);
   });
 
   test("with no claim either it stays undelivered, and is tried again on the next poll", async () => {

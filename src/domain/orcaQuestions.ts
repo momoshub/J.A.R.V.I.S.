@@ -107,7 +107,7 @@ export const questionsIn = (stdout: string, runId: string): OrcaQuestion[] | und
 /**
  * Every question to any Run in an all-mailboxes read (`inbox --full --json`
  * with no filter), oldest first, each with the Run it was addressed to. The
- * sweep for workers no thread linked (a worker-start the bridge never saw).
+ * sweep for workers no thread linked; only a question sent by the dispatch it names (a worker-start the bridge never saw).
  */
 export const questionsAnywhere = (stdout: string): OrcaQuestion[] | undefined => {
   const messages = messagesOf(stdout);
@@ -117,7 +117,8 @@ export const questionsAnywhere = (stdout: string): OrcaQuestion[] | undefined =>
     const to = str(m.to_handle);
     if (m.type !== "question" || !to.startsWith("run:")) continue;
     const q = questionOf(m, to.slice("run:".length));
-    if (q) out.push(q);
+    // A real ask is sent by its own dispatch; a payload naming another one is forged or confused.
+    if (q && m.from_handle === `dispatch:${q.dispatchId}`) out.push(q);
   }
   return out.reverse();
 };
