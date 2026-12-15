@@ -36,7 +36,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
     minRole: "pal",
     usage:
       '--thread <slack link of the thread root> --issue "<what is wrong>" --summary "<the cause>" --plan "<how to fix>" [--owner-asked] [--reversible] [--data-write] [--schema-change] [--secret-iam] [--touches-access] [--prod]',
-    summary: "tell the owner about a bug in myself; the coordinator approves the small ones, the rest wait for the owner's button",
+    summary: "tell the owner about a bug in myself; the coordinator approves the small ones, the rest wait for the owner's button (COORDINATOR=off: all wait for the owner; SELF_FIX=off: nothing is fixed on an approval, the report is only filed and DMed)",
     run: async ({ deps, actor, channelId, threadTs, messageTs, ownerTurn, rest, prefix }) => {
       const repo = deps.bugReports;
       if (!repo) return "I have nowhere to keep bug reports right now.";
