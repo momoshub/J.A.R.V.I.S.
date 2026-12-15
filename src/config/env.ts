@@ -169,6 +169,8 @@ const schema = z
     // then picked up again by the next process on the same session.
     RESTART_TURN_BUDGET_MS: z.coerce.number().int().positive().default(RESTART_TURN_BUDGET_MS),
     OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
+    // `off`: no bug-report fix turn ever starts (an Approve press, the coordinator at filing and an agent approval are all refused or sent to the owner's buttons); reports are still recorded and DM'd.
+    SELF_FIX: z.enum(["on", "off"]).default("on"),
     // Not config of the bot: JARVIS_TEST_LOCK, JARVIS_TEST_LOCK_TIMEOUT_MS,
     // JARVIS_TEST_NICE and JARVIS_TEST_LOCK_DIR are read by the `bun test`
     // preload (tests/support/hostLock.ts) so full test runs queue per host.
@@ -439,6 +441,8 @@ export type AppConfig = {
   restartTurnBudgetMs: number;
   /** The owner's message ends the thread's running turn so it is read at once (`OWNER_INTERRUPT`, default on). */
   ownerInterrupt: boolean;
+  /** `SELF_FIX` (default on): off = no bug-report fix turn starts, whoever approves. */
+  selfFix: boolean;
   /** Idle-worker reaper: sweep interval (0 = off), idle threshold, log-only mode. */
   orcaReap: { intervalMs: number; idleMs: number; dryRun: boolean };
   /** The seatbelt (`SEATBELT=on`): every turn is started through `bin/sandboxed-claude.sh`, and the proxy checks sessions signed with `secretPath`. */
@@ -554,6 +558,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     ...(env.DRAIN_NOTICE_CHANNEL ? { drainNoticeChannel: env.DRAIN_NOTICE_CHANNEL } : {}),
     restartTurnBudgetMs: env.RESTART_TURN_BUDGET_MS,
     ownerInterrupt: env.OWNER_INTERRUPT === "on",
+    selfFix: env.SELF_FIX === "on",
     orcaReap: { intervalMs: env.ORCA_REAP_INTERVAL_MS, idleMs: env.ORCA_REAP_IDLE_MS, dryRun: env.ORCA_REAP_DRY_RUN },
     stalePromise: {
       intervalMs: env.STALE_PROMISE_INTERVAL_MS,

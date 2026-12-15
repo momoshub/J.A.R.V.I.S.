@@ -31,11 +31,13 @@ export type BugReportApprovalDeps = {
   slack?: SlackAdminPort;
   clock: Clock;
   ownerSlackId: string;
+  /** `SELF_FIX` (unset = on): off refuses an Approve, so no fix turn starts. */
+  selfFix?: boolean;
 };
 
 export type BugPressOutcome =
   | { readonly kind: "unknown" }
-  | { readonly kind: "refused"; readonly why: "not-owner" | "wrong-message"; readonly id: number }
+  | { readonly kind: "refused"; readonly why: "not-owner" | "wrong-message" | "self-fix-off"; readonly id: number }
   | { readonly kind: "decided"; readonly id: number; readonly state: BugReport["state"] }
   /** Approved just now: the owner's DM thread to run the fix in, and what to tell the turn. */
   | { readonly kind: "approved"; readonly id: number; readonly channel: string; readonly threadTs: string; readonly brief: string }
@@ -69,6 +71,8 @@ export const decideBugReportPress = async (
     return { kind: "rejected", id: b.id, stop: { channel: b.noticeChannel, threadTs: b.noticeTs, brief: stoppedBrief(b.id) } };
   }
   if (b.state !== "pending") return { kind: "decided", id: b.id, state: b.state };
+  // SELF_FIX=off: an Approve decides nothing and starts nothing; the row stays pending for when self-fix is back on. Reject still works.
+  if (press.actionId === BUG_APPROVE_ACTION && deps.selfFix === false) return { kind: "refused", why: "self-fix-off", id: b.id };
   const kind = press.actionId === BUG_APPROVE_ACTION ? "approved" : "rejected";
   if (!deps.bugReports.decide(b.id, kind, deps.clock())) return { kind: "decided", id: b.id, state: b.state };
   await deps.slack
@@ -84,7 +88,9 @@ export const bugPressNotice = (o: BugPressOutcome): string | undefined =>
   o.kind === "refused"
     ? o.why === "not-owner"
       ? "Only the owner decides a bug report. Nothing changed."
-      : `Bug #${o.id} is decided from the DM it was asked in. Nothing changed.`
+      : o.why === "self-fix-off"
+        ? `Self-fix is off (SELF_FIX=off), so approving bug #${o.id} would not start a fix. Nothing changed: it stays pending until self-fix is back on.`
+        : `Bug #${o.id} is decided from the DM it was asked in. Nothing changed.`
     : o.kind === "decided"
       ? `Bug #${o.id} is already ${o.state}. Nothing changed.`
       : undefined;

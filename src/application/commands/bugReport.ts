@@ -33,7 +33,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
     minRole: "pal",
     usage:
       '--thread <slack link of the thread root> --issue "<what is wrong>" --summary "<the cause>" --plan "<how to fix>" [--owner-asked] [--reversible] [--data-write] [--schema-change] [--secret-iam] [--touches-access] [--prod]',
-    summary: "tell the owner about a bug in myself; the coordinator approves the small ones, the rest wait for the owner's button",
+    summary: "tell the owner about a bug in myself; the coordinator approves the small ones, the rest wait for the owner's button (with SELF_FIX=off nothing is approved and no fix turn starts)",
     run: async ({ deps, actor, channelId, threadTs, messageTs, ownerTurn, rest, prefix }) => {
       const repo = deps.bugReports;
       if (!repo) return "I have nowhere to keep bug reports right now.";
@@ -61,6 +61,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
           return `Bug #${b.id} rejected by me in the owner's own turn. I leave it.`;
         }
         // The audit line is the notice the owner's Reject press is checked against, so it has to be able to go out before anything is decided.
+        if (deps.selfFix === false) return `Self-fix is off (SELF_FIX=off), so I did not approve bug #${b.id} and no fix turn starts. Nothing changed: it stays pending for the owner's button once self-fix is back on. Do not fix it in this turn.`;
         if (!deps.slack?.postDmInteractive) return "I cannot DM the owner the audit line from here, so I did not approve it. Nothing changed.";
         if (!repo.decide(b.id, "approved", now, DECIDED_BY_AGENT)) return `Bug #${b.id} was already decided. Nothing changed.`;
         // The fix turn the press would start runs in the notice's thread: if the report is from the thread this turn runs in, or this turn
@@ -138,13 +139,14 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
       // The coordinator decides the small ones, in code (domain/bugReport.ts `routeBugReport`): the owner's own ask in this very thread,
       // read from the turn ticket's owner bit and never from text, or a low-risk fix filed from the owner's own conversation.
       // The fix turn is started like an owner's Approve does, so it needs a way to run one.
-      const route = deps.runTurn
+      const selfFix = deps.selfFix !== false;
+      const route = deps.runTurn && selfFix
         ? routeBugReport(input, claims, {
             fromOwner: actor.slackId === deps.ownerSlackId,
             ownerTurn: !!ownerTurn,
             sameThread: linkIsThread(input.thread, channelId, threadTs, messageTs),
           })
-        : { route: "ask" as const, why: "no way to start the fix turn" };
+        : { route: "ask" as const, why: selfFix ? "no way to start the fix turn" : "self-fix is off" };
 
       const b = repo.add({ fingerprint, threadLink: input.thread, issue: input.issue, summary: input.summary, plan: input.plan, reportedIn: channelId }, now);
       const buttons = [
@@ -154,7 +156,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
       const notice = await deps.slack
         .postDmInteractive(
           deps.ownerSlackId,
-          route.route === "approve" ? approvedByCoordinatorText(coordinatorName(deps.coordinatorName), b.id, input, route.reason) : approvalText(b.id, input),
+          route.route === "approve" ? approvedByCoordinatorText(coordinatorName(deps.coordinatorName), b.id, input, route.reason) : approvalText(b.id, input, selfFix),
           // An approval the coordinator gave leaves the owner the one button that stops it.
           route.route === "approve" ? buttons.slice(1) : buttons,
           SIGNATURES.bugReport,

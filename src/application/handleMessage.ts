@@ -133,6 +133,8 @@ export type HandleMessageDeps = {
   writerClaims?: WriterClaims;
   /** The bug reports the bot raised about itself, for the `bug-report` command. */
   bugReports?: BugReportRepo;
+  /** `SELF_FIX` (unset = on): false means no bug-report fix turn starts, whoever approves. */
+  selfFix?: boolean;
   /** The inner child's issue queue, for the `inner-child` command. */
   selfIssues?: SelfIssueRepo;
   /** The learning harvest's skill drafts, for the `harvest` command. */
