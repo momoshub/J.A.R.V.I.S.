@@ -175,7 +175,7 @@ import { createBackgroundAgents, defaultRunner } from "./infrastructure/llm/back
 import { recordedOwners, recordPrThread } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
 import { createStuckSweeper } from "./application/stuckSweeper.ts";
-import { createCoordinator, rearmWatch, rearmWorkerWatch } from "./application/coordinator.ts";
+import { createCoordinator, rearmWatch } from "./application/coordinator.ts";
 import { inQuietHours } from "./domain/coordinator.ts";
 import { createCoordinatorRepo } from "./infrastructure/db/coordinatorRepo.ts";
 import { createCoordinatorPrProbe } from "./infrastructure/system/coordinatorPrProbe.ts";
@@ -826,7 +826,6 @@ const main = async () => {
     watches: {
       waiting: () => watches.waiting(1000),
       lapsedSince: (since) => watches.lapsedSince(since),
-      rearm: (w, now, dispatchId, job) => rearmWorkerWatch(watches, w, now, dispatchId, job),
     },
     claims: { live: writerClaims.live, release: writerClaims.releaseId, ended: stuckWorkProbe.ended },
     jobFacts: createJobFacts({
