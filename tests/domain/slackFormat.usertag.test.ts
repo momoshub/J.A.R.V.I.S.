@@ -61,6 +61,18 @@ describe("outbound blocks and proxy calls", () => {
     expect(fixGroupMentionsInCall("chat.update", { text: "<@U0FAKE1234:Sam>" }).text).toBe("<@U0FAKE1234>");
   });
 
+  test("an upload's initial_comment is untagged too, code held out", () => {
+    const out = fixGroupMentionsInCall("files.completeUploadExternal", {
+      channel_id: "C1",
+      files: '[{"id":"F1","title":"<@U0FAKE1234:Sam>"}]',
+      initial_comment: "here you go <@U0FAKE1234:Sam Sample> and `<@U0FAKE5678:Robin>`",
+    });
+    expect(out.initial_comment).toBe("here you go <@U0FAKE1234> and `<@U0FAKE5678:Robin>`");
+    expect(out.files).toBe('[{"id":"F1","title":"<@U0FAKE1234:Sam>"}]');
+    const none = { channel_id: "C1" };
+    expect(fixGroupMentionsInCall("files.completeUploadExternal", none)).toBe(none);
+  });
+
   test("other methods are not rewritten", () => {
     const params = { text: "<@U0FAKE1234:Sam>" };
     expect(fixGroupMentionsInCall("conversations.replies", params)).toBe(params);

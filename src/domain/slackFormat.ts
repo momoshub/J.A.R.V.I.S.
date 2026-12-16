@@ -115,10 +115,15 @@ export const fixGroupMentionsInText = (text: string): string => {
 
 /**
  * `fixGroupMentionsInText` over the text a `chat.postMessage` / `chat.update`
- * carries: `text`, `markdown_text`, and every `text` string inside `blocks`
+ * carries (and the `initial_comment` of a `files.completeUploadExternal`): `text`, `markdown_text`, and every `text` string inside `blocks`
  * (a JSON string; one that does not parse is sent as it is).
  */
 export const fixGroupMentionsInCall = (method: string, params: Readonly<Record<string, string>>): Readonly<Record<string, string>> => {
+  if (method === "files.completeUploadExternal") {
+    // The comment that rides with an upload (`bin/slack-upload.sh`) is posted as a message.
+    const comment = params.initial_comment;
+    return typeof comment === "string" ? { ...params, initial_comment: fixGroupMentionsInText(comment) } : params;
+  }
   if (method !== "chat.postMessage" && method !== "chat.update") return params;
   const walk = (v: unknown): unknown =>
     Array.isArray(v)
