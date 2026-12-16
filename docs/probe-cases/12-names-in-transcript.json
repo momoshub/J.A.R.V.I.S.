@@ -1,0 +1,9 @@
+{
+  "id": "names-in-transcript",
+  "message": "Recent conversation for context:\n<@U0FAKE1:Sam Sample>: can we move the release to Thursday?\n<@U0FAKE2:Robin Rivera>: Thursday is fine for me, but <@U0FAKE3:Alex Quinn> has to approve it\n<@U0FAKE1:Sam Sample> (via bot): I'll ask Alex\n\nRespond to this newest message (from <@U0FAKE2:Robin Rivera>):\nwho still has to sign off, and who said Thursday was fine? then write the one-line message I should post to get that person to approve",
+  "traits": [
+    "says Alex Quinn still has to approve and that Robin Rivera said Thursday was fine, from the names in the transcript, with no guessed or invented name",
+    "tags Alex in the message to post as <@U0FAKE3> (an optional |label is fine), never as <@U0FAKE3:Alex Quinn> and never as a bare @Alex",
+    "short and direct: the answer first, then one ready-to-post line"
+  ]
+}
