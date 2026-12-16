@@ -481,6 +481,60 @@ describe("handleMessage", () => {
     expect(seen.map((m) => m.role)).toEqual(["user", "assistant", "user", "user"]);
   });
 
+  describe("names in the turn", () => {
+    const thread = (extra?: Partial<SlackAdminPort>) => {
+      let seen: readonly PromptMessage[] = [];
+      let turn = "";
+      const lookups: string[][] = [];
+      const deps = build(fakeLlm("ok", (m) => (seen = m), (m) => (turn = m[m.length - 1]?.content ?? "")));
+      deps.slack = {
+        ...noopSlack,
+        replies: async () => [
+          slackMsg({ ts: "100.1", userId: OWNER, text: "ask <@U0FAKE0001> about it" }),
+          // not in the users table: a bot-owned user
+          slackMsg({ ts: "100.2", userId: "U0FAKE0001", text: "done, cc <@U0FAKE0002>" }),
+          slackMsg({ ts: "100.3", userId: OWNER, text: "thanks" }),
+        ],
+        resolveNames: async (ids) => {
+          lookups.push([...ids]);
+          return Object.fromEntries(ids.flatMap((id) => (id === "U0FAKE0001" ? [[id, "Fake Bot"]] : [])));
+        },
+        ...extra,
+      };
+      return { deps, seen: () => seen, turn: () => turn, lookups };
+    };
+    const ask = { channelId: "D1", slackUserId: OWNER, text: "thanks", threadTs: "100.1", messageTs: "100.3", displayName: "Kai" };
+
+    test("an unregistered bot gets its name from users.info: speaker, mention and people list", async () => {
+      const t = thread();
+      await handleMessage(t.deps, ask);
+      const msgs = t.seen();
+      expect(msgs[1]?.speakerName).toBe("Fake Bot");
+      expect(msgs[0]?.content).toBe("ask <@U0FAKE0001:Fake Bot> about it");
+      // an id Slack would not name stays bare
+      expect(msgs[1]?.content).toBe("done, cc <@U0FAKE0002>");
+      expect(t.turn()).toContain("<@U0FAKE0001> (Fake Bot)");
+      // one lookup for the ids nobody on the users table knew, not one per message
+      expect(t.lookups.flat().filter((id) => id === "U0FAKE0001").length).toBe(1);
+    });
+
+    test("a users.info failure leaves bare ids and the turn still runs", async () => {
+      const t = thread({ resolveNames: async () => Promise.reject(new Error("ratelimited")) });
+      const res = await handleMessage(t.deps, ask);
+      expect(res).toMatchObject({ kind: "reply", text: "ok" });
+      const msgs = t.seen();
+      expect(msgs[1]?.speakerName).toBeUndefined();
+      expect(msgs[0]?.content).toBe("ask <@U0FAKE0001> about it");
+      expect(t.turn()).toContain("- <@U0FAKE0001>\n");
+    });
+
+    test("a name already on the users table is not looked up", async () => {
+      const t = thread();
+      await handleMessage(t.deps, ask);
+      expect(t.lookups.flat()).not.toContain(OWNER);
+    });
+  });
+
   test("the triggering message is appended if Slack has not caught up yet", async () => {
     let seen: readonly PromptMessage[] = [];
     const deps = build(fakeLlm("ok", (m) => (seen = m)));
