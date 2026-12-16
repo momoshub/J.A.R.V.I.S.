@@ -228,6 +228,23 @@ describe("coordinator stop-rearm", () => {
   });
 });
 
+describe("coordinator stop-rearm during the facts read", () => {
+  test("a stop-rearm made while the job facts are read still leaves the worker alone", async () => {
+    const holder: { stop?: () => void } = {};
+    const s = setup(NOON, {
+      jobFacts: async () => {
+        holder.stop?.();
+        return { prs: ["merged"] };
+      },
+    });
+    holder.stop = () => s.coordinator.stopRearm("ctx_w1");
+    s.set.lapsed([watch({ id: 4 })]);
+    await s.coordinator.tick();
+    expect(s.stopped).toEqual([]);
+    expect(s.posts).toEqual([]);
+  });
+});
+
 describe("a lapsed worker watch whose work is done", () => {
   test("closes nothing new, and the idle worker is stopped so its dispatch settles", async () => {
     for (const facts of [{ prs: ["merged" as const] }, { prs: ["closed" as const] }, { journeyEnded: true }, { claimReleased: true }]) {

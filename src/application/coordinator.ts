@@ -517,8 +517,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       const job = await deps.jobFacts?.(d).catch(() => undefined);
       const done = jobDone(job);
       if (!done) continue;
-      // The facts took an await: a turn may have set a new watch on this worker meanwhile, which is then the live one.
+      // The facts took an await: a turn may have set a new watch on this worker meanwhile (the live one), or the owner may have said `stop-rearm`.
       if (deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
+      if (deps.repo.lastMark(STOP_REARM_MARK, d) !== undefined) continue;
       const stopped = await deps.stopWorker(d).catch(() => false);
       await act(words.finishedWorker(d, w.id, done, stopped));
     }
@@ -600,7 +601,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
 
     await journeysStep(now, picture);
     await ticketsStep(now, picture);
-    // Claims first: a worker Orca says has exited loses its claims (and its lapsed watch is not re-armed) in this same tick.
+    // Claims first: a worker Orca says has exited loses its claims (and its lapsed watch is left to the other steps) in this same tick.
     const gone = await claimsStep(now, dead);
     await watchesStep(now, gone);
     const prProblem = await picturePrs(now, picture).catch((e: unknown) => `open PRs not read: ${e instanceof Error ? e.message : String(e)}`);
