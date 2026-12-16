@@ -36,7 +36,7 @@ export type PrSnapshot = {
 };
 
 export type GitHubPort = {
-  /** Submit an approving review whose body is `body` (the reason - never empty) on a PR url. Never throws. */
+  /** Submit an approving review with an empty body (the reason stays in the thread) on a PR url. Never throws. */
   approve: (prUrl: string) => Promise<ApproveResult>;
   /**
    * Whether the PR merges cleanly into its base, or undefined when it cannot be read. Never throws.

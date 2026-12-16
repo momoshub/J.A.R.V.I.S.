@@ -525,7 +525,7 @@ describe("per-repo review policy", () => {
     expect(lines).toContain(`⏭️ not approving ${OTHER} - conflicts with base`);
   });
 
-  test("an up-front approval has a empty GitHub body and the reason only in the thread line", async () => {
+  test("an up-front approval has an empty GitHub body and the reason only in the thread line", async () => {
     const { deps, lines, reply } = withPolicy();
     const bodies: unknown[][] = [];
     deps.github!.approve = async (...a) => (bodies.push(a.slice(1)), { ok: true });
@@ -534,7 +534,7 @@ describe("per-repo review policy", () => {
     expect(lines.some((l) => l.startsWith(`✅ approved ${OTHER} - policy approves up front`))).toBe(true);
   });
 
-  test("an after-review approval has a empty GitHub body and the reason only in the thread line", async () => {
+  test("an after-review approval has an empty GitHub body and the reason only in the thread line", async () => {
     const { deps, lines, reply } = withPolicy();
     const bodies: unknown[][] = [];
     deps.github!.approve = async (...a) => (bodies.push(a.slice(1)), { ok: true });

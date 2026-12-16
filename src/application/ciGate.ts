@@ -32,7 +32,7 @@ import type { ApproveResult, GitHubPort, PrSnapshot } from "./github.ts";
 
 import type { Clock } from "./ports.ts";
 
-/** The body of an approval the CI watcher submits once the review was clean and the checks went green. */
+/** The thread line for an approval the CI watcher submits once the review was clean and the checks went green (GitHub gets no body). */
 const CI_CLEAN_REASON = "the review came back clean and CI is green";
 
 export type CiGateDeps = {
