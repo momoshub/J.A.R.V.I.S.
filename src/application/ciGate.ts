@@ -32,7 +32,7 @@ import type { ApproveResult, GitHubPort, PrSnapshot } from "./github.ts";
 
 import type { Clock } from "./ports.ts";
 
-/** The body of an approval the CI watcher submits once the review was clean and the checks went green. */
+/** The thread line for an approval the CI watcher submits once the review was clean and the checks went green (GitHub gets no body). */
 const CI_CLEAN_REASON = "the review came back clean and CI is green";
 
 export type CiGateDeps = {
@@ -118,7 +118,7 @@ export const createCiGate = (deps: CiGateDeps): CiGate => {
     if (snap.state !== "OPEN") return "closed";
     if (snap.decision === "CHANGES_REQUESTED" || snap.mine === "CHANGES_REQUESTED" || snap.mineApproval === "CHANGES_REQUESTED") return "blocked";
     if ((snap.mineApproval ?? snap.mine) === "APPROVED") return "already";
-    const out = await approveGuarded(deps.github, url, CI_CLEAN_REASON);
+    const out = await approveGuarded(deps.github, url);
     return out.kind === "approved" ? "approved" : out.kind === "skipped" ? { skipped: out.reason } : { error: out.error };
   };
 
