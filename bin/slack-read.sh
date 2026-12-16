@@ -44,8 +44,11 @@
 # fills in a name from memory: it once named the wrong person as the
 # author of a message. Each distinct id is looked up once with
 # users.info, the message gets a `user_name` field and every mention becomes
-# `<@U…:name>`, the same shape inbound mentions already arrive in. An id that
-# cannot be resolved stays as it is, never guessed.
+# `<@U…:name>`, the same shape the turn's own prompt uses for the trigger
+# message and every earlier message of the transcript (speaker and mentions
+# alike). The name is the display name, else the real name, else the
+# handle. An id that cannot be resolved stays as it is, never guessed. A reply
+# writes the bare `<@U…>`: the outbound formatter strips `:name`.
 #
 # A user-group tag gets the same treatment: Slack sends `<!subteam^S…>` with no
 # handle, so a model reading it guesses a `<@S…>` user mention, which pings
@@ -189,7 +192,7 @@ for line in open(os.environ["LOOKUPS"], encoding="utf-8").read().splitlines():
     except Exception:
         continue
     p = u.get("profile") or {}
-    name = p.get("display_name") or p.get("real_name") or u.get("real_name")
+    name = p.get("display_name") or p.get("real_name") or u.get("real_name") or u.get("name")
     if name:
         names[uid] = name
 try:

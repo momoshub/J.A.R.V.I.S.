@@ -90,15 +90,20 @@ export const toMrkdwn = (text: string): string => {
  */
 const GROUP_AS_USER = /<@(S[A-Z0-9]+)(?::[^<>|\n]*)?(\|[^<>\n]*)?>/g;
 const GROUP_NAMED = /<!subteam\^(S[A-Z0-9]+):[^<>|\n]*(\|[^<>\n]*)?>/g;
+/**
+ * A user tag the model copied from its context with the inbound name still in it, `<@U1:Kai>`: Slack
+ * shows that as plain text and pings nobody, so it goes back to `<@U1>`. A real `|label` is kept.
+ */
+const USER_NAMED = /<@([UW][A-Z0-9]+):[^<>|\n]*(\|[^<>\n]*)?>/g;
 const fixGroupMentions = (text: string): string =>
-  text.replace(GROUP_AS_USER, "<!subteam^$1$2>").replace(GROUP_NAMED, "<!subteam^$1$2>");
+  text.replace(GROUP_AS_USER, "<!subteam^$1$2>").replace(GROUP_NAMED, "<!subteam^$1$2>").replace(USER_NAMED, "<@$1$2>");
 
 /**
  * The group fix on text that nothing else has converted (a post a turn makes
  * itself through the Slack proxy): code, fenced or inline, is held out first.
  */
 export const fixGroupMentionsInText = (text: string): string => {
-  if (!text.includes("<@S") && !text.includes("<!subteam^")) return text;
+  if (!text.includes("<@") && !text.includes("<!subteam^")) return text;
   const held: string[] = [];
   const stash = (s: string): string => {
     held.push(s);
@@ -123,7 +128,7 @@ export const fixGroupMentionsInCall = (method: string, params: Readonly<Record<s
         : v;
   const out: Record<string, string> = { ...params };
   for (const k of ["text", "markdown_text"]) if (typeof out[k] === "string") out[k] = fixGroupMentionsInText(out[k]!);
-  if (typeof out.blocks === "string" && (out.blocks.includes("<@S") || out.blocks.includes("<!subteam^"))) {
+  if (typeof out.blocks === "string" && (out.blocks.includes("<@") || out.blocks.includes("<!subteam^"))) {
     try {
       out.blocks = JSON.stringify(walk(JSON.parse(out.blocks)));
     } catch {
@@ -162,7 +167,7 @@ export const toSlackMarkdown = (raw: string): string => {
   // written the mrkdwn way (content on the opening line, "...```" closing a
   // line) swallows that first line as its language and never closes.
   const text = normalizeFences(raw);
-  if (!text || (!text.includes("*") && !text.includes("~") && !text.includes("<@S") && !text.includes("<!subteam^"))) return text;
+  if (!text || (!text.includes("*") && !text.includes("~") && !text.includes("<@") && !text.includes("<!subteam^"))) return text;
   const held: string[] = [];
   const stash = (s: string): string => {
     held.push(s);

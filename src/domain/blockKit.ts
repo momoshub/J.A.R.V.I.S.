@@ -14,7 +14,7 @@
  * as an ordinary code block, because a malformed table is still information and
  * a silent hole in the reply is not.
  */
-import { toSlackMarkdown } from "./slackFormat.ts";
+import { fixGroupMentionsInText, toSlackMarkdown } from "./slackFormat.ts";
 
 export type Block = { type: string } & Record<string, unknown>;
 
@@ -311,10 +311,18 @@ export const toBlockMessage = (
   }
   return {
     text: fallback(prose.join("\n\n")) || " ",
-    blocks: blocks.slice(0, MAX_BLOCKS),
+    blocks: untagNames(blocks).slice(0, MAX_BLOCKS),
     plain: fallback(words.join("\n\n")) || " ",
   };
 };
+
+/** Every `text` string in a block tree with `<@U1:Name>` / `<!subteam^S1:handle>` put back to the bare tag Slack notifies. */
+const untagNames = <T>(v: T): T =>
+  (Array.isArray(v)
+    ? v.map(untagNames)
+    : v && typeof v === "object"
+      ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "text" && typeof x === "string" ? fixGroupMentionsInText(x) : untagNames(x)]))
+      : v) as T;
 
 /**
  * A reply as words for a reader that sees text, not blocks (the brain reading

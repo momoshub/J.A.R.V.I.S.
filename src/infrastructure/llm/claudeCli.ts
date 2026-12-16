@@ -147,18 +147,21 @@ export const toolOutput = (content: unknown): string => {
 /** Marks a turn an allowlisted bot posted on a person's behalf, so it is not mistaken for the person. */
 export const VIA_BOT_MARK = "via bot";
 
+/** `<@U1:Kai>`, or the bare `<@U1>` when no name was found. A reply tag is the bare form: the outbound formatter strips `:Name`. */
+const taggedSpeaker = (id: string, name?: string): string => `<@${id}${name ? `:${name}` : ""}>`;
+
 const speakerLabel = (m: PromptMessage, assistantName: string): string =>
   m.role === "assistant"
     ? assistantName
     : m.speakerId
-      ? `<@${m.speakerId}>${m.viaBot ? ` (${VIA_BOT_MARK})` : ""}`
+      ? `${taggedSpeaker(m.speakerId, m.speakerName)}${m.viaBot ? ` (${VIA_BOT_MARK})` : ""}`
       : "User";
 
 /**
  * Render the conversation window into a single print-mode prompt.
  *
  * The window ends with the user's newest turn; earlier turns are supplied as a
- * labelled transcript (speakers tagged by Slack id) so Claude Code has full
+ * labelled transcript (speakers tagged by Slack id and name) so Claude Code has full
  * continuity and knows exactly who to address and tag.
  */
 export const renderPrompt = (
@@ -169,7 +172,7 @@ export const renderPrompt = (
 
   const history = messages.slice(0, -1);
   const latest = messages[messages.length - 1]!;
-  const from = latest.speakerId ? ` (from <@${latest.speakerId}>${latest.viaBot ? `, ${VIA_BOT_MARK}` : ""})` : "";
+  const from = latest.speakerId ? ` (from ${taggedSpeaker(latest.speakerId, latest.speakerName)}${latest.viaBot ? `, ${VIA_BOT_MARK}` : ""})` : "";
 
   if (history.length === 0) {
     return `Respond to this message${from}:\n${latest.content}`;
