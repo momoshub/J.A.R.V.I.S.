@@ -209,7 +209,9 @@ export const routeBugReport = (i: BugReportInput, claims: BugClaims, filing: Bug
 };
 
 /** The owner's DM: where, what, why, the plan, and what each button does. */
-export const approvalText = (id: number, i: BugReportInput): string =>
+export const SELF_FIX_OFF_LINE = "Self-fix is off (SELF_FIX=off): approving will not start a fix turn.";
+
+export const approvalText = (id: number, i: BugReportInput, selfFix = true): string =>
   [
     `🐞 *I found a bug in myself* (#${id})`,
     `*Where:* <${i.thread}|the thread>`,
@@ -217,6 +219,7 @@ export const approvalText = (id: number, i: BugReportInput): string =>
     ...(i.summary ? [`*Cause:* ${i.summary}`] : []),
     `*Fix plan:* ${i.plan}`,
     "Approve and I start the fix. Reject and I leave it.",
+    ...(selfFix ? [] : [SELF_FIX_OFF_LINE]),
   ].join("\n");
 
 export const settledText = (id: number, i: BugReportInput, kind: "approved" | "rejected", by: string): string =>

@@ -154,6 +154,8 @@ export type CommandDeps = {
   writerClaims?: WriterClaims;
   /** The bug reports the bot raised about itself, for the `bug-report` command. */
   bugReports?: BugReportRepo;
+  /** `SELF_FIX` (unset = on): false means no bug-report fix turn starts, whoever approves. */
+  selfFix?: boolean;
   /** The inner child's queue of issues, for the open count in `inner-child`. */
   selfIssues?: SelfIssueRepo;
   /** The learning harvest's skill drafts, for the counts in `harvest`. */

@@ -270,3 +270,12 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...base, DASHBOARD_SECRET_PATH: "secret" })).toThrow("DASHBOARD_SECRET_PATH");
   });
 });
+
+describe("loadConfig: SELF_FIX", () => {
+  test("defaults on, off is read, anything else throws", () => {
+    expect(loadConfig(base).selfFix).toBe(true);
+    expect(loadConfig({ ...base, SELF_FIX: "on" }).selfFix).toBe(true);
+    expect(loadConfig({ ...base, SELF_FIX: "off" }).selfFix).toBe(false);
+    expect(() => loadConfig({ ...base, SELF_FIX: "no" })).toThrow("SELF_FIX");
+  });
+});
