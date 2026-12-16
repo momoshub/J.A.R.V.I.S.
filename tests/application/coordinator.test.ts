@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { createCoordinator, dayThreadTs, rearmWatch, rearmWorkerWatch, type CoordinatorDeps, type CoordinatorTurnRequest } from "../../src/application/coordinator.ts";
+import { createCoordinator, dayThreadTs, rearmWatch, type CoordinatorDeps, type CoordinatorTurnRequest } from "../../src/application/coordinator.ts";
 import type { FooterUsage } from "../../src/domain/usageFooter.ts";
-import { DEFAULT_PROD_REPING_MS, HOUR_MS, DAY_MS, MINUTE_MS, MAX_UNBLOCKS_PER_DAY, type BlockerFacts, type BlockerSubject, type OwnPr, type RearmRefusal, MAX_WORKER_REARMS } from "../../src/domain/coordinator.ts";
+import { DEFAULT_PROD_REPING_MS, HOUR_MS, DAY_MS, MINUTE_MS, MAX_UNBLOCKS_PER_DAY, type BlockerFacts, type BlockerSubject, type OwnPr } from "../../src/domain/coordinator.ts";
 import { PR_CLAIM_MS } from "../../src/domain/writerClaim.ts";
+import type { JobFacts } from "../../src/domain/coordinator.ts";
 import { NO_STUCK_WORK } from "../../src/domain/stuckWork.ts";
 import { createJourneyRepo } from "../../src/infrastructure/db/journeyRepo.ts";
 import { createCoordinatorRepo } from "../../src/infrastructure/db/coordinatorRepo.ts";
@@ -30,6 +31,15 @@ const watch = (over: Partial<Watch> = {}): Watch => ({
   deadlineAt: 0, nextAt: 0, state: "expired", attempts: 0, errors: 0, timeouts: 0, lastError: "", createdAt: 0, createdBy: "", writeTargets: [], parentWatchId: 0, critical: false, alert: "", successorOf: 0, replyChannel: "", replyRoot: "", replyFrom: "", replyAfter: "", ...over,
 });
 
+// A watch dep that records any write a re-arm would make. Built as a variable, so the extra members
+// pass the type check: code that still called `rearm` or `add` would land here and fail by assertion.
+const watchStub = (waiting: () => Watch[], lapsedSince: (since: number) => Watch[], writes: string[]) => ({
+  waiting,
+  lapsedSince,
+  rearm: (w: Watch) => (writes.push(`rearm #${w.id}`), { id: 999 }),
+  add: () => (writes.push("add"), { id: 999 }),
+});
+
 const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
   const db = new Database(":memory:");
   migrate(db);
@@ -43,9 +53,11 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
   const settled: { channel: string; ts: string; text: string }[] = [];
   const turns: CoordinatorTurnRequest[] = [];
   const renewed: string[] = [];
-  const rearmed: number[] = [];
   const stopped: string[] = [];
-  let refusal: RearmRefusal | undefined;
+  // Every watch write the old code could make: the coordinator has no write dep any more, so these
+  // are only here to make a re-arm that comes back show up as a recorded call, not a swallowed TypeError.
+  const watchWrites: string[] = [];
+  let facts: JobFacts | undefined;
   let stopResult = true;
   let tickets: { id: string; dispatchId: string; boundAt: number; expiresAt: number }[] = [];
   let waiting: Watch[] = [];
@@ -83,7 +95,8 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
         return { ok: true, expiresAt: clock.t + 3 * HOUR_MS };
       },
     },
-    watches: { waiting: () => waiting, lapsedSince: () => lapsed, rearm: (w) => (rearmed.push(w.id), refusal ? { refused: refusal } : { id: 99 }) },
+    watches: watchStub(() => waiting, () => lapsed, watchWrites),
+    jobFacts: async () => facts,
     stopWorker: async (d) => (stopped.push(d), stopResult),
     scan: async () => scan,
     ownPrs: async () => ({ prs }),
@@ -100,9 +113,9 @@ const setup = (start = NOON, over: Partial<CoordinatorDeps> = {}) => {
     ...over,
   });
   return {
-    coordinator, repo, journeys, clock, flags, posts, replies, updates, asked, settled, turns, renewed, rearmed, stopped,
+    coordinator, repo, journeys, clock, flags, posts, replies, updates, asked, settled, turns, renewed, stopped, watchWrites,
     set: {
-      refusal: (r: RearmRefusal | undefined) => (refusal = r),
+      facts: (f: JobFacts | undefined) => (facts = f),
       stopResult: (ok: boolean) => (stopResult = ok),
       tickets: (t: typeof tickets) => (tickets = t),
       waiting: (w: Watch[]) => (waiting = w),
@@ -181,39 +194,50 @@ describe("the tick settles what code can, and says so in one digest message", ()
     expect(s.turns).toHaveLength(1);
   });
 
-  test("a lapsed worker watch is armed again once, unless the worker is dead or already watched", async () => {
+  test("a lapsed worker watch is never armed again, whatever the job looks like (bug #72)", async () => {
+    for (const f of [undefined, {}, { prs: ["open" as const] }]) {
+      const s = setup();
+      s.set.facts(f);
+      s.set.lapsed([watch({ id: 4 })]);
+      for (let i = 0; i < 5; i++) {
+        await s.coordinator.tick();
+        s.clock.t += 13 * HOUR_MS;
+      }
+      expect(s.watchWrites).toEqual([]);
+      expect(s.stopped).toEqual([]);
+      expect(s.posts).toEqual([]);
+    }
+  });
+});
+
+describe("coordinator stop-rearm", () => {
+  test("the marked dispatch is left alone: its finished job stops nothing and says nothing, another dispatch's does", async () => {
     const s = setup();
+    s.set.facts({ prs: ["merged"] });
     s.set.lapsed([watch({ id: 4 })]);
+    s.coordinator.stopRearm("ctx_other");
     await s.coordinator.tick();
-    expect(s.rearmed).toEqual([4]);
-    expect(s.posts[0]!.text).toContain("re-armed the lapsed watch on worker ctx_w1 (#4, now #99)");
-    s.clock.t += HOUR_MS;
-    await s.coordinator.tick();
-    expect(s.rearmed).toEqual([4]);
-
-    const dead = setup();
-    dead.set.lapsed([watch({ id: 5 })]);
-    dead.set.scan({ ...NO_STUCK_WORK, tasks: [{ taskId: "task_1", runId: "run_1", title: "x", dispatchId: "ctx_w1", why: "terminal gone" }] });
-    await dead.coordinator.tick();
-    expect(dead.rearmed).toEqual([]);
-
-    const watched = setup();
-    watched.set.lapsed([watch({ id: 6 })]);
-    watched.set.waiting([watch({ id: 7, state: "waiting" })]);
-    await watched.coordinator.tick();
-    expect(watched.rearmed).toEqual([]);
+    expect(s.stopped).toEqual(["ctx_w1"]);
+    const t = setup();
+    t.set.facts({ prs: ["merged"] });
+    t.set.lapsed([watch({ id: 4 })]);
+    t.coordinator.stopRearm("ctx_w1");
+    await t.coordinator.tick();
+    expect(t.stopped).toEqual([]);
+    expect(t.posts).toEqual([]);
   });
 });
 
 describe("a lapsed worker watch whose work is done", () => {
-  test("is not armed again, and the idle worker is stopped so its dispatch settles", async () => {
-    for (const why of ["pr-merged", "pr-closed", "journey-ended", "claim-released"] as const) {
+  test("closes nothing new, and the idle worker is stopped so its dispatch settles", async () => {
+    for (const facts of [{ prs: ["merged" as const] }, { prs: ["closed" as const] }, { journeyEnded: true }, { claimReleased: true }]) {
       const s = setup();
-      s.set.refusal(why);
+      s.set.facts(facts);
       s.set.lapsed([watch({ id: 4 })]);
       await s.coordinator.tick();
       expect(s.stopped).toEqual(["ctx_w1"]);
-      expect(s.posts[0]!.text).toContain("did not re-arm the lapsed watch on worker ctx_w1 (#4)");
+      expect(s.watchWrites).toEqual([]);
+      expect(s.posts[0]!.text).toContain("the watch on worker ctx_w1 (#4) ran out and is closed for good");
       expect(s.posts[0]!.text).toContain("stopped the idle worker");
       // once a day per worker: the next tick neither asks nor stops again
       s.clock.t += HOUR_MS;
@@ -223,134 +247,73 @@ describe("a lapsed worker watch whose work is done", () => {
   });
   test("says so when Orca would not stop it", async () => {
     const s = setup();
-    s.set.refusal("pr-merged");
+    s.set.facts({ prs: ["merged"] });
     s.set.stopResult(false);
     s.set.lapsed([watch({ id: 4 })]);
     await s.coordinator.tick();
     expect(s.posts[0]!.text).toContain("could not stop the idle worker");
   });
-  test("a cancel by the owner stops no worker and says nothing about stopping it", async () => {
-    const s = setup();
-    s.set.refusal("cancelled");
-    s.set.lapsed([watch({ id: 4 })]);
-    await s.coordinator.tick();
-    expect(s.stopped).toEqual([]);
-    expect(s.posts[0]!.text).toContain("did not re-arm the lapsed watch on worker ctx_w1 (#4)");
-    expect(s.posts[0]!.text).not.toContain("idle worker");
+  test("a dead worker or one that is already watched is left to the other steps", async () => {
+    const dead = setup();
+    dead.set.facts({ prs: ["merged"] });
+    dead.set.lapsed([watch({ id: 5 })]);
+    dead.set.scan({ ...NO_STUCK_WORK, tasks: [{ taskId: "task_1", runId: "run_1", title: "x", dispatchId: "ctx_w1", why: "terminal gone" }] });
+    await dead.coordinator.tick();
+    expect(dead.stopped).toEqual([]);
+
+    const watched = setup();
+    watched.set.facts({ prs: ["merged"] });
+    watched.set.lapsed([watch({ id: 6 })]);
+    watched.set.waiting([watch({ id: 7, state: "waiting" })]);
+    await watched.coordinator.tick();
+    expect(watched.stopped).toEqual([]);
   });
-  test("the re-arm cap alone stops nothing: the work may not be done", async () => {
-    const s = setup();
-    s.set.refusal("cap");
-    s.set.lapsed([watch({ id: 4 })]);
-    await s.coordinator.tick();
-    expect(s.stopped).toEqual([]);
-    expect(s.posts[0]!.text).toContain(`already re-armed ${MAX_WORKER_REARMS} times`);
-  });
-  test("a turn that set a new watch on the worker while the facts were read leaves nothing to re-arm or stop", async () => {
+  test("a turn that set a new watch on the worker while the facts were read leaves nothing to stop", async () => {
     let looks = 0;
     const s = setup(NOON, {
       jobFacts: async () => ({ prs: ["merged"] }),
-      // empty at the first look, a live watch on the worker once the facts are in
-      watches: { waiting: () => (looks++ === 0 ? [] : [watch({ id: 9, state: "waiting" })]), lapsedSince: () => [watch({ id: 4 })], rearm: () => ({ refused: "pr-merged" }) },
+      // empty at the first looks, a live watch on the worker once the facts are in
+      watches: { waiting: () => (looks++ < 2 ? [] : [watch({ id: 9, state: "waiting" })]), lapsedSince: () => [watch({ id: 4 })] },
     });
     await s.coordinator.tick();
     expect(s.stopped).toEqual([]);
     expect(s.posts).toEqual([]);
   });
-  test("`stopRearm` on a dispatch: its lapsed watch is refused as cancelled, another dispatch's is not", async () => {
-    const seen: unknown[] = [];
+  test("unreadable facts say nothing, so nothing is stopped", async () => {
     const s = setup(NOON, {
-      jobFacts: async () => ({ prs: ["open"] }),
-      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, _d, job) => (seen.push(job), { id: 5 }) },
-    });
-    s.coordinator.stopRearm("ctx_other");
-    await s.coordinator.tick();
-    expect(seen).toEqual([{ prs: ["open"] }]);
-    s.coordinator.stopRearm("ctx_w1");
-    s.clock.t += 25 * HOUR_MS;
-    await s.coordinator.tick();
-    expect(seen[1]).toEqual({ prs: ["open"], cancelled: true });
-    // with no readable facts at all the cancel still counts
-    const t = setup(NOON, {
-      jobFacts: async () => undefined,
-      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, _d, job) => (seen.push(job), { id: 5 }) },
-    });
-    t.coordinator.stopRearm("ctx_w1");
-    await t.coordinator.tick();
-    expect(seen[2]).toEqual({ cancelled: true });
-  });
-  test("what the job facts say reaches the re-arm; unreadable facts refuse nothing", async () => {
-    const seen: unknown[] = [];
-    const s = setup(NOON, {
-      jobFacts: async () => ({ prs: ["merged"] }),
-      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, _d, job) => (seen.push(job), { id: 5 }) },
-    });
-    await s.coordinator.tick();
-    expect(seen).toEqual([{ prs: ["merged"] }]);
-    const t = setup(NOON, {
       jobFacts: async () => { throw new Error("gh down"); },
-      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, _d, job) => (seen.push(job), { id: 5 }) },
+      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })] },
     });
-    await t.coordinator.tick();
-    expect(seen).toEqual([{ prs: ["merged"] }, undefined]);
+    await s.coordinator.tick();
+    expect(s.stopped).toEqual([]);
   });
 });
 
-describe("rearmWorkerWatch: the real repo", () => {
-  const T0 = 1_000_000_000_000;
-  const mk = () => {
+describe("the lapse path against the real repo", () => {
+  test("ticking for days over expired worker watches adds no watch row", async () => {
     const db = new Database(":memory:");
     migrate(db);
-    const w = createWatchRepo(db);
-    const base = { channelId: "C1", threadTs: "1.1", slackUserId: OWNER, note: "n", check: "bun x/orca-worker-wait.ts 'ctx_w1'", everyMs: 30_000, deadlineAt: 1, createdAt: T0 };
-    return { w, base };
-  };
-  test("plain re-arms are counted by the lapses of the dispatch, and the chain stops at the cap", () => {
-    const { w, base } = mk();
-    let cur = w.add(base, T0);
-    let made = 0;
-    for (let i = 0; i < 20; i++) {
-      w.settle(cur.id, "expired", T0 + i);
-      const r = rearmWorkerWatch(w, cur, T0 + i, "ctx_w1", undefined);
-      if ("refused" in r) {
-        expect(r.refused).toBe("cap");
-        break;
-      }
-      made++;
-      cur = w.get(r.id)!;
+    const repo = createWatchRepo(db);
+    const T0 = NOON;
+    const base = { channelId: "C1", threadTs: "1.1", slackUserId: OWNER, note: "relay the PR link", check: "bun x/orca-worker-wait.ts 'ctx_w1'", everyMs: 30_000, deadlineAt: T0, createdAt: T0 };
+    const a = repo.add(base, T0);
+    const b = repo.add(base, T0);
+    repo.settle(a.id, "expired", T0);
+    repo.settle(b.id, "expired", T0);
+    const writes: string[] = [];
+    // the real repo underneath, with a recording rearm/add on top: old code would call them and add rows
+    const watches = {
+      ...watchStub(() => repo.waiting(), (since) => repo.lapsedSince(since), writes),
+      rearm: (w: Watch) => (writes.push(`rearm #${w.id}`), { id: repo.add({ ...base, deadlineAt: s.clock.t + HOUR_MS }, s.clock.t).id }),
+    };
+    const s = setup(NOON, { watches, jobFacts: async () => ({ prs: ["open"] }) });
+    for (let i = 0; i < 10; i++) {
+      await s.coordinator.tick();
+      s.clock.t += 13 * HOUR_MS;
     }
-    expect(made).toBe(MAX_WORKER_REARMS);
-  });
-  test("watches a turn set again after a fired mail never lapsed, so they do not eat the cap", () => {
-    const { w, base } = mk();
-    for (let i = 0; i < 10; i++) w.settle(w.add(base, T0).id, "fired", T0);
-    const cur = w.add(base, T0);
-    w.settle(cur.id, "expired", T0);
-    expect("id" in rearmWorkerWatch(w, cur, T0, "ctx_w1", undefined)).toBe(true);
-  });
-  test("a merged PR or a released claim refuses at once and arms nothing", () => {
-    const { w, base } = mk();
-    const old = w.add(base, T0);
-    w.settle(old.id, "expired", T0);
-    expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { prs: ["merged"] })).toEqual({ refused: "pr-merged" });
-    expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { claimReleased: true })).toEqual({ refused: "claim-released" });
-    expect(w.waiting()).toHaveLength(0);
-    expect("id" in rearmWorkerWatch(w, old, T0, "ctx_w1", { prs: ["open"] })).toBe(true);
-  });
-  test("a dropped journey or a cancel refuses at once and arms nothing; a live job still re-arms", () => {
-    const { w, base } = mk();
-    const old = w.add(base, T0);
-    w.settle(old.id, "expired", T0);
-    expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { journeyEnded: true })).toEqual({ refused: "journey-ended" });
-    expect(rearmWorkerWatch(w, old, T0, "ctx_w1", { cancelled: true })).toEqual({ refused: "cancelled" });
-    expect(w.waiting()).toHaveLength(0);
-    expect("id" in rearmWorkerWatch(w, old, T0, "ctx_w1", { prs: ["open"] })).toBe(true);
-  });
-  test("another dispatch's watches do not count", () => {
-    const { w, base } = mk();
-    for (let i = 0; i < 10; i++) w.add({ ...base, check: "bun x/orca-worker-wait.ts 'ctx_other'" }, T0);
-    const old = w.add(base, T0);
-    expect("id" in rearmWorkerWatch(w, old, T0, "ctx_w1", undefined)).toBe(true);
+    expect(writes).toEqual([]);
+    expect(db.query("SELECT COUNT(*) AS n FROM watches").get()).toEqual({ n: 2 });
+    expect(repo.waiting()).toHaveLength(0);
   });
 });
 
@@ -993,20 +956,22 @@ describe("writer claims on the tick", () => {
     expect(s.posts[0]!.text).toContain("released the claim on bug:29: its worker ctx_done is gone");
   });
 
-  test("a worker Orca says exited loses its claims and its lapsed watch is not re-armed, in the same tick", async () => {
+  test("a worker Orca says exited loses its claims and its lapsed watch is left to the other steps, in the same tick", async () => {
     const db = new Database(":memory:");
     migrate(db);
     const claims = createWriterClaimRepo(db);
-    const rearmed: string[] = [];
     const s = setup(NOON, {
       claims: { live: claims.live, release: (id, why) => claims.release(id, why, NOON), ended: async (ids) => new Set(ids.filter((d) => d === "ctx_w1")) },
-      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })], rearm: (_w, _n, d) => (rearmed.push(d), { id: 5 }) },
+      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })] },
+      // the released claim would read as a finished job, and stop the (already exited) worker
+      jobFacts: async () => ({ claimReleased: true }),
     });
     take(claims, "bug:73", "ctx_w1");
     await s.coordinator.tick();
     expect(claims.live()).toEqual([]);
     expect(claims.ofDispatch("ctx_w1")[0]).toMatchObject({ released: true, releasedWhy: "its worker is gone" });
-    expect(rearmed).toEqual([]);
+    expect(s.stopped).toEqual([]);
+    expect(s.posts.map((p) => p.text).join("\n")).not.toContain("closed for good");
   });
 
   test("Orca unreachable (the check throws) releases nothing and the tick goes on", async () => {

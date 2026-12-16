@@ -40,7 +40,7 @@ describe("coordinator command", () => {
 
   test("stop-rearm takes a dispatch id and reaches the coordinator; anything else is refused with the usage", async () => {
     const { deps, calls } = setup();
-    expect(await run(deps, "coordinator stop-rearm ctx_2dbce3064fde")).toContain("Will not re-arm");
+    expect(await run(deps, "coordinator stop-rearm ctx_2dbce3064fde")).toContain("Will leave ctx_2dbce3064fde alone");
     expect(await run(deps, "coordinator stop-rearm")).toContain("coordinator stop-rearm <ctx_...>");
     expect(await run(deps, "coordinator stop-rearm 12")).toContain("dispatch id");
     expect(await run(deps, `coordinator stop-rearm ctx_${"a".repeat(65)}`)).toContain("dispatch id");

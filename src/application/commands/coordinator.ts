@@ -30,7 +30,7 @@ export const COORDINATOR_COMMANDS: readonly CommandDef[] = [
           "  `--for <user> --thread <slack link>`: the wall is another person's (a journey someone else asked for), so the owner is asked to unblock THEM and an Approve continues in their thread, not as the owner.",
           "  routed in code: a non-prod `--kind other` blocker that is low-risk (`--reversible`, no data write, no schema change, no secret or IAM change, inside the owner's role, no owner decision, and no role, permission, auth, ticket, token, secret, approval or prod word in the sentence) is approved by me and answers `approved`; any other non-prod is put to the owner once; prod is put again until they act; prod that is urgent (incident, customer impact, or a deadline within 2h) AND low-risk (reversible, no data write, no schema change, no secret or IAM change, within the owner's role) answers `self-fix`. A fact not stated is false, `--reversible` included.",
           `- \`${prefix} coordinator fixed <key> "<what I did>"\` - report a self-fixed prod item: digest line plus one direct DM line`,
-          `- \`${prefix} coordinator stop-rearm <ctx_...>\` - the worker's job is abandoned: its \`watch worker\` is never armed again once it lapses (the daily re-arm stops for good; this only ends the re-arming, it does not stop the worker; a watch still waiting runs out on its own, \`watch cancel <id>\` ends it now). Re-arming also stops by itself when the job's PR is merged or closed (also in another repo of the org), its journey is done or dropped, or its claim is released by the worker's end or its holder`,
+          `- \`${prefix} coordinator stop-rearm <ctx_...>\` - leave this worker alone: a \`watch worker\` that lapses is closed for good (never armed again), and for this dispatch I will also not stop the worker when its job looks finished; it only ends my watching, it does not stop the worker. A watch still waiting runs out on its own, \`watch cancel <id>\` ends it now. Without it, a lapsed watch whose job is finished (PR merged or closed, also in another repo of the org; journey done or dropped; claim released) has its idle worker stopped`,
           `- \`${prefix} coordinator status\``,
         ].join("\n");
       }
@@ -54,7 +54,7 @@ export const COORDINATOR_COMMANDS: readonly CommandDef[] = [
         const dispatch = args[0] ?? "";
         if (!/^ctx_[A-Za-z0-9_-]{1,64}$/.test(dispatch)) return `\`${prefix} coordinator stop-rearm <ctx_...>\` - the dispatch id \`worker-start\` printed.`;
         coordinator.stopRearm(dispatch);
-        return `Will not re-arm the watch on ${dispatch} again. A watch still waiting on it runs out on its own (\`${prefix} watch cancel <id>\` ends it now).`;
+        return `Will leave ${dispatch} alone: its lapsed watch stays closed and I will not stop the worker. A watch still waiting on it runs out on its own (\`${prefix} watch cancel <id>\` ends it now).`;
       }
       if (sub === "blocker") {
         const read = parseBlockerArgs(args);

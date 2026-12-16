@@ -20,7 +20,9 @@
 // still fires. A bare `--past-wait` (watch rows stored before the arm time
 // existed) keeps the old behaviour: no output can pass it, so it never fires
 // idle. The same rule covers a watch re-armed after an idle hand-back: it stays
-// quiet until the worker has produced new output.
+// quiet until the worker has produced new output. A question the worker asked
+// (`ask`) after the arm time, still unanswered in the Run's mailbox, fires it as
+// waiting: --past-wait skips only the wait that existed when it was armed.
 // The reading itself is `orcaWorkerEvent` in src/domain/watch.ts; the hand-back
 // turn reads the printed line back to say which of the three happened.
 // A worker that finished or died and ended with a `worker-report` block also gets
@@ -30,6 +32,7 @@
 // the tokens its Claude transcript used, priced (src/domain/workerUsage.ts),
 // which the hand-back names and the watcher stores. Best effort and bounded,
 // so a missing transcript never holds up the hand-back.
+import { freshAskIn } from "../src/domain/orcaQuestions.ts";
 import { orcaWorkerEvent, workerEventLine } from "../src/domain/watch.ts";
 import { findWorkerReport, workerReportLine } from "../src/domain/workerReport.ts";
 import { workerUsageLine } from "../src/domain/workerUsage.ts";
@@ -50,6 +53,17 @@ if (!/^ctx_[A-Za-z0-9_-]+$/.test(id)) {
   process.exit(2);
 }
 
+const runIdOf = (shown: string): string | undefined => {
+  try {
+    const r: unknown = JSON.parse(shown);
+    const res = typeof r === "object" && r !== null ? (r as { result?: { runId?: unknown; dispatch?: { runId?: unknown } } }).result : undefined;
+    const v = res?.runId ?? res?.dispatch?.runId;
+    return typeof v === "string" && /^run_[A-Za-z0-9_-]+$/.test(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const orca = process.env.ORCA_BIN || "orca";
 let out = "";
 try {
@@ -69,7 +83,30 @@ try {
   process.exit(127);
 }
 
-const ev = orcaWorkerEvent(out, Date.now(), pastWaitAt);
+// Under `--past-wait` only the wait that existed at the arm time is skipped: a question
+// the worker asked after it (read from the Run's mailbox) still fires.
+let freshAsk: string | undefined;
+if (pastWaitAt !== undefined && pastWaitAt !== Number.MAX_SAFE_INTEGER) {
+  try {
+    const runId = runIdOf(out);
+    if (runId) {
+      const proc = Bun.spawn([orca, "orchestration", "inbox", "--run", runId, "--limit", "100", "--full", "--json"], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+      const timer = setTimeout(() => proc.kill(), TIMEOUT_MS);
+      const box = await new Response(proc.stdout).text();
+      await proc.exited;
+      clearTimeout(timer);
+      freshAsk = freshAskIn(box, id, pastWaitAt);
+    }
+  } catch (e) {
+    logAndIgnore("orca worker fresh ask")(e);
+  }
+}
+
+const ev = orcaWorkerEvent(out, Date.now(), pastWaitAt, freshAsk);
 if (ev.kind === "running") {
   console.log(`orca worker ${id} still running`);
   process.exit(1);

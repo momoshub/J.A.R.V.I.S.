@@ -155,7 +155,7 @@ no classes.
   reviewing the delta since the last reviewed head; it stops on merge or close,
   after the round cap and after an idle week (see "Review rounds" in CLAUDE.md); `orcaQuestions` reads the Orca mailbox of every Run a thread
   started a worker in (linked from the turn's tool trace as `worker-start`
-  prints it) and hands each question a worker is still blocked on to that
+  prints it, or by the writer claim bound to the dispatch) and hands each question a worker is still blocked on to that
   thread as a turn that answers it with `orca orchestration reply`, once per
   question (`orca_questions`);
   `learningHarvest` (off unless `learning_harvest` is on) reviews recent person-written turns every 30 minutes on a small model and PROPOSES facts (through `learningApproval`) and skill drafts (`skill_drafts`, its own Approve / Reject DM, written through `editAdapterFile` on approval): only public-channel turns a person typed (`turn_log.typed`) are reviewed and every proposal must quote that person's own words, a daily cap and dedupe bound it, and nothing is saved without the owner's press;
@@ -214,9 +214,8 @@ no classes.
   nothing in a session: each tick rebuilds its picture from the journeys, bound
   worker tickets, watches, the stuck-work probe, `gh pr list` and the owner's
   unanswered threads. Code settles what it can (closes a journey at 100%,
-  renews a worker ticket about to lapse under a watched worker, arms a lapsed
-  `watch worker` again, unless its job's PR is merged or closed or its claim is
-  released, or the chain has been re-armed 6 times; a finished job's idle worker is
+  renews a worker ticket about to lapse under a watched worker, closes a lapsed
+  `watch worker` for good, never armed again (bug #72); a finished job's idle worker is
   `worker-stop`ped so its dispatch settles) and the rest goes to one held turn per tick, a fresh
   session per coordinator day (the day starts when quiet hours end), run as the owner
   with the owner's role and nothing beyond it. Every action is one line of a

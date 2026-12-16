@@ -175,7 +175,7 @@ import { createBackgroundAgents, defaultRunner } from "./infrastructure/llm/back
 import { recordedOwners, recordPrThread } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
 import { createStuckSweeper } from "./application/stuckSweeper.ts";
-import { createCoordinator, rearmWatch, rearmWorkerWatch } from "./application/coordinator.ts";
+import { createCoordinator, rearmWatch } from "./application/coordinator.ts";
 import { inQuietHours } from "./domain/coordinator.ts";
 import { createCoordinatorRepo } from "./infrastructure/db/coordinatorRepo.ts";
 import { createCoordinatorPrProbe } from "./infrastructure/system/coordinatorPrProbe.ts";
@@ -800,7 +800,8 @@ const main = async () => {
   const coordinatorRepo = createCoordinatorRepo(db);
   // One writer per job: the claims a session takes before `worker-start`. Released by the `watch worker` hook when the
   // worker ends, and by the coordinator's tick for one whose worker is gone without that hook firing.
-  const writerClaims = createWriterClaims(clock, createWriterClaimRepo(db));
+  const writerClaimRepo = createWriterClaimRepo(db);
+  const writerClaims = createWriterClaims(clock, writerClaimRepo);
   const coordinatorPrProbe = createCoordinatorPrProbe({
     gh: defaultRunner(repoPath),
     authors: [config.selfPrAccounts?.author, config.githubApp.slug ? `${config.githubApp.slug}[bot]` : undefined].filter(
@@ -825,7 +826,6 @@ const main = async () => {
     watches: {
       waiting: () => watches.waiting(1000),
       lapsedSince: (since) => watches.lapsedSince(since),
-      rearm: (w, now, dispatchId, job) => rearmWorkerWatch(watches, w, now, dispatchId, job),
     },
     claims: { live: writerClaims.live, release: writerClaims.releaseId, ended: stuckWorkProbe.ended },
     jobFacts: createJobFacts({
@@ -1466,6 +1466,11 @@ const main = async () => {
         terminal: async () => {
           const env = orcaTurnEnv(await orcaTerminal.status());
           return { handle: env.ORCA_TERMINAL_HANDLE, note: env.ORCA_TERMINAL_STATUS };
+        },
+        workerHome,
+        claimThread: (dispatchId) => {
+          const live = writerClaimRepo.ofDispatch(dispatchId).find((c) => !c.released && c.claim.channelId && c.claim.threadTs);
+          return live ? { channelId: live.claim.channelId, threadTs: live.claim.threadTs, slackUserId: live.claim.actor } : undefined;
         },
         runTurn: deps.runTurn!,
         mayRun: (id) => id === config.ownerSlackId || !!users.get(id),

@@ -1,11 +1,11 @@
 /**
- * What a dispatch's job looks like from its claim and PR (the coordinator's lapsed `watch worker` re-arm reads it, see
- * `rearmPlan`): the claim bound to the dispatch is released, a journey claimed for it is done or dropped, and the PRs of the job are
+ * What a dispatch's job looks like from its claim and PR (the coordinator's lapsed `watch worker` step reads it, see
+ * `jobDone`): the claim bound to the dispatch is released, a journey claimed for it is done or dropped, and the PRs of the job are
  * merged or closed. A `branch:<name>` claim names the PR by its head branch, in the bot's own repo and in every allowed owner's repos
  * (a worker opens its PR where the code lives, e.g. a frontend repo, not only here; `gh search prs --owner`, whose `closed` covers merged too),
  * a `journey:<id>` claim by the PR links the journey carries.
  * Only a PR created after the claim was taken counts, so an earlier PR of the same journey or branch name is not this job's.
- * Anything unreadable (no claim, `gh` failing) adds no fact, so it never refuses a re-arm.
+ * Anything unreadable (no claim, `gh` failing) adds no fact, so a worker is never stopped on a guess.
  */
 import { parsePrStates, type JobFacts } from "../domain/coordinator.ts";
 import type { JourneyStatus } from "../domain/journey.ts";
