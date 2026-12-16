@@ -37,7 +37,7 @@ export type PrSnapshot = {
 
 export type GitHubPort = {
   /** Submit an approving review whose body is `body` (the reason - never empty) on a PR url. Never throws. */
-  approve: (prUrl: string, body: string) => Promise<ApproveResult>;
+  approve: (prUrl: string) => Promise<ApproveResult>;
   /**
    * Whether the PR merges cleanly into its base, or undefined when it cannot be read. Never throws.
    * Absent: approvals are not gated on conflicts.

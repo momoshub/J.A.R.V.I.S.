@@ -23,6 +23,8 @@ type World = {
   mine?: string;
   /** `approve`, `request-changes:<body>` - everything the bot submitted. */
   log: string[];
+  /** The extra arguments of every approval submitted: none, the approval has no body on GitHub. */
+  approvalArgs: unknown[][];
   unreadable: boolean;
   /** The PR conflicts with its base. */
   conflicts?: boolean;
@@ -39,8 +41,9 @@ let turns: string[];
 const fakeGithub = (): GitHubPort => ({
   whoami: async () => ({ login: "kai-at-acme", name: "Kai" }),
   reviewDecision: async () => world.decision,
-  approve: async () => {
+  approve: async (...args) => {
     world.log.push("approve");
+    world.approvalArgs.push(args.slice(1));
     world.mine = "APPROVED";
     world.decision = "APPROVED";
     return { ok: true };
@@ -57,7 +60,7 @@ const fakeGithub = (): GitHubPort => ({
 });
 
 beforeEach(() => {
-  world = { state: "OPEN", ci: GREEN, log: [], unreadable: false };
+  world = { state: "OPEN", ci: GREEN, log: [], approvalArgs: [], unreadable: false };
   now = 1_000_000;
   said = [];
   turns = [];
@@ -131,6 +134,7 @@ describe("review is gated on CI - approve-first", () => {
 
     expect(world.log).toEqual(["approve", "brain"]);
     expect(lines[1]).toStartWith(`✅ approved ${PR} - `);
+    expect(world.approvalArgs).toEqual([[]]); // no body: the reason stays in the thread
     expect(gateRows()).toHaveLength(0);
     expect(prompts[0]).not.toContain("change request ALREADY submitted");
   });
@@ -223,6 +227,7 @@ describe("review is gated on CI - approve-after", () => {
 
     expect(world.log).toEqual(["brain", "approve"]); // never before the review
     expect(lines[lines.length - 1]).toBe(`✅ approved ${PR} - the review came back clean`);
+    expect(world.approvalArgs).toEqual([[]]);
     expect(gateRows()).toHaveLength(0);
   });
 
@@ -359,7 +364,7 @@ describe("review is gated on CI - approve-after", () => {
 describe("the CI watcher is idempotent and respects the PR's state", () => {
   test("merged or closed before CI settles: no request-changes, no approval, one line", async () => {
     for (const state of ["MERGED", "CLOSED"] as const) {
-      world = { state: "OPEN", ci: RUNNING, log: [], unreadable: false };
+      world = { state: "OPEN", ci: RUNNING, log: [], approvalArgs: [], unreadable: false };
       said = [];
       const { run } = setup();
       await run("first");
@@ -445,7 +450,7 @@ describe("without a CI gate or a readable PR, review is what it was", () => {
   test("no gate wired: approve-first approves, approve-after approves after the review", async () => {
     const { deps } = setup();
     for (const flag of ["first", "after"] as const) {
-      world = { state: "OPEN", ci: RED, log: [], unreadable: false };
+      world = { state: "OPEN", ci: RED, log: [], approvalArgs: [], unreadable: false };
       await dispatchCommand({ ...deps, ciGate: undefined }, actor(), "C1", `rv ${PR} --policy ${flag}`, {
         reply: async () => {},
       });
@@ -500,6 +505,14 @@ describe("the gate's identity", () => {
     expect(await g.requestChanges(PR, fresh, "after")).toBe("submitted");
     expect(await g.approve(PR, { ...fresh, ci: GREEN })).toBe("approved");
     expect(calls).toEqual(["app:request-changes", "human:request-changes", "human:approve"]);
+  });
+
+  test("the watcher's approval has no GitHub body, its reason stays in the thread", async () => {
+    const bodies: unknown[][] = [];
+    const github: GitHubPort = { ...fakeGithub(), approve: async (...a) => (bodies.push(a.slice(1)), { ok: true }) };
+    const g = createCiGate({ github, clock: () => 1 });
+    expect(await g.approve(PR, { state: "OPEN", ci: GREEN })).toBe("approved");
+    expect(bodies).toEqual([[]]);
   });
 
   test("an app snapshot that cannot be read is no snapshot at all, so nothing is approved or watched on a guess", async () => {

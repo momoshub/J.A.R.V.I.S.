@@ -642,9 +642,8 @@ finishes the approval is decided by **asking GitHub** for the PR's review
 decision rather than inferring it - `CHANGES_REQUESTED` means no approval, and
 it says so in the thread.
 
-Every approval the bot submits carries its reason as the review body (never an empty
-approve), and the thread gets one line per PR with the verdict, the reason and the
-link. A PR that conflicts with its base is never approved - it is skipped with
+Every approval the bot submits has an empty body on GitHub (its reasoning is internal),
+and the thread gets one line per PR with the verdict, the reason and the link. A PR that conflicts with its base is never approved - it is skipped with
 "conflicts with base" - and one whose mergeability GitHub has not worked out yet is
 re-read a few times, then treated as not approvable.
 

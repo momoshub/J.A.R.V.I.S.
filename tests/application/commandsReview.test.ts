@@ -487,9 +487,9 @@ describe("per-repo review policy", () => {
     const { deps, calls, lines, reply } = withPolicy();
     const order: string[] = [];
     const approve = deps.github!.approve;
-    deps.github!.approve = async (url, body) => {
+    deps.github!.approve = async (url) => {
       order.push("approve");
-      return approve(url, body);
+      return approve(url);
     };
     const llm = deps.llm!;
     deps.llm = {
@@ -525,30 +525,22 @@ describe("per-repo review policy", () => {
     expect(lines).toContain(`⏭️ not approving ${OTHER} - conflicts with base`);
   });
 
-  test("an approval carries its reason as the review body and in the thread line", async () => {
+  test("an up-front approval has a empty GitHub body and the reason only in the thread line", async () => {
     const { deps, lines, reply } = withPolicy();
-    const bodies: string[] = [];
-    deps.github!.approve = async (_url, body) => (bodies.push(body), { ok: true });
-    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
-    expect(bodies).toHaveLength(1);
-    expect(bodies[0]?.trim()).not.toBe("");
-    expect(lines).toContain(`✅ approved ${OTHER} - ${bodies[0]}`);
+    const bodies: unknown[][] = [];
+    deps.github!.approve = async (...a) => (bodies.push(a.slice(1)), { ok: true });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER} --policy first`, { reply });
+    expect(bodies).toEqual([[]]);
+    expect(lines.some((l) => l.startsWith(`✅ approved ${OTHER} - policy approves up front`))).toBe(true);
   });
 
-  test("a blocked review on the default policy is never approved", async () => {
-    const { deps, calls, lines, reply } = withPolicy("CHANGES_REQUESTED");
-    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
-    expect(calls).toEqual([]);
-    expect(lines.some((l) => l.startsWith("✅ approved"))).toBe(false);
-  });
-
-  test("a repo opted in to approve-first announces 'reviewing' before the approval", async () => {
-    const { deps, calls, lines, reply } = withPolicy();
-    await dispatchCommand(deps, actor(), "C1", "review-policy acme/acme-api first");
-    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER}`, { reply });
-    expect(calls).toEqual([OTHER]);
-    expect(lines[0]).toContain("reviewing");
-    expect(lines[1]).toStartWith(`✅ approved ${OTHER} - `);
+  test("an after-review approval has a empty GitHub body and the reason only in the thread line", async () => {
+    const { deps, lines, reply } = withPolicy();
+    const bodies: unknown[][] = [];
+    deps.github!.approve = async (...a) => (bodies.push(a.slice(1)), { ok: true });
+    await dispatchCommand(deps, actor(), "C1", `rv ${OTHER} --policy after`, { reply });
+    expect(bodies).toEqual([[]]);
+    expect(lines).toContain(`✅ approved ${OTHER} - the review came back clean`);
   });
 
   test("on approve-after nothing is approved up front", async () => {

@@ -132,7 +132,7 @@ approve() {
     echo "already approved by $me on ${SHA:0:7}"
     return 0
   fi
-  if ! gh pr review "$PR" --approve --body "Approved: standalone review clean, CI green (${SHA:0:7})"; then
+  if ! gh pr review "$PR" --approve; then
     echo "approving PR $PR as $me failed - not merging" >&2
     return 1
   fi
