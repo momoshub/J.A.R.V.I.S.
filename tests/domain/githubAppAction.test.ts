@@ -83,6 +83,12 @@ describe("planAction request shapes", () => {
       body: "no",
     });
   });
+  test("an APPROVE review never carries a body: it is refused, not sent", () => {
+    expect(planAction({ action: "review", repo, number: 5, event: "APPROVE", body: "policy approves up front" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("no body"),
+    });
+  });
   test("pr-edit, close, reopen, merge", () => {
     expect(ok({ action: "pr-edit", repo, number: 5, title: "N" })[0]).toEqual({ method: "PATCH", path: `repos/${repo}/pulls/5`, body: { title: "N" } });
     expect(ok({ action: "pr-close", repo, number: 5 })[0]?.body).toEqual({ state: "closed" });

@@ -1354,7 +1354,8 @@ with no code change:
 ```
 bin/github-app.sh pr-create <owner/repo> --head <branch> --base <branch> --title <t> --body-file <f> [--draft]
 bin/github-app.sh comment <owner/repo> <n> <body-file>
-bin/github-app.sh review <owner/repo> <n> APPROVE|REQUEST_CHANGES|COMMENT [body-file]
+bin/github-app.sh review <owner/repo> <n> REQUEST_CHANGES|COMMENT <body-file>
+bin/github-app.sh review <owner/repo> <n> APPROVE           # an approval has no body
 bin/github-app.sh pr-edit <owner/repo> <n> [--title <t>] [--body-file <f>]
 bin/github-app.sh pr-close|pr-reopen <owner/repo> <n>
 bin/github-app.sh pr-merge <owner/repo> <n> [--method merge|squash|rebase]

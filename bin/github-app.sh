@@ -3,7 +3,8 @@
 #
 #   github-app.sh pr-create <owner/repo> --head <branch> --base <branch> --title <t> --body-file <f> [--draft]
 #   github-app.sh comment <owner/repo> <number> <body-file> [--sha <full-head-sha>]
-#   github-app.sh review <owner/repo> <number> <APPROVE|REQUEST_CHANGES|COMMENT> [body-file]
+#   github-app.sh review <owner/repo> <number> <REQUEST_CHANGES|COMMENT> <body-file>
+#   github-app.sh review <owner/repo> <number> APPROVE   (an approval has no body: a body is refused)
 #   github-app.sh pr-edit <owner/repo> <number> [--title <t>] [--body-file <f>]
 #   github-app.sh pr-close <owner/repo> <number>
 #   github-app.sh pr-reopen <owner/repo> <number>

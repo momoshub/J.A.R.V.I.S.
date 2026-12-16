@@ -98,6 +98,7 @@ describe("merge-when-green.sh", () => {
     expect(r.code).toBe(0);
     expect(r.merged).toContain(`pr merge 42 --merge --match-head-commit ${SHA}`);
     expect(r.approved).toContain("pr review 42 --approve");
+    expect(r.approved).not.toContain("--body"); // the approval has an empty body
   });
 
   test("a fast third-party pass alone is not CI: it waits for the CI check", async () => {
