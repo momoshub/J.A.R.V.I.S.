@@ -44,6 +44,8 @@ const config = (exec: Exec, started: Array<{ hostname: string; port: number; sub
   dashboardPort: 2002,
   stateRoot: join(tmpdir(), `rt-state-${crypto.randomUUID()}`),
   exec,
+  hostAddresses: () => ["127.0.0.1", "192.168.128.1"],
+  settleMs: 0,
   startBroker: ((c: { hostname: string; port: number; subnet: string }) => {
     started.push({ hostname: c.hostname, port: c.port, subnet: c.subnet });
     return { hostname: c.hostname, port: c.port, stop: () => undefined };
@@ -127,39 +129,56 @@ describe("createContainerRuntime", () => {
     expect(f.calls.filter((c) => c[0] === "rm" && c[c.length - 1] === KEEPER_NAME)).toHaveLength(1); // only the stale keeper before its restart
   });
 
-  test("a running keeper with an unbindable gateway is recycled and the broker bound again (bug 45)", async () => {
+  /** A host whose bridge is missing until `appearsAfter` says so. */
+  const hostWith = (appearsAfter: (calls: string[][]) => boolean, calls: string[][]) => () => (appearsAfter(calls) ? ["127.0.0.1", "192.168.128.1"] : ["127.0.0.1", "192.168.129.1"]);
+
+  test("a gateway address missing from every host interface: the keeper is recycled, and the broker bound once it is back (bug 81)", async () => {
     const f = fake({ network: NET_JSON(), keeper: "running" });
-    let tries = 0;
     const started: Array<{ hostname: string; port: number; subnet: string }> = [];
-    const startBroker = ((c: { hostname: string; port: number; subnet: string }) => {
-      if (++tries === 1) throw new Error("Failed to start server. Is port 2010 in use?");
-      started.push({ hostname: c.hostname, port: c.port, subnet: c.subnet });
-      return { hostname: c.hostname, port: c.port, stop: () => undefined };
-    }) as never;
-    const rt = createContainerRuntime(config(f.exec, [], { startBroker }));
+    const hostAddresses = hostWith((c) => c.some((x) => x[0] === "run" && x.includes(KEEPER_NAME)), f.calls);
+    const rt = createContainerRuntime(config(f.exec, started, { hostAddresses }));
     expect(await rt.ensure()).toBe("http://192.168.128.1:2010");
-    expect(tries).toBe(2);
     expect(started).toHaveLength(1);
-    const rmAt = f.calls.findIndex((c) => c[0] === "rm" && c.includes("--force") && c[c.length - 1] === KEEPER_NAME);
-    const runAt = f.calls.findIndex((c) => c[0] === "run" && c.includes(KEEPER_NAME));
-    expect(rmAt).toBeGreaterThan(-1);
-    expect(runAt).toBeGreaterThan(rmAt);
-    expect(f.calls.slice(runAt).some((c) => c[0] === "network" && c[1] === "inspect")).toBe(true); // fresh gateway after the recycle
+    expect(f.calls.some((c) => c[0] === "network" && c[1] === "delete")).toBe(false); // the recycle was enough
   });
 
-  test("a second bind failure after the rebuild still fails closed", async () => {
+  test("a recycle that does not bring the bridge back: the network is deleted and recreated with the same subnet, then the broker binds (bug 81)", async () => {
+    const f = fake({ network: NET_JSON(), keeper: "running" });
+    const started: Array<{ hostname: string; port: number; subnet: string }> = [];
+    const hostAddresses = hostWith((c) => c.some((x) => x[0] === "network" && x[1] === "create"), f.calls);
+    const rt = createContainerRuntime(config(f.exec, started, { hostAddresses }));
+    expect(await rt.ensure()).toBe("http://192.168.128.1:2010");
+    const joined = f.calls.map((c) => c.join(" "));
+    const del = joined.indexOf("network delete jarvis-turn-net");
+    const create = joined.indexOf("network create --internal --subnet 192.168.128.0/24 jarvis-turn-net");
+    expect(del).toBeGreaterThan(-1);
+    expect(create).toBeGreaterThan(del);
+    expect(f.calls.slice(create).some((c) => c[0] === "run" && c.includes(KEEPER_NAME))).toBe(true); // keeper started on the new network
+    expect(started).toEqual([{ hostname: "192.168.128.1", port: 2010, subnet: "192.168.128.0/24" }]);
+  });
+
+  test("the bridge never comes back: it fails closed with the real cause, not 'port in use', and never tries to bind (bug 81)", async () => {
     const f = fake({ network: NET_JSON(), keeper: "running" });
     let tries = 0;
     const startBroker = (() => {
       tries++;
       throw new Error("Failed to start server. Is port 2010 in use?");
     }) as never;
-    const rt = createContainerRuntime(config(f.exec, [], { startBroker }));
-    await expect(rt.ensure()).rejects.toThrow(/could not bind the broker on 192\.168\.128\.1:2010/);
-    expect(tries).toBe(2); // once, one retry after the recycle, no loop
-    expect(f.calls.filter((c) => c[0] === "run" && c.includes(KEEPER_NAME))).toHaveLength(1);
+    const rt = createContainerRuntime(config(f.exec, [], { startBroker, hostAddresses: () => ["127.0.0.1", "192.168.129.1"] }));
+    await expect(rt.ensure()).rejects.toThrow(/192\.168\.128\.1 of jarvis-turn-net is on no host interface/);
+    expect(tries).toBe(0);
     expect(rt.brokerUrl()).toBeUndefined();
-    expect(rt.lastError()).toMatch(/also after recycling the keeper/);
+    expect(rt.lastError()).not.toMatch(/port 2010 in use/);
+  });
+
+  test("a bind that fails while the address IS on the host says the port is taken, and does not rebuild anything", async () => {
+    const f = fake({ network: NET_JSON(), keeper: "running" });
+    const startBroker = (() => {
+      throw new Error("Failed to start server. Is port 2010 in use?");
+    }) as never;
+    const rt = createContainerRuntime(config(f.exec, [], { startBroker }));
+    await expect(rt.ensure()).rejects.toThrow(/address is on a host interface, so the port is probably taken/);
+    expect(f.calls.some((c) => (c[0] === "run" && c.includes(KEEPER_NAME)) || (c[0] === "network" && (c[1] === "delete" || c[1] === "create")))).toBe(false);
   });
 
   test("it fails closed with the reason: service down, image missing, a network that is not host-only, network not creatable", async () => {

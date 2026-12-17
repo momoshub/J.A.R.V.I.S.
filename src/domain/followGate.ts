@@ -192,7 +192,10 @@ export const outcomeOf = <T extends BufferedMessage>(
   return { action: "wait", batch: { ...batch, waited: true, dueAt: Math.min(now + s.quietMs, cap) } };
 };
 
-/** The decision used when the gate cannot be asked or its answer cannot be read. */
+/** The decision when the gate model itself failed (an error or a timeout): nobody tagged the bot, so the thread gets nothing, not a turn that may fail and apologise into it. The caller logs it. */
+export const gateFailed = (reason: string): GateDecision => ({ verdict: "skip", reason });
+
+/** The decision when the gate was off or its answer cannot be read: the main turn runs. */
 export const failOpen = (reason: string): GateDecision => ({ verdict: "reply", reason });
 
 const REASON_MAX = 160;
