@@ -923,6 +923,52 @@ describe("handleMessage", () => {
     expect(deps.threadSessions.find("C1", "200.1", "sandbox")?.sessionId).toBe("sess-2");
   });
 
+  test("a resume whose prompt carries no text is sent the hand-back's own text, not a bare resume", async () => {
+    const seen: LlmCompleteParams[] = [];
+    const deps = build({
+      complete: async (p) => {
+        seen.push({ ...p, messages: withoutTurnContext(p.messages) });
+        return "ok";
+      },
+    });
+    deps.threadSessions = createThreadSessionRepo(db);
+    deps.newSessionId = () => "sess-1";
+    const inbound = { channelId: "C1", slackUserId: OWNER, text: "hi", threadTs: "810.1", messageTs: "810.1" };
+    await handleMessage(deps, inbound);
+    // the thread holds nothing but a blank turn, and the hand-back's own row is not in it
+    const row = deps.messages.recentForThread("C1", "810.1", 10)[0]!;
+    deps.messages.recentForThread = () => [{ ...row, content: "  ", slackTs: "810.2" }];
+    await handleMessage(deps, { ...inbound, text: "the build is ready", messageTs: "810.3", keepSession: true, unprompted: true, trigger: "watch" });
+    expect(seen[1]?.session).toEqual({ id: "sess-1", resume: true, name: "jarvis-C1-810.1" });
+    expect(seen[1]?.messages.map((m) => m.content).join("\n")).toContain("the build is ready");
+  });
+
+  test("the CLI's 'No deferred tool marker' refusal is answered with a plain resume carrying the hand-back text", async () => {
+    const seen: LlmCompleteParams[] = [];
+    let calls = 0;
+    const deps = build({
+      complete: async (p) => {
+        seen.push({ ...p, messages: withoutTurnContext(p.messages) });
+        calls += 1;
+        if (calls === 2) {
+          throw new Error("claude CLI exited with code 1: Error: No deferred tool marker found in the resumed session. Either the session was not deferred");
+        }
+        return "carried on";
+      },
+    });
+    deps.threadSessions = createThreadSessionRepo(db);
+    deps.newSessionId = () => "sess-1";
+    const inbound = { channelId: "C1", slackUserId: OWNER, text: "hi", threadTs: "820.1", messageTs: "820.1" };
+    await handleMessage(deps, inbound);
+    const res = await handleMessage(deps, { ...inbound, text: "the build is ready", messageTs: "820.2", keepSession: true, unprompted: true, trigger: "watch" });
+
+    expect(res).toMatchObject({ kind: "reply", text: "carried on" });
+    expect(calls).toBe(3);
+    expect(seen[2]?.session).toEqual({ id: "sess-1", resume: true, name: "jarvis-C1-820.1" }); // same session, not abandoned
+    expect(seen[2]?.messages.map((m) => m.content).join("\n")).toContain("the build is ready");
+    expect(deps.threadSessions.find("C1", "820.1", "sandbox")?.sessionId).toBe("sess-1");
+  });
+
   test("a real failure is not swallowed as a missing session", async () => {
     let calls = 0;
     const deps = build({

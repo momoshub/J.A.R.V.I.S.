@@ -69,7 +69,7 @@ import type { CommandTickets } from "./commandTickets.ts";
 import type { PlaygroundPort } from "./commands/shared.ts";
 import { playgroundRoleRefusal } from "../domain/playground.ts";
 import type { TotpPort } from "./totp.ts";
-import { isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
+import { carriesText, isEmptyResume, isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
 import { promptFingerprint } from "../domain/promptFingerprint.ts";
 import type { ThreadSessionRepo } from "../infrastructure/db/threadSessionRepo.ts";
 import type { ThreadBriefRepo } from "../infrastructure/db/threadBriefRepo.ts";
@@ -799,22 +799,39 @@ const runTurn = async (
   // out of time in the first place. The CLI writes its session as it goes, so
   // resuming a killed one picks up everything it had already done.
   if (key && !bound) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
+  // What a resumed session is handed when the thread holds nothing new for it (a hand-back whose text Slack lags on, a
+  // stored memory without it): the turn's own text. A resume with an empty prompt is the CLI's deferred-tool path
+  // ("No deferred tool marker found in the resumed session", exit 1), which a session that was never deferred cannot take.
+  const ownText = async (): Promise<PromptMessage[]> => {
+    const text = cleanInboundText(inbound.text);
+    return text.trim() ? [{ role: "user", content: text }] : [];
+  };
+  const decorated = async (turns: PromptMessage[], fresh: boolean): Promise<PromptMessage[]> => withTurnContext(withBriefs(await named(turns), fresh));
   let raw: string;
   try {
+    let turns = bound ? buildContextWindow(unseenTurns(history, bound.lastTs), window) : cold();
+    if (bound && !carriesText(turns)) turns = await ownText();
     raw = await run({
       ...base,
-      messages: withTurnContext(withBriefs(await named(bound ? buildContextWindow(unseenTurns(history, bound.lastTs), window) : cold()), !bound)),
+      messages: await decorated(turns, !bound),
       ...(key ? { session: { id: sessionId, resume: resumed, name } } : {}),
     });
   } catch (err) {
-    // The CLI prunes its own history and a database outlives the machine it was
-    // written on, so a session that will not resume is expected, not an error to
-    // put in front of anyone: start a new one and hand it the thread cold.
-    if (!bound || !isMissingSession(err)) throw err;
-    sessionId = deps.newSessionId?.() ?? crypto.randomUUID();
-    resumed = false;
-    if (key) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
-    raw = await run({ ...base, messages: withTurnContext(withBriefs(await named(cold()), true)), session: { id: sessionId, resume: false, name } });
+    // The same refusal from a prompt that looked non-empty to us: resume plainly, with the turn's own text.
+    const plain = bound && isEmptyResume(err) ? await ownText() : [];
+    if (bound && plain.length > 0) {
+      console.log(`[session] ${sessionId} refused a bare resume, resuming it with the turn's text: ${err instanceof Error ? err.message : String(err)}`);
+      raw = await run({ ...base, messages: await decorated(plain, false), session: { id: sessionId, resume: true, name } });
+    } else {
+      // The CLI prunes its own history and a database outlives the machine it was
+      // written on, so a session that will not resume is expected, not an error to
+      // put in front of anyone: start a new one and hand it the thread cold.
+      if (!bound || !isMissingSession(err)) throw err;
+      sessionId = deps.newSessionId?.() ?? crypto.randomUUID();
+      resumed = false;
+      if (key) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
+      raw = await run({ ...base, messages: withTurnContext(withBriefs(await named(cold()), true)), session: { id: sessionId, resume: false, name } });
+    }
   }
   const reply = raw.trim();
 
