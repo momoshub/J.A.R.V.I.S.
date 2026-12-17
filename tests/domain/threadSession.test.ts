@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claudeAuthError, isClaudeAuthError, isMissingSession, isTimeout, threadSessionName, tierOf, unseenTurns } from "../../src/domain/threadSession.ts";
+import { carriesText, claudeAuthError, isEmptyResume, isClaudeAuthError, isMissingSession, isTimeout, threadSessionName, tierOf, unseenTurns } from "../../src/domain/threadSession.ts";
 import type { StoredMessage } from "../../src/domain/types.ts";
 
 const turn = (ts: string, content = ts): StoredMessage => ({
@@ -92,5 +92,18 @@ describe("isClaudeAuthError", () => {
 describe("threadSessionName", () => {
   test("names a session after the channel and thread it serves", () => {
     expect(threadSessionName("C0TEST00004", "1793875220.595309")).toBe("jarvis-C0TEST00004-1793875220.595309");
+  });
+});
+
+describe("empty resume", () => {
+  test("the CLI's deferred-marker refusal is recognised, other failures are not", () => {
+    expect(isEmptyResume(new Error("claude CLI exited with code 1: Error: No deferred tool marker found in the resumed session."))).toBe(true);
+    expect(isEmptyResume(new Error("claude CLI exited with code 1: rate limited"))).toBe(false);
+  });
+
+  test("a prompt carries text only when some message has non-blank content", () => {
+    expect(carriesText([])).toBe(false);
+    expect(carriesText([{ content: "  \n" }])).toBe(false);
+    expect(carriesText([{ content: "" }, { content: "x" }])).toBe(true);
   });
 });

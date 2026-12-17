@@ -388,6 +388,31 @@ describe("watcher", () => {
     await Bun.sleep(0); // the turn is not awaited by the tick, its failure lands just after
     expect(said[0]).toContain("could not pick the thread back up");
   });
+
+  test("a failed hand-back posts one short line, never the raw CLI error, and logs the full one", async () => {
+    add();
+    const logged: string[] = [];
+    const raw = "claude CLI exited with code 1: Error: No deferred tool marker found in the resumed session.\nat resume (cli.js:1)";
+    const w = createWatcher({
+      watches,
+      clock: () => now,
+      check: async () => ({ code: 0, output: "" }),
+      runTurn: async () => {
+        throw new Error(raw);
+      },
+      say: async (_c, text) => void (said ??= []).push(text),
+      log: (m) => void logged.push(m),
+    });
+    said = [];
+    now += EVERY;
+    await w.tick();
+    await Bun.sleep(0);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("could not pick the thread back up");
+    expect(said[0]).not.toContain("deferred");
+    expect(said[0]).not.toContain("\n");
+    expect(logged.some((l) => l.includes("No deferred tool marker"))).toBe(true);
+  });
   test("a hand-back that never ends does not hold the other watches", async () => {
     // #190 fired a turn that ran for half an hour; the tick awaited it, so #191
     // and every other due watch sat unchecked the whole time.

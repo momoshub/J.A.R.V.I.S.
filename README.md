@@ -1309,6 +1309,14 @@ own history and a committed database outlives the machine it was written on, so
 `No conversation found with session ID` means "start a fresh one and read the
 thread back in", silently. A genuine failure still surfaces.
 
+A resume is never sent an empty prompt: the CLI reads that as "continue the
+deferred tool call" and exits 1 with `No deferred tool marker found in the
+resumed session`. When the thread holds nothing new for the session (a watch
+hand-back, say) the turn's own text is sent, and if the CLI still refuses with
+that error the same session is resumed once more plainly with that text. A watch
+hand-back that cannot start says one short line in the thread; the full error
+stays in the log.
+
 ```
 //bot session          what this thread is on
 //bot session reset    drop it; the next message starts fresh

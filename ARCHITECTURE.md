@@ -79,7 +79,7 @@ no classes.
   single turn when it ends (`coalesce`; bot-started turns never merge, stop hits
   only the running turn; the owner's own message ends a running turn so it is
   read at once, `OWNER_INTERRUPT`); `threadSession` keeps one CLI session id per thread and
-  resumes it, so the model keeps its context and files between turns. Sessions
+  resumes it, so the model keeps its context and files between turns (a resume is never sent an empty prompt: the CLI would take it for a deferred-tool resume and exit 1; a watch hand-back with nothing new in the thread sends its own text, and that CLI refusal is retried once as a plain resume of the same session). Sessions
   never mix: what one thread needs another to know crosses as a `brief` (a
   short note written for the target, stored in `thread_briefs` by migration
   v34, handed to that thread's next turn inside the turn's MESSAGE so it stays
