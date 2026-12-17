@@ -16,6 +16,7 @@ import {
   addToBatch,
   capOf,
   failOpen,
+  gateFailed,
   gateLogLine,
   outcomeOf,
   type Batch,
@@ -43,7 +44,7 @@ export const GATE_TIMEOUT_MS = 20_000;
 export type FollowGateDeps<T extends BufferedMessage> = {
   settings: () => GateSettings;
   now: () => number;
-  /** Ask the cheap model about a batch. May throw; that fails open. */
+  /** Ask the cheap model about a batch. May throw; that is a skip, logged. */
   decide: (q: GateKey & { items: readonly T[] }) => Promise<GateDecision>;
   /** Run the main turn on the whole batch, oldest first. */
   run: (q: GateKey & { items: readonly T[] }) => Promise<void>;
@@ -78,16 +79,16 @@ export const createFollowGate = <T extends BufferedMessage>(deps: FollowGateDeps
     e.timer = timers.set(() => void fire(k), Math.max(0, e.batch.dueAt - deps.now()));
   };
 
-  /** Ask the model, bounded; any failure is a `reply`. */
+  /** Ask the model, bounded; an error or a timeout is a logged `skip` (an unreadable answer is still a `reply`, see `parseGateVerdict`). */
   const ask = async (k: GateKey, items: readonly T[]): Promise<GateDecision> => {
     let handle: unknown;
     const timeout = new Promise<GateDecision>((resolve) => {
-      handle = timers.set(() => resolve(failOpen(`gate timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
+      handle = timers.set(() => resolve(gateFailed(`gate timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
     });
     try {
       return await Promise.race([deps.decide({ ...k, items }), timeout]);
     } catch (err) {
-      return failOpen(`gate failed: ${err instanceof Error ? err.message : String(err)}`);
+      return gateFailed(`gate failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       timers.clear(handle);
     }

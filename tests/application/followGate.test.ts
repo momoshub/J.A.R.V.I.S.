@@ -187,7 +187,7 @@ describe("createFollowGate", () => {
     expect(t.ran[0]!.map((i) => i.text)).toEqual(["how do I", "deploy this?"]);
   });
 
-  test("a gate error fails open to reply", async () => {
+  test("a gate error is a logged skip: no turn runs, so nothing can apologise into the thread", async () => {
     const t = setup({
       verdicts: async () => {
         throw new Error("haiku is down");
@@ -195,18 +195,20 @@ describe("createFollowGate", () => {
     });
     void t.gate.submit(K, item("x"));
     await t.clock.advance(25_000);
-    expect(t.ran).toHaveLength(1);
-    expect(t.logs[0]).toContain("verdict=reply");
+    expect(t.ran).toHaveLength(0);
+    expect(t.logs[0]).toContain("verdict=skip");
     expect(t.logs[0]).toContain("haiku is down");
+    expect(t.gate.pending()).toBe(0);
   });
 
-  test("a gate that never answers times out to reply", async () => {
+  test("a gate that never answers times out to a logged skip", async () => {
     const t = setup({ verdicts: () => new Promise<GateDecision>(() => undefined), gateTimeoutMs: 20_000 });
     void t.gate.submit(K, item("x"));
     await t.clock.advance(25_000);
     expect(t.ran).toHaveLength(0);
     await t.clock.advance(20_000);
-    expect(t.ran).toHaveLength(1);
+    expect(t.ran).toHaveLength(0);
+    expect(t.logs[0]).toContain("verdict=skip");
     expect(t.logs[0]).toContain("timed out");
   });
 

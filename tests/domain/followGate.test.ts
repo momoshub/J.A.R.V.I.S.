@@ -3,6 +3,7 @@ import {
   addToBatch,
   capOf,
   failOpen,
+  gateFailed,
   formatBatchInput,
   gateApplies,
   gateRoute,
@@ -165,6 +166,9 @@ describe("parseGateVerdict", () => {
     const d = parseGateVerdict(JSON.stringify({ verdict: "skip", reason: `a\n\n  b ${"x".repeat(500)}` }));
     expect(d.reason.includes("\n")).toBe(false);
     expect(d.reason.length).toBeLessThanOrEqual(160);
+  });
+  test("gateFailed is a skip with its reason: a broken gate never starts a turn", () => {
+    expect(gateFailed("boom")).toEqual({ verdict: "skip", reason: "boom" });
   });
   test("failOpen is a reply with its reason", () => {
     expect(failOpen("boom")).toEqual({ verdict: "reply", reason: "boom" });
