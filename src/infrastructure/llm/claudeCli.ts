@@ -843,10 +843,10 @@ const AUTOCOMPACT_WINDOW_MAX = 1_000_000;
 
 /**
  * The env that makes a session auto-compact once it holds about `tokens`. The CLI takes a window, not a threshold
- * (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), and compacts `AUTOCOMPACT_BUFFER_TOKENS` below it. Empty for 0 or unset: the CLI's default.
+ * (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), and compacts `AUTOCOMPACT_BUFFER_TOKENS` below it. For 0 or unset the variable is removed (undefined), so an inherited one never reaches the turn: the CLI's default.
  */
-export const autocompactWindowEnv = (tokens: number | undefined): Record<string, string> => {
-  if (!tokens || tokens <= 0) return {};
+export const autocompactWindowEnv = (tokens: number | undefined): Record<string, string | undefined> => {
+  if (!tokens || tokens <= 0) return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined };
   const window = Math.min(AUTOCOMPACT_WINDOW_MAX, Math.max(AUTOCOMPACT_WINDOW_MIN, Math.round(tokens) + AUTOCOMPACT_BUFFER_TOKENS));
   return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) };
 };

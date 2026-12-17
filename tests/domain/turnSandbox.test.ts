@@ -208,6 +208,7 @@ describe("turn mounts and environment", () => {
   });
   test("a login that is not in the host environment is not inherited (no empty value)", () => {
     expect(containerTurnEnv({ host: { PATH: "/x" }, brokerUrl: "http://g:1", checkout: "/c" }).inheritEnv).toEqual([]);
+    expect(containerTurnEnv({ host: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "813000" }, brokerUrl: "http://g:1", checkout: "/c" }).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("813000");
   });
   test("a session id names a folder only if it is plainly one", () => {
     expect(safeStateKey("0f8fad5b-d9cb-469f-a165-70867728950e")).toBe("0f8fad5b-d9cb-469f-a165-70867728950e");

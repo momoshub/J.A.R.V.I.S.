@@ -107,8 +107,8 @@ describe("autocompactWindowEnv", () => {
     expect(autocompactWindowEnv(50_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "100000" });
   });
   test("0 or unset leaves the CLI's own default", () => {
-    expect(autocompactWindowEnv(0)).toEqual({});
-    expect(autocompactWindowEnv(undefined)).toEqual({});
+    expect(autocompactWindowEnv(0)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined });
+    expect(autocompactWindowEnv(undefined)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined });
   });
 });
 
