@@ -148,8 +148,13 @@ export const planAction = (req: ActionRequest): Plan => {
       if (!(REVIEW_EVENTS as readonly string[]).includes(event)) {
         return fail(`review event must be ${REVIEW_EVENTS.join(", ")}`);
       }
-      if (event !== "APPROVE" && !text.trim()) return fail(`a ${event} review needs a body`);
-      return done([{ method: "POST", path: `${pull}/reviews`, body: { event, ...(text.trim() ? { body: text } : {}) } }]);
+      if (event === "APPROVE") {
+        // An approval the bot posts has an empty body (its reasoning is internal); say it in a comment instead.
+        if (text.trim()) return fail("an APPROVE review carries no body: post the text as a comment");
+        return done([{ method: "POST", path: `${pull}/reviews`, body: { event } }]);
+      }
+      if (!text.trim()) return fail(`a ${event} review needs a body`);
+      return done([{ method: "POST", path: `${pull}/reviews`, body: { event, body: text } }]);
     }
     case "pr-edit": {
       const title = str(req.title).trim();

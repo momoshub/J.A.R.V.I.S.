@@ -301,10 +301,10 @@ export const shouldHandleDm = (m: RawMessage, acceptedBotIds: readonly string[] 
 const fetchDisplayName = async (client: SlackClient, userId: string): Promise<string | undefined> => {
   try {
     const res = (await client.users.info({ user: userId })) as {
-      user?: { profile?: { display_name?: string; real_name?: string }; real_name?: string };
+      user?: { profile?: { display_name?: string; real_name?: string }; real_name?: string; name?: string };
     };
     const p = res.user?.profile;
-    return p?.display_name || p?.real_name || res.user?.real_name || undefined;
+    return p?.display_name || p?.real_name || res.user?.real_name || res.user?.name || undefined;
   } catch {
     return undefined;
   }

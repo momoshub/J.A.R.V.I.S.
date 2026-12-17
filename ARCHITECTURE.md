@@ -79,7 +79,7 @@ no classes.
   single turn when it ends (`coalesce`; bot-started turns never merge, stop hits
   only the running turn; the owner's own message ends a running turn so it is
   read at once, `OWNER_INTERRUPT`); `threadSession` keeps one CLI session id per thread and
-  resumes it, so the model keeps its context and files between turns. Sessions
+  resumes it, so the model keeps its context and files between turns (a resume is never sent an empty prompt: the CLI would take it for a deferred-tool resume and exit 1; a watch hand-back with nothing new in the thread sends its own text, and that CLI refusal is retried once as a plain resume of the same session). Sessions
   never mix: what one thread needs another to know crosses as a `brief` (a
   short note written for the target, stored in `thread_briefs` by migration
   v34, handed to that thread's next turn inside the turn's MESSAGE so it stays
@@ -214,9 +214,8 @@ no classes.
   nothing in a session: each tick rebuilds its picture from the journeys, bound
   worker tickets, watches, the stuck-work probe, `gh pr list` and the owner's
   unanswered threads. Code settles what it can (closes a journey at 100%,
-  renews a worker ticket about to lapse under a watched worker, arms a lapsed
-  `watch worker` again, unless its job's PR is merged or closed or its claim is
-  released, or the chain has been re-armed 6 times; a finished job's idle worker is
+  renews a worker ticket about to lapse under a watched worker, closes a lapsed
+  `watch worker` for good, never armed again (bug #72); a finished job's idle worker is
   `worker-stop`ped so its dispatch settles) and the rest goes to one held turn per tick, a fresh
   session per coordinator day (the day starts when quiet hours end), run as the owner
   with the owner's role and nothing beyond it. Every action is one line of a

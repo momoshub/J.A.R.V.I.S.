@@ -173,9 +173,9 @@ export const createGhCli = (config: GhCliConfig = {}): GitHubPort => {
       }
     },
 
-    approve: async (prUrl: string, body: string): Promise<ApproveResult> => {
+    approve: async (prUrl: string): Promise<ApproveResult> => {
       try {
-        const { code, out, err } = await run(["pr", "review", prUrl, "--approve", "--body", body], prUrl);
+        const { code, out, err } = await run(["pr", "review", prUrl, "--approve"], prUrl);
         if (code === 0) return { ok: true };
         return { ok: false, error: firstLine(err) || firstLine(out) || `gh exited with code ${code}` };
       } catch (e) {

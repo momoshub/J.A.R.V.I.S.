@@ -51,6 +51,17 @@ export const isMissingSession = (err: unknown): boolean => {
 };
 
 /**
+ * The CLI's refusal of `--resume` with an empty prompt: it reads a bare resume as "continue the deferred tool call" and,
+ * finding none in the session, exits 1 with "No deferred tool marker found in the resumed session". The session itself is
+ * fine; the turn simply had nothing to say to it, so the caller resumes it again with the turn's own text.
+ */
+export const isEmptyResume = (err: unknown): boolean =>
+  /no deferred tool marker/i.test(err instanceof Error ? err.message : String(err ?? ""));
+
+/** Whether a prompt would carry any text at all: a resume with none is the CLI's deferred-tool path (`isEmptyResume`). */
+export const carriesText = (messages: readonly { content: string }[]): boolean => messages.some((m) => m.content.trim().length > 0);
+
+/**
  * What a resumed session has not been shown yet: everything said after the turn
  * it last saw. A thread carries on while the bot is not being spoken to, so this
  * is how those messages still reach it without replaying the whole thread.

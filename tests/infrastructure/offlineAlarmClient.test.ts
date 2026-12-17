@@ -38,8 +38,8 @@ describe("offline alarm Slack client", () => {
       },
     } as unknown as WebClient;
     const s = createOfflineAlarmSlack(c);
-    await s.schedule("C1", 1_794_123_692, offlineNotice(1_794_123_000_000));
-    await s.update("C1", "1.1", onlineNotice(1_794_123_000_000, 1_794_200_000_000));
+    await s.schedule("C1", 1_794_123_692, offlineNotice(1_794_123_000_000, "Jarvis"));
+    await s.update("C1", "1.1", onlineNotice(1_794_123_000_000, 1_794_200_000_000, "Jarvis"));
     const footers = calls.map((a) => (a.blocks as { block_id?: string; elements?: { text: string }[] }[]).at(-1));
     expect(footers.map((f) => f?.block_id)).toEqual([FOOTER_BLOCK_ID, FOOTER_BLOCK_ID]);
     expect(footers[0]?.elements?.[0]?.text).toBe("offline alarm");
