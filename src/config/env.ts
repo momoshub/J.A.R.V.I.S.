@@ -91,7 +91,8 @@ const schema = z
     // compacts near 370k, which long Slack threads hit every few hours. The CLI has no "compact at N tokens" knob, only a
     // window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), and it compacts 13k tokens below it, so the bot passes N + 13000
     // (never above the model's own window). 0 leaves the CLI default.
-    CLAUDE_AUTOCOMPACT_TOKENS: z.coerce.number().int().min(0).max(1_000_000).default(800_000),
+    // a blank line in .env (`CLAUDE_AUTOCOMPACT_TOKENS=`) is the default, not 0 (z.coerce turns "" into 0)
+    CLAUDE_AUTOCOMPACT_TOKENS: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().int().min(0).max(1_000_000).default(800_000)),
     CLAUDE_SKIP_PERMISSIONS: boolFromString(true),
     // Allow-list of every role but the owner (comma list). Empty: the built-in read-only default.
     SANDBOX_TOOLS: z.string().optional(),
