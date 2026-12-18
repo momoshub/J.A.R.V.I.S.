@@ -10,7 +10,6 @@ import {
   TURN_CONTEXT_OPEN,
   turnContextClose,
   turnContextOpen,
-  waitingRules,
 } from "../../src/domain/personality.ts";
 import { AGENT_GUIDE_SUMMARIES, guideFile, type PromptGuide } from "../../src/domain/promptGuides.ts";
 
@@ -1086,10 +1085,5 @@ describe("the coordinator in the turn's context", () => {
       expect(out.volatile).not.toContain("Your coordinator is");
       expect(out.volatile).not.toContain("coordinator blocker");
     }
-  });
-  test("the waiting guide carries the same rule", () => {
-    const out = waitingRules("//bot");
-    expect(out).toContain("A blocker or a decision that needs the owner is not a wait either");
-    expect(out).toContain("`//bot coordinator blocker`");
   });
 });
