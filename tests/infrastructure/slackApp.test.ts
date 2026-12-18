@@ -21,6 +21,7 @@ import { createBugReportRepo } from "../../src/infrastructure/db/bugReportRepo.t
 import { createCoordinatorRepo } from "../../src/infrastructure/db/coordinatorRepo.ts";
 import type { SlackAdminPort } from "../../src/application/slackAdmin.ts";
 import type { Coordinator, OwnerMessage } from "../../src/application/coordinator.ts";
+import { createThreadSessionRepo } from "../../src/infrastructure/db/threadSessionRepo.ts";
 import { createUserRepo } from "../../src/infrastructure/db/userRepo.ts";
 import { createMuteRepo, type MuteRepo } from "../../src/infrastructure/db/muteRepo.ts";
 import { createMessageRepo } from "../../src/infrastructure/db/messageRepo.ts";
@@ -118,6 +119,8 @@ const build = (opts: {
   repliesThrows?: boolean;
   /** The coordinator's `chat`, to see which messages the intake hands it. */
   coordinatorChat?: (m: OwnerMessage) => Promise<boolean>;
+  /** Per-call context limit: with it a threaded turn over it carries a `contextNotice`. */
+  contextWarnTokens?: number;
 }) => {
   const db = openDatabase(":memory:");
   const users = createUserRepo(db);
@@ -130,6 +133,7 @@ const build = (opts: {
     llm: opts.llm,
     clock: () => t++,
     ownerSlackId: OWNER,
+    ...(opts.contextWarnTokens ? { contextWarnTokens: opts.contextWarnTokens, threadSessions: createThreadSessionRepo(db) } : {}),
     ...(opts.withBriefs ? { briefs: createThreadBriefRepo(db) } : {}),
     ...(opts.mutes ? { mutes: opts.mutes } : {}),
     ...(opts.threadQueue ? { threadQueue: opts.threadQueue } : {}),
@@ -243,6 +247,50 @@ const lingeringLlm = (final: string, events: LlmStreamEvent[] = [], lingerMs = 2
     await new Promise((r) => setTimeout(r, lingerMs));
     return final;
   },
+});
+
+/** The model reports a turn whose context is far over any limit, then answers `final`. */
+const heavyLlm = (final: string, events: LlmStreamEvent[] = []): LlmPort => ({
+  complete: async () => final,
+  stream: async (p, sink) => {
+    p.onUsage?.({ model: "m", inputTokens: 10, outputTokens: 5, cacheReadTokens: 4_000_000, cacheWriteTokens: 0, costUsd: 9, durationMs: 1, calls: 8 });
+    for (const e of events) sink(e);
+    return final;
+  },
+});
+
+describe("the context notice of a thread that grew too long", () => {
+  test("is posted as its own message after the reply", async () => {
+    const r = build({ llm: heavyLlm("hello there", [{ type: "text", delta: "hello there" }]), streamUpdates: true, contextWarnTokens: 250_000 });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said).toHaveLength(1);
+    expect(String(r.said[0]?.text)).toContain("fresh thread");
+  });
+
+  test("is posted after a reply that rolled over into several messages", async () => {
+    const head = "a".repeat(10_000);
+    const tail = "b".repeat(3_000);
+    const r = build({
+      llm: heavyLlm(head + tail, [{ type: "text", delta: head }, { type: "text", delta: tail }]),
+      streamUpdates: true,
+      contextWarnTokens: 250_000,
+    });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said).toHaveLength(1);
+    expect(String(r.said[0]?.text)).toContain("fresh thread");
+  });
+
+  test("is not posted when the reply is a NO_REPLY drop", async () => {
+    const r = build({ llm: heavyLlm("NO_REPLY"), streamUpdates: false, contextWarnTokens: 250_000 });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said).toHaveLength(0);
+  });
+
+  test("is not posted under the limit", async () => {
+    const r = build({ llm: heavyLlm("hello there"), streamUpdates: false, contextWarnTokens: 900_000 });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said.map((m) => String(m.text)).join(" ")).not.toContain("fresh thread");
+  });
 });
 
 describe("createHandler agent session status", () => {
