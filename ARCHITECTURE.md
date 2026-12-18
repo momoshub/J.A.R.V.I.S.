@@ -99,8 +99,8 @@ no classes.
   (`domain/slackProxy.ts`: a fixed set of reads, and writes only into the
   turn's own channel, plus the methods the owner added with `slack-methods`,
   kept in the `slack_extra_methods` setting and passed in per call, never below
-  the built-in floor; a new post from a turn in a thread defaults to that
-  thread, `thread_ts=none` posts at the top level; `chat.update` on a message
+  the built-in floor; a new post (or a `assistant.threads.setTitle`) from a turn in a thread defaults to that
+  thread, `thread_ts=none` posts at the top level (refused for `assistant.threads.setTitle`, a title needs a thread); `chat.update` on a message
   the bot stored as an approval notice is refused, looked up in the database
   with `db/noticeLookup.ts`) and calls Slack with the
   token it holds. In an owner's turn only, every channel-scoped write (`chat.postMessage`, `files.completeUploadExternal`, `assistant.threads.setTitle`,

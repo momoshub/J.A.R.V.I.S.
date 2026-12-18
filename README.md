@@ -1023,9 +1023,9 @@ command or act on GitHub, and a command ticket cannot call Slack.
 | added by the owner | whatever `slack-methods` has added (a read, or a write locked to the turn's channel like the built-in writes, except in the owner's turn); stored in the `slack_extra_methods` setting, the built-in rows above cannot be removed |
 | files | a private file is `bin/slack-file.sh`, through `POST /api/slack/file`: Slack file urls only, and the token never follows a redirect off Slack |
 
-A `chat.postMessage` or `files.completeUploadExternal` from a turn that runs in a
-thread and names no `thread_ts` is posted into that thread; pass `thread_ts=none`
-for a deliberate top-level post (the bot removes it before calling Slack), and an
+A `chat.postMessage`, `files.completeUploadExternal` or `assistant.threads.setTitle` from a turn that runs in a
+thread and names no `thread_ts` is filled in with that thread; pass `thread_ts=none`
+for a deliberate top-level post (the bot removes it before calling Slack; `assistant.threads.setTitle` refuses it with a 400, a title needs a thread), and an
 explicit `thread_ts` is used as given.
 
 To allow another Web API method without a code change, the owner runs `X/jv slack-methods add <method> read|write [channelParam]`

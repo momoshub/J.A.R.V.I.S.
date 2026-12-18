@@ -25,11 +25,12 @@
 # in any channel named by its id, never a user id (and thread; a post there with no thread_ts lands at the top level;
 # `channels` is still refused), and chat.update works in any channel on a
 # message the bot itself wrote (checked against Slack first). Values are plain strings; `blocks` and `files` are JSON strings.
-# When the turn runs in a thread, chat.postMessage and
-# files.completeUploadExternal without `thread_ts` are posted into that thread
-# (the bot fills it in); `thread_ts=none` is the explicit opt-out for a
-# deliberate top-level post and is removed before Slack is called. An explicit
-# `thread_ts` is always kept as given.
+# When the turn runs in a thread, chat.postMessage,
+# files.completeUploadExternal and assistant.threads.setTitle without `thread_ts`
+# are posted into that thread (the bot fills it in); `thread_ts=none` is the
+# explicit opt-out for a deliberate top-level post and is removed before Slack
+# is called (assistant.threads.setTitle refuses it: a title needs a thread).
+# An explicit `thread_ts` is always kept as given.
 # Downloading a private file is slack-file.sh, uploading one slack-upload.sh.
 #
 # Endpoint: JARVIS_SLACK_API_URL (the bot sets it), else the loopback dashboard
