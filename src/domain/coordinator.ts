@@ -96,11 +96,13 @@ export type Words = {
 const REFUSAL_EN: Readonly<Record<JobDone, string>> = {
   "pr-merged": "its PR is merged",
   "pr-closed": "its PR is closed",
+  "journey-ended": "its journey is done or dropped",
   "claim-released": "its claim is released",
 };
 const REFUSAL_VI: Readonly<Record<JobDone, string>> = {
   "pr-merged": "PR của nó đã merge",
   "pr-closed": "PR của nó đã đóng",
+  "journey-ended": "journey của nó đã xong hoặc đã bỏ",
   "claim-released": "claim của nó đã được nhả",
 };
 
@@ -290,10 +292,12 @@ export type JobFacts = {
   readonly prs?: readonly ("open" | "merged" | "closed")[];
   /** The job had a claim bound to this dispatch and it has been released: the work was handed in or called off. */
   readonly claimReleased?: boolean;
+  /** A journey claimed for this dispatch (`journey:<id>`) is `done` or `dropped`: the job was finished or called off, whatever its claim and PRs say. */
+  readonly journeyEnded?: boolean;
 };
 
-/** Why a lapsed worker watch's job counts as done: its PR merged or closed, or its claim released. */
-export type JobDone = "pr-merged" | "pr-closed" | "claim-released";
+/** Why a lapsed worker watch's job counts as done: its PR merged or closed, its journey done or dropped, or its claim released. */
+export type JobDone = "pr-merged" | "pr-closed" | "journey-ended" | "claim-released";
 
 export type RearmPlan = {
   /** When the new watch runs out. */
@@ -330,11 +334,12 @@ export const parsePrStates = (stdout: string, since?: number): ("open" | "merged
 
 /**
  * Whether the job a lapsed worker watch followed is finished: none of its PRs still open (merged wins over closed), or its
- * claim released. Unknown facts say nothing, so they never count as done.
+ * journey done or dropped, or claim released. Unknown facts say nothing, so they never count as done.
  */
 export const jobDone = (job: JobFacts | undefined): JobDone | undefined => {
   const prs = job?.prs ?? [];
   if (prs.length > 0 && !prs.includes("open")) return prs.includes("merged") ? "pr-merged" : "pr-closed";
+  if (job?.journeyEnded) return "journey-ended";
   return job?.claimReleased ? "claim-released" : undefined;
 };
 
