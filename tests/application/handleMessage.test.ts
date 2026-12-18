@@ -7,6 +7,7 @@ import { handleMessage, typedByActor, typedByPerson, type HandleMessageDeps } fr
 import type { LlmPort } from "../../src/application/ports.ts";
 import type { PromptMessage } from "../../src/domain/types.ts";
 import type { SlackAdminPort, SlackMessage } from "../../src/application/slackAdmin.ts";
+import { createJourneyRepo } from "../../src/infrastructure/db/journeyRepo.ts";
 import { createThreadSessionRepo } from "../../src/infrastructure/db/threadSessionRepo.ts";
 import type { LlmCompleteParams } from "../../src/application/ports.ts";
 import { readyMessage } from "../../src/domain/watch.ts";
@@ -209,6 +210,61 @@ describe("handleMessage", () => {
     });
     const res = await handleMessage(deps, { channelId: "C1", slackUserId: OWNER, text: "ping" });
     expect(res).toEqual({ kind: "reply", text: "Done.", usage });
+  });
+
+  describe("a thread whose context has grown", () => {
+    const heavy = {
+      model: "claude-opus-5-5",
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 4_000_000,
+      cacheWriteTokens: 0,
+      costUsd: 9.5,
+      durationMs: 1000,
+      calls: 8,
+    };
+    const inThread = { channelId: "C1", slackUserId: OWNER, text: "ping", threadTs: "700.1", messageTs: "700.2" };
+    const heavyDeps = () => {
+      const deps = build({
+        complete: async (p) => {
+          p.onUsage?.(heavy);
+          return "Done.";
+        },
+      });
+      deps.threadSessions = createThreadSessionRepo(db);
+      deps.journeys = createJourneyRepo(db);
+      return deps;
+    };
+    const journey = { title: "t", status: "doing" as const, area: "", channelId: "C1", threadTs: "700.1", permalink: "", prs: [], progress: 0, now: "", next: "", createdBy: OWNER };
+
+    test("is told to move to a fresh thread once a call's context passes the limit", async () => {
+      const deps = heavyDeps();
+      deps.contextWarnTokens = 250_000;
+      const res = await handleMessage(deps, inThread);
+      expect(res.kind === "reply" && res.text).toContain("Done.");
+      expect(res.kind === "reply" && res.text).toContain("fresh thread");
+      expect(res.kind === "reply" && res.text).toContain("500k tokens");
+    });
+
+    test("gets no notice under the limit or with the check off", async () => {
+      const under = heavyDeps();
+      under.contextWarnTokens = 600_000;
+      expect(await handleMessage(under, inThread)).toMatchObject({ kind: "reply", text: "Done." });
+      const off = heavyDeps();
+      expect(await handleMessage(off, inThread)).toMatchObject({ kind: "reply", text: "Done." });
+    });
+
+    test("the turn's cost lands on the thread's open journey, and on no other", async () => {
+      const deps = heavyDeps();
+      const mine = deps.journeys!.add(journey, 1);
+      const other = deps.journeys!.add({ ...journey, threadTs: "999.1" }, 1);
+      const closed = deps.journeys!.add({ ...journey, status: "done" }, 1);
+      await handleMessage(deps, inThread);
+      const notes = (id: number) => deps.journeys!.events(id).filter((e) => e.kind === "note").map((e) => e.text);
+      expect(notes(mine.id)).toEqual(["turn $9.50 · ctx 500k · cache read 4M · 8 calls"]);
+      expect(notes(other.id)).toEqual([]);
+      expect(notes(closed.id)).toEqual([]);
+    });
   });
 
   test("persists both the user and assistant turns", async () => {

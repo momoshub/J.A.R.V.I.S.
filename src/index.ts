@@ -867,6 +867,7 @@ const main = async () => {
     botInfo: () => ({ botName: profile().name, model: modelLabel(config) }),
     commandLog,
     usage,
+    contextWarnTokens: config.contextWarnTokens,
     turns,
     watches,
     follows,

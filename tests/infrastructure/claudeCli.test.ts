@@ -1732,6 +1732,7 @@ describe("usageOf", () => {
       cacheWriteTokens: 14216,
       costUsd: 0.119019,
       durationMs: 2557,
+      calls: 1,
     });
   });
 
