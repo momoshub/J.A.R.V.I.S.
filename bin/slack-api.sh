@@ -27,7 +27,7 @@
 # message the bot itself wrote (checked against Slack first). Values are plain strings; `blocks` and `files` are JSON strings.
 # When the turn runs in a thread, chat.postMessage,
 # files.completeUploadExternal and assistant.threads.setTitle without `thread_ts`
-# are posted into that thread (the bot fills it in); `thread_ts=none` is the
+# are set to that thread (the bot fills it in); `thread_ts=none` is the
 # explicit opt-out for a deliberate top-level post and is removed before Slack
 # is called (assistant.threads.setTitle refuses it: a title needs a thread).
 # An explicit `thread_ts` is always kept as given.
