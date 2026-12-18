@@ -17,7 +17,9 @@ import { createBackgroundWatch } from "../../src/application/backgroundWatch.ts"
 import { createCommandTickets, type CommandTickets } from "../../src/application/commandTickets.ts";
 import { createBackgroundJobRepo } from "../../src/infrastructure/db/backgroundJobRepo.ts";
 import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo.ts";
-import { toolPolicyFor } from "../../src/domain/toolPolicy.ts";
+import { mayUseOrca, toolPolicyFor } from "../../src/domain/toolPolicy.ts";
+import { staticBook } from "../../src/domain/roles.ts";
+import { PERM } from "../../src/domain/permissions.ts";
 import { turnSandboxFor } from "../../src/domain/turnSandbox.ts";
 import { playgroundContextLine } from "../../src/domain/playground.ts";
 import { coordinatorContextLine } from "../../src/domain/coordinator.ts";
@@ -1342,8 +1344,12 @@ describe("handleMessage: the owner's playground", () => {
 
   test("a non-owner role holding tools:orca gets no coordinator line: `coordinator` is the owner's alone", async () => {
     const other = setup({ on: false });
-    other.deps.users.upsert?.({ slackId: "U0ADMIN0001", role: "admin", displayName: "Ada", addedBy: "system", createdAt: 0 });
-    await handleMessage({ ...other.deps, coordinatorName: "Testco" }, { ...ask, slackUserId: "U0ADMIN0001" });
+    const roles = staticBook([{ name: "orcaer", rank: 50, description: "test", enabled: true, grants: [PERM.orca], deniedTools: [] }]);
+    expect(mayUseOrca("orcaer", roles)).toBe(true);
+    other.deps.users.upsert?.({ slackId: "U0ADMIN0001", role: "orcaer", displayName: "Ada", addedBy: "system", createdAt: 0 });
+    const res = await handleMessage({ ...other.deps, roles, coordinatorName: "Testco" }, { ...ask, slackUserId: "U0ADMIN0001" });
+    expect(res.kind).toBe("reply");
+    expect(other.seen.raw).toContain("this turn's context");
     expect(other.seen.raw).not.toContain("Testco");
   });
 
