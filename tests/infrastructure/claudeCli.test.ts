@@ -6,6 +6,7 @@ import {
   backgroundCutOffNotice,
   OWNER_FALLBACK_COOLDOWN_MS,
   OWNER_FALLBACK_LINE,
+  autocompactWindowEnv,
   createClaudeCliLlm,
   isReactCall,
   payerOf,
@@ -99,7 +100,30 @@ const fakeBin = (script: string): string => {
   return path;
 };
 
+describe("autocompactWindowEnv", () => {
+  test("asks for a window 13k above the wanted compaction point, within what the CLI accepts", () => {
+    expect(autocompactWindowEnv(200_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "213000" });
+    expect(autocompactWindowEnv(990_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" });
+    expect(autocompactWindowEnv(50_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "100000" });
+  });
+  test("0 or unset leaves the CLI's own default", () => {
+    // toStrictEqual: toEqual treats an undefined property as missing, and the key's presence is what removes an inherited value at spawn
+    expect(autocompactWindowEnv(0)).toStrictEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined });
+    expect(autocompactWindowEnv(undefined)).toStrictEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined });
+    expect("CLAUDE_CODE_AUTO_COMPACT_WINDOW" in autocompactWindowEnv(0)).toBe(true);
+  });
+});
+
 describe("createClaudeCliLlm", () => {
+  test("the spawned CLI gets the compaction window from the config, and none when it is off", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\nR="window=\${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-none}"\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$R\\"}"`,
+    );
+    const ask = { system: "sys", messages: [{ role: "user" as const, content: "hi" }] };
+    expect(await createClaudeCliLlm({ binPath: bin, autocompactTokens: 200_000 }).complete(ask)).toBe("window=213000");
+    expect(await createClaudeCliLlm({ binPath: bin, autocompactTokens: 0 }).complete(ask)).toBe("window=none");
+  });
+
   test("parses the result field from json output", async () => {
     const bin = fakeBin(
       `#!/usr/bin/env bash\ncat > /dev/null\necho '{"type":"result","subtype":"success","is_error":false,"result":"At your service."}'`,
