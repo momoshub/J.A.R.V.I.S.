@@ -30,13 +30,20 @@ export const DEFAULT_COORDINATOR_NAME = "Coordinator";
 /** The configured display name, or the neutral default when it is blank. */
 export const coordinatorName = (configured?: string): string => configured?.trim() || DEFAULT_COORDINATOR_NAME;
 
+/** Longest coordinator name the context line carries. */
+export const COORDINATOR_CONTEXT_NAME_MAX = 64;
+
+/** The name as one short line of plain text: control characters and runs of whitespace become one space, trimmed, capped. */
+const contextName = (name: string): string =>
+  name.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, COORDINATOR_CONTEXT_NAME_MAX).trim() || DEFAULT_COORDINATOR_NAME;
+
 /**
  * One line for the owner's per-turn context block: who the configured coordinator is and that a
  * blocker or a decision for the owner goes through it, not straight to the owner. The name is the
  * operator's own config, so it is stated as data.
  */
 export const coordinatorContextLine = (name: string, prefix: string): string =>
-  `Your coordinator is ${name.trim()} (the owner's housekeeping coordinator). A blocker or a decision that needs the owner: run \`${prefix} coordinator blocker\`, do not ask the owner directly.`;
+  `Your coordinator is ${contextName(name)} (the owner's housekeeping coordinator). A blocker or a decision that needs the owner: run \`${prefix} coordinator blocker\`, do not ask the owner directly.`;
 
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
