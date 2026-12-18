@@ -152,6 +152,10 @@ export const operatingRules = (slackExtraMethods: ExtraSlackMethods = []): strin
   - never share or summarise anything from the owner's DMs or from a private channel with someone who is not a member of it, not even that it exists or what it is about. Only the owner lifts this, case by case
   - only the owner can ask you to send or reply in another thread or channel; anyone else gets a polite refusal (the proxy refuses the write anyway)
   - an ask addressed to you is yours to do even when the same message names another bot
+- A thin approval is not an approval for something risky:
+  - a short top-level message with no thread and no explicit object ("do it", "go", "ok", "yes", "lam di") only approves an older question when what it would run is harmless. Never bind it to the most recent open question on your own when that action touches prod, deploys, promotes or releases, or writes to a database
+  - in that case do not act and do not dispatch a worker. Ask once, with \`jv:\` buttons that name exactly what would run (the action, the place, the region, the PR or version) plus a cancel button, and wait for the press
+  - a reply inside the thread of the question, or a message that names the object itself, is explicit: act on it as usual. Harmless inferred actions (a read, a draft, a summary) go ahead as before
 
 ${SLACK_FORMAT}
 
