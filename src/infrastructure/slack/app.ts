@@ -655,6 +655,9 @@ export const createHandler =
     let discardStatus = false;
     // How the closing reply ended, logged once in `finally` (set on every path past `respond`).
     let closingOutcome: ClosingOutcome | undefined;
+    // The thread-too-long heads-up of a reply that really posts: its own message after the reply (never part of the
+    // reply's text, which silence detection reads, and never lost to a reply that rolled over into several messages).
+    let noticeDue: string | undefined;
     let closingPosts = 0;
     let closingLength = 0;
     try {
@@ -738,6 +741,7 @@ export const createHandler =
         return dropQuiet(msg, parts, log);
       }
       const replyText = closing.text;
+      noticeDue = result.kind === "reply" ? result.contextNotice : undefined;
       const fail = (e: unknown) => log(`collapse failed: ${e instanceof Error ? e.message : String(e)}`);
       const tidy = (text: string, withTail: boolean, asWords = false) => {
         const tailFooter = withTail ? footer : undefined;
@@ -872,6 +876,7 @@ export const createHandler =
         discardStatus = true;
       }
     } catch (err) {
+      noticeDue = undefined;
       log(`respond failed: ${err instanceof Error ? err.message : String(err)}`);
       // Not `started`: an armed-but-unfired placeholder is the exact case that
       // leaves a stray card behind, and only finishing cancels its timer.
@@ -897,6 +902,7 @@ export const createHandler =
       if (closingOutcome) {
         log(closingLogLine({ outcome: closingOutcome, channel: msg.channelId, thread: msg.threadTs, ticket: turnTicket, ownPosts: closingPosts, replyLength: closingLength }));
       }
+      if (noticeDue) await msg.say({ text: toMrkdwn(noticeDue), thread_ts: msg.threadTs }).catch(logAndIgnore("context notice"));
       if (turnTicket) deps.selfPosts?.clear(turnTicket);
       // The one place the status message ends (`abandon` already discarded it on an ignored turn, and
       // ending twice does nothing): by now it is known whether the reply is kept.
