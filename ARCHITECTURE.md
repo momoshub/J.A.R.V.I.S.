@@ -121,7 +121,8 @@ no classes.
   exactly one `closing reply outcome=<posted|dropped-own-post|dropped-no-reply|dropped-silence-note|stream-rewritten>
   channel= thread= ticket= own_posts= reply_length=` line (`closingLogLine`, written from the handler's `finally`
   through `activity.line`, the sink of `logs/activity-*.log`; `ticket` is only the first 8 characters of the
-  turn ticket, which is a bearer token). Files go through
+  turn ticket, which is a bearer token). A turn addressed to the bot that ends in `NO_REPLY` with `own_posts=0` on a message that
+  asks for something is not left silent: the handler runs it once more with `OWED_ANSWER_STEER` (`owedAnswerLost`, `domain/silence.ts`) and logs `owed answer lost`; the first turn's stream is taken back before the retry, which streams on a fresh one, and the closing line then ends `retried=1`. Files go through
   `/api/slack/file`. `slack-read`, `slack-react`, `slack-file` and `slack-upload`
   are built on it.
 - **Commands from the brain.** The brain runs real commands through

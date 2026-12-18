@@ -43,8 +43,10 @@ export const closingLogLine = (f: {
   readonly ticket: string | undefined;
   readonly ownPosts: number;
   readonly replyLength: number;
+  /** The turn ended silent on a message that owed an answer and was run once more. */
+  readonly retried?: boolean;
 }): string =>
-  `closing reply outcome=${f.outcome} channel=${f.channel} thread=${f.thread ?? "-"} ticket=${f.ticket ? f.ticket.slice(0, 8) : "-"} own_posts=${f.ownPosts} reply_length=${f.replyLength}`;
+  `closing reply outcome=${f.outcome} channel=${f.channel} thread=${f.thread ?? "-"} ticket=${f.ticket ? f.ticket.slice(0, 8) : "-"} own_posts=${f.ownPosts} reply_length=${f.replyLength}${f.retried ? " retried=1" : ""}`;
 
 const answerOf = (raw: string): { ok: boolean; ts?: string } => {
   try {

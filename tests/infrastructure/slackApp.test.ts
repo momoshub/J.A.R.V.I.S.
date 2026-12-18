@@ -2238,6 +2238,125 @@ describe("createHandler marks what people typed, for the linked-thread relay", (
   });
 });
 
+describe("createHandler runs a turn once more when NO_REPLY left an owed answer (bug #92)", () => {
+  const ASK = "can you check whether staging is green?";
+  const ANSWER = "Staging is green.";
+  /** A model whose n-th call streams `scripts[n]` (its text, then returned as the reply); calls past the script repeat the last one. */
+  const scripted = (scripts: string[], prompts: string[] = []): LlmPort => {
+    let n = 0;
+    const next = (): string => scripts[Math.min(n++, scripts.length - 1)] ?? "";
+    return {
+      complete: async (p) => {
+        prompts.push(p.messages.at(-1)?.content ?? "");
+        return next();
+      },
+      stream: async (p, sink) => {
+        prompts.push(p.messages.at(-1)?.content ?? "");
+        const text = next();
+        sink({ type: "text", delta: text });
+        return text;
+      },
+    };
+  };
+  const typed = <T extends Incoming>(m: T): T => ({ ...m, typed: true });
+  const allText = (r: { updates: Record<string, unknown>[]; said: { text: string }[]; rec: Recorded }) =>
+    JSON.stringify([r.updates, r.said, r.rec.appends.filter((a) => (a as { markdown_text?: string }).markdown_text !== undefined).slice(1)]);
+
+  test("a typed, non-followed ask that ended in NO_REPLY is run again, the answer replaces it and the sentinel never reaches the thread", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["Looking now.\nNO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(r.opened()).toBe(2);
+    // turn 1's stream is taken back before the retry, turn 2 streams on a fresh one
+    expect(r.deletes).toContain("222.2");
+    const appended = r.rec.appends.map((a) => (a as { markdown_text?: string }).markdown_text ?? "");
+    expect(appended).toEqual(["Looking now.\nNO_REPLY", ANSWER]);
+    // the closing code sees turn 2 only: its message carries the answer, nothing of turn 1
+    const finalUpdate = r.updates.at(-1) as { ts: string; text: string };
+    expect(finalUpdate.ts).toBe("222.3");
+    expect(finalUpdate.text).toContain(ANSWER);
+    expect(JSON.stringify(r.updates)).not.toContain("NO_REPLY");
+    expect(r.said).toHaveLength(0);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("[internal]");
+    const line = r.logs.find((l) => l.startsWith("closing reply outcome="));
+    expect(line).toContain("outcome=posted");
+    expect(line).toContain(`reply_length=${ANSWER.length}`);
+    expect(line).toContain("retried=1");
+    expect(r.logs.some((l) => l.startsWith("owed answer lost"))).toBe(true);
+  });
+
+  test("a retry that is silent again is dropped: no third call, nothing left in the thread", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY"], prompts), streamUpdates: true });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(prompts).toHaveLength(2);
+    expect(r.said).toHaveLength(0);
+    expect(r.updates).toHaveLength(0);
+    // both streams' messages are gone
+    expect(r.deletes).toEqual(expect.arrayContaining(["222.2", "222.3"]));
+    const line = r.logs.find((l) => l.startsWith("closing reply outcome="));
+    expect(line).toMatch(/outcome=dropped-(no-reply|silence-note)/);
+    expect(line).toContain("retried=1");
+  });
+
+  test("a retry works without streaming too: the answer is posted and the sentinel is not", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: false });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(prompts).toHaveLength(2);
+    expect(r.said.map((m) => m.text).join("\n")).toContain(ANSWER);
+    expect(allText(r)).not.toContain("NO_REPLY");
+  });
+
+  test("a followed thread is never run again", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle({ ...typed(r.msg(ASK, "000.9")), following: true });
+    expect(prompts).toHaveLength(1);
+    expect(r.said).toHaveLength(0);
+    expect(r.logs.some((l) => l.startsWith("owed answer lost"))).toBe(false);
+    expect(r.logs.find((l) => l.startsWith("closing reply outcome="))).not.toContain("retried");
+  });
+
+  test("a turn that is not typed (a button, a reaction) is never run again", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle(r.msg(ASK, "000.9"));
+    expect(prompts).toHaveLength(1);
+    expect(r.said).toHaveLength(0);
+  });
+
+  test("a message that asks for nothing is not run again", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle(typed(r.msg("thanks!", "000.9")));
+    expect(prompts).toHaveLength(1);
+  });
+
+  test("a turn that posted its own answer is never run again", async () => {
+    const prompts: string[] = [];
+    const selfPosts = createSelfPosts();
+    const llm: LlmPort = {
+      complete: async () => "NO_REPLY",
+      stream: async (p, sink) => {
+        prompts.push(p.messages.at(-1)?.content ?? "");
+        if (p.runTicket)
+          selfPosts.record(p.runTicket, "000.9", {
+            method: "chat.postMessage",
+            params: { channel: "C1", thread_ts: "000.9", text: ANSWER },
+            answer: JSON.stringify({ ok: true, ts: "333.3" }),
+          });
+        sink({ type: "text", delta: "NO_REPLY" });
+        return "NO_REPLY";
+      },
+    };
+    const r = build({ llm, streamUpdates: true, selfPosts, stored: { "333.3": { text: ANSWER } } });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(prompts).toHaveLength(1);
+  });
+});
+
 describe("a muted thread", () => {
   const llm = (calls: unknown[]): LlmPort => ({
     complete: async (p) => {
