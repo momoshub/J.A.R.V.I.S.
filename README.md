@@ -31,7 +31,7 @@ The codebase is generic - the bot's identity (name, persona, labels) lives in th
 
 ## Quickstart
 
-1. **Create the Slack app** from [`slack-app-manifest.yaml`](./slack-app-manifest.yaml) (api.slack.com/apps -> Create New App -> From a manifest). It enables Socket Mode and carries the scopes, events and slash commands the code uses. Rename the app and the slash commands if you change `SLASH_COMMAND`.
+1. **Create the Slack app** from [`slack-app-manifest.yaml`](./slack-app-manifest.yaml) (api.slack.com/apps -> Create New App -> From a manifest). It enables Socket Mode and carries the scopes, events and slash commands the code uses. Rename the app and the slash commands if you change `SLASH_COMMAND`. An app created before `assistant:write` and the assistant view were added to the manifest must add both and reinstall to the workspace, or `assistant.threads.setTitle` answers `missing_scope`.
 2. **Get the tokens**: install the app to the workspace and copy the Bot User OAuth Token (`xoxb-...`); under Basic Information -> App-Level Tokens create one with `connections:write` (`xapp-...`).
 3. **Install and configure**: `bun run setup`, then `cp .env.example .env` and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `OWNER_SLACK_ID` (your own member id: profile -> three dots -> Copy member ID) and, for the CLI brain, `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
 4. **Seed the owner**: `bun run db:seed` writes `OWNER_SLACK_ID` into the database as `owner` (it is also done at every boot, and safe to repeat).
@@ -1018,14 +1018,14 @@ command or act on GitHub, and a command ticket cannot call Slack.
 | | methods |
 |---|---|
 | read, any channel | `conversations.history`, `conversations.replies`, `conversations.info`, `conversations.list` (public channels), `conversations.join` (public channels), `users.info`, `usergroups.list` |
-| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal` |
-| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
+| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal`, `assistant.threads.setTitle` |
+| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, `assistant.threads.setTitle`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
 | added by the owner | whatever `slack-methods` has added (a read, or a write locked to the turn's channel like the built-in writes, except in the owner's turn); stored in the `slack_extra_methods` setting, the built-in rows above cannot be removed |
 | files | a private file is `bin/slack-file.sh`, through `POST /api/slack/file`: Slack file urls only, and the token never follows a redirect off Slack |
 
-A `chat.postMessage` or `files.completeUploadExternal` from a turn that runs in a
-thread and names no `thread_ts` is posted into that thread; pass `thread_ts=none`
-for a deliberate top-level post (the bot removes it before calling Slack), and an
+A `chat.postMessage`, `files.completeUploadExternal` or `assistant.threads.setTitle` from a turn that runs in a
+thread and names no `thread_ts` is filled in with that thread; pass `thread_ts=none`
+for a deliberate top-level post (the bot removes it before calling Slack; `assistant.threads.setTitle` refuses it with a 400, a title needs a thread), and an
 explicit `thread_ts` is used as given.
 
 To allow another Web API method without a code change, the owner runs `X/jv slack-methods add <method> read|write [channelParam]`
