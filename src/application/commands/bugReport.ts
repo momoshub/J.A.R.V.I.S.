@@ -25,6 +25,9 @@ import { parseMessageLink } from "../../domain/slackLinks.ts";
 import { lookupThreadRoot } from "./linkRoot.ts";
 import { type CommandDef } from "./shared.ts";
 
+const SELF_FIX_OFF_NOTE = "\n_Self-fix is off (`SELF_FIX=off`): I will not start a fix for this report._";
+const SELF_FIX_OFF_APPROVE = "Self-fix is off (SELF_FIX=off), so no fix turn starts on an approval. Nothing changed. Do not fix it yourself.";
+
 export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
   {
     name: "bug-report",
@@ -33,7 +36,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
     minRole: "pal",
     usage:
       '--thread <slack link of the thread root> --issue "<what is wrong>" --summary "<the cause>" --plan "<how to fix>" [--owner-asked] [--reversible] [--data-write] [--schema-change] [--secret-iam] [--touches-access] [--prod]',
-    summary: "tell the owner about a bug in myself; the coordinator approves the small ones, the rest wait for the owner's button",
+    summary: "tell the owner about a bug in myself; the coordinator approves the small ones, the rest wait for the owner's button (COORDINATOR=off: all wait for the owner; SELF_FIX=off: nothing is fixed on an approval, the report is only filed and DMed)",
     run: async ({ deps, actor, channelId, threadTs, messageTs, ownerTurn, rest, prefix }) => {
       const repo = deps.bugReports;
       if (!repo) return "I have nowhere to keep bug reports right now.";
@@ -47,6 +50,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
         if (!ownerTurn || actor.slackId !== deps.ownerSlackId) {
           return "A bug report is approved or rejected by the owner pressing the button on the DM I sent, or by me in a turn the owner's own message started. This turn is neither. Nothing changed.";
         }
+        if (word === "approve" && deps.selfFixOff) return SELF_FIX_OFF_APPROVE;
         const id = Number(rest.trim().split(/\s+/)[1]);
         const b = Number.isInteger(id) ? repo.get(id) : undefined;
         if (!b) return `I have no bug report #${rest.trim().split(/\s+/)[1] ?? ""}. Nothing changed.`;
@@ -138,23 +142,22 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
       // The coordinator decides the small ones, in code (domain/bugReport.ts `routeBugReport`): the owner's own ask in this very thread,
       // read from the turn ticket's owner bit and never from text, or a low-risk fix filed from the owner's own conversation.
       // The fix turn is started like an owner's Approve does, so it needs a way to run one.
-      const route = deps.runTurn
+      const route = deps.runTurn && !deps.coordinatorOff && !deps.selfFixOff
         ? routeBugReport(input, claims, {
             fromOwner: actor.slackId === deps.ownerSlackId,
             ownerTurn: !!ownerTurn,
             sameThread: linkIsThread(input.thread, channelId, threadTs, messageTs),
           })
-        : { route: "ask" as const, why: "no way to start the fix turn" };
+        : { route: "ask" as const, why: deps.selfFixOff ? "self-fix is off" : deps.coordinatorOff ? "the coordinator is off" : "no way to start the fix turn" };
 
       const b = repo.add({ fingerprint, threadLink: input.thread, issue: input.issue, summary: input.summary, plan: input.plan, reportedIn: channelId }, now);
-      const buttons = [
-        { actionId: BUG_APPROVE_ACTION, label: "Approve", value: String(b.id), style: "primary" as const },
-        { actionId: BUG_REJECT_ACTION, label: "Reject", value: String(b.id), style: "danger" as const },
-      ];
+      const reject = { actionId: BUG_REJECT_ACTION, label: "Reject", value: String(b.id), style: "danger" as const };
+      // With self-fix off an Approve would start nothing, so the owner is given the one button that means something.
+      const buttons = deps.selfFixOff ? [reject] : [{ actionId: BUG_APPROVE_ACTION, label: "Approve", value: String(b.id), style: "primary" as const }, reject];
       const notice = await deps.slack
         .postDmInteractive(
           deps.ownerSlackId,
-          route.route === "approve" ? approvedByCoordinatorText(coordinatorName(deps.coordinatorName), b.id, input, route.reason) : approvalText(b.id, input),
+          route.route === "approve" ? approvedByCoordinatorText(coordinatorName(deps.coordinatorName), b.id, input, route.reason) : approvalText(b.id, input) + (deps.selfFixOff ? SELF_FIX_OFF_NOTE : ""),
           // An approval the coordinator gave leaves the owner the one button that stops it.
           route.route === "approve" ? buttons.slice(1) : buttons,
           SIGNATURES.bugReport,
@@ -176,6 +179,7 @@ export const BUG_REPORT_COMMANDS: readonly CommandDef[] = [
         void deps.coordinator?.act(`bug #${b.id} approved by me: ${route.reason}`).catch(logAndIgnore("bug report digest"));
         return `Bug #${b.id} approved by the coordinator (${route.reason}): the fix turn is starting in the owner's DM and the owner can still reject it. Tell the person in one line that the owner was told and the coordinator approved it. Do not fix it in this turn.`;
       }
+      if (deps.selfFixOff) return `Bug #${b.id} sent to the owner. Self-fix is off (SELF_FIX=off): nothing fixes it automatically. Do not fix it yourself.`;
       return `Bug #${b.id} sent to the owner for approval. Do not fix it yourself until they approve.`;
     },
   },

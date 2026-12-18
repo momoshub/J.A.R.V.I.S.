@@ -69,7 +69,7 @@ import { createGithubAppClient } from "./infrastructure/github/appClient.ts";
 import { loadGithubAppCredentials, webhookSecretOf } from "./infrastructure/github/appCredentials.ts";
 import { startWebhookServer } from "./infrastructure/github/webhookServer.ts";
 import { createGithubAppRepo } from "./infrastructure/db/githubAppRepo.ts";
-import { createInnerChild, steerViaRespond } from "./application/innerChild.ts";
+import { createInnerChild, innerChildAutofixOn, steerViaRespond } from "./application/innerChild.ts";
 import { createLearningHarvest, type SkillDraftApprovalDeps } from "./application/learningHarvest.ts";
 import { createSkillDraftRepo } from "./infrastructure/db/skillDraftRepo.ts";
 import { decideAccess } from "./domain/access.ts";
@@ -848,6 +848,7 @@ const main = async () => {
     repingMs: config.coordinator.prodRepingMs,
     prefix: config.commandPrefix,
     scheduled: config.coordinator.intervalMs > 0,
+    selfFix: config.selfFixEnabled,
     log: (msg) => console.error(`[coordinator] ${msg}`),
   });
   const deps: RespondDeps = {
@@ -888,11 +889,13 @@ const main = async () => {
     journeys,
     bugReports,
     selfIssues,
-    bugReportApproval: { bugReports, slack: slackAdmin, clock, ownerSlackId: config.ownerSlackId },
-    coordinator,
+    bugReportApproval: { bugReports, slack: slackAdmin, clock, ownerSlackId: config.ownerSlackId, ...(config.selfFixEnabled ? {} : { selfFixOff: true }) },
+    // COORDINATOR=off: no coordinator object reaches the commands, the Slack chat or the buttons, so nothing is approved on its behalf.
+    ...(config.coordinator.enabled ? { coordinator } : { coordinatorOff: true }),
+    ...(config.selfFixEnabled ? {} : { selfFixOff: true }),
     coordinatorName: config.coordinator.name,
     writerClaims,
-    coordinatorApproval: { repo: coordinatorRepo, slack: slackAdmin, clock, ownerSlackId: config.ownerSlackId, name: config.coordinator.name, lang: config.coordinator.lang, onApproved: () => void coordinator.tick() },
+    ...(config.coordinator.enabled ? { coordinatorApproval: { repo: coordinatorRepo, slack: slackAdmin, clock, ownerSlackId: config.ownerSlackId, name: config.coordinator.name, lang: config.coordinator.lang, onApproved: () => void coordinator.tick() } } : {}),
     skillDrafts,
     skillDraftApproval,
     reviewRunApproval: {
@@ -1683,7 +1686,7 @@ const main = async () => {
     noTools: noTools(config.dbMcpServers),
     enabled: () =>
       !!innerChildChannel() && settings.get(SETTING_KEYS.innerChild)?.trim().toLowerCase() !== "off",
-    autofix: () => settings.get(SETTING_KEYS.innerChildAutofix)?.trim().toLowerCase() === "on",
+    autofix: () => innerChildAutofixOn(config.selfFixEnabled, settings.get(SETTING_KEYS.innerChildAutofix)),
     model: () => settings.get(SETTING_KEYS.innerChildModel)?.trim(),
     cursor: {
       get: () => {
@@ -1894,7 +1897,7 @@ const main = async () => {
 
   // The coordinator's tick: every COORDINATOR_INTERVAL_MS, never a process of its own. It starts a turn at most
   // once per tick and holds while a restart drains. The first tick is two minutes after boot.
-  const coordinatorEveryMs = config.coordinator.intervalMs;
+  const coordinatorEveryMs = config.coordinator.enabled ? config.coordinator.intervalMs : 0;
   const firstCoordinator = coordinatorEveryMs > 0 ? setTimeout(() => void coordinator.tick(), 120_000) : undefined;
   const coordinatorTimer = coordinatorEveryMs > 0 ? setInterval(() => void coordinator.tick(), coordinatorEveryMs) : undefined;
   (firstCoordinator as { unref?: () => void } | undefined)?.unref?.();

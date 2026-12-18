@@ -13,7 +13,7 @@
  * exfiltration channel of its own.
  *
  * A write in another channel is not allowed here, except in an owner's turn: every channel-scoped write
- * (`chat.postMessage`, `files.completeUploadExternal`, `reactions.add`, and the owner's own extras,
+ * (`chat.postMessage`, `files.completeUploadExternal`, `reactions.add`, `assistant.threads.setTitle`, and the owner's own extras,
  * each by its own channel parameter) may name any channel id (`C`/`G`/`D`, the shape `post` accepts, never a `U` user id)
  * and thread, since the owner can already have the `post` command write anywhere; the call comes back marked `crossChannel` so the proxy logs
  * it. `chat.update` may edit a message the bot itself wrote anywhere (a bad `post` has to be fixable
@@ -58,6 +58,7 @@ const WRITE_METHODS: Readonly<Record<string, string | undefined>> = {
   "reactions.add": "channel",
   "files.getUploadURLExternal": undefined,
   "files.completeUploadExternal": "channel_id",
+  "assistant.threads.setTitle": "channel_id",
 };
 
 /** The methods this proxy will ever call, for help text and docs. */
@@ -159,15 +160,19 @@ export type SlackScope = {
 };
 
 /**
- * Writes that post a new message, with the parameter that places it in a thread.
- * A turn running in a thread that forgets it lands a top-level message instead.
+ * Writes that act in a thread, with the parameter that names it: the ones that post a new message (a turn running in a
+ * thread that forgets it lands a top-level message instead) and `assistant.threads.setTitle` (Slack needs the thread to title).
  */
 const THREADED_WRITES: Readonly<Record<string, string>> = {
   "chat.postMessage": "thread_ts",
   "files.completeUploadExternal": "thread_ts",
+  "assistant.threads.setTitle": "thread_ts",
 };
 
-/** `thread_ts=none` asks for a deliberate top-level post; the proxy strips it, Slack never sees it. */
+/** Threaded writes that make no sense at the top level: `thread_ts=none` is refused for them, never stripped. */
+const THREAD_REQUIRED: ReadonlySet<string> = new Set(["assistant.threads.setTitle"]);
+
+/** `thread_ts=none` asks for a deliberate top-level post; the proxy strips it, Slack never sees it (a write that needs a thread refuses it). */
 export const TOP_LEVEL_THREAD = "none";
 
 export type SlackCallCheck =
@@ -291,6 +296,7 @@ export const checkSlackCall = (
   if (threadParam) {
     const given = params[threadParam]?.trim();
     if (given === TOP_LEVEL_THREAD) {
+      if (THREAD_REQUIRED.has(method)) return refuse(400, `thread_ts_required: ${method} titles a thread, so thread_ts=${TOP_LEVEL_THREAD} makes no sense`);
       const rest = { ...params };
       delete rest[threadParam];
       return { ok: true, method, params: rest, ...(crossChannel ? { crossChannel } : {}), ...(viaWatch !== undefined ? { viaWatch } : {}) };

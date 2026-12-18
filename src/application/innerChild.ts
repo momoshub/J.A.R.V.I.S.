@@ -182,6 +182,10 @@ export const TRIAGE_MODEL = "claude-haiku-4-5-20251001";
 export const TRIAGE_EVERY_MS = 30 * 60 * 1000;
 /** A cursor older than this is not caught up from: it jumps to now. */
 export const CURSOR_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+/** The inner child's autofix: the `inner_child_autofix` setting is `on`, and `SELF_FIX` is not `off`. */
+export const innerChildAutofixOn = (selfFixEnabled: boolean, setting: string | undefined): boolean =>
+  selfFixEnabled && setting?.trim().toLowerCase() === "on";
+
 /** Auto-fixes a day, when `autofix` is on. */
 const FIXES_PER_DAY = 2;
 /** Rejected reports listed in the triage prompt: the newest few, the thread check itself has no window. */

@@ -13,7 +13,7 @@ export const UNBLOCK_COMMANDS: readonly CommandDef[] = [
     summary: "ask the owner to unblock a person who is stuck, and carry on in their thread once approved",
     run: async ({ deps, actor, channelId, threadTs, messageTs, rest, prefix }) => {
       const coordinator = deps.coordinator;
-      if (!coordinator) return "I cannot reach the owner about this right now.";
+      if (!coordinator) return deps.coordinatorOff ? "The coordinator is off (COORDINATOR=off), so I cannot raise this to the owner from here." : "I cannot reach the owner about this right now.";
       const word = rest.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
       // Approve / Reject are the owner's button presses, decided in code (application/coordinatorApproval.ts): a command run in a turn cannot tell a press from an owner turn.
       if (word === "approve" || word === "reject") {

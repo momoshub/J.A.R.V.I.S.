@@ -12,6 +12,7 @@ import {
   refuseExtraMethod,
   serializeExtraMethods,
   type ExtraSlackMethods,
+  type SlackScope,
 } from "../../src/domain/slackProxy.ts";
 
 const own = { channel: "C0TEST00001" };
@@ -47,6 +48,7 @@ describe("Slack proxy policy", () => {
       ["chat.update", "channel"],
       ["reactions.add", "channel"],
       ["files.completeUploadExternal", "channel_id"],
+      ["assistant.threads.setTitle", "channel_id"],
     ] as const) {
       expect(checkSlackCall(method, { [param]: own.channel, text: "hi" }, own).ok).toBe(true);
       const elsewhere = checkSlackCall(method, { [param]: "C0OTHER0001", text: "hi" }, own);
@@ -206,6 +208,45 @@ describe("chat.update outside the turn's channel", () => {
   test("the same channel is unchanged and needs no lookup", () => {
     const call = checkSlackCall("chat.update", { channel: owner.channel, ts: "77.7", text: "x" }, owner);
     expect(call.ok && call.ownMessageIn).toBeUndefined();
+  });
+
+  test("assistant.threads.setTitle: allowed in the turn's channel, refused elsewhere for a non-owner, passes cross-channel for the owner", () => {
+    const params = { channel_id: "C0OTHER0001", thread_ts: "55.5", title: "Quarterly report" };
+    expect(checkSlackCall("assistant.threads.setTitle", { ...params, channel_id: own.channel }, own)).toMatchObject({ ok: true });
+    const refused = checkSlackCall("assistant.threads.setTitle", params, member);
+    expect(refused).toMatchObject({ ok: false, status: 403 });
+    expect(!refused.ok && refused.error).toContain("channel_not_allowed");
+    const call = checkSlackCall("assistant.threads.setTitle", params, owner);
+    expect(call.ok && call.params).toEqual(params);
+    expect(call.ok && call.crossChannel).toBe(true);
+  });
+
+  describe("assistant.threads.setTitle needs a thread", () => {
+    const inThread = { channel: "C0TEST00001", threadTs: "1700000000.000100" };
+    const title = (params: Record<string, string>, scope: SlackScope = inThread) =>
+      checkSlackCall("assistant.threads.setTitle", { channel_id: scope.channel ?? "C0TEST00001", title: "Report", ...params }, scope);
+
+    test("with no thread_ts it gets the turn's thread", () => {
+      const call = title({});
+      expect(call.ok && call.params.thread_ts).toBe("1700000000.000100");
+    });
+
+    test("an explicit thread_ts is kept", () => {
+      const call = title({ thread_ts: "1600000000.000200" });
+      expect(call.ok && call.params.thread_ts).toBe("1600000000.000200");
+    });
+
+    test("thread_ts=none is refused with a 400, never stripped", () => {
+      const call = title({ thread_ts: TOP_LEVEL_THREAD });
+      expect(call).toMatchObject({ ok: false, status: 400 });
+      expect(!call.ok && call.error).toContain("thread_ts_required");
+    });
+
+    test("an owner's call into another channel is not filled", () => {
+      const call = title({ channel_id: "C0OTHER0001" }, { ...inThread, owner: true });
+      expect(call.ok && call.params.thread_ts).toBeUndefined();
+      expect(call.ok && call.crossChannel).toBe(true);
+    });
   });
 
   test("an owner's reaction elsewhere passes, marked cross-channel; a non-owner's is refused", () => {

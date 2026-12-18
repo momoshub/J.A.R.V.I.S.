@@ -31,7 +31,7 @@ The codebase is generic - the bot's identity (name, persona, labels) lives in th
 
 ## Quickstart
 
-1. **Create the Slack app** from [`slack-app-manifest.yaml`](./slack-app-manifest.yaml) (api.slack.com/apps -> Create New App -> From a manifest). It enables Socket Mode and carries the scopes, events and slash commands the code uses. Rename the app and the slash commands if you change `SLASH_COMMAND`.
+1. **Create the Slack app** from [`slack-app-manifest.yaml`](./slack-app-manifest.yaml) (api.slack.com/apps -> Create New App -> From a manifest). It enables Socket Mode and carries the scopes, events and slash commands the code uses. Rename the app and the slash commands if you change `SLASH_COMMAND`. An app created before `assistant:write` and the assistant view were added to the manifest must add both and reinstall to the workspace, or `assistant.threads.setTitle` answers `missing_scope`.
 2. **Get the tokens**: install the app to the workspace and copy the Bot User OAuth Token (`xoxb-...`); under Basic Information -> App-Level Tokens create one with `connections:write` (`xapp-...`).
 3. **Install and configure**: `bun run setup`, then `cp .env.example .env` and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `OWNER_SLACK_ID` (your own member id: profile -> three dots -> Copy member ID) and, for the CLI brain, `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
 4. **Seed the owner**: `bun run db:seed` writes `OWNER_SLACK_ID` into the database as `owner` (it is also done at every boot, and safe to repeat).
@@ -98,6 +98,7 @@ Required / notable env (see `.env.example`):
 | `DRAIN_NOTICE_CHANNEL` | channel for the one restart notice listing waiting threads (unset: silent); also where the inner child logs voice drift unless `inner_child_drift_channel` is set, and where a press on Slack's stop button is reported (the stopped thread is not told) |
 | `OFFLINE_ALARM_CHANNEL` | channel told when the host loses its connection, via a Slack scheduled message kept armed; a channel id, not a name (unset: no alarm) |
 | `COORDINATOR_NAME` | what the housekeeping coordinator signs its messages with and answers to (default `Coordinator`) |
+| `COORDINATOR`, `SELF_FIX` | `off` (any case) switches that part off, unset or anything else leaves it on. `COORDINATOR=off`: no coordinator tick, chat or auto-approval (a bug report goes to the owner's buttons), its commands say it is off. `SELF_FIX=off`: no fix turn starts on a bug-report approval (reports are still filed and DMed with a note, with only a Reject button), the coordinator's prod self-fix route is closed, and the inner child's autofix stays off |
 | `COORDINATOR_INTERVAL_MS`, `COORDINATOR_STALE_JOURNEY_MS`, `COORDINATOR_PROD_REPING_MS`, `COORDINATOR_QUIET_START_HOUR`, `COORDINATOR_QUIET_END_HOUR`, `COORDINATOR_TZ_OFFSET_MIN`, `COORDINATOR_LANG` | The housekeeping coordinator that lives only in the owner's DM: tick every 30 min (0 = off), journeys stale after 3 days, an undecided prod blocker asked again every 30 min, quiet hours 22 -> 5 in UTC+7 (prod blockers excepted; the tagged DM of a critical watch that stopped waits them out too), digest and blockers in `vi` (or `en`) with the day's usage footer; the owner can reply under any of its messages, or open a DM with its name, and it answers itself; see "The coordinator sweeps" in CLAUDE.md |
 | `SLASH_MIRROR_CHANNEL` | channel for the owner's copy of other people's slash commands, one thread per run; a channel id (unset: the owner's DM) |
 | `GITHUB_APP_ID` | GitHub App id (unset: `app.json` beside the private key) - see [Calling it from GitHub](#calling-it-from-github) |
@@ -172,7 +173,7 @@ Every command has two interfaces - use whichever you like. Both triggers are con
 - **slash**: `<SLASH_COMMAND> <command> <args>` (register that single slash command in the Slack app config; it sub-routes to all commands. Socket Mode needs no request URL)
 - **message**: `<COMMAND_PREFIX> <command> <args>` (or the legacy `!<command>`), in a DM or by @-mentioning the bot
 
-A few commands are **internal**: the bot's own tools (today `journey`, its work log, `bug-report`, which tells the owner about a bug it found in itself - the coordinator approves the small ones in code, the rest wait for the owner's Approve / Reject, or for the agent's own `bug-report approve <id>` inside a turn the owner's message started, which DMs the owner an audit line with a Reject button - `claim`, which keeps one writer per job, and `unblock`, which asks the owner to unblock a person who is stuck on something only the owner can give, with Approve / Reject: an Approve carries on in that person's thread), run only by the brain in its own turn through the run helper. A typed line, the slash command, the menu, a schedule or the dashboard gets a short refusal whatever the caller's role (the owner included); they are not in `help`, the command menu, the dashboard command list or the role grants, because no role holds them - the brain runs them as whoever its turn serves.
+A few commands are **internal**: the bot's own tools (today `journey`, its work log, `bug-report`, which tells the owner about a bug it found in itself - the coordinator approves the small ones in code (with `COORDINATOR=off` it approves nothing, and with `SELF_FIX=off` no fix turn starts and the report is only filed and DMed), the rest wait for the owner's Approve / Reject, or for the agent's own `bug-report approve <id>` inside a turn the owner's message started, which DMs the owner an audit line with a Reject button - `claim`, which keeps one writer per job, and `unblock`, which asks the owner to unblock a person who is stuck on something only the owner can give, with Approve / Reject: an Approve carries on in that person's thread), run only by the brain in its own turn through the run helper. A typed line, the slash command, the menu, a schedule or the dashboard gets a short refusal whatever the caller's role (the owner included); they are not in `help`, the command menu, the dashboard command list or the role grants, because no role holds them - the brain runs them as whoever its turn serves.
 
 Every command is gated by its own `command:<name>` grant, and its sub-actions by the permission named in the cell (see [Roles & tool access](#roles--tool-access)). **Only `owner` is hard-coded.** `pal`, `executer` and `admin` are custom roles like any other: the *seeded to* column only says which of them a fresh install starts with the grant, and the owner moves it with `role grant` / `role revoke` or the Roles page. A role you create holds exactly what you grant it. Rows marked *owner* are hard-coded and never grantable.
 
@@ -1018,14 +1019,14 @@ command or act on GitHub, and a command ticket cannot call Slack.
 | | methods |
 |---|---|
 | read, any channel | `conversations.history`, `conversations.replies`, `conversations.info`, `conversations.list` (public channels), `conversations.join` (public channels), `users.info`, `usergroups.list` |
-| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal` |
-| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
+| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal`, `assistant.threads.setTitle` |
+| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, `assistant.threads.setTitle`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
 | added by the owner | whatever `slack-methods` has added (a read, or a write locked to the turn's channel like the built-in writes, except in the owner's turn); stored in the `slack_extra_methods` setting, the built-in rows above cannot be removed |
 | files | a private file is `bin/slack-file.sh`, through `POST /api/slack/file`: Slack file urls only, and the token never follows a redirect off Slack |
 
-A `chat.postMessage` or `files.completeUploadExternal` from a turn that runs in a
-thread and names no `thread_ts` is posted into that thread; pass `thread_ts=none`
-for a deliberate top-level post (the bot removes it before calling Slack), and an
+A `chat.postMessage`, `files.completeUploadExternal` or `assistant.threads.setTitle` from a turn that runs in a
+thread and names no `thread_ts` is filled in with that thread; pass `thread_ts=none`
+for a deliberate top-level post (the bot removes it before calling Slack; `assistant.threads.setTitle` refuses it with a 400, a title needs a thread), and an
 explicit `thread_ts` is used as given.
 
 To allow another Web API method without a code change, the owner runs `X/jv slack-methods add <method> read|write [channelParam]`
@@ -1935,7 +1936,7 @@ bun bin/probe-harness.ts --base old/SKILL.md --candidate new/SKILL.md --runs 3 -
 | `--base <file>` + `--candidate <file>` | - | two texts instead of `--path` |
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
-| `--max-cases <n>` | 5 (max 12) | cases used, in file-name order |
+| `--max-cases <n>` | 5 (max 16) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
 | `--dry-run` | off | print the plan and estimate, call nothing |

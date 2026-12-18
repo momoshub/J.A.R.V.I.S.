@@ -13,6 +13,16 @@ import {
 } from "../../src/domain/personality.ts";
 import { AGENT_GUIDE_SUMMARIES, guideFile, type PromptGuide } from "../../src/domain/promptGuides.ts";
 
+describe("thin approval rule", () => {
+  test("a bare approval is never bound to a prod, deploy or DB-write question", () => {
+    const out = buildSystemPrompt();
+    expect(out).toContain("A thin approval is not an approval for something risky");
+    expect(out).toMatch(/prod, deploys, promotes or releases, or writes to a database/);
+    expect(out).toContain("do not dispatch a worker");
+    expect(out).toContain("plus a cancel button");
+  });
+});
+
 describe("buildSystemPrompt", () => {
   test("falls back to the default personality", () => {
     expect(buildSystemPrompt()).toContain(DEFAULT_PERSONALITY);
@@ -798,7 +808,7 @@ describe("the Slack methods line", () => {
 
   test("lists the built-in methods by default", () => {
     expect(line(buildSystemPrompt({ learnings: [] }))).toBe(
-      "conversations.history, conversations.replies, conversations.info, conversations.list, conversations.join, users.info, usergroups.list, chat.postMessage, chat.update, reactions.add, files.getUploadURLExternal, files.completeUploadExternal",
+      "conversations.history, conversations.replies, conversations.info, conversations.list, conversations.join, users.info, usergroups.list, chat.postMessage, chat.update, reactions.add, files.getUploadURLExternal, files.completeUploadExternal, assistant.threads.setTitle",
     );
   });
 

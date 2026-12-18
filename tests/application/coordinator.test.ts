@@ -581,6 +581,16 @@ describe("blockers: the prod rule", () => {
     expect(dm!.text).toContain("flushed the menu cache");
   });
 
+  test("SELF_FIX=off: the same urgent low-risk prod blocker is put to the owner, no self-fix grant, and a non-prod approval is untouched", async () => {
+    const s = setup(NIGHT, { selfFix: false });
+    const out = await s.coordinator.blocker({ key: "cache-bust", kind: "prod-write", text: "stale cache serving wrong menu", facts: facts({ prod: true, customerImpact: true, reversible: true }) });
+    expect(out).not.toContain("self-fix");
+    expect(s.repo.blockerByKey("cache-bust")?.prod).toBe(true);
+    expect(await s.coordinator.fixed("cache-bust", "flushed the menu cache")).toBe(false);
+    const small = await s.coordinator.blocker({ key: "tidy", kind: "other", text: "rename a log line", facts: facts({ reversible: true }) });
+    expect(small).toContain("approved by me");
+  });
+
   test("fixed is refused without a self-fix the rules granted for that key, and after the grant runs out", async () => {
     const s = setup();
     expect(await s.coordinator.fixed("never-asked", "did a thing")).toBe(false);

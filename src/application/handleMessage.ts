@@ -131,6 +131,10 @@ export type HandleMessageDeps = {
   /** The coordinator, the owner's housekeeping coordinator, for the internal `coordinator` command. */
   coordinator?: Coordinator;
   coordinatorName?: string;
+  /** `COORDINATOR=off`, for the commands (see `CommandDeps`). */
+  coordinatorOff?: boolean;
+  /** `SELF_FIX=off`, for the commands (see `CommandDeps`). */
+  selfFixOff?: boolean;
   /** Who holds which writer job, for the internal `claim` command. */
   writerClaims?: WriterClaims;
   /** The bug reports the bot raised about itself, for the `bug-report` command. */
