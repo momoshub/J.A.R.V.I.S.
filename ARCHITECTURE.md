@@ -79,7 +79,7 @@ no classes.
   single turn when it ends (`coalesce`; bot-started turns never merge, stop hits
   only the running turn; the owner's own message ends a running turn so it is
   read at once, `OWNER_INTERRUPT`); `threadSession` keeps one CLI session id per thread and
-  resumes it, so the model keeps its context and files between turns. Sessions
+  resumes it, so the model keeps its context and files between turns (a resume is never sent an empty prompt: the CLI would take it for a deferred-tool resume and exit 1; a watch hand-back with nothing new in the thread sends its own text, and that CLI refusal is retried once as a plain resume of the same session). Sessions
   never mix: what one thread needs another to know crosses as a `brief` (a
   short note written for the target, stored in `thread_briefs` by migration
   v34, handed to that thread's next turn inside the turn's MESSAGE so it stays
@@ -155,7 +155,7 @@ no classes.
   reviewing the delta since the last reviewed head; it stops on merge or close,
   after the round cap and after an idle week (see "Review rounds" in CLAUDE.md); `orcaQuestions` reads the Orca mailbox of every Run a thread
   started a worker in (linked from the turn's tool trace as `worker-start`
-  prints it) and hands each question a worker is still blocked on to that
+  prints it, or by the writer claim bound to the dispatch) and hands each question a worker is still blocked on to that
   thread as a turn that answers it with `orca orchestration reply`, once per
   question (`orca_questions`);
   `learningHarvest` (off unless `learning_harvest` is on) reviews recent person-written turns every 30 minutes on a small model and PROPOSES facts (through `learningApproval`) and skill drafts (`skill_drafts`, its own Approve / Reject DM, written through `editAdapterFile` on approval): only public-channel turns a person typed (`turn_log.typed`) are reviewed and every proposal must quote that person's own words, a daily cap and dedupe bound it, and nothing is saved without the owner's press;
@@ -207,16 +207,15 @@ no classes.
   re-reads the row after its check, so a watch cancelled meanwhile stays quiet.
   None of them hold a session or a queue slot while they wait.
 - **Coordinator.** `coordinator` (`application/coordinator.ts`, rules in `domain/coordinator.ts`,
-  state in `db/coordinatorRepo.ts`, `COORDINATOR_INTERVAL_MS`, default 30 min, 0 = off) is
+  state in `db/coordinatorRepo.ts`, `COORDINATOR_INTERVAL_MS`, default 30 min, 0 = off; `COORDINATOR=off` removes it entirely: no tick, chat, buttons or auto-approval; `SELF_FIX=off` separately stops any automatic fix turn) is
   the owner's housekeeping coordinator and lives only in the owner's DM; every
   message it posts is signed with its display name, `COORDINATOR_NAME` (default
   "Coordinator", set per instance). It is a tick, not a process, and it keeps
   nothing in a session: each tick rebuilds its picture from the journeys, bound
   worker tickets, watches, the stuck-work probe, `gh pr list` and the owner's
   unanswered threads. Code settles what it can (closes a journey at 100%,
-  renews a worker ticket about to lapse under a watched worker, arms a lapsed
-  `watch worker` again, unless its job's PR is merged or closed or its claim is
-  released, or the chain has been re-armed 6 times; a finished job's idle worker is
+  renews a worker ticket about to lapse under a watched worker, closes a lapsed
+  `watch worker` for good, never armed again (bug #72); a finished job's idle worker is
   `worker-stop`ped so its dispatch settles) and the rest goes to one held turn per tick, a fresh
   session per coordinator day (the day starts when quiet hours end), run as the owner
   with the owner's role and nothing beyond it. Every action is one line of a

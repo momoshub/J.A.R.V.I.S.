@@ -37,7 +37,7 @@ const RELAYED_BODY_CHARS = 3000;
 const clip = (s: string): string =>
   s.length > RELAYED_BODY_CHARS ? `${s.slice(0, RELAYED_BODY_CHARS)}…\n(truncated - full text is on the PR)` : s;
 
-/** The reason an approval carries (its review body, and the thread line beside the link). */
+/** The reason an approval carries in the thread line beside the link only: the GitHub approval has an empty body (`approval.ts`). */
 const UP_FRONT_REASON = "policy approves up front; CI is not red, and it is reversed if the review finds a blocker";
 const CLEAN_REASON = "the review came back clean";
 
@@ -272,7 +272,7 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
         }
         if (afterReview.includes(url) || redUrls.includes(url)) continue;
         if (!deps.github) break; // no gh wired up - leave it to the brain
-        const out = await approveGuarded(deps.github, url, UP_FRONT_REASON);
+        const out = await approveGuarded(deps.github, url);
         const line = approvalLine(url, out, UP_FRONT_REASON);
         if (out.kind === "approved") {
           seen.add(line);
@@ -465,7 +465,7 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
           continue;
         }
         if (!deps.github) continue;
-        const out = await approveGuarded(deps.github, url, CLEAN_REASON);
+        const out = await approveGuarded(deps.github, url);
         await reply(approvalLine(url, out, CLEAN_REASON));
       }
       return ""; // already delivered to the thread / DM

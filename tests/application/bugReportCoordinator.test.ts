@@ -12,7 +12,7 @@ const REPORT = `bug-report --thread ${LINK} --issue "reply posted twice" --summa
 
 type Turn = { channelId: string; threadTs: string; slackUserId: string; text: string };
 
-const setup = (withRunTurn = true) => {
+const setup = (withRunTurn = true, off: Partial<Pick<CommandDeps, "coordinatorOff" | "selfFixOff">> = {}) => {
   const base = build();
   const bugReports = createBugReportRepo(db);
   const turns: Turn[] = [];
@@ -24,7 +24,8 @@ const setup = (withRunTurn = true) => {
     clock: () => 1_000_000_000,
     roles: seededBook({ commands: listCommandInfo().map((c) => ({ name: c.name, minRole: c.minRole })) }),
     ...(withRunTurn ? { runTurn: async (req: Turn) => void turns.push(req) } : {}),
-    coordinator: { act: async (l: string) => void acts.push(l) } as unknown as CommandDeps["coordinator"],
+    ...off,
+    ...(off.coordinatorOff ? {} : { coordinator: { act: async (l: string) => void acts.push(l) } as unknown as CommandDeps["coordinator"] }),
   };
   return { deps, bugReports, turns, acts };
 };
@@ -167,5 +168,49 @@ describe("the owner's Reject on what the coordinator approved", () => {
     const approval = { bugReports, slack: deps.slack, clock: () => 2_000_000_000, ownerSlackId: OWNER };
     expect(await decideBugReportPress(approval, press({ actionId: BUG_APPROVE_ACTION }))).toMatchObject({ kind: "approved" });
     expect(await decideBugReportPress(approval, press())).toMatchObject({ kind: "decided", state: "approved" });
+  });
+});
+
+describe("bug-report: COORDINATOR=off and SELF_FIX=off", () => {
+  test("coordinator off: even the owner's own ask goes to both buttons, nothing is approved and no fix turn starts", async () => {
+    const { deps, bugReports, turns, acts } = setup(true, { coordinatorOff: true });
+    const out = await inThread(deps, `${REPORT} --owner-asked --reversible`, true);
+    await settle();
+    expect(out).toContain("sent to the owner for approval");
+    expect(bugReports.get(1)?.state).toBe("pending");
+    expect(slackCalls.buttons).toEqual(["jv:bug-report:approve:1", "jv:bug-report:reject:1"]);
+    expect(turns).toHaveLength(0);
+    expect(acts).toHaveLength(0);
+  });
+
+  test("self-fix off: the report is filed and DMed with a note and the Reject button only, no approval, no fix turn", async () => {
+    const { deps, bugReports, turns } = setup(true, { selfFixOff: true });
+    const out = await inThread(deps, `${REPORT} --owner-asked --reversible`, true);
+    await settle();
+    expect(out).toContain("Self-fix is off");
+    expect(out).toContain("Do not fix it yourself");
+    expect(bugReports.get(1)?.state).toBe("pending");
+    expect(slackCalls.buttons).toEqual(["jv:bug-report:reject:1"]);
+    expect(slackCalls.posts[0]!.text).toContain("Self-fix is off");
+    expect(turns).toHaveLength(0);
+  });
+
+  test("self-fix off: the agent cannot approve in the owner's turn either, reject still works", async () => {
+    const { deps, bugReports, turns } = setup(true, { selfFixOff: true });
+    await inThread(deps, REPORT, true);
+    expect(await inThread(deps, "bug-report approve 1", true)).toContain("Self-fix is off");
+    expect(bugReports.get(1)?.state).toBe("pending");
+    expect(await inThread(deps, "bug-report reject 1", true)).toContain("rejected by me");
+    expect(turns).toHaveLength(0);
+  });
+
+  test("self-fix off: an Approve press is refused and leaves the report pending; Reject still decides", async () => {
+    const { deps, bugReports } = setup(true, { selfFixOff: true });
+    await inThread(deps, REPORT, true);
+    const approval = { bugReports, slack: deps.slack, clock: () => 2_000_000_000, ownerSlackId: OWNER, selfFixOff: true };
+    const press = (actionId: string) => ({ slackUserId: OWNER, actionId, value: "1", channel: OWNER, messageTs: "notice-1" });
+    expect(await decideBugReportPress(approval, press(BUG_APPROVE_ACTION))).toEqual({ kind: "refused", why: "self-fix-off", id: 1 });
+    expect(bugReports.get(1)?.state).toBe("pending");
+    expect(await decideBugReportPress(approval, press(BUG_REJECT_ACTION))).toMatchObject({ kind: "rejected", id: 1 });
   });
 });

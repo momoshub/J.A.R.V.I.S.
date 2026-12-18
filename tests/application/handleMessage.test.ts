@@ -481,6 +481,60 @@ describe("handleMessage", () => {
     expect(seen.map((m) => m.role)).toEqual(["user", "assistant", "user", "user"]);
   });
 
+  describe("names in the turn", () => {
+    const thread = (extra?: Partial<SlackAdminPort>) => {
+      let seen: readonly PromptMessage[] = [];
+      let turn = "";
+      const lookups: string[][] = [];
+      const deps = build(fakeLlm("ok", (m) => (seen = m), (m) => (turn = m[m.length - 1]?.content ?? "")));
+      deps.slack = {
+        ...noopSlack,
+        replies: async () => [
+          slackMsg({ ts: "100.1", userId: OWNER, text: "ask <@U0FAKE0001> about it" }),
+          // not in the users table: a bot-owned user
+          slackMsg({ ts: "100.2", userId: "U0FAKE0001", text: "done, cc <@U0FAKE0002>" }),
+          slackMsg({ ts: "100.3", userId: OWNER, text: "thanks" }),
+        ],
+        resolveNames: async (ids) => {
+          lookups.push([...ids]);
+          return Object.fromEntries(ids.flatMap((id) => (id === "U0FAKE0001" ? [[id, "Fake Bot"]] : [])));
+        },
+        ...extra,
+      };
+      return { deps, seen: () => seen, turn: () => turn, lookups };
+    };
+    const ask = { channelId: "D1", slackUserId: OWNER, text: "thanks", threadTs: "100.1", messageTs: "100.3", displayName: "Kai" };
+
+    test("an unregistered bot gets its name from users.info: speaker, mention and people list", async () => {
+      const t = thread();
+      await handleMessage(t.deps, ask);
+      const msgs = t.seen();
+      expect(msgs[1]?.speakerName).toBe("Fake Bot");
+      expect(msgs[0]?.content).toBe("ask <@U0FAKE0001:Fake Bot> about it");
+      // an id Slack would not name stays bare
+      expect(msgs[1]?.content).toBe("done, cc <@U0FAKE0002>");
+      expect(t.turn()).toContain("<@U0FAKE0001> (Fake Bot)");
+      // one lookup for the ids nobody on the users table knew, not one per message
+      expect(t.lookups.flat().filter((id) => id === "U0FAKE0001").length).toBe(1);
+    });
+
+    test("a users.info failure leaves bare ids and the turn still runs", async () => {
+      const t = thread({ resolveNames: async () => Promise.reject(new Error("ratelimited")) });
+      const res = await handleMessage(t.deps, ask);
+      expect(res).toMatchObject({ kind: "reply", text: "ok" });
+      const msgs = t.seen();
+      expect(msgs[1]?.speakerName).toBeUndefined();
+      expect(msgs[0]?.content).toBe("ask <@U0FAKE0001> about it");
+      expect(t.turn()).toContain("- <@U0FAKE0001>\n");
+    });
+
+    test("a name already on the users table is not looked up", async () => {
+      const t = thread();
+      await handleMessage(t.deps, ask);
+      expect(t.lookups.flat()).not.toContain(OWNER);
+    });
+  });
+
   test("the triggering message is appended if Slack has not caught up yet", async () => {
     let seen: readonly PromptMessage[] = [];
     const deps = build(fakeLlm("ok", (m) => (seen = m)));
@@ -867,6 +921,52 @@ describe("handleMessage", () => {
     expect(res.kind).toBe("reply"); // the user never sees the resume failure
     expect(calls).toBe(3); // cold, failed resume, cold retry
     expect(deps.threadSessions.find("C1", "200.1", "sandbox")?.sessionId).toBe("sess-2");
+  });
+
+  test("a resume whose prompt carries no text is sent the hand-back's own text, not a bare resume", async () => {
+    const seen: LlmCompleteParams[] = [];
+    const deps = build({
+      complete: async (p) => {
+        seen.push({ ...p, messages: withoutTurnContext(p.messages) });
+        return "ok";
+      },
+    });
+    deps.threadSessions = createThreadSessionRepo(db);
+    deps.newSessionId = () => "sess-1";
+    const inbound = { channelId: "C1", slackUserId: OWNER, text: "hi", threadTs: "810.1", messageTs: "810.1" };
+    await handleMessage(deps, inbound);
+    // the thread holds nothing but a blank turn, and the hand-back's own row is not in it
+    const row = deps.messages.recentForThread("C1", "810.1", 10)[0]!;
+    deps.messages.recentForThread = () => [{ ...row, content: "  ", slackTs: "810.2" }];
+    await handleMessage(deps, { ...inbound, text: "the build is ready", messageTs: "810.3", keepSession: true, unprompted: true, trigger: "watch" });
+    expect(seen[1]?.session).toEqual({ id: "sess-1", resume: true, name: "jarvis-C1-810.1" });
+    expect(seen[1]?.messages.map((m) => m.content).join("\n")).toContain("the build is ready");
+  });
+
+  test("the CLI's 'No deferred tool marker' refusal is answered with a plain resume carrying the hand-back text", async () => {
+    const seen: LlmCompleteParams[] = [];
+    let calls = 0;
+    const deps = build({
+      complete: async (p) => {
+        seen.push({ ...p, messages: withoutTurnContext(p.messages) });
+        calls += 1;
+        if (calls === 2) {
+          throw new Error("claude CLI exited with code 1: Error: No deferred tool marker found in the resumed session. Either the session was not deferred");
+        }
+        return "carried on";
+      },
+    });
+    deps.threadSessions = createThreadSessionRepo(db);
+    deps.newSessionId = () => "sess-1";
+    const inbound = { channelId: "C1", slackUserId: OWNER, text: "hi", threadTs: "820.1", messageTs: "820.1" };
+    await handleMessage(deps, inbound);
+    const res = await handleMessage(deps, { ...inbound, text: "the build is ready", messageTs: "820.2", keepSession: true, unprompted: true, trigger: "watch" });
+
+    expect(res).toMatchObject({ kind: "reply", text: "carried on" });
+    expect(calls).toBe(3);
+    expect(seen[2]?.session).toEqual({ id: "sess-1", resume: true, name: "jarvis-C1-820.1" }); // same session, not abandoned
+    expect(seen[2]?.messages.map((m) => m.content).join("\n")).toContain("the build is ready");
+    expect(deps.threadSessions.find("C1", "820.1", "sandbox")?.sessionId).toBe("sess-1");
   });
 
   test("a real failure is not swallowed as a missing session", async () => {

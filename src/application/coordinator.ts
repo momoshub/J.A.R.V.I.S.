@@ -41,14 +41,13 @@ import {
   coordinatorChatText,
   addressedTo,
   localDay,
+  jobDone,
   lapsedWorkerDispatch,
   wordsOf,
   pictureSize,
   prFindings,
   rearmPlan,
-  workIsDone,
   type JobFacts,
-  type RearmRefusal,
   renderDigest,
   routeBlocker,
   selfFixDmText,
@@ -91,39 +90,20 @@ export const rearmWatch = (
   /** A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already accounted for. */
   extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
 ): number => {
-  const made = armAgain(watches, w, now, undefined, extra);
+  const made = armAgain(watches, w, now, extra);
   return made.id;
-};
-
-/**
- * A lapsed `watch worker` armed again, or refused (`rearmPlan`'s `chain` rules): its job's PR merged or closed, its claim
- * released, or `MAX_WORKER_REARMS` re-arms already made for this dispatch. The re-arms made are the lapsed watches of the
- * dispatch less the one being re-armed (a watch a turn set again after a fired mail never lapsed, and is no re-arm), so the count survives plain (grant-less) re-arms, which keep no parent link.
- */
-export const rearmWorkerWatch = (
-  watches: Pick<WatchRepo, "get" | "waiting" | "add" | "lapsedOfDispatch">,
-  w: Watch,
-  now: number,
-  dispatchId: string,
-  job: JobFacts | undefined,
-): { readonly id: number } | { readonly refused: RearmRefusal } => {
-  const rearms = Math.max(0, watches.lapsedOfDispatch(dispatchId) - 1);
-  const made = armAgain(watches, w, now, { rearms, ...(job ? { job } : {}) });
-  return made.refused ? { refused: made.refused } : { id: made.id };
 };
 
 const armAgain = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
-  chain: { readonly rearms: number; readonly job?: JobFacts } | undefined,
   extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
-): { readonly id: number; readonly refused?: undefined } | { readonly id: 0; readonly refused: RearmRefusal } => {
+): { readonly id: number } => {
   let root = w;
   for (let hops = 0; root.parentWatchId && hops < 100; hops++) root = watches.get(root.parentWatchId) ?? root;
   const children = watches.waiting(500).filter((x) => x.parentWatchId === w.id).length;
-  const plan = rearmPlan(w, now, root.createdAt, children, chain);
-  if (plan.refused) return { id: 0, refused: plan.refused };
+  const plan = rearmPlan(w, now, root.createdAt, children);
   return {
     id: watches.add(
       {
@@ -205,9 +185,6 @@ export type CoordinatorDeps = {
   readonly watches: {
     waiting: () => readonly Watch[];
     lapsedSince: (since: number) => readonly Watch[];
-    /** A new watch with the same job; returns its id. */
-    /** A lapsed worker watch armed again, or refused (the job is done, or the chain ran its course). `job` is what `jobFacts` read. */
-    rearm: (w: Watch, now: number, dispatchId: string, job: JobFacts | undefined) => { readonly id: number } | { readonly refused: RearmRefusal };
   };
   /** The live writer claims (one writer per job, domain/writerClaim.ts) and the release of one. Absent: no claims are watched. */
   readonly claims?: {
@@ -239,6 +216,8 @@ export type CoordinatorDeps = {
   readonly prefix: string;
   /** False when no tick is scheduled (`COORDINATOR_INTERVAL_MS=0`): nothing would raise a held blocker later, so an unblock is put at once. */
   readonly scheduled?: boolean;
+  /** False (`SELF_FIX=off`): the prod `self-fix` route is closed, so an urgent low-risk prod blocker is put to the owner like any other. */
+  readonly selfFix?: boolean;
   readonly log?: (msg: string) => void;
 };
 
@@ -393,7 +372,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     // With no tick scheduled nothing would raise a held unblock later, so quiet hours do not hold it.
     const quiet = quietNow() && !(input.subject && deps.scheduled === false);
     // A person's unblock is always kind `unblock` for the rules (never an `other` wall the coordinator may approve itself).
-    const route: BlockerRoute = routeBlocker(input.facts, prior, now, { quiet, repingMs, kind: input.subject ? "unblock" : input.kind, text });
+    // SELF_FIX=off: a prod item is never reported reversible here, which is what keeps it out of the `self-fix` route (a fact not stated is false).
+    const facts = deps.selfFix === false && input.facts.prod ? { ...input.facts, reversible: false } : input.facts;
+    const route: BlockerRoute = routeBlocker(facts, prior, now, { quiet, repingMs, kind: input.subject ? "unblock" : input.kind, text });
     if (route.route === "self-fix") {
       // The grant `fixed` checks, and the end of any earlier ask: an owner asked about something the coordinator is now fixing would be asked all night.
       deps.repo.mark("selffix", key, now);
@@ -519,24 +500,24 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     }
   };
 
-  /** A `watch worker` that ran out under a worker nobody found dead is armed again, once a day per worker, unless its job is done (PR merged or closed, claim released) or the chain ran out of re-arms. */
+  /**
+   * A `watch worker` that ran out is closed for good, never armed again: its hand-back already told the thread once, and a new
+   * watch would hand the same lapse back every 12 hours (bug #72). All that is done here is the idle worker of a finished job
+   * (PR merged or closed, claim released): it never reports again, so it is stopped, or nothing will settle its dispatch.
+   */
   const watchesStep = async (now: number, deadDispatches: ReadonlySet<string>): Promise<void> => {
-    const waiting = deps.watches.waiting();
+    if (!deps.stopWorker) return;
     for (const w of deps.watches.lapsedSince(now - DAY_MS)) {
       const d = lapsedWorkerDispatch(w, dispatchIdsOf(w.check));
-      if (!d || deadDispatches.has(d) || waiting.some((x) => watchesWorker(x.check, d))) continue;
+      if (!d || deadDispatches.has(d) || deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
       if (!doneOnce("rewatch", d, now, DAY_MS)) continue;
       const job = await deps.jobFacts?.(d).catch(() => undefined);
+      const done = jobDone(job);
+      if (!done) continue;
       // The facts took an await: a turn may have set a new watch on this worker meanwhile, which is then the live one.
       if (deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
-      const r = deps.watches.rearm(w, now, d, job);
-      if (!("refused" in r)) {
-        await act(words.rearmedWatch(d, w.id, r.id));
-        continue;
-      }
-      // The work is done but the worker sat idle at its prompt, so Orca never settled it: stop it, or nothing will.
-      const stopped = workIsDone(r.refused) && deps.stopWorker ? await deps.stopWorker(d).catch(() => false) : false;
-      await act(words.notRearmedWatch(d, w.id, r.refused, stopped));
+      const stopped = await deps.stopWorker(d).catch(() => false);
+      await act(words.finishedWorker(d, w.id, done, stopped));
     }
   };
 

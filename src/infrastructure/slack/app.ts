@@ -301,10 +301,10 @@ export const shouldHandleDm = (m: RawMessage, acceptedBotIds: readonly string[] 
 const fetchDisplayName = async (client: SlackClient, userId: string): Promise<string | undefined> => {
   try {
     const res = (await client.users.info({ user: userId })) as {
-      user?: { profile?: { display_name?: string; real_name?: string }; real_name?: string };
+      user?: { profile?: { display_name?: string; real_name?: string }; real_name?: string; name?: string };
     };
     const p = res.user?.profile;
-    return p?.display_name || p?.real_name || res.user?.real_name || undefined;
+    return p?.display_name || p?.real_name || res.user?.real_name || res.user?.name || undefined;
   } catch {
     return undefined;
   }
@@ -1076,7 +1076,17 @@ export const createKitListeners = (
     await ack();
     const by = body.user?.id;
     const value = action.value;
-    if (!by || !value || !coordinatorApproval) return;
+    if (!by || !value) return;
+    if (!coordinatorApproval) {
+      // COORDINATOR=off: a press on a notice from before the switch says so, instead of vanishing.
+      const off = body.channel?.id;
+      if (off) {
+        await (client as KitClient).chat
+          .postEphemeral?.({ channel: off, user: by, thread_ts: body.message?.thread_ts ?? body.message?.ts, text: "The coordinator is off (COORDINATOR=off). Nothing changed." })
+          .catch(logAndIgnore("coordinator off press notice"));
+      }
+      return;
+    }
     try {
       const outcome = await decideCoordinatorPress(coordinatorApproval, {
         slackUserId: by,

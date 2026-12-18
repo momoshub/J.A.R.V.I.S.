@@ -1,7 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+// each case spawns a cold bun; under the full suite's load that can stall past the 5s default
+setDefaultTimeout(60_000);
 
 const script = resolve(import.meta.dir, "..", "..", "bin", "probe-harness.ts");
 

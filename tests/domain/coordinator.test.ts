@@ -33,9 +33,8 @@ import {
   prFindings,
   loginKey,
   rearmPlan,
-  MAX_WORKER_REARMS,
   parsePrStates,
-  workIsDone,
+  jobDone,
   MAX_GRANT_CHILDREN,
   CHAIN_MAX_MS,
   REARM_DEADLINE_MS,
@@ -180,39 +179,19 @@ describe("rearmPlan", () => {
   });
 });
 
-describe("rearmPlan: a worker watch is not armed again once its work is done", () => {
-  const NOW = 100 * DAY_MS;
-  const plain = { createdBy: "", writeTargets: [] };
-  const plan = (chain: Parameters<typeof rearmPlan>[4]) => rearmPlan(plain, NOW, NOW - DAY_MS, 0, chain);
-
-  test("still allowed: an open PR, an unreleased claim, a chain under the cap, or nothing known", () => {
-    const ok = { grant: false, deadlineAt: NOW + REARM_DEADLINE_MS };
-    expect(plan({ rearms: 0 })).toEqual(ok);
-    expect(plan({ rearms: MAX_WORKER_REARMS - 1, job: { prs: ["open"], claimReleased: false } })).toEqual(ok);
-    expect(plan({ rearms: 1, job: { prs: ["merged", "open"] } })).toEqual(ok);
-    expect(plan({ rearms: 1, job: {} })).toEqual(ok);
+describe("jobDone: a lapsed worker watch's job is finished", () => {
+  test("a merged PR, a closed PR or a released claim", () => {
+    expect(jobDone({ prs: ["merged"] })).toBe("pr-merged");
+    expect(jobDone({ prs: ["closed", "merged"] })).toBe("pr-merged");
+    expect(jobDone({ prs: ["closed"] })).toBe("pr-closed");
+    expect(jobDone({ claimReleased: true })).toBe("claim-released");
+    expect(jobDone({ prs: ["open"], claimReleased: true })).toBe("claim-released");
   });
-  test("a merged PR refuses", () => {
-    expect(plan({ rearms: 0, job: { prs: ["merged"] } }).refused).toBe("pr-merged");
-    expect(plan({ rearms: 0, job: { prs: ["closed", "merged"] } }).refused).toBe("pr-merged");
-  });
-  test("a closed PR refuses", () => {
-    expect(plan({ rearms: 0, job: { prs: ["closed"] } }).refused).toBe("pr-closed");
-  });
-  test("a released claim refuses", () => {
-    expect(plan({ rearms: 0, job: { claimReleased: true } }).refused).toBe("claim-released");
-    expect(plan({ rearms: 0, job: { prs: ["open"], claimReleased: true } }).refused).toBe("claim-released");
-  });
-  test("the cap on re-arms in one chain refuses", () => {
-    expect(plan({ rearms: MAX_WORKER_REARMS }).refused).toBe("cap");
-    expect(plan({ rearms: MAX_WORKER_REARMS + 3, job: { prs: ["open"] } }).refused).toBe("cap");
-  });
-  test("without `chain` (a critical or reply re-arm) nothing is ever refused", () => {
-    expect(rearmPlan(plain, NOW, NOW - DAY_MS, 0).refused).toBeUndefined();
-  });
-  test("only a finished job has its idle worker stopped; the cap alone does not", () => {
-    expect(["pr-merged", "pr-closed", "claim-released"].every((w) => workIsDone(w as "pr-merged"))).toBe(true);
-    expect(workIsDone("cap")).toBe(false);
+  test("an open PR, an unreleased claim or nothing known is not done", () => {
+    expect(jobDone({ prs: ["open"], claimReleased: false })).toBeUndefined();
+    expect(jobDone({ prs: ["merged", "open"] })).toBeUndefined();
+    expect(jobDone({})).toBeUndefined();
+    expect(jobDone(undefined)).toBeUndefined();
   });
   test("parsePrStates reads gh's list and view output, and nothing from garbage", () => {
     expect(parsePrStates('[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]')).toEqual(["merged", "open", "closed"]);
