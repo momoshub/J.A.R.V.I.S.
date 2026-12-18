@@ -23,6 +23,7 @@ import {
   coordinatorTurnText,
   coordinatorChatText,
   addressedTo,
+  opensWithName,
   lapsedWorkerDispatch,
   localClock,
   localDay,
@@ -682,7 +683,7 @@ describe("addressedTo: a message that opens with the coordinator's name", () => 
   test("a different word that merely starts with the name, a name inside a sentence, and the bare name are not", () => {
     expect(addressedTo("Aide", "Aidean, hello")).toBeUndefined();
     expect(addressedTo("Aide", "ask Aide about it")).toBeUndefined();
-    expect(addressedTo("Aide", "Aide")).toBeUndefined();
+    expect(addressedTo("Aide", "Aide")).toBeUndefined(); // the bare name has no rest: see opensWithName
     expect(addressedTo("Aide", "Aide, ")).toBeUndefined();
     expect(addressedTo("Aide", "")).toBeUndefined();
   });
@@ -691,6 +692,36 @@ describe("addressedTo: a message that opens with the coordinator's name", () => 
     expect(addressedTo("U\u0308", "\u00dc, hi")).toBe("hi");
     expect(addressedTo("A.B", "A.B, hi")).toBe("hi");
     expect(addressedTo("A.B", "AxB, hi")).toBeUndefined();
+  });
+});
+
+describe("addressedTo / opensWithName: the bot's own tag in front of the name", () => {
+  const BOT = "U0BOT000001";
+  test("the bot's tag (with or without a comma) may precede the name, and the rest is what follows", () => {
+    expect(addressedTo("Jueki", `<@${BOT}> Jueki, co thread nao chet khong?`, BOT)).toBe("co thread nao chet khong?");
+    expect(addressedTo("Jueki", `<@${BOT}>, Jueki ơi status`, BOT)).toBe("ơi status");
+    expect(addressedTo("Jueki", `<@${BOT}|jarvis> jueki: hi`, BOT)).toBe("hi");
+    expect(opensWithName("Jueki", `<@${BOT}> Jueki`, BOT)).toBe(true);
+  });
+  test("the bare name counts as opening with the name, with or without the tag, but addressedTo keeps returning no rest", () => {
+    expect(opensWithName("Jueki", "Jueki")).toBe(true);
+    expect(opensWithName("Jueki", "  jueki!  ")).toBe(true);
+    expect(opensWithName("Jueki", `<@${BOT}> Jueki`, BOT)).toBe(true);
+    expect(addressedTo("Jueki", "Jueki")).toBeUndefined();
+    expect(addressedTo("Jueki", `<@${BOT}> Jueki`, BOT)).toBeUndefined();
+    expect(opensWithName("Jueki", "")).toBe(false);
+  });
+  test("a tag of anyone else in front means the message is for them, and without the bot id no tag is skipped", () => {
+    expect(addressedTo("Jueki", `<@U0OTHER0002> Jueki, hi`, BOT)).toBeUndefined();
+    expect(opensWithName("Jueki", `<@U0OTHER0002> Jueki`, BOT)).toBe(false);
+    expect(opensWithName("Jueki", `<@${BOT}> <@U0OTHER0002> Jueki`, BOT)).toBe(false);
+    expect(opensWithName("Jueki", `<@${BOT}> Jueki`)).toBe(false);
+  });
+  test("the name inside a sentence, or as the start of another word, still does not count behind a tag", () => {
+    expect(opensWithName("Aide", `<@${BOT}> ask Aide about it`, BOT)).toBe(false);
+    expect(opensWithName("Aide", `<@${BOT}> Aidean, hello`, BOT)).toBe(false);
+    expect(opensWithName("Aide", "Aidean")).toBe(false);
+    expect(addressedTo("Aide", `<@${BOT}> Aide, close journey 3`, BOT)).toBe("close journey 3");
   });
 });
 
@@ -711,6 +742,12 @@ describe("coordinatorChatText", () => {
     expect(t).toContain("//bot coordinator act");
     expect(t).toContain("Quiet hours do not apply");
     expect(t).toContain("inside the owner's role");
+  });
+  test("a bare call of the name asks for what it is on and what waits, and carries no owner question", () => {
+    const t = text("called");
+    expect(t).toContain("calling you by name and nothing else");
+    expect(t).toContain("what you are on and what waits for them");
+    expect(t).not.toContain("The owner wrote:");
   });
   test("the language follows COORDINATOR_LANG", () => {
     expect(text("digest", "vi")).toContain("Vietnamese");
