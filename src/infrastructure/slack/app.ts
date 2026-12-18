@@ -609,7 +609,8 @@ export const createHandler =
         : undefined;
     // The run ticket of this turn, known once it starts: what the turn posted into its thread is keyed by it.
     let runTicketOfTurn: string | undefined;
-    const stream = config.streamUpdates
+    const makeStream = () =>
+      config.streamUpdates
       ? createSlackStream(
           () =>
             msg.client.chatStream({
@@ -637,6 +638,8 @@ export const createHandler =
           },
         )
       : undefined;
+    // `let`: the owed-answer retry takes turn 1's stream back and runs turn 2 on a fresh one.
+    let stream = makeStream();
 
     // Arm a thinking step for streamable, non-command messages. It only appears
     // if the turn is still silent a few seconds in - how long the answer takes
@@ -647,7 +650,7 @@ export const createHandler =
     // running turn would otherwise open its reply above that turn's answer.
     const armThinking =
       stream && deps.llm.stream && !msg.following && commandLineOf(text, config.commandPrefix) === undefined
-        ? () => stream.showThinkingAfter(pickThinking(), config.thinkingAfterMs)
+        ? () => stream?.showThinkingAfter(pickThinking(), config.thinkingAfterMs)
         : undefined;
 
     let turnTicket: string | undefined;
@@ -657,36 +660,37 @@ export const createHandler =
     let closingOutcome: ClosingOutcome | undefined;
     let closingPosts = 0;
     let closingLength = 0;
+    let retried = false;
     try {
       const runTurn = (turnText: string, extra: { composed?: true } = {}) =>
         respond(
-        deps,
-        {
-          channelId: msg.channelId,
-          slackUserId: msg.userId,
-          text: turnText,
-          ...extra,
-          displayName,
-          threadTs: msg.threadTs,
-          messageTs: msg.messageTs,
-          viaSlash: false,
-          following: msg.following === true,
-          ...(msg.viaBot ? { viaBot: true } : {}),
-          ...(msg.mentioned ? { mentioned: true } : {}),
-          ...(batched ? { batched: true } : {}),
-          // what people actually typed, for the linked-thread relay: the buffered batch item by item, else this message
-          ...(msg.typed
-            ? { humanMessages: msg.batch?.length ? msg.batch : [{ userId: msg.userId, text: msg.text, messageTs: msg.messageTs }] }
-            : {}),
-          interrupted: (msg.inbox?.attempt ?? 1) > 1,
-          ...(msg.inbox ? { inboxRowId: msg.inbox.rowId } : {}),
-        },
-        stream?.sink,
-        armThinking,
-        (ticket) => {
-          runTicketOfTurn = ticket;
-        },
-      );
+          deps,
+          {
+            channelId: msg.channelId,
+            slackUserId: msg.userId,
+            text: turnText,
+            ...extra,
+            displayName,
+            threadTs: msg.threadTs,
+            messageTs: msg.messageTs,
+            viaSlash: false,
+            following: msg.following === true,
+            ...(msg.viaBot ? { viaBot: true } : {}),
+            ...(msg.mentioned ? { mentioned: true } : {}),
+            ...(batched ? { batched: true } : {}),
+            // what people actually typed, for the linked-thread relay: the buffered batch item by item, else this message
+            ...(msg.typed
+              ? { humanMessages: msg.batch?.length ? msg.batch : [{ userId: msg.userId, text: msg.text, messageTs: msg.messageTs }] }
+              : {}),
+            interrupted: (msg.inbox?.attempt ?? 1) > 1,
+            ...(msg.inbox ? { inboxRowId: msg.inbox.rowId } : {}),
+          },
+          stream?.sink,
+          armThinking,
+          (ticket) => {
+            runTicketOfTurn = ticket;
+          },
+        );
       let result = await runTurn(text);
       // A turn that reacted and ended in NO_REPLY on a message that asks for something owes that person an answer, and
       // the sentinel is dropped below: ask once more, on the same session, for a real reply.
@@ -700,6 +704,14 @@ export const createHandler =
         })
       ) {
         log(`owed answer lost to NO_REPLY, asking once more channel=${msg.channelId} thread=${msg.threadTs ?? "-"}`);
+        // Turn 1's stream already shows its closing text (NO_REPLY, maybe after narration): take every message of it
+        // back and run turn 2 on a fresh stream, so the closing code only ever sees turn 2.
+        if (stream) {
+          await stream.finish().catch(ignoreQuietly("finish stream before retry"));
+          await dropQuiet(msg, [...stream.parts, ...stream.orphans.map((ts) => ({ ts }))], log);
+          stream = makeStream();
+        }
+        retried = true;
         const again = await runTurn(OWED_ANSWER_STEER, { composed: true });
         if (again.kind === "reply") result = again;
       }
@@ -913,7 +925,7 @@ export const createHandler =
       // stream opened after that.
       // One line per turn, whatever path it took (a turn that threw has `respond failed` instead).
       if (closingOutcome) {
-        log(closingLogLine({ outcome: closingOutcome, channel: msg.channelId, thread: msg.threadTs, ticket: turnTicket, ownPosts: closingPosts, replyLength: closingLength }));
+        log(closingLogLine({ outcome: closingOutcome, channel: msg.channelId, thread: msg.threadTs, ticket: turnTicket, ownPosts: closingPosts, replyLength: closingLength, retried }));
       }
       if (turnTicket) deps.selfPosts?.clear(turnTicket);
       // The one place the status message ends (`abandon` already discarded it on an ignored turn, and

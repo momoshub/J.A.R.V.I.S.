@@ -86,4 +86,4 @@ export const owedAnswerLost = (f: { readonly reply: string; readonly ownPosts: n
 
 /** The internal steer that follows: the turn ended silent on a message that asks for something. */
 export const OWED_ANSWER_STEER =
-  "[internal] Your last turn ended with NO_REPLY (a reaction at most), but the message above asks for something, and a reaction never replaces an answer that is owed. Answer it now, in your final reply, short and direct. Do not mention this note, the reaction or the silence. If there truly is nothing to answer, end again with NO_REPLY.";
+  "[internal] Your last turn ended with NO_REPLY (a reaction at most), but the message above asks for something, and a reaction never replaces an answer that is owed. Answer it now, in your final reply, short and direct. Do not mention this note, the reaction or the silence. If the thread has since answered it, or there truly is nothing to answer, end again with NO_REPLY.";
