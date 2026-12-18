@@ -241,17 +241,30 @@ describe("handleMessage", () => {
       const deps = heavyDeps();
       deps.contextWarnTokens = 250_000;
       const res = await handleMessage(deps, inThread);
-      expect(res.kind === "reply" && res.text).toContain("Done.");
-      expect(res.kind === "reply" && res.text).toContain("fresh thread");
-      expect(res.kind === "reply" && res.text).toContain("500k tokens");
+      expect(res).toMatchObject({ kind: "reply", text: "Done." });
+      expect(res.kind === "reply" && res.contextNotice).toContain("fresh thread");
+      expect(res.kind === "reply" && res.contextNotice).toContain("500k tokens");
     });
 
     test("gets no notice under the limit or with the check off", async () => {
       const under = heavyDeps();
       under.contextWarnTokens = 600_000;
-      expect(await handleMessage(under, inThread)).toMatchObject({ kind: "reply", text: "Done." });
+      expect(await handleMessage(under, inThread)).toEqual({ kind: "reply", text: "Done.", usage: heavy });
       const off = heavyDeps();
-      expect(await handleMessage(off, inThread)).toMatchObject({ kind: "reply", text: "Done." });
+      expect(await handleMessage(off, inThread)).toEqual({ kind: "reply", text: "Done.", usage: heavy });
+    });
+
+    test("a silent turn keeps its text untouched: the notice is a separate field", async () => {
+      const deps = build({
+        complete: async (p) => {
+          p.onUsage?.(heavy);
+          return "NO_REPLY";
+        },
+      });
+      deps.threadSessions = createThreadSessionRepo(db);
+      deps.contextWarnTokens = 250_000;
+      const res = await handleMessage(deps, inThread);
+      expect(res.kind === "reply" && res.text).toBe("NO_REPLY");
     });
 
     test("the turn's cost lands on the thread's open journey, and on no other", async () => {
@@ -264,6 +277,8 @@ describe("handleMessage", () => {
       expect(notes(mine.id)).toEqual(["turn $9.50 · ctx 500k · cache read 4M · 8 calls"]);
       expect(notes(other.id)).toEqual([]);
       expect(notes(closed.id)).toEqual([]);
+      // bookkeeping, not activity: the coordinator's quiet-journey clock keeps running
+      expect(deps.journeys!.get(mine.id)?.updatedAt).toBe(1);
     });
   });
 

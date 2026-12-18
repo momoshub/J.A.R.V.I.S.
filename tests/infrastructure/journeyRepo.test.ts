@@ -80,4 +80,13 @@ describe("journey repo", () => {
     expect(repo.get(1)).toMatchObject({ status: "doing", prs: [] });
     expect(repo.events(1)[0]?.kind).toBe("note");
   });
+
+  test("annotate appends a note event and leaves updated_at alone", () => {
+    const repo = createJourneyRepo(openDatabase(":memory:"));
+    const j = repo.add(base, 100);
+    expect(repo.annotate(j.id, "turn $1.00", 500, "bot")).toBe(true);
+    expect(repo.get(j.id)?.updatedAt).toBe(100);
+    expect(repo.events(j.id).at(-1)).toMatchObject({ kind: "note", text: "turn $1.00", at: 500 });
+    expect(repo.annotate(999, "x", 500, "bot")).toBe(false);
+  });
 });
