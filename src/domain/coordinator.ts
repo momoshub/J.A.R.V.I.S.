@@ -30,6 +30,14 @@ export const DEFAULT_COORDINATOR_NAME = "Coordinator";
 /** The configured display name, or the neutral default when it is blank. */
 export const coordinatorName = (configured?: string): string => configured?.trim() || DEFAULT_COORDINATOR_NAME;
 
+/**
+ * One line for the owner's per-turn context block: who the configured coordinator is and that a
+ * blocker or a decision for the owner goes through it, not straight to the owner. The name is the
+ * operator's own config, so it is stated as data.
+ */
+export const coordinatorContextLine = (name: string, prefix: string): string =>
+  `Your coordinator is ${name.trim()} (the owner's housekeeping coordinator). A blocker or a decision that needs the owner: run \`${prefix} coordinator blocker\`, do not ask the owner directly.`;
+
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;

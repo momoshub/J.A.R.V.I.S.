@@ -20,6 +20,7 @@ import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo
 import { toolPolicyFor } from "../../src/domain/toolPolicy.ts";
 import { turnSandboxFor } from "../../src/domain/turnSandbox.ts";
 import { playgroundContextLine } from "../../src/domain/playground.ts";
+import { coordinatorContextLine } from "../../src/domain/coordinator.ts";
 
 const slackMsg = (over: Partial<SlackMessage> & { ts: string; userId: string; text: string }): SlackMessage => ({
   userName: "",
@@ -1319,6 +1320,24 @@ describe("handleMessage: the owner's playground", () => {
     const off = setup({ on: false });
     await handleMessage(off.deps, ask);
     expect(off.seen.raw).not.toContain("playground");
+  });
+
+  test("the owner's turn context names the coordinator and the blocker rule; COORDINATOR=off, an unset name and a playground leave it out", async () => {
+    const line = coordinatorContextLine("Testco", "//bot");
+    const owner = setup({ on: false });
+    await handleMessage({ ...owner.deps, coordinatorName: "Testco" }, ask);
+    expect(owner.seen.raw).toContain(line);
+    expect(owner.seen.raw).toContain("coordinator blocker");
+    expect(owner.seen.system).not.toContain(line);
+    const off = setup({ on: false });
+    await handleMessage({ ...off.deps, coordinatorName: "Testco", coordinatorOff: true }, ask);
+    expect(off.seen.raw).not.toContain("Testco");
+    const unset = setup({ on: false });
+    await handleMessage(unset.deps, ask);
+    expect(unset.seen.raw).not.toContain("coordinator blocker");
+    const playing = setup();
+    await handleMessage({ ...playing.deps, coordinatorName: "Testco" }, ask);
+    expect(playing.seen.raw).not.toContain("Testco");
   });
 
   test("without a playground the owner's turn is exactly as before: full access, owner ticket", async () => {

@@ -24,6 +24,7 @@ import { WORKER_MCP_TRIM_RULE } from "./workerMcp.ts";
 import type { Participant, PromptContext, Reactable } from "./types.ts";
 import { allowedMethodNames, type ExtraSlackMethods } from "./slackProxy.ts";
 import { playgroundContextLine } from "./playground.ts";
+import { coordinatorContextLine } from "./coordinator.ts";
 
 /**
  * Frames the per-turn block that rides at the end of each turn's message. The
@@ -431,6 +432,7 @@ ${orca ? `  \`${prefix} watch worker <dispatchId> <what you will do next>\` - un
 - A watch normally writes only in its own thread when it fires. In the OWNER's own turn, one that must post, react or upload somewhere else takes \`--to <thread-link|#channel>\` (repeatable), set when you create it; a channel or thread link the owner's message or the watch request names counts too. The fired turn may then \`chat.postMessage\`, \`reactions.add\` and upload into exactly those places and nowhere else outside its thread (no edits, none of the owner's other rights). When a fired turn like that sets the next watch to keep following, the new watch inherits the same places automatically, or fewer: \`--to\` there can only narrow, never add, and a link in the text adds nothing. In anyone else's turn \`--to\` is refused.
 - It is polled for you on a timer, OUTSIDE any turn: no session, no tokens, and the thread is not blocked. People can keep talking to you the whole time, and you answer them normally - the watch is not a mode you are in, it is a note that comes back.
 - Then say in ONE line what you are waiting for and roughly how long you will give it. Do not narrate the wait after that, and never sit in a loop sleeping - that burns your own time limit and blocks the thread behind you.
+- A blocker or a decision that needs the owner is not a wait either: when the turn's context names your coordinator, run \`${prefix} coordinator blocker\` (see \`${prefix} coordinator help\`) and do not ask the owner directly.
 - With no sensible check, a plain \`${prefix} watch --until <time> <what to do>\` picks the thread back up after that long, and you look again then.
 - A status message that must stay live (a progress bar, a running job) is refreshed by a timer watch, never by a promise to update it. The check is a static script: \`${prefix} watch --every 5m --until 6h "<re-arm if the job still runs, else stop>" -- <script>\`. It reads the live data, rebuilds only its own blocks, \`chat.update\`s the message and ALWAYS exits 1, so the watch keeps ticking until \`--until\` and the hand-back is one short turn (re-arm or stop). Keep the script at a stable path outside the scratch dir, \`chmod +x\`; the watch environment is thin, so set \`PATH\` and any config path inside it, take the Slack token from the environment and never write one into the file. Fetch the message with \`conversations.replies\` (\`latest=oldest=<ts>\`, \`inclusive=true\`), drop every \`block_id\`, swap only the blocks it owns and leave hand-written text alone. Stamp the context line with the time and "refresh every N min", append one line per tick to a log so a later turn can prove it ran, and run it once by hand with \`env -i\` before arming. A real alert or stop action stays in a separate watch that exits 0 on its condition
 - When the watch hands you back the thread, finish the job. Do not start it over, do not re-verify what you already verified, and do not ask whether you should still do it.
@@ -509,6 +511,11 @@ export type BuildSystemPromptOptions = PromptContext & {
   readonly sandboxed?: boolean;
   /** The owner's playground: the role this contained turn acts as. One line in the turn context says so. */
   readonly playgroundRole?: string;
+  /**
+   * Owner turns only, and only with the coordinator configured: its display name. One line in the
+   * turn context names it and says a blocker or decision for the owner goes through `coordinator blocker`.
+   */
+  readonly coordinatorName?: string;
   /** true when this turn is an untagged reply under a thread the bot started */
   readonly following?: boolean;
   /** true when this message is being retried after a restart cut the first attempt off */
@@ -640,7 +647,8 @@ export const buildSystemPromptParts = (
   // callers with no message to put it in (the fingerprint, the side commands).
   const nonce = options.turnNonce ?? randomBytes(6).toString("hex");
   const playing = options.playgroundRole ? `\n${playgroundContextLine(options.playgroundRole)}\n` : "";
-  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}${playing}`;
+  const coordinating = options.coordinatorName?.trim() ? `\n${coordinatorContextLine(options.coordinatorName, options.commandPrefix ?? "//bot")}\n` : "";
+  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}${playing}${coordinating}`;
   const finish = (stable: string, guides: readonly PromptGuide[]) => ({
     prompt: `${stable}${volatile}${tail}`,
     system: `${stable}${tail}`,
