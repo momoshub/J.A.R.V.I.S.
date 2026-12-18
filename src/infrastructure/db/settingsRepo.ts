@@ -78,6 +78,8 @@ export const SETTING_KEYS = {
   reviewAuto: "review_auto",
   /** Channel calls from the GitHub App are posted and run in. Empty falls back to `review_inbox_channel`. */
   githubAppChannel: "github_app_channel",
+  /** Channel ids (comma or space separated) a watch set in the owner's turn may post a one-line review ping into, with no `--to`. Empty = none. See `domain/writeTargets.ts`. */
+  reviewPingChannels: "review_ping_channels",
   /** The bot's own Orca terminal handle, reused across restarts while Orca keeps it. */
   orcaTerminalHandle: "orca_terminal_handle",
   /** JSON of stuck-work items already DMed to the owner, with when, so none repeats within hours. */

@@ -1,5 +1,6 @@
 /** Things that run later or on their own: follow, mute, watch, remind, loop, mindful. */
 
+import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
 import { type MessageRef, parseMessageLink, parsePostTarget } from "../../domain/slackLinks.ts";
 import { journeyHome } from "../../domain/journey.ts";
 import { builtinCheck, humanDuration, MAX_DEADLINE_MS, parseWatchArgs } from "../../domain/watch.ts";
@@ -14,7 +15,7 @@ import { MAX_LOOPS_PER_USER, cleanName, loopRef, nextRun, parseLoopArgs, schedul
 import { proposeScriptLoop } from "../loopApproval.ts";
 import { loopOriginText } from "../loops.ts";
 import { channelIdByName, type CommandDef, parseWindow } from "./shared.ts";
-import { coveredBy, describeTarget, MAX_WRITE_TARGETS, normalizeTargets, targetsNamedIn, type WriteTarget } from "../../domain/writeTargets.ts";
+import { coveredBy, describeTarget, explicitTargets, MAX_WRITE_TARGETS, normalizeTargets, pingTargets, reviewPingTargets, targetsNamedIn, type WriteTarget } from "../../domain/writeTargets.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { linkThreadRoot } from "./linkRoot.ts";
 import { isPlaygroundActor } from "../../domain/playground.ts";
@@ -301,11 +302,15 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           writeTargets = normalizeTargets([...explicit, ...ownerTurn.named, ...targetsNamedIn([parsed.note, parsed.target ?? ""].join(" "))]).filter(
             (t) => t.channel !== watchChannel,
           );
+          // The owner's review-ping channels ride along by default, as a narrow grant of their own (`isReviewPing`), even with no `--to`.
+          writeTargets = normalizeTargets([...writeTargets, ...reviewPingTargets(deps.settings?.get(SETTING_KEYS.reviewPingChannels))]).filter(
+            (t) => t.channel !== watchChannel,
+          );
         } else if (inherit) {
           // A re-armed watch is never wider than the one that fired: a `--to` the parent grant does not already cover is refused.
           const outside = explicit.filter((t) => !coveredBy(inherit.targets, t));
           if (outside.length) {
-            return `\`--to\` can only narrow here: this turn was fired by watch #${inherit.watchId}, which may write only to ${inherit.targets.map(describeTarget).join("; ")}. Not covered: ${outside.map(describeTarget).join("; ")}. Ask the owner to set a new watch for those.`;
+            return `\`--to\` can only narrow here: this turn was fired by watch #${inherit.watchId}, which may write only to ${explicitTargets(inherit.targets).map(describeTarget).join("; ") || "none"}. Not covered: ${outside.map(describeTarget).join("; ")}. Ask the owner to set a new watch for those.`;
           }
           // A chain is not a way round the cap: the whole re-arm chain, counted from the first watch in it, lasts what one watch may,
           // and one fired watch sets only so many children (a fired turn reads untrusted content and must not multiply the grant).
@@ -321,11 +326,14 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           createdBy = inherit.createdBy;
           parentWatchId = inherit.watchId;
           // Without `--to` the child keeps the whole parent grant; with it, only the named part of it.
-          writeTargets = (explicit.length ? normalizeTargets(explicit) : normalizeTargets(inherit.targets)).filter((t) => t.channel !== watchChannel);
+          // The review-ping defaults of the parent always stay: they are a narrow grant of their own, not a place `--to` narrows.
+          writeTargets = normalizeTargets([...(explicit.length ? explicit : explicitTargets(inherit.targets)), ...pingTargets(inherit.targets)]).filter(
+            (t) => t.channel !== watchChannel,
+          );
           if (writeTargets.length === 0) createdBy = "";
         }
-        if (writeTargets.length > MAX_WRITE_TARGETS) {
-          return `A watch may name at most ${MAX_WRITE_TARGETS} places to write (this one names ${writeTargets.length}): keep \`--to\` and the links in the request to the ones it needs.`;
+        if (explicitTargets(writeTargets).length > MAX_WRITE_TARGETS) {
+          return `A watch may name at most ${MAX_WRITE_TARGETS} places to write (this one names ${explicitTargets(writeTargets).length}): keep \`--to\` and the links in the request to the ones it needs.`;
         }
       } else if (parsed.to?.length) {
         return "`--to` only works in the owner's own turn, or in a turn fired by a watch that already holds a grant (and then only inside it): a watch set anywhere else carries on in this thread only.";
