@@ -102,7 +102,7 @@ const fakeBin = (script: string): string => {
 
 describe("autocompactWindowEnv", () => {
   test("asks for a window 13k above the wanted compaction point, within what the CLI accepts", () => {
-    expect(autocompactWindowEnv(800_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "813000" });
+    expect(autocompactWindowEnv(200_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "213000" });
     expect(autocompactWindowEnv(990_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" });
     expect(autocompactWindowEnv(50_000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "100000" });
   });
@@ -120,7 +120,7 @@ describe("createClaudeCliLlm", () => {
       `#!/usr/bin/env bash\ncat > /dev/null\nR="window=\${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-none}"\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$R\\"}"`,
     );
     const ask = { system: "sys", messages: [{ role: "user" as const, content: "hi" }] };
-    expect(await createClaudeCliLlm({ binPath: bin, autocompactTokens: 800_000 }).complete(ask)).toBe("window=813000");
+    expect(await createClaudeCliLlm({ binPath: bin, autocompactTokens: 200_000 }).complete(ask)).toBe("window=213000");
     expect(await createClaudeCliLlm({ binPath: bin, autocompactTokens: 0 }).complete(ask)).toBe("window=none");
   });
 

@@ -90,12 +90,12 @@ const schema = z
     CLAUDE_MODEL: z.string().default("opus"),
     // Ordinary chat for the lowest role does not need the expensive model.
     CLAUDE_MODEL_PAL: z.string().default("haiku"),
-    // Context size at which a turn's session auto-compacts. The models run on a 1M window, but the CLI's own default
-    // compacts near 370k, which long Slack threads hit every few hours. The CLI has no "compact at N tokens" knob, only a
+    // Context size at which a turn's session auto-compacts (default 200k, lower than the CLI's own ~370k: every turn re-reads
+    // the whole session from the prompt cache, so a shorter session is cheaper per turn). The CLI has no "compact at N tokens" knob, only a
     // window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), and it compacts 13k tokens below it, so the bot passes N + 13000
     // (never above the model's own window). 0 leaves the CLI default.
     // a blank line in .env (`CLAUDE_AUTOCOMPACT_TOKENS=`) is the default, not 0 (z.coerce turns "" into 0)
-    CLAUDE_AUTOCOMPACT_TOKENS: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().int().min(0).max(1_000_000).default(800_000)),
+    CLAUDE_AUTOCOMPACT_TOKENS: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().int().min(0).max(1_000_000).default(200_000)),
     CLAUDE_SKIP_PERMISSIONS: boolFromString(true),
     // Allow-list of every role but the owner (comma list). Empty: the built-in read-only default.
     SANDBOX_TOOLS: z.string().optional(),
