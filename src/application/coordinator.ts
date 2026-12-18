@@ -216,6 +216,8 @@ export type CoordinatorDeps = {
   readonly prefix: string;
   /** False when no tick is scheduled (`COORDINATOR_INTERVAL_MS=0`): nothing would raise a held blocker later, so an unblock is put at once. */
   readonly scheduled?: boolean;
+  /** False (`SELF_FIX=off`): the prod `self-fix` route is closed, so an urgent low-risk prod blocker is put to the owner like any other. */
+  readonly selfFix?: boolean;
   readonly log?: (msg: string) => void;
 };
 
@@ -370,7 +372,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     // With no tick scheduled nothing would raise a held unblock later, so quiet hours do not hold it.
     const quiet = quietNow() && !(input.subject && deps.scheduled === false);
     // A person's unblock is always kind `unblock` for the rules (never an `other` wall the coordinator may approve itself).
-    const route: BlockerRoute = routeBlocker(input.facts, prior, now, { quiet, repingMs, kind: input.subject ? "unblock" : input.kind, text });
+    // SELF_FIX=off: a prod item is never reported reversible here, which is what keeps it out of the `self-fix` route (a fact not stated is false).
+    const facts = deps.selfFix === false && input.facts.prod ? { ...input.facts, reversible: false } : input.facts;
+    const route: BlockerRoute = routeBlocker(facts, prior, now, { quiet, repingMs, kind: input.subject ? "unblock" : input.kind, text });
     if (route.route === "self-fix") {
       // The grant `fixed` checks, and the end of any earlier ask: an owner asked about something the coordinator is now fixing would be asked all night.
       deps.repo.mark("selffix", key, now);

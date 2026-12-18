@@ -48,6 +48,9 @@ const parseList = (raw: string | undefined): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+/** The on/off flags that are on unless set to `off` (any case, trimmed), read like the inner child's setting. */
+export const isOff = (v: string | undefined): boolean => v?.trim().toLowerCase() === "off";
+
 const boolFromString = (def: boolean) =>
   z
     .enum(["true", "false"])
@@ -198,6 +201,15 @@ const schema = z
     // often (ms) its tick rebuilds the picture (journeys, worker tickets, watches,
     // Orca, own PRs, unanswered threads) and acts. 0 turns it off. Default 30 min.
     COORDINATOR_NAME: z.string().default(DEFAULT_COORDINATOR_NAME),
+    // `off` (any case, trimmed) switches the whole coordinator off: no tick, no auto-approval (a
+    // bug report goes to the owner's buttons), no chat, and its commands say it is off. Anything
+    // else, or unset, leaves it on. Like the `inner_child` setting, but from the environment.
+    COORDINATOR: z.string().optional(),
+    // `off` (same reading) stops the bot from fixing itself on its own: no fix turn starts when a
+    // bug report is approved (a report is still filed and the owner told, with a note), and the
+    // coordinator's prod self-fix route is closed and the inner child's autofix stays off whatever its
+    // setting says. Anything else leaves it on.
+    SELF_FIX: z.string().optional(),
     COORDINATOR_INTERVAL_MS: z.coerce.number().int().min(0).default(DEFAULT_INTERVAL_MS),
     // An open journey untouched this long (ms) is stale and handed to the coordinator's turn. Default 3 days.
     COORDINATOR_STALE_JOURNEY_MS: z.coerce.number().int().min(60_000).default(DEFAULT_STALE_JOURNEY_MS),
@@ -448,7 +460,9 @@ export type AppConfig = {
   /** Stale-promise sweep: interval (0 = off), minimum age of the promise, look-back window, nudges per sweep. */
   stalePromise: { intervalMs: number; minAgeMs: number; windowMs: number; maxNudges: number };
   /** The coordinator (domain/coordinator.ts): its display name (what it signs with), tick interval (0 = off), stale journey age, prod blocker re-ask, quiet hours (local hours) and the zone's offset in minutes east of UTC. */
-  coordinator: { name: string; intervalMs: number; staleJourneyMs: number; prodRepingMs: number; quietStartHour: number; quietEndHour: number; tzOffsetMin: number; lang: CoordinatorLang };
+  coordinator: { enabled: boolean; name: string; intervalMs: number; staleJourneyMs: number; prodRepingMs: number; quietStartHour: number; quietEndHour: number; tzOffsetMin: number; lang: CoordinatorLang };
+  /** `SELF_FIX`: false when it is `off` - no fix turn starts on its own (bug report approval, inner child autofix). */
+  selfFixEnabled: boolean;
   /** Channel the offline alarm posts to when the host drops off; unset is off. */
   offlineAlarmChannel?: string;
   /** Channel for the owner's copy of other people's slash commands; unset is the owner's DM. */
@@ -561,7 +575,9 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
       windowMs: env.STALE_PROMISE_WINDOW_MS,
       maxNudges: env.STALE_PROMISE_MAX_NUDGES,
     },
+    selfFixEnabled: !isOff(env.SELF_FIX),
     coordinator: {
+      enabled: !isOff(env.COORDINATOR),
       name: coordinatorName(env.COORDINATOR_NAME),
       intervalMs: env.COORDINATOR_INTERVAL_MS,
       staleJourneyMs: env.COORDINATOR_STALE_JOURNEY_MS,

@@ -16,7 +16,7 @@ export const COORDINATOR_COMMANDS: readonly CommandDef[] = [
     summary: "The coordinator's own housekeeping: digest line, blocker (low-risk non-prod ones approved by me, the rest put to the owner), prod self-fix report, status",
     run: async ({ deps, actor, rest, prefix }) => {
       const coordinator = deps.coordinator;
-      if (!coordinator) return "The coordinator is off right now.";
+      if (!coordinator) return deps.coordinatorOff ? "The coordinator is off (COORDINATOR=off). Nothing changed." : "The coordinator is off right now.";
       if (actor.slackId !== deps.ownerSlackId) return "The coordinator works for the owner alone. Nothing changed.";
       const tokens = tokenize(rest);
       const sub = (tokens[0] ?? "status").toLowerCase();

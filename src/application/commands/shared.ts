@@ -148,6 +148,10 @@ export type CommandDeps = {
   journeys?: JourneyRepo;
   /** The coordinator, the housekeeping coordinator of the owner's DM, for the internal `coordinator` command. */
   coordinator?: Coordinator;
+  /** `COORDINATOR=off`: the coordinator is switched off, so nothing approves on its behalf. */
+  coordinatorOff?: boolean;
+  /** `SELF_FIX=off`: no fix turn starts on its own; a bug report is still filed and the owner told. */
+  selfFixOff?: boolean;
   /** The coordinator's display name, for the notice of a bug report it approved. */
   coordinatorName?: string;
   /** Who holds which writer job, for the `claim` command. */
