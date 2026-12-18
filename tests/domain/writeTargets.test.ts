@@ -162,6 +162,8 @@ describe("review-ping default targets", () => {
       "<@U0OWNER0001> review https://github.com/acme/app/issues/12",
       "<!channel> review https://github.com/acme/app/pull/12",
       "<@U0OWNER0001> review <https://github.com/acme/app/pull/12|a>b>",
+      "<@U0OWNER0001> review <https://github.com/acme/app/pull/12|a\rb>",
+      "<@U0OWNER0001> review <https://github.com/acme/app/pull/12|a\u2028b>",
       "",
     ]) {
       expect(isReviewPing(bad)).toBe(false);

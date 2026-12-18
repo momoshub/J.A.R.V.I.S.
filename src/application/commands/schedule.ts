@@ -316,21 +316,29 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           // and one fired watch sets only so many children (a fired turn reads untrusted content and must not multiply the grant).
           let root = deps.watches.get(inherit.watchId);
           for (let hops = 0; root?.parentWatchId && hops < 100; hops++) root = deps.watches.get(root.parentWatchId) ?? root;
-          chainEnd = (root?.createdAt ?? now) + MAX_DEADLINE_MS;
-          if (chainEnd <= now + 60_000) {
-            return `This re-arm chain started from watch #${root?.id ?? inherit.watchId} and has used its ${humanDuration(MAX_DEADLINE_MS)}: a watch that keeps following cannot outlive that. Ask the owner to set a new watch if it should go on.`;
-          }
-          if (deps.watches.waiting(500).filter((x) => x.parentWatchId === inherit.watchId).length >= MAX_REARM_CHILDREN) {
+          const chain = (root?.createdAt ?? now) + MAX_DEADLINE_MS;
+          const chainSpent = chain <= now + 60_000;
+          const fanFull = deps.watches.waiting(500).filter((x) => x.parentWatchId === inherit.watchId).length >= MAX_REARM_CHILDREN;
+          // A grant of the review-ping default alone is on every owner watch once the setting is on: hitting a cap there must not
+          // refuse the wait (it used to be thread-only and always allowed), so the child is set without the ping grant instead.
+          const pingOnly = explicitTargets(inherit.targets).length === 0;
+          if ((chainSpent || fanFull) && !pingOnly) {
+            if (chainSpent) {
+              return `This re-arm chain started from watch #${root?.id ?? inherit.watchId} and has used its ${humanDuration(MAX_DEADLINE_MS)}: a watch that keeps following cannot outlive that. Ask the owner to set a new watch if it should go on.`;
+            }
             return `Watch #${inherit.watchId} has already set ${MAX_REARM_CHILDREN} watches that inherit its grant: cancel one, or ask the owner to set a new watch.`;
           }
-          createdBy = inherit.createdBy;
-          parentWatchId = inherit.watchId;
-          // Without `--to` the child keeps the whole parent grant; with it, only the named part of it.
-          // The review-ping defaults of the parent always stay: they are a narrow grant of their own, not a place `--to` narrows.
-          writeTargets = normalizeTargets([...(explicit.length ? explicit : explicitTargets(inherit.targets)), ...pingTargets(inherit.targets)]).filter(
-            (t) => t.channel !== watchChannel,
-          );
-          if (writeTargets.length === 0) createdBy = "";
+          if (!chainSpent && !fanFull) {
+            chainEnd = chain;
+            createdBy = inherit.createdBy;
+            parentWatchId = inherit.watchId;
+            // Without `--to` the child keeps the whole parent grant; with it, only the named part of it.
+            // The review-ping defaults of the parent always stay: they are a narrow grant of their own, not a place `--to` narrows.
+            writeTargets = normalizeTargets([...(explicit.length ? explicit : explicitTargets(inherit.targets)), ...pingTargets(inherit.targets)]).filter(
+              (t) => t.channel !== watchChannel,
+            );
+            if (writeTargets.length === 0) createdBy = "";
+          }
         }
         if (explicitTargets(writeTargets).length > MAX_WRITE_TARGETS) {
           return `A watch may name at most ${MAX_WRITE_TARGETS} places to write (this one names ${explicitTargets(writeTargets).length}): keep \`--to\` and the links in the request to the ones it needs.`;
@@ -356,9 +364,13 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         },
         now,
       );
-      const grantLine = writeTargets.length
-        ? `\nWhen it fires it may post, react and upload in: ${writeTargets.map(describeTarget).join("; ")} - and nowhere else outside this thread${parentWatchId ? ` (inherited from watch #${parentWatchId}, never wider)` : ""}.`
-        : "";
+      const explicitOut = explicitTargets(writeTargets);
+      const pingOut = pingTargets(writeTargets);
+      const grantLine =
+        (explicitOut.length
+          ? `\nWhen it fires it may post, react and upload in: ${explicitOut.map(describeTarget).join("; ")} - and nowhere else outside this thread${parentWatchId ? ` (inherited from watch #${parentWatchId}, never wider)` : ""}.`
+          : "") +
+        (pingOut.length ? `\nWhen it fires it may also post a one-line review ping in: ${pingOut.map((t) => `<#${t.channel}>`).join(", ")}.` : "");
       const what =
         parsed.kind === "pr"
           ? `${parsed.target} to be merged`
