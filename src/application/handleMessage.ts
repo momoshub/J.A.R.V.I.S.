@@ -644,7 +644,7 @@ const runTurn = async (
     sandboxed: tierOf(policy) === "sandbox",
     playgroundRole: playground?.role,
     // The owner's threads only (the coordinator is the owner's), and not with COORDINATOR=off.
-    coordinatorName: mayUseOrca(turnRole, book) && !deps.coordinatorOff && !playground ? deps.coordinatorName : undefined,
+    coordinatorName: !!deps.ownerSlackId && decision.user.slackId === deps.ownerSlackId && !deps.coordinatorOff && !playground ? deps.coordinatorName : undefined,
     following: inbound.following === true,
     interrupted: inbound.interrupted === true,
     coalesced: inbound.coalesced,

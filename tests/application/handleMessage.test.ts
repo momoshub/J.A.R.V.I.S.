@@ -1340,6 +1340,13 @@ describe("handleMessage: the owner's playground", () => {
     expect(playing.seen.raw).not.toContain("Testco");
   });
 
+  test("a non-owner role holding tools:orca gets no coordinator line: `coordinator` is the owner's alone", async () => {
+    const other = setup({ on: false });
+    other.deps.users.upsert?.({ slackId: "U0ADMIN0001", role: "admin", displayName: "Ada", addedBy: "system", createdAt: 0 });
+    await handleMessage({ ...other.deps, coordinatorName: "Testco" }, { ...ask, slackUserId: "U0ADMIN0001" });
+    expect(other.seen.raw).not.toContain("Testco");
+  });
+
   test("without a playground the owner's turn is exactly as before: full access, owner ticket", async () => {
     const { deps, seen } = setup({ on: false });
     const { during } = await ticketOf(deps);
