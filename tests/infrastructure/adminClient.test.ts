@@ -387,3 +387,31 @@ describe("threadRoot reads Slack's real thread shape", () => {
     await expect(failing(new Error("socket hang up")).threadRoot!("C7", REPLY)).rejects.toThrow("socket hang up");
   });
 });
+
+describe("resolveNames: display name, then real name, then handle", () => {
+  const users: Record<string, unknown> = {
+    UDISPLAY01: { profile: { display_name: "Disp", real_name: "Real One" }, real_name: "Real One", name: "handle1" },
+    UREALONLY1: { profile: { display_name: "", real_name: "Real Two" }, name: "handle2" },
+    UTOPREAL01: { profile: {}, real_name: "Real Three", name: "handle3" },
+    UHANDLE001: { profile: { display_name: "" }, name: "handle4" },
+  };
+  const client = {
+    users: {
+      info: async ({ user }: { user: string }) => {
+        if (!users[user]) throw new Error("user_not_found");
+        return { user: users[user] };
+      },
+    },
+  } as unknown as WebClient;
+
+  test("each fallback in order; an id Slack will not answer for maps to itself", async () => {
+    const names = await createSlackAdmin(client).resolveNames(["UDISPLAY01", "UREALONLY1", "UTOPREAL01", "UHANDLE001", "UMISSING01"]);
+    expect(names).toEqual({
+      UDISPLAY01: "Disp",
+      UREALONLY1: "Real Two",
+      UTOPREAL01: "Real Three",
+      UHANDLE001: "handle4",
+      UMISSING01: "UMISSING01",
+    });
+  });
+});

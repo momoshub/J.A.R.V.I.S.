@@ -6,13 +6,13 @@ import type { Mergeability } from "../../src/domain/mergeability.ts";
 const URL = "https://github.com/o/r/pull/1";
 const noWait = async () => {};
 
-const port = (answers: (Mergeability | undefined)[], bodies: string[] = []): GitHubPort & { asked: () => number } => {
+const port = (answers: (Mergeability | undefined)[], bodies: unknown[][] = []): GitHubPort & { asked: () => number } => {
   let i = 0;
   return {
     whoami: async () => undefined,
     reviewDecision: async () => undefined,
-    approve: async (_url, body) => {
-      bodies.push(body);
+    approve: async (...args) => {
+      bodies.push(args.slice(1));
       return { ok: true };
     },
     mergeability: async () => answers[Math.min(i++, answers.length - 1)],
@@ -21,47 +21,47 @@ const port = (answers: (Mergeability | undefined)[], bodies: string[] = []): Git
 };
 
 describe("approveGuarded", () => {
-  test("approves a clean PR with the reason as the review body", async () => {
-    const bodies: string[] = [];
-    const out = await approveGuarded(port([{ mergeable: true, state: "clean" }], bodies), URL, "no blockers", noWait);
+  test("approves a clean PR with no review body", async () => {
+    const bodies: unknown[][] = [];
+    const out = await approveGuarded(port([{ mergeable: true, state: "clean" }], bodies), URL, noWait);
     expect(out).toEqual({ kind: "approved" });
-    expect(bodies).toEqual(["no blockers"]);
+    expect(bodies).toEqual([[]]); // GitHub gets the URL and nothing else: an empty body
   });
 
   test("skips a PR that conflicts with its base and never calls approve", async () => {
-    const bodies: string[] = [];
-    const out = await approveGuarded(port([{ mergeable: false, state: "dirty" }], bodies), URL, "no blockers", noWait);
+    const bodies: unknown[][] = [];
+    const out = await approveGuarded(port([{ mergeable: false, state: "dirty" }], bodies), URL, noWait);
     expect(out).toEqual({ kind: "skipped", reason: "conflicts with base" });
     expect(bodies).toEqual([]);
   });
 
   test("a mergeability still computing is asked again, then decides", async () => {
     const p = port([{ mergeable: null, state: "unknown" }, { mergeable: true, state: "clean" }]);
-    expect((await approveGuarded(p, URL, "ok", noWait)).kind).toBe("approved");
+    expect((await approveGuarded(p, URL, noWait)).kind).toBe("approved");
     expect(p.asked()).toBe(2);
   });
 
   test("still unknown after the re-fetches is not approvable", async () => {
     const p = port([{ mergeable: null, state: "unknown" }]);
-    const out = await approveGuarded(p, URL, "ok", noWait);
+    const out = await approveGuarded(p, URL, noWait);
     expect(out).toEqual({ kind: "skipped", reason: "could not tell whether it conflicts with base" });
     expect(p.asked()).toBe(4);
   });
 
   test("unreadable is unknown, so not approvable", async () => {
-    expect((await approveGuarded(port([undefined]), URL, "ok", noWait)).kind).toBe("skipped");
+    expect((await approveGuarded(port([undefined]), URL, noWait)).kind).toBe("skipped");
   });
 
-  test("a port without a mergeability read approves as before, still with a body", async () => {
-    const bodies: string[] = [];
-    const p: GitHubPort = { whoami: async () => undefined, reviewDecision: async () => undefined, approve: async (_u, b) => (bodies.push(b), { ok: true }) };
-    expect(await approveGuarded(p, URL, "why", noWait)).toEqual({ kind: "approved" });
-    expect(bodies).toEqual(["why"]);
+  test("a port without a mergeability read approves as before, still with no body", async () => {
+    const bodies: unknown[][] = [];
+    const p: GitHubPort = { whoami: async () => undefined, reviewDecision: async () => undefined, approve: async (...a) => (bodies.push(a.slice(1)), { ok: true }) };
+    expect(await approveGuarded(p, URL, noWait)).toEqual({ kind: "approved" });
+    expect(bodies).toEqual([[]]);
   });
 
   test("a refusal from GitHub is a failure with its error", async () => {
     const p: GitHubPort = { whoami: async () => undefined, reviewDecision: async () => undefined, approve: async () => ({ ok: false, error: "own PR" }) };
-    expect(await approveGuarded(p, URL, "why", noWait)).toEqual({ kind: "failed", error: "own PR" });
+    expect(await approveGuarded(p, URL, noWait)).toEqual({ kind: "failed", error: "own PR" });
   });
 });
 

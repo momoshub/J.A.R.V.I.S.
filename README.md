@@ -97,6 +97,7 @@ Required / notable env (see `.env.example`):
 | `DRAIN_NOTICE_CHANNEL` | channel for the one restart notice listing waiting threads (unset: silent); also where the inner child logs voice drift unless `inner_child_drift_channel` is set, and where a press on Slack's stop button is reported (the stopped thread is not told) |
 | `OFFLINE_ALARM_CHANNEL` | channel told when the host loses its connection, via a Slack scheduled message kept armed; a channel id, not a name (unset: no alarm) |
 | `COORDINATOR_NAME` | what the housekeeping coordinator signs its messages with and answers to (default `Coordinator`) |
+| `COORDINATOR`, `SELF_FIX` | `off` (any case) switches that part off, unset or anything else leaves it on. `COORDINATOR=off`: no coordinator tick, chat or auto-approval (a bug report goes to the owner's buttons), its commands say it is off. `SELF_FIX=off`: no fix turn starts on a bug-report approval (reports are still filed and DMed with a note, with only a Reject button), the coordinator's prod self-fix route is closed, and the inner child's autofix stays off |
 | `COORDINATOR_INTERVAL_MS`, `COORDINATOR_STALE_JOURNEY_MS`, `COORDINATOR_PROD_REPING_MS`, `COORDINATOR_QUIET_START_HOUR`, `COORDINATOR_QUIET_END_HOUR`, `COORDINATOR_TZ_OFFSET_MIN`, `COORDINATOR_LANG` | The housekeeping coordinator that lives only in the owner's DM: tick every 30 min (0 = off), journeys stale after 3 days, an undecided prod blocker asked again every 30 min, quiet hours 22 -> 5 in UTC+7 (prod blockers excepted; the tagged DM of a critical watch that stopped waits them out too), digest and blockers in `vi` (or `en`) with the day's usage footer; the owner can reply under any of its messages, or open a DM with its name, and it answers itself; see "The coordinator sweeps" in CLAUDE.md |
 | `SLASH_MIRROR_CHANNEL` | channel for the owner's copy of other people's slash commands, one thread per run; a channel id (unset: the owner's DM) |
 | `GITHUB_APP_ID` | GitHub App id (unset: `app.json` beside the private key) - see [Calling it from GitHub](#calling-it-from-github) |
@@ -171,7 +172,7 @@ Every command has two interfaces - use whichever you like. Both triggers are con
 - **slash**: `<SLASH_COMMAND> <command> <args>` (register that single slash command in the Slack app config; it sub-routes to all commands. Socket Mode needs no request URL)
 - **message**: `<COMMAND_PREFIX> <command> <args>` (or the legacy `!<command>`), in a DM or by @-mentioning the bot
 
-A few commands are **internal**: the bot's own tools (today `journey`, its work log, `bug-report`, which tells the owner about a bug it found in itself - the coordinator approves the small ones in code, the rest wait for the owner's Approve / Reject, or for the agent's own `bug-report approve <id>` inside a turn the owner's message started, which DMs the owner an audit line with a Reject button - `claim`, which keeps one writer per job, and `unblock`, which asks the owner to unblock a person who is stuck on something only the owner can give, with Approve / Reject: an Approve carries on in that person's thread), run only by the brain in its own turn through the run helper. A typed line, the slash command, the menu, a schedule or the dashboard gets a short refusal whatever the caller's role (the owner included); they are not in `help`, the command menu, the dashboard command list or the role grants, because no role holds them - the brain runs them as whoever its turn serves.
+A few commands are **internal**: the bot's own tools (today `journey`, its work log, `bug-report`, which tells the owner about a bug it found in itself - the coordinator approves the small ones in code (with `COORDINATOR=off` it approves nothing, and with `SELF_FIX=off` no fix turn starts and the report is only filed and DMed), the rest wait for the owner's Approve / Reject, or for the agent's own `bug-report approve <id>` inside a turn the owner's message started, which DMs the owner an audit line with a Reject button - `claim`, which keeps one writer per job, and `unblock`, which asks the owner to unblock a person who is stuck on something only the owner can give, with Approve / Reject: an Approve carries on in that person's thread), run only by the brain in its own turn through the run helper. A typed line, the slash command, the menu, a schedule or the dashboard gets a short refusal whatever the caller's role (the owner included); they are not in `help`, the command menu, the dashboard command list or the role grants, because no role holds them - the brain runs them as whoever its turn serves.
 
 Every command is gated by its own `command:<name>` grant, and its sub-actions by the permission named in the cell (see [Roles & tool access](#roles--tool-access)). **Only `owner` is hard-coded.** `pal`, `executer` and `admin` are custom roles like any other: the *seeded to* column only says which of them a fresh install starts with the grant, and the owner moves it with `role grant` / `role revoke` or the Roles page. A role you create holds exactly what you grant it. Rows marked *owner* are hard-coded and never grantable.
 
@@ -642,9 +643,8 @@ finishes the approval is decided by **asking GitHub** for the PR's review
 decision rather than inferring it - `CHANGES_REQUESTED` means no approval, and
 it says so in the thread.
 
-Every approval the bot submits carries its reason as the review body (never an empty
-approve), and the thread gets one line per PR with the verdict, the reason and the
-link. A PR that conflicts with its base is never approved - it is skipped with
+Every approval the bot submits has an empty body on GitHub (its reasoning is internal),
+and the thread gets one line per PR with the verdict, the reason and the link. A PR that conflicts with its base is never approved - it is skipped with
 "conflicts with base" - and one whose mergeability GitHub has not worked out yet is
 re-read a few times, then treated as not approvable.
 
@@ -1310,6 +1310,14 @@ own history and a committed database outlives the machine it was written on, so
 `No conversation found with session ID` means "start a fresh one and read the
 thread back in", silently. A genuine failure still surfaces.
 
+A resume is never sent an empty prompt: the CLI reads that as "continue the
+deferred tool call" and exits 1 with `No deferred tool marker found in the
+resumed session`. When the thread holds nothing new for the session (a watch
+hand-back, say) the turn's own text is sent, and if the CLI still refuses with
+that error the same session is resumed once more plainly with that text. A watch
+hand-back that cannot start says one short line in the thread; the full error
+stays in the log.
+
 ```
 //bot session          what this thread is on
 //bot session reset    drop it; the next message starts fresh
@@ -1355,7 +1363,8 @@ with no code change:
 ```
 bin/github-app.sh pr-create <owner/repo> --head <branch> --base <branch> --title <t> --body-file <f> [--draft]
 bin/github-app.sh comment <owner/repo> <n> <body-file>
-bin/github-app.sh review <owner/repo> <n> APPROVE|REQUEST_CHANGES|COMMENT [body-file]
+bin/github-app.sh review <owner/repo> <n> REQUEST_CHANGES|COMMENT <body-file>
+bin/github-app.sh review <owner/repo> <n> APPROVE           # an approval has no body
 bin/github-app.sh pr-edit <owner/repo> <n> [--title <t>] [--body-file <f>]
 bin/github-app.sh pr-close|pr-reopen <owner/repo> <n>
 bin/github-app.sh pr-merge <owner/repo> <n> [--method merge|squash|rebase]

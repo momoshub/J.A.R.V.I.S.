@@ -2144,6 +2144,22 @@ describe("coordinator blocker press listener", () => {
     expect(String(posts[0]!.text)).toContain("said no");
   });
 
+  test("COORDINATOR=off (no approval deps): a press is answered privately that the coordinator is off, nothing is decided or run", async () => {
+    const turns: Incoming[] = [];
+    const ephemeral: Record<string, unknown>[] = [];
+    const listeners = createKitListeners(undefined, async (m) => void turns.push(m), () => {});
+    const client = { chat: { postMessage: async () => ({}), postEphemeral: async (a: Record<string, unknown>) => void ephemeral.push(a) } };
+    await listeners.onCoordinatorPress({
+      ack: async () => {},
+      client,
+      body: { user: { id: OWNER }, channel: { id: NOTICE.channel }, message: { ts: NOTICE.ts } },
+      action: { action_id: "jv:coordinator:approve", type: "button", value: "1" },
+    });
+    expect(ephemeral).toHaveLength(1);
+    expect(String(ephemeral[0]!.text)).toContain("COORDINATOR=off");
+    expect(turns).toHaveLength(0);
+  });
+
   test("the generic kit listener never turns a legacy-id press into a model turn either", async () => {
     const r = rig();
     await r.listeners.onKitAction({

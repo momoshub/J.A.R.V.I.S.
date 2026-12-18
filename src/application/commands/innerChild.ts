@@ -30,7 +30,7 @@ export const INNER_CHILD_COMMANDS: readonly CommandDef[] = [
         return [
           ch && !paused() ? "inner child is *on*" : paused() ? "inner child is *off*" : "inner child is *inactive* (no channel)",
           ch ? `channel: <#${ch}>` : `channel: none - ${setChannelHint}`,
-          `autofix: ${autofixOn() ? "*on*" : `off - \`${prefix} inner-child autofix on\` lets it fix queued issues`}`,
+          `autofix: ${deps.selfFixOff ? "off - self-fix is off (`SELF_FIX=off`), whatever the setting says" : autofixOn() ? "*on*" : `off - \`${prefix} inner-child autofix on\` lets it fix queued issues`}`,
           ...(open === undefined ? [] : [`open issues (queued or being fixed): ${open}`]),
           ...(queued === undefined ? [] : [`queued, waiting for a fix: ${queued}`]),
           ...(Number.isFinite(cursor) && cursor > 0 ? [`last read up to: ${new Date(cursor).toISOString()}`] : []),
@@ -58,7 +58,9 @@ export const INNER_CHILD_COMMANDS: readonly CommandDef[] = [
         if (v !== "on" && v !== "off") return `Usage: \`${prefix} inner-child autofix on|off\``;
         settings.set(SETTING_KEYS.innerChildAutofix, v);
         return v === "on"
-          ? "inner child autofix on - it starts fixing queued issues itself, at most 2 a day"
+          ? deps.selfFixOff
+            ? "inner child autofix saved as on, but self-fix is off (`SELF_FIX=off`): nothing is fixed until that env is lifted"
+            : "inner child autofix on - it starts fixing queued issues itself, at most 2 a day"
           : "inner child autofix off - issues are still filed and queued, none is fixed";
       }
 

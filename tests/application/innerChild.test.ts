@@ -6,6 +6,7 @@ import { createTurnLogRepo, type TurnLogRepo } from "../../src/infrastructure/db
 import { createMessageRepo } from "../../src/infrastructure/db/messageRepo.ts";
 import {
   createInnerChild,
+  innerChildAutofixOn,
   steerViaRespond,
   CURSOR_MAX_AGE_MS,
   TRIAGE_EVERY_MS,
@@ -902,5 +903,14 @@ describe("steerViaRespond", () => {
       expect(runs).toHaveLength(0);
       expect(posted).toHaveLength(0);
     }
+  });
+});
+
+describe("innerChildAutofixOn", () => {
+  test("on only when the setting is on and SELF_FIX is not off", () => {
+    expect(innerChildAutofixOn(true, " On ")).toBe(true);
+    expect(innerChildAutofixOn(true, "off")).toBe(false);
+    expect(innerChildAutofixOn(true, undefined)).toBe(false);
+    expect(innerChildAutofixOn(false, "on")).toBe(false);
   });
 });

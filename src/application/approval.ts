@@ -1,7 +1,7 @@
 /**
- * The one way the bot approves a PR: never on a PR that conflicts with its base, and never with an empty
- * body - the review carries the reason, so the approval says why on GitHub itself and the thread post
- * built from the outcome says the same thing.
+ * The one way the bot approves a PR: never on a PR that conflicts with its base, and always with an EMPTY
+ * body. The bot's own reason (policy, CI, what reverses it) is internal reasoning: it lives only in the
+ * thread line built from the outcome and never on GitHub.
  */
 import { approvabilityOf, mergeabilityPending, UNKNOWN_MERGEABILITY_REASON } from "../domain/mergeability.ts";
 import type { GitHubPort } from "./github.ts";
@@ -22,7 +22,6 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 export const approveGuarded = async (
   github: GitHubPort,
   url: string,
-  reason: string,
   wait: (ms: number) => Promise<void> = sleep,
 ): Promise<ApproveOutcome> => {
   if (github.mergeability) {
@@ -35,7 +34,7 @@ export const approveGuarded = async (
     const verdict = m ? approvabilityOf(m) : { ok: false as const, reason: UNKNOWN_MERGEABILITY_REASON };
     if (!verdict.ok) return { kind: "skipped", reason: verdict.reason };
   }
-  const res = await github.approve(url, reason);
+  const res = await github.approve(url);
   return res.ok ? { kind: "approved" } : { kind: "failed", error: res.error };
 };
 
