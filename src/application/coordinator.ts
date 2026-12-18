@@ -40,6 +40,7 @@ import {
   coordinatorTurnText,
   coordinatorChatText,
   addressedTo,
+  opensWithName,
   localDay,
   jobDone,
   lapsedWorkerDispatch,
@@ -172,6 +173,8 @@ export type CoordinatorDeps = {
   readonly ownerSlackId: string;
   /** The display name every message is signed with and the turn answers to (`COORDINATOR_NAME`). */
   readonly name: string;
+  /** The bot's own Slack user id, so its tag in front of the name ("<@BOT> Name ...") still counts as addressing. */
+  readonly botUserId?: () => Promise<string | undefined>;
   readonly repo: CoordinatorRepo;
   readonly journeys: JourneyRepo;
   readonly slack: Pick<SlackAdminPort, "postDm" | "update" | "postDmInteractive" | "settleInteractive" | "post"> & {
@@ -689,11 +692,15 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
    */
   const chat = async (m: OwnerMessage): Promise<boolean> => {
     if (m.userId !== deps.ownerSlackId || !m.text.trim()) return false;
-    let under: CoordinatorPostKind | "name" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
+    let under: CoordinatorPostKind | "name" | "called" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
     let opened = false;
-    if (!under && m.threadTs === m.messageTs && addressedTo(deps.name, m.text) !== undefined && m.channelId === (await ownerDm())) {
-      under = "name";
-      opened = true;
+    if (!under && m.threadTs === m.messageTs) {
+      const me = await deps.botUserId?.().catch(logAndIgnore("coordinator bot user id lookup"));
+      if (opensWithName(deps.name, m.text, me) && m.channelId === (await ownerDm())) {
+        // The bare name has nothing after it to answer: the turn is told the owner called it.
+        under = addressedTo(deps.name, m.text, me) === undefined ? "called" : "name";
+        opened = true;
+      }
     }
     if (!under) return false;
     // The thread the owner opened is the coordinator's from now on: replies in it route here too.
