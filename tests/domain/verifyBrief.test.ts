@@ -283,6 +283,9 @@ describe("a steering, settings or mcp change is never docs-only for the verifier
     expect(steering).toContain("probed through the sections the diff changed");
     expect(steering).toContain("never write \"not verified\" because of the size");
     expect(steering).toMatch(/\*\*steering\.2\*\*[^\n]*probe-harness\.ts --path/);
+    // the probe report is advisory: a loss is evidence, never a failed verdict, and a steering file that is no prompt guide is n/a
+    expect(steering).toMatch(/\*\*steering\.2\*\*[^\n]*advisory[^\n]*never makes the verdict `failed`/);
+    expect(steering).toMatch(/\*\*steering\.2\*\*[^\n]*`n\/a steering\.2`/);
   });
 
   test("only a diff of plain doc files is docs-only; any other path owes at least one case", () => {

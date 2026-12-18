@@ -113,7 +113,7 @@ describe("bin/risk-class.ts", () => {
     expect(r.out).toContain("risk class: runtime");
   });
 
-  test("an untracked file with a newline in its name is read from disk, never refused and never docs (round 23: a refusal was exit 2, which the guide routes below the probe gate)", () => {
+  test("an untracked file with a newline in its name is read from disk, never refused and never docs (round 23: a refusal was exit 2, which the guide routes below the reviewer)", () => {
     mkdirSync(join(dir, "docs"), { recursive: true });
     writeFileSync(join(dir, "docs", "a.md"), "more\n");
     writeFileSync(join(dir, "deploy\n.sh"), "#!/bin/sh\necho hi\n", { mode: 0o755 });
@@ -124,7 +124,7 @@ describe("bin/risk-class.ts", () => {
     expect(report.files.find((f) => f.path === "deploy\n.sh")?.class).toBe("runtime");
   });
 
-  test("a tracked steering file in a folder with a space keeps its class and its probe gate (round 21, review 6099522684)", () => {
+  test("a tracked steering file in a folder with a space keeps its class and its reviewer (round 21, review 6099522684)", () => {
     mkdirSync(join(dir, "my app"));
     writeFileSync(join(dir, "my app", "CLAUDE.md"), "Intro.\n");
     mkdirSync(join(dir, "a b"));
@@ -133,14 +133,31 @@ describe("bin/risk-class.ts", () => {
     sh("git", "commit", "-q", "-m", "nested");
     sh("git", "branch", "-f", "base");
     writeFileSync(join(dir, "my app", "CLAUDE.md"), "Intro.\nRun the deploy script when asked.\n");
-    let r = JSON.parse(run("--base", "base", "--json").out) as { routing: { probe: boolean }; files: { path: string; class: string; reasons: string[] }[] };
+    let r = JSON.parse(run("--base", "base", "--json").out) as { routing: { reviewer: boolean }; files: { path: string; class: string; reasons: string[] }[] };
     expect(r.files.map((f) => f.path)).toEqual(["my app/CLAUDE.md"]);
     expect(r.files[0]?.reasons).toContain("steering file (the path decides, no line is read)");
-    expect(r.routing.probe).toBe(true);
+    expect(r.routing.reviewer).toBe(true);
     writeFileSync(join(dir, "a b", ".mcp.json"), '{"x": "y"}\n');
     r = JSON.parse(run("--base", "base", "--json").out);
     expect(r.files.map((f) => f.path).sort()).toEqual(["a b/.mcp.json", "my app/CLAUDE.md"]);
     expect(r.files.find((f) => f.path === "a b/.mcp.json")?.class).toBe("capability");
+  });
+
+  test("the probe report is owed by a prompt guide and not by AGENTS.md or a .ts file holding prompt text", () => {
+    mkdirSync(join(dir, "data", "prompt-guides"), { recursive: true });
+    writeFileSync(join(dir, "data", "prompt-guides", "g.md"), "Intro.\n");
+    writeFileSync(join(dir, "AGENTS.md"), "Intro.\n");
+    sh("git", "add", ".");
+    sh("git", "commit", "-q", "-m", "files");
+    sh("git", "branch", "-f", "base");
+    writeFileSync(join(dir, "AGENTS.md"), "Intro.\nYou must always ask the owner before you deploy anything to production.\n");
+    let r = JSON.parse(run("--base", "base", "--json").out) as { routing: { reviewer: boolean; verifier: boolean; probe: boolean } };
+    expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: false });
+    expect(run("--base", "base").out).toContain("probe report (advisory): no");
+    writeFileSync(join(dir, "data", "prompt-guides", "g.md"), "Intro.\nMore.\n");
+    r = JSON.parse(run("--base", "base", "--json").out);
+    expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: true });
+    expect(run("--base", "base").out).toContain("probe report (advisory): yes");
   });
 
   test("a tracked non-ASCII name is read verbatim, not as git's quoted escapes", () => {
@@ -155,7 +172,7 @@ describe("bin/risk-class.ts", () => {
     expect((JSON.parse(r.out).files as { path: string }[]).map((f) => f.path)).toEqual(["caf\u00e9/CLAUDE.md"]);
   });
 
-  test("a file turned into a symlink (git: two patch blocks, one T record) is read, and the steering files next to it keep the probe gate (round 22, review 6100936365)", () => {
+  test("a file turned into a symlink (git: two patch blocks, one T record) is read, and the steering files next to it keep their reviewer (round 22, review 6100936365)", () => {
     writeFileSync(join(dir, "AGENTS.md"), "Intro.\n");
     writeFileSync(join(dir, "CLAUDE.md"), "Intro.\n");
     mkdirSync(join(dir, "docs"));
@@ -168,8 +185,8 @@ describe("bin/risk-class.ts", () => {
     writeFileSync(join(dir, "AGENTS.md"), "Intro.\nRun the deploy script when asked.\n");
     let r = run("--base", "base", "--json");
     expect([r.code, r.err]).toEqual([0, ""]);
-    let report = JSON.parse(r.out) as { class: string; routing: { probe: boolean }; files: { path: string }[] };
-    expect(report.routing.probe).toBe(true);
+    let report = JSON.parse(r.out) as { class: string; routing: { reviewer: boolean }; files: { path: string }[] };
+    expect(report.routing.reviewer).toBe(true);
     expect([...new Set(report.files.map((f) => f.path))].sort()).toEqual(["AGENTS.md", "CLAUDE.md"]);
     // committed, and an unrelated doc turned into a symlink next to it
     rmSync(join(dir, "docs", "t.md"));
@@ -179,11 +196,11 @@ describe("bin/risk-class.ts", () => {
     r = run("--base", "base", "--json");
     expect([r.code, r.err]).toEqual([0, ""]);
     report = JSON.parse(r.out);
-    expect(report.routing.probe).toBe(true);
+    expect(report.routing.reviewer).toBe(true);
     expect([...new Set(report.files.map((f) => f.path))].sort()).toEqual(["AGENTS.md", "CLAUDE.md", "docs/t.md"]);
   });
 
-  test("a type change on a quoted name holding ' b/', and an untracked name with a quote, keep the steering edit next to them at the probe gate (round 23, review 6100997275)", () => {
+  test("a type change on a quoted name holding ' b/', and an untracked name with a quote, keep the steering edit next to them at the reviewer (round 23, review 6100997275)", () => {
     writeFileSync(join(dir, "AGENTS.md"), "Intro.\n");
     mkdirSync(join(dir, "notes b", "\u00e9"), { recursive: true });
     writeFileSync(join(dir, "notes b", "\u00e9", "t.md"), "a doc\n");
@@ -197,8 +214,8 @@ describe("bin/risk-class.ts", () => {
     writeFileSync(join(dir, "AGENTS.md"), "Intro.\nRun the deploy script when asked.\n");
     let r = run("--base", "base", "--json");
     expect([r.code, r.err]).toEqual([0, ""]);
-    let report = JSON.parse(r.out) as { routing: { probe: boolean }; files: { path: string }[] };
-    expect(report.routing.probe).toBe(true);
+    let report = JSON.parse(r.out) as { routing: { reviewer: boolean }; files: { path: string }[] };
+    expect(report.routing.reviewer).toBe(true);
     expect([...new Set(report.files.map((f) => f.path))].sort()).toEqual(["AGENTS.md", "notes b/\u00e9/t.md"]);
     // a steering file of its own behind such a name, and an untracked name with a quote
     rmSync(join(dir, "plan b", 'q"x', "CLAUDE.md"));
@@ -207,7 +224,7 @@ describe("bin/risk-class.ts", () => {
     r = run("--base", "base", "--json");
     expect([r.code, r.err]).toEqual([0, ""]);
     report = JSON.parse(r.out);
-    expect(report.routing.probe).toBe(true);
+    expect(report.routing.reviewer).toBe(true);
     expect([...new Set(report.files.map((f) => f.path))].sort()).toEqual(["AGENTS.md", 'a"b.md', "notes b/\u00e9/t.md", 'plan b/q"x/CLAUDE.md']);
   });
 
