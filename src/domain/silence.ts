@@ -64,3 +64,26 @@ export const isSilenceNote = (text: string): boolean => {
     .toLowerCase();
   return SILENCE.test(bare) || narratesReactOnly(bare);
 };
+
+/** A line that opens a request: "can you", "please", "what is"... */
+const ASK_LEAD =
+  /(?:^|[.!?\n])\s*(?:(?:hey|hi|ok|okay|so)[,\s]+)?(?:please|pls|plz|can|could|would|will|do|does|did|is|are|what|what's|why|how|when|where|who|which|any|tell|show|check|find|send|fix|run|review|look|help|make|add|update|create|write|explain|list|give)\b/i;
+
+/** True when a message asks for something: a question mark, or a sentence that opens like a request. */
+export const asksForAnswer = (text: string): boolean => {
+  // quoted lines, code and links are not the person's ask
+  const own = text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ").replace(/<[^>\s]*>/g, " ");
+  return own.includes("?") || ASK_LEAD.test(own);
+};
+
+/**
+ * A turn ended in NO_REPLY with nothing posted, but the person it answers asked for something: the reaction-only
+ * rule was applied to a message that owes an answer, and the gateway would drop the sentinel, so nothing reaches them.
+ * Only a message addressed to the bot counts: in a followed thread, silence on a question between others is right.
+ */
+export const owedAnswerLost = (f: { readonly reply: string; readonly ownPosts: number; readonly addressed: boolean; readonly text: string }): boolean =>
+  f.ownPosts === 0 && f.addressed && isSilenceNote(f.reply) && asksForAnswer(f.text);
+
+/** The internal steer that follows: the turn ended silent on a message that asks for something. */
+export const OWED_ANSWER_STEER =
+  "[internal] Your last turn ended with NO_REPLY (a reaction at most), but the message above asks for something, and a reaction never replaces an answer that is owed. Answer it now, in your final reply, short and direct. Do not mention this note, the reaction or the silence. If there truly is nothing to answer, end again with NO_REPLY.";

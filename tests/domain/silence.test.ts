@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { endsInNoReply, isSilenceNote } from "../../src/domain/silence.ts";
+import { asksForAnswer, endsInNoReply, isSilenceNote, owedAnswerLost } from "../../src/domain/silence.ts";
 
 describe("isSilenceNote", () => {
   test("the placeholder that actually got posted is caught", () => {
@@ -68,5 +68,38 @@ describe("isSilenceNote: react-only narration and NO_REPLY", () => {
       expect(isSilenceNote(t)).toBe(false);
       expect(endsInNoReply(t)).toBe(false);
     }
+  });
+});
+
+describe("asksForAnswer", () => {
+  test("a question or a request asks", () => {
+    for (const t of ["can you check the deploy?", "what is the status", "please fix the build", "<@U1:Bot> review this PR"]) {
+      expect(asksForAnswer(t)).toBe(true);
+    }
+  });
+
+  test("thanks, agreement and updates ask nothing", () => {
+    for (const t of ["thanks!", "sounds good", "deployed it just now", "`what?` in a code span", "<https://x.test/?q=1>"]) {
+      expect(asksForAnswer(t)).toBe(false);
+    }
+  });
+});
+
+describe("owedAnswerLost", () => {
+  const base = { reply: "NO_REPLY", ownPosts: 0, addressed: true, text: "can you look at this?" };
+
+  test("a silent turn on an addressed ask lost its answer", () => {
+    expect(owedAnswerLost(base)).toBe(true);
+    expect(owedAnswerLost({ ...base, reply: "Looking now.\nNO_REPLY" })).toBe(true);
+  });
+
+  test("an ask that was answered, posted or not addressed is fine", () => {
+    expect(owedAnswerLost({ ...base, reply: "Yes, it is fixed." })).toBe(false);
+    expect(owedAnswerLost({ ...base, ownPosts: 1 })).toBe(false);
+    expect(owedAnswerLost({ ...base, addressed: false })).toBe(false);
+  });
+
+  test("silence on a message that asks nothing stays silent", () => {
+    expect(owedAnswerLost({ ...base, text: "thanks, that worked" })).toBe(false);
   });
 });

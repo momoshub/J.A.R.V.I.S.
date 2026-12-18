@@ -93,7 +93,7 @@ import { unfollowOnReaction } from "../../application/followReaction.ts";
 import { collapsedBlocks } from "../../domain/collapseSteps.ts";
 import { usageFooter } from "../../domain/usageFooter.ts";
 import { footerLine, footerUpdate, signedText, SIGNATURES, withFooter } from "../../domain/messageFooter.ts";
-import { isSilenceNote } from "../../domain/silence.ts";
+import { isSilenceNote, OWED_ANSWER_STEER, owedAnswerLost } from "../../domain/silence.ts";
 import { closingLogLine, closingReply, type ClosingOutcome } from "../../domain/selfPost.ts";
 import type { SelfPosts } from "../../application/selfPosts.ts";
 import {
@@ -658,12 +658,14 @@ export const createHandler =
     let closingPosts = 0;
     let closingLength = 0;
     try {
-      const result = await respond(
+      const runTurn = (turnText: string, extra: { composed?: true } = {}) =>
+        respond(
         deps,
         {
           channelId: msg.channelId,
           slackUserId: msg.userId,
-          text,
+          text: turnText,
+          ...extra,
           displayName,
           threadTs: msg.threadTs,
           messageTs: msg.messageTs,
@@ -685,6 +687,22 @@ export const createHandler =
           runTicketOfTurn = ticket;
         },
       );
+      let result = await runTurn(text);
+      // A turn that reacted and ended in NO_REPLY on a message that asks for something owes that person an answer, and
+      // the sentinel is dropped below: ask once more, on the same session, for a real reply.
+      if (
+        result.kind === "reply" &&
+        owedAnswerLost({
+          reply: result.text,
+          ownPosts: result.turn ? (deps.selfPosts?.posts(result.turn) ?? []).length : 0,
+          addressed: msg.typed === true && !msg.following,
+          text: msg.text,
+        })
+      ) {
+        log(`owed answer lost to NO_REPLY, asking once more channel=${msg.channelId} thread=${msg.threadTs ?? "-"}`);
+        const again = await runTurn(OWED_ANSWER_STEER, { composed: true });
+        if (again.kind === "reply") result = again;
+      }
       log(`handled user=${msg.userId} channel=${msg.channelId} kind=${result.kind}`);
       if (result.kind === "reply") turnTicket = result.turn;
       if (result.kind === "ignored") {
