@@ -211,7 +211,8 @@ no classes.
   state in `db/coordinatorRepo.ts`, `COORDINATOR_INTERVAL_MS`, default 30 min, 0 = off; `COORDINATOR=off` removes it entirely: no tick, chat, buttons or auto-approval; `SELF_FIX=off` separately stops any automatic fix turn) is
   the owner's housekeeping coordinator and lives only in the owner's DM; every
   message it posts is signed with its display name, `COORDINATOR_NAME` (default
-  "Coordinator", set per instance). It is a tick, not a process, and it keeps
+  "Coordinator", set per instance; the owner's own turns carry its name and the rule that a
+  blocker or decision for the owner goes through `coordinator blocker` in their turn context). It is a tick, not a process, and it keeps
   nothing in a session: each tick rebuilds its picture from the journeys, bound
   worker tickets, watches, the stuck-work probe, `gh pr list` and the owner's
   unanswered threads. Code settles what it can (closes a journey at 100%,

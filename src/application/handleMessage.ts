@@ -647,6 +647,8 @@ const runTurn = async (
     // An allow-listed shell denies a chained line whole, so it is told to split.
     sandboxed: tierOf(policy) === "sandbox",
     playgroundRole: playground?.role,
+    // The owner's threads only (the coordinator is the owner's), and not with COORDINATOR=off.
+    coordinatorName: !!deps.ownerSlackId && decision.user.slackId === deps.ownerSlackId && !deps.coordinatorOff && !playground ? deps.coordinatorName : undefined,
     following: inbound.following === true,
     interrupted: inbound.interrupted === true,
     coalesced: inbound.coalesced,

@@ -24,6 +24,7 @@ import { WORKER_MCP_TRIM_RULE } from "./workerMcp.ts";
 import type { Participant, PromptContext, Reactable } from "./types.ts";
 import { allowedMethodNames, type ExtraSlackMethods } from "./slackProxy.ts";
 import { playgroundContextLine } from "./playground.ts";
+import { coordinatorContextLine } from "./coordinator.ts";
 
 /**
  * Frames the per-turn block that rides at the end of each turn's message. The
@@ -513,6 +514,11 @@ export type BuildSystemPromptOptions = PromptContext & {
   readonly sandboxed?: boolean;
   /** The owner's playground: the role this contained turn acts as. One line in the turn context says so. */
   readonly playgroundRole?: string;
+  /**
+   * Owner turns only, and only with the coordinator configured: its display name. One line in the
+   * turn context names it and says a blocker or decision for the owner goes through `coordinator blocker`.
+   */
+  readonly coordinatorName?: string;
   /** true when this turn is an untagged reply under a thread the bot started */
   readonly following?: boolean;
   /** true when this message is being retried after a restart cut the first attempt off */
@@ -644,7 +650,8 @@ export const buildSystemPromptParts = (
   // callers with no message to put it in (the fingerprint, the side commands).
   const nonce = options.turnNonce ?? randomBytes(6).toString("hex");
   const playing = options.playgroundRole ? `\n${playgroundContextLine(options.playgroundRole)}\n` : "";
-  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}${playing}`;
+  const coordinating = options.coordinatorName?.trim() ? `\n${coordinatorContextLine(options.coordinatorName, options.commandPrefix ?? "//bot")}\n` : "";
+  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}${playing}${coordinating}`;
   const finish = (stable: string, guides: readonly PromptGuide[]) => ({
     prompt: `${stable}${volatile}${tail}`,
     system: `${stable}${tail}`,
