@@ -10,6 +10,7 @@
     "dev": "bun --watch run src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
+    "check:docs": "bun bin/check-docs-size.ts",
     "test:e2e": "JARVIS_E2E=1 bun test ./e2e/slackBlockKit.e2e.ts ./e2e/slackStream.e2e.ts ./e2e/slackUpload.e2e.ts ./e2e/slackWatch.e2e.ts",
     "db:seed": "bun run src/infrastructure/db/seed.ts",
     "web:install": "cd web && bun install",

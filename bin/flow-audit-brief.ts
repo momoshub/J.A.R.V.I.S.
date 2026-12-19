@@ -30,6 +30,7 @@ import {
   parseFlowAuditArgs,
 } from "../src/domain/flowAudit.ts";
 import { touchesRuntime } from "../src/domain/mergeGate.ts";
+import { POLICY_DOC_DIR } from "../src/domain/policyDocs.ts";
 
 const fail = (message: string, code = 1): never => {
   console.error(message);
@@ -90,7 +91,8 @@ if (args.cmd === "help") {
     const r = run(["git", "show", `${policySha}:${path}`]);
     return r.ok ? r.out : undefined;
   };
-  const docs = ["SECURITY.md", "ARCHITECTURE.md", "AGENTS.md"].flatMap((name) => {
+  const guides = run(["git", "ls-tree", "-r", "--name-only", policySha, "--", POLICY_DOC_DIR]).out.split("\n").filter((f) => f.endsWith(".md")).sort();
+  const docs = ["SECURITY.md", "ARCHITECTURE.md", "AGENTS.md", ...guides].flatMap((name) => {
     const text = show(name);
     return text === undefined ? [] : [{ name, text }];
   });

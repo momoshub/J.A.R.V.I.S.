@@ -8,7 +8,7 @@
 ;; away every CREDENTIAL it knows of (the keychain, gh's login, the App key, the bot's .env and
 ;; databases, the Orca runtime token, the SSH agent) and every way it knows to start
 ;; something OUTSIDE the sandbox (launchd, LaunchServices, Apple Events, cron/at,
-;; files the host runs on login). Holes A-D of the final review are closed here and in the wrappers (see CLAUDE.md, "Seatbelt"):
+;; files the host runs on login). Holes A-D of the final review are closed here and in the wrappers (see docs/agents/sandbox-seatbelt.md, "Seatbelt"):
 ;; the owner's ~/.claude is not writable (sandboxed Claude gets its own CLAUDE_CONFIG_DIR from bin/sandboxed-claude.sh),
 ;; ~/Workspaces is writable only in the caller's own worktree (bin/sandboxed.sh appends those rules), only the dot-files a worker
 ;; needs are readable and `.env*` under ~/Workspaces is not, and package caches are per-worker folders (env set by bin/sandboxed.sh). The home folder is deny-by-default for reads and writes, with an

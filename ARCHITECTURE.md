@@ -148,13 +148,13 @@ no classes.
   review inbox channel and runs the quick review in it on the bot's own login
   (a request to the GitHub App arrives on its webhook and takes the same road,
   answered as the app; the approval is always the host account's, see
-  "Reviews that start by themselves" in CLAUDE.md; with `review_auto` off the
+  "Reviews that start by themselves" in `docs/agents/reviews.md`; with `review_auto` off the
   inbox only announces); `reviewRounds` follows every PR a quick review finished
   on (a row per PR in `review_rounds`: reviewed head, round, asker, identity,
   thread) and polls it once a minute: a new head that stays still for two minutes
   gets the next round by itself, in the same thread as the same asker,
   reviewing the delta since the last reviewed head; it stops on merge or close,
-  after the round cap and after an idle week (see "Review rounds" in CLAUDE.md); `orcaQuestions` reads the Orca mailbox of every Run a thread
+  after the round cap and after an idle week (see "Review rounds" in `docs/agents/reviews.md`); `orcaQuestions` reads the Orca mailbox of every Run a thread
   started a worker in (linked from the turn's tool trace as `worker-start`
   prints it, or by the writer claim bound to the dispatch) and hands each question a worker is still blocked on to that
   thread as a turn that answers it with `orca orchestration reply`, once per
@@ -267,7 +267,7 @@ no classes.
   reported in the digest. The `ticket` command checks them too: a claim held by its
   thread or on a key its report names means no fix PR from the ticket (it links the
   existing worker), otherwise its own fix takes a claim for the run that refuses any writer in the same thread, and keeps it (bound to the PR, ended by a 12 h bound or `claim release`) when the run opened a PR. A ticket run with a claim in flight is also denied `gh pr create` / `gh pr edit` / `github-app.sh pr-create` by its tool policy. See "The
-  coordinator sweeps" and "One writer per job" in CLAUDE.md.
+  coordinator sweeps" and "One writer per job" in `docs/agents/coordinator-journeys.md`.
 - **Followed threads: debounce and gate.** An untagged message in a thread the bot
   follows (the `asked` and `own-thread` routes; tagged messages, DMs, one-on-one
   threads and command lines skip all of this) is not a turn yet. `app.ts` hands it
@@ -335,7 +335,7 @@ no classes.
   and a one-shot push credential, the reviewer and verifier a non-admin login that can only post reviews and comments, the app's private key and the merge live in the bot alone
   (the owner's by-hand steps to finish this are in the README, "Who merges"). The class of the change is read off the
   diff, not the folder (`bin/risk-class.ts`): `docs` (plain doc files outside the steering paths) need no reviewer; everything else gets a reviewer Orca worker and a
-  verifier, and the path decides, never a line: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, guides, adapter skills, settings, mcp config, hooks) is at least `runtime` and also owes the probe gate,
+  verifier, and the path decides, never a line: a steering file (CLAUDE.md, AGENTS.md, `docs/agents/**`, SECURITY.md, ARCHITECTURE.md, guides, adapter skills, settings, mcp config, hooks) is at least `runtime` and also owes the probe gate,
   `capability` changes (tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI) are told to the reviewer; a mixed PR counts as its highest class. The reviewer reads it first, up to 3 rounds (each round is a real GitHub review, request changes or approve; fixes are pushes answered by a `[fix round N]` comment); `bin/reviewer-metrics.ts`
   measures it afterwards from the merged PRs (rounds, blockers, false positives, defects that got past a clean verdict). `bin/jarvis-restart.sh` returns at once (it detaches into its own session and prints its log path, `~/.jarvis/restart/restart.log`, which holds the outcome), and in that run it runs typecheck and tests, rebuilds the
   dashboard bundle, and only restarts when all three pass. Under the release supervisor

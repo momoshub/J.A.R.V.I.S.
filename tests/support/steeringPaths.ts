@@ -12,5 +12,5 @@ export const STEERING_PATHS: readonly string[] = [
   "SECURITY.md", "ARCHITECTURE.md", "sub/SECURITY.md", "ADAPTER.md", "CARD.md", "AGENT.md", ".windsurf/rules/a.md", ".roo/rules/a.md", ".kiro/steering/a.md", ".junie/guidelines.md", ".gemini/styleguide.md", "commands/c.md", "agents/a.md",
   // round 17: more agents' rule folders; round 21 (review 6099522684): a folder name with a space
   ".amazonq/rules/a.md", ".continue/rules/a.md", ".augment/rules/a.md", ".trae/rules/a.md", ".agent/rules/a.md", "CONVENTIONS.md", "output-styles/x.md",
-  "my app/CLAUDE.md", "pkg a/AGENTS.md", "x y/SKILL.md", "my app/SECURITY.md", "a b/settings.local.json", "a b/.mcp.json",
+  "docs/agents/mcp.md", "my app/CLAUDE.md", "pkg a/AGENTS.md", "x y/SKILL.md", "my app/SECURITY.md", "a b/settings.local.json", "a b/.mcp.json",
 ];
