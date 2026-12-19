@@ -132,6 +132,8 @@ export type WatchRepo = {
   get: (id: number) => Watch | undefined;
   /** Push the next check out, counting the attempt (and any error). */
   reschedule: (id: number, nextAt: number, at: number, error?: string) => void;
+  /** Swap a waiting watch's stored check (the estimation watch carries its state in it) and push its next look out. */
+  setCheck: (id: number, check: string, nextAt: number, at: number) => void;
   /** A check of a critical watch timed out: push the next check out and count it in `timeouts`, leaving `errors` (the give-up streak) alone. Returns the new streak. */
   rescheduleTimeout: (id: number, nextAt: number, at: number, error: string) => number;
   settle: (id: number, state: WatchState, at: number, error?: string) => void;
@@ -188,6 +190,7 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
        last_error = $error
      WHERE id = $id`,
   );
+  const setCheckStmt = db.query("UPDATE watches SET check_cmd = $check, next_at = $nextAt, errors = 0, timeouts = 0, updated_at = $at WHERE id = $id AND state = 'waiting'");
   const rescheduleTimeoutStmt = db.query<{ timeouts: number }, { $id: number; $nextAt: number; $at: number; $error: string }>(
     `UPDATE watches SET next_at = $nextAt, attempts = attempts + 1, updated_at = $at,
        timeouts = timeouts + 1, last_error = $error
@@ -274,6 +277,7 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     },
     reschedule: (id, nextAt, at, error = "") =>
       void rescheduleStmt.run({ $id: id, $nextAt: nextAt, $at: at, $error: error.slice(0, 300) }),
+    setCheck: (id, check, nextAt, at) => void setCheckStmt.run({ $id: id, $check: check, $nextAt: nextAt, $at: at }),
     rescheduleTimeout: (id, nextAt, at, error) =>
       rescheduleTimeoutStmt.get({ $id: id, $nextAt: nextAt, $at: at, $error: error.slice(0, 300) })?.timeouts ?? 0,
     settle: (id, state, at, error) =>

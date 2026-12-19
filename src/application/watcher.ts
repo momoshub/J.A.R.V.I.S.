@@ -40,6 +40,7 @@ import {
   type CriticalLapse,
   type WatchState,
 } from "../domain/watch.ts";
+import { extensionOf, withEstimate } from "../domain/estimateWatch.ts";
 import { decodeGate, type GateSpec } from "../domain/ciGate.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
@@ -472,6 +473,14 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
 
     if (res.code === 0) {
+      // An estimation watch that found its worker alive and moving is armed again with the new estimate, and says nothing:
+      // only a change of state (dead, respawned, done, gave up) is worth the thread's attention.
+      const next = extensionOf(res.output);
+      if (next) {
+        deps.watches.setCheck(w.id, withEstimate(w.check, next), now + w.everyMs, now);
+        log(`watch ${w.id}: worker alive with progress, estimate renewed to ${Math.round(next.estimateMs / 60_000)}m`);
+        return;
+      }
       // Lost to an event that fired it first: that one handed the thread its turn, this sighting says nothing.
       if (!settleFired(w, res.output)) return;
       // A dead worker is said at once, in one line: its hand-back turn queues

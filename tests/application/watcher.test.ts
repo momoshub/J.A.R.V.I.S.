@@ -557,6 +557,37 @@ describe("watcher: CI gate rows", () => {
     expect(watches.get(1)?.state).toBe("failed");
   });
 
+  test("an estimation watch that finds its worker moving is armed again with the new estimate, silently", async () => {
+    add({ check: "'bun' 'orca-worker-wait.ts' 'ctx_abc123' '--est=1800000' '--est-due=1' '--est-seen=-:0:0' '--respawns=0'" });
+    const w = build(async () => ({
+      code: 0,
+      output: "orca worker ctx_abc123 estimate-extended: alive with progress --est=900000 --est-due=99999999 --est-seen=abc1234:50:10 --respawns=0",
+    }));
+    now += EVERY;
+    await w.tick();
+    expect(said).toEqual([]);
+    expect(turns).toEqual([]);
+    const row = watches.get(1);
+    expect(row?.state).toBe("waiting");
+    expect(row?.check).toContain("'--est=900000'");
+    expect(row?.check).toContain("'ctx_abc123'");
+    expect(row?.nextAt).toBe(now + EVERY);
+  });
+
+  test("a stalled worker is announced and handed back once", async () => {
+    add({ check: "bun orca-worker-wait.ts ctx_abc123" });
+    const w = build(async () => ({
+      code: 0,
+      output: "orca worker ctx_abc123 stalled: alive but no new commit or output for 40m\norca worker ctx_abc123 respawns 0 of 2",
+    }));
+    now += EVERY;
+    await w.tick();
+    expect(said).toHaveLength(1);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain("STALLED");
+    expect(turns[0]?.text).toContain("--respawns 1");
+  });
+
   test("a worker found dead is told to the thread at once, then handed back once", async () => {
     add({ check: "bun orca-worker-wait.ts ctx_abc123" });
     const w = build(async () => ({ code: 0, output: "orca worker ctx_abc123 died: stopped without worker_done" }));

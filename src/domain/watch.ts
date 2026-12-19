@@ -19,6 +19,7 @@
  */
 import { NO_REPLY } from "./tellPrompt.ts";
 import { parseWorkerReportLine, REPORT_LINE_PREFIX, reportSummary } from "./workerReport.ts";
+import { estimateArgs, initialEstimate, parseEstimate, respawnsOf, successorDirective } from "./estimateWatch.ts";
 import { parseWorkerUsageLine, usageSummary } from "./workerUsage.ts";
 
 /** How often a watch may poll at the fastest. Anything tighter is a spin. */
@@ -124,6 +125,10 @@ export type BuiltinOptions = {
   readonly pastWait?: boolean;
   /** `worker` with `pastWait`: epoch ms the watch was armed; only output after it can make the worker idle. */
   readonly armedAt?: number;
+  /** `worker` only: the estimate (ms) the worker was dispatched with; a real look is armed at estimate + 20%. */
+  readonly estimateMs?: number;
+  /** `worker` with `estimateMs`: successors already started for this job. */
+  readonly respawns?: number;
 };
 
 /** An Orca dispatch id as `worker-start` prints it. */
@@ -198,7 +203,8 @@ export const builtinCheck = (
       return { error: "`watch worker` needs the dispatch id `worker-start` printed (`ctx_...`)" };
     }
     if (!opts.orcaWorkerWait?.length) return { error: "I have no way to watch an Orca worker here" };
-    const args = [...opts.orcaWorkerWait, target, ...(opts.pastWait ? [opts.armedAt !== undefined ? `--past-wait=${Math.floor(opts.armedAt)}` : "--past-wait"] : [])];
+    const estimate = opts.estimateMs !== undefined ? estimateArgs(initialEstimate(opts.estimateMs, opts.armedAt ?? Date.now(), opts.respawns ?? 0)) : [];
+    const args = [...opts.orcaWorkerWait, target, ...(opts.pastWait ? [opts.armedAt !== undefined ? `--past-wait=${Math.floor(opts.armedAt)}` : "--past-wait"] : []), ...estimate];
     return { check: args.map(shellQuote).join(" ") };
   }
   if (kind === "url") {
@@ -282,6 +288,10 @@ export type WatchArgs =
       readonly after?: string;
       /** `worker` only: a worker already known to wait on a person; only its end counts. */
       readonly pastWait?: boolean;
+      /** `worker` only: `--est <duration>`, what the worker was given; the watch looks at it for real at that + 20%. */
+      readonly estimateMs?: number;
+      /** `worker` with `--est`: `--respawns <n>`, successors this job already had (a successor's watch carries it on). */
+      readonly respawns?: number;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
       readonly to?: readonly string[];
       /** `--journey <id>`: the journey this watch belongs to, so it carries on in that journey's linked thread. */
@@ -329,6 +339,8 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let journey: number | undefined;
   let critical = false;
   let of: number | undefined;
+  let estimateMs: number | undefined;
+  let respawns: number | undefined;
   for (let i = 0; i < words.length; i++) {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
@@ -345,6 +357,18 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     // on the same question every few minutes would just ask them again.
     if (kind === "worker" && w === "--past-wait") {
       pastWait = true;
+      continue;
+    }
+    if (kind === "worker" && w === "--est") {
+      const e = parseEstimate(words[++i] ?? "");
+      if ("error" in e) return { ok: false, error: e.error };
+      estimateMs = e.ms;
+      continue;
+    }
+    if (kind === "worker" && w === "--respawns") {
+      const n = /^(\d{1,2})$/.exec(words[++i] ?? "")?.[1];
+      if (n === undefined) return { ok: false, error: "`--respawns` needs the number of successors the job already had" };
+      respawns = Number(n);
       continue;
     }
     // `from <@U…>` only counts straight after the thread link and only with a
@@ -412,6 +436,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   if (everyMs > deadlineMs) {
     return { ok: false, error: "it would check once, after it had already given up" };
   }
+  if (respawns !== undefined && estimateMs === undefined) return { ok: false, error: "`--respawns` goes with `--est`" };
   const note = kept.join(" ").trim();
   if (!note) return { ok: false, error: "say what to do once it is ready" };
   return {
@@ -425,6 +450,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(from ? { from } : {}),
     ...(after ? { after } : {}),
     ...(pastWait ? { pastWait } : {}),
+    ...(estimateMs !== undefined ? { estimateMs, respawns: respawns ?? 0 } : {}),
     ...(to.length ? { to } : {}),
     ...(journey !== undefined ? { journey } : {}),
     ...(critical ? { critical } : {}),
@@ -441,7 +467,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
  * read as dead, so a slow or restarting Orca does not fire a false alarm.
  */
 export type WorkerEvent =
-  | { readonly kind: "finished" | "died" | "waiting"; readonly detail: string }
+  | { readonly kind: "finished" | "died" | "stalled" | "waiting"; readonly detail: string }
   | { readonly kind: "running" }
   | { readonly kind: "unknown"; readonly detail: string };
 
@@ -625,12 +651,12 @@ export const workerEventLine = (dispatchId: string, ev: { readonly kind: string;
 
 const USAGE_PREFIX = /^orca worker ctx_[A-Za-z0-9_-]+ usage \{/;
 
-const WORKER_LINE = /^orca worker (ctx_[A-Za-z0-9_-]+) (finished|died|waiting): (.*)$/m;
+const WORKER_LINE = /^orca worker (ctx_[A-Za-z0-9_-]+) (finished|died|stalled|waiting): (.*)$/m;
 
 /** The worker a fired `watch worker` found dead, or undefined for any other outcome. */
 export const workerDeath = (output: string): { readonly id: string; readonly detail: string } | undefined => {
   const m = output.match(WORKER_LINE);
-  return m && m[2] === "died" ? { id: m[1] ?? "", detail: m[3] ?? "" } : undefined;
+  return m && (m[2] === "died" || m[2] === "stalled") ? { id: m[1] ?? "", detail: m[3] ?? "" } : undefined;
 };
 
 /** The one line the thread gets the moment a watched worker is found dead, before its hand-back turn queues. */
@@ -647,8 +673,11 @@ const workerLead = (output: string, waited: number): { readonly lead: string; re
   if (kind === "finished") {
     return { waiting: false, lead: `Orca worker ${id} FINISHED after ${humanDuration(waited)} (${detail}). Read what it reported, then carry on with exactly this, and do not start it over:` };
   }
+  if (kind === "stalled") {
+    return { waiting: false, lead: `Orca worker ${id} STALLED after ${humanDuration(waited)} (${detail}). Its estimate ran out and the estimation watch found it alive with no new commit and no new output, so it was stopped and its death confirmed. Its work is not done; see what it left with ${show} and in its worktree, then carry on with this:\n${successorDirective(id ?? "", respawnsOf(output) ?? 0)}\nWhat you planned for when it is done:` };
+  }
   if (kind === "died") {
-    return { waiting: false, lead: `Orca worker ${id} DIED after ${humanDuration(waited)} without reporting (${detail}). Never assume its job is done, whatever it got to: see what it left with ${show} and its messages in \`orca orchestration inbox\`, check the work itself (commits, PR, files), then carry on with this, redoing or finishing the part it did not:` };
+    return { waiting: false, lead: `Orca worker ${id} DIED after ${humanDuration(waited)} without reporting (${detail}). Never assume its job is done, whatever it got to: see what it left with ${show} and its messages in \`orca orchestration inbox\`, check the work itself (commits, PR, files), then carry on with this, redoing or finishing the part it did not:${respawnsOf(output) === undefined ? "" : `\n${successorDirective(id ?? "", respawnsOf(output) ?? 0)}\nWhat you planned for when it is done:`}` };
   }
   if (detail?.startsWith(IDLE_DETAIL_PREFIX)) {
     return { waiting: true, lead: `Orca worker ${id} is IDLE after ${humanDuration(waited)} (${detail}) - it has not reported, so it has not finished: it ended its turn without \`worker_done\` and nothing will wake it. Read its terminal first (its handle and last output are in ${show}) to see where it stopped. If its work is done or nearly, finish the job yourself (commit, push, open the PR - whatever it could not) or steer it through its terminal, then set a new \`watch worker ${id}\` if it is still going. If only a person can unblock it, ask them here once and set \`watch worker ${id} --past-wait\`. What you planned for when it is done:` };

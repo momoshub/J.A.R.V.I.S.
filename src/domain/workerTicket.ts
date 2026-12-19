@@ -183,7 +183,7 @@ const ttlOf = (
 
 /** The dispatch a `watch worker` line says is over (finished or died, not merely waiting). */
 export const endedWorkerOf = (output: string): string | undefined =>
-  output.match(/^orca worker (ctx_[A-Za-z0-9_-]+) (?:finished|died):/m)?.[1];
+  output.match(/^orca worker (ctx_[A-Za-z0-9_-]+) (?:finished|died|stalled):/m)?.[1];
 
 /**
  * `renew <id|ctx_...> [--ttl 3h]`, the words after `worker-ticket`. The TTL

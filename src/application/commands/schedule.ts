@@ -250,6 +250,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           orcaWorkerWait: deps.orcaWorkerWait,
           pastWait: parsed.pastWait,
           armedAt: now,
+          estimateMs: parsed.estimateMs,
+          respawns: parsed.respawns,
         });
         if ("error" in built) return built.error;
         check = built.check;
@@ -381,7 +383,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
               : parsed.kind === "url"
                 ? parsed.target
                 : parsed.kind === "worker"
-                  ? `Orca worker \`${parsed.target}\` to finish, die${parsed.pastWait ? " or sit idle" : ", stop for input or sit idle"}`
+                  ? `Orca worker \`${parsed.target}\`${parsed.estimateMs !== undefined ? ` (estimate ${humanDuration(parsed.estimateMs)}, a real look at +20%)` : ""} to finish, die${parsed.pastWait ? " or sit idle" : ", stop for input or sit idle"}`
                   : "";
       if (what) {
         return `⏳ waiting for ${what}, checking every ${humanDuration(parsed.everyMs)} and giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on ${home ? "in the journey's thread (`watch cancel` from there)" : "here"} by myself - you can still talk to me meanwhile. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;

@@ -670,7 +670,7 @@ describe("a message with several questions", () => {
     const owner = buildSystemPromptParts({ ...base, orca: true });
     expect(owner.prompt).toContain("the run mode picked by weight");
     expect(owner.prompt).toContain("outlives the turn as Orca workers");
-    expect(owner.prompt).toContain("`watch worker <dispatchId>` after every Orca worker you start");
+    expect(owner.prompt).toContain("`watch worker <dispatchId> --est <duration>` after every Orca worker you start");
     expect(owner.guides.find((g) => g.slug === "parallel")?.body).toContain("Pick the run mode by the job's weight");
     const admin = buildSystemPromptParts({ ...base, orca: false });
     expect(admin.prompt).toContain("as Agent tool agents (`run_in_background: true`) in your own process");
