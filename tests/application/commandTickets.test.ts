@@ -255,7 +255,7 @@ describe("a ticket that acts as a reduced role (the owner's playground)", () => 
   });
 });
 
-describe("what the bridges read from a playground ticket (the wiring of index.ts)", () => {
+describe("what the bridges read from a playground ticket (the wiring of dashboardWiring.ts and githubWiring.ts)", () => {
   const issue = (role?: string) => {
     const tickets = createCommandTickets(at({ now: 1000 }), () => "tk");
     return { tickets, token: tickets.issue({ actor: "Uowner", channel: "C1", threadTs: "9.9", ...(role ? { role } : {}) }) };
