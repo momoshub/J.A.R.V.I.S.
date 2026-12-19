@@ -839,6 +839,7 @@ const main = async () => {
     scan: stuckWorkProbe.scan,
     ownPrs: coordinatorPrProbe.scan,
     unanswered: (id, since, before) => messages.endedOnUser(id, since, before, 50),
+    activeThreads: (id, since, minTurns) => messages.activeForUser(id, since, minTurns, 50),
     runTurn: (req) => deps.runTurn!(req),
     lang: config.coordinator.lang,
     offsetMinutes: () => config.coordinator.tzOffsetMin,

@@ -68,7 +68,7 @@ export const JOURNEY_COMMANDS: readonly CommandDef[] = [
     internal: true,
     minRole: "pal",
     ownHelp: true,
-    usage: "add <title> [--area X] [--now ...] | update <id> [--status S] [--progress N] [--now ...] [--next ...] [--pr url] [--note ...] | done <id> | drop <id> | list [status] [--since 7d] | show <id> | help",
+    usage: "add <title> [--area X] [--now ...] | move <id> | update <id> [--status S] [--progress N] [--now ...] [--next ...] [--pr url] [--note ...] | done <id> | drop <id> | list [status] [--since 7d] | show <id> | help",
     summary: "my own record of work I did, am doing, or will do: add, update, done, drop, list, show",
     run: async ({ deps, actor, rest, prefix, threadTs, channelId }) => {
       if (!deps.journeys) return "I have nowhere to keep journeys right now.";
@@ -167,6 +167,20 @@ export const JOURNEY_COMMANDS: readonly CommandDef[] = [
         const j = repo.update(id, patch, now, actor.slackId);
         if (!j) return `There is no journey #${id}. \`${prefix} journey list\``;
         return `${statusEmoji(j.status)} #${j.id} *${j.title}* - ${j.status}${j.status === "done" || j.status === "dropped" ? "" : ` ${j.progress}%`}`;
+      }
+
+      if (sub === "move") {
+        // The work moved to another thread: run in the new one, so staleness and watches follow it.
+        const id = parseId(flags.words[0]);
+        if (id === undefined) return `Which one? \`${prefix} journey move <id>\`, run in the thread the work moved to.`;
+        if (!threadTs) return `\`${prefix} journey move\` links the thread it is run in; run it in the thread the work moved to.`;
+        const before = repo.get(id);
+        if (!before) return `There is no journey #${id}. \`${prefix} journey list\``;
+        if (before.channelId === channelId && before.threadTs === threadTs) return `#${id} is already linked to this thread.`;
+        const link = deps.slack?.permalink ? await deps.slack.permalink(channelId, threadTs).catch(logAndIgnore("journey permalink")) : undefined;
+        const j = repo.move(id, { channelId, threadTs, permalink: link ?? "" }, now, actor.slackId);
+        if (!j) return `There is no journey #${id}. \`${prefix} journey list\``;
+        return `${statusEmoji(j.status)} #${j.id} *${j.title}* now follows this thread.`;
       }
 
       return `I do not know \`${sub}\`. \`${prefix} journey help\``;

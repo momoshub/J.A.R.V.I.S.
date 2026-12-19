@@ -239,6 +239,24 @@ export const journeyAction = (j: JourneyFacts, now: number, staleMs: number): Jo
   return idleMs >= staleMs ? { kind: "nudge", idleMs } : undefined;
 };
 
+/** A thread with work going on in it, as the coordinator sees it. */
+export type ThreadKey = { readonly channelId: string; readonly threadTs: string };
+
+/**
+ * Owner threads nobody tracks: active threads that no open journey is linked to and no waiting watch is set in.
+ * The tick looks at journeys, so work that moved to a thread with no journey was invisible to it. `skip` holds
+ * threads another section of the picture already carries (an unanswered one) or that are not work (the coordinator's own).
+ */
+export const untrackedThreads = <T extends ThreadKey>(
+  active: readonly T[],
+  tracked: readonly ThreadKey[],
+  skip: readonly ThreadKey[],
+): T[] => {
+  const key = (t: ThreadKey): string => `${t.channelId}/${t.threadTs}`;
+  const seen = new Set([...tracked, ...skip].map(key));
+  return active.filter((t) => !seen.has(key(t)));
+};
+
 // ---------------------------------------------------------------- worker tickets
 
 export type TicketFacts = {
@@ -874,6 +892,7 @@ export type Picture = {
   readonly redPrs: readonly PictureItem[];
   readonly chasePrs: readonly PictureItem[];
   readonly unansweredThreads: readonly PictureItem[];
+  readonly untrackedThreads: readonly PictureItem[];
   readonly approvedBlockers: readonly PictureItem[];
 };
 
@@ -884,6 +903,7 @@ export const emptyPicture: Picture = {
   redPrs: [],
   chasePrs: [],
   unansweredThreads: [],
+  untrackedThreads: [],
   approvedBlockers: [],
 };
 
@@ -894,6 +914,7 @@ export const pictureSize = (p: Picture): number =>
   p.redPrs.length +
   p.chasePrs.length +
   p.unansweredThreads.length +
+  p.untrackedThreads.length +
   p.approvedBlockers.length;
 
 const section = (title: string, items: readonly PictureItem[]): string[] =>
@@ -915,6 +936,7 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     "- red CI on an own PR: read the failure and fix it through the self-fix procedure.",
     "- PR waiting on a reviewer: chase them in the PR, once, short.",
     "- unanswered owner thread: answer it or say what is blocking.",
+    `- owner thread with no journey and no watch: read it. If it is the work of a journey that moved here, \`${prefix} journey move <id>\` (run in that thread); if it is real work, \`journey add\` it or set a watch; if errors or a silent bot are in it, look into them or say what blocks. Nothing to track: say so in one \`coordinator act\` line.`,
     "- approved blocker: the owner said go ahead, do it.",
     "",
     "Rules that do not bend:",
@@ -937,6 +959,7 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     ...section("Own PRs with red CI", p.redPrs),
     ...section("Own PRs waiting on a reviewer", p.chasePrs),
     ...section("Owner threads nobody answered", p.unansweredThreads),
+    ...section("Owner threads with work going on, no open journey and no watch", p.untrackedThreads),
     ...section("Blockers the owner approved", p.approvedBlockers),
   ]
     .join("\n")

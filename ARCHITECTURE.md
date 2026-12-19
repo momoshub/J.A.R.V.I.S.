@@ -214,8 +214,10 @@ no classes.
   "Coordinator", set per instance; the owner's own turns carry its name and the rule that a
   blocker or decision for the owner goes through `coordinator blocker` in their turn context). It is a tick, not a process, and it keeps
   nothing in a session: each tick rebuilds its picture from the journeys, bound
-  worker tickets, watches, the stuck-work probe, `gh pr list` and the owner's
-  unanswered threads. Code settles what it can (closes a journey at 100%,
+  worker tickets, watches, the stuck-work probe, `gh pr list`, the owner's
+  unanswered threads and the owner's active threads that have no open journey
+  and no watch (work that moved to a thread no journey follows; `journey move`
+  re-links a journey to the thread the work moved to). Code settles what it can (closes a journey at 100%,
   renews a worker ticket about to lapse under a watched worker, closes a lapsed
   `watch worker` for good, never armed again (bug #72); a finished job's idle worker is
   `worker-stop`ped so its dispatch settles) and the rest goes to one held turn per tick, a fresh
@@ -392,7 +394,7 @@ No I/O, no frameworks. Just data shapes and functions of their inputs.
 - `lowRisk.ts` - the words (role, permission, auth, ticket, token, secret, approval, prod...) that keep a bug report or a coordinator blocker out of the approve-it-myself lane
 - `writerClaim.ts` - one writer per job: the `bug:` / `journey:` / `branch:` key grammar, who may take a claim, what a tick finds (dead, never bound, a ticket fix's PR claim past its bound, two on one key)
 - `coordinator.ts` - the coordinator's pure rules: quiet hours and the owner's day, what a journey or worker ticket needs, own PRs from `gh`, urgent / low-risk / the prod self-fix rule, the non-prod self-approval rule, how a blocker is routed, the digest and the turn's text
-- `journey.ts` - the bot's own work log: statuses, flag parsing for the internal `journey` command (run only by the brain's own turn, never typed), the one-line and help text
+- `journey.ts` - the bot's own work log: statuses, flag parsing for the internal `journey` command (run only by the brain's own turn, never typed; `move` re-links a journey to another thread), the one-line and help text
 - `watch.ts`, `reminder.ts`, `loop.ts`, `selfUpdate.ts`, `runControl.ts`, `threadBackground.ts`, `backgroundJobs.ts` - waits, reminders, draining restart, stopping a turn and the background agents its thread started
 - `stalePromise.ts`, `tellPrompt.ts` - the stale-promise rules (bilingual promise heuristic, the model's yes/no question, which threads may be nudged, the per-thread record) and the internal steer text shared by `tell` and the sweep
 - `workerUsage.ts` - an Orca worker's tokens summed from its Claude Code transcript (deduped per message) and priced per model (the one price table)

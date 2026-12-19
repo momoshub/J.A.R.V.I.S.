@@ -47,6 +47,27 @@ describe("journey command", () => {
     expect(journeys.get(1)).toMatchObject({ status: "planned", threadTs: "", channelId: "C1", permalink: "" });
   });
 
+  test("move re-links the journey to the thread it is run in, and records it", async () => {
+    const { deps, journeys, clock } = setup();
+    const withLink = { ...deps, slack: { ...deps.slack!, permalink: async (_c: string, ts: string) => `https://slack.test/${ts}` } };
+    await run(withLink, "journey add Scheduled reports", actor(), "1.1");
+    clock.t += HOUR;
+    const out = await run(withLink, "journey move 1", actor(), "2.2");
+    expect(out).toContain("now follows this thread");
+    expect(journeys.get(1)).toMatchObject({ channelId: "C1", threadTs: "2.2", permalink: "https://slack.test/2.2", updatedAt: clock.t });
+    expect(journeys.events(1).at(-1)).toMatchObject({ kind: "note", text: "moved to thread https://slack.test/2.2" });
+  });
+
+  test("move refuses outside a thread, for an unknown id, and when already there", async () => {
+    const { deps, journeys } = setup();
+    await run(deps, "journey add Work", actor(), "1.1");
+    expect(await run(deps, "journey move 1")).toContain("run it in the thread");
+    expect(await run(deps, "journey move 9", actor(), "2.2")).toContain("There is no journey #9");
+    expect(await run(deps, "journey move", actor(), "2.2")).toContain("Which one?");
+    expect(await run(deps, "journey move 1", actor(), "1.1")).toContain("already linked");
+    expect(journeys.get(1)?.threadTs).toBe("1.1");
+  });
+
   test("a failing permalink lookup still saves the journey", async () => {
     const { deps, journeys } = setup();
     const broken = { ...deps, slack: { ...deps.slack!, permalink: async () => { throw new Error("slack down"); } } };
