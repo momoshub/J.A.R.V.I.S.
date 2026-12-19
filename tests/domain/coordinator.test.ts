@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_PROD_REPING_MS,
+  untrackedThreads,
   HOUR_MS,
   DAY_MS,
   MINUTE_MS,
@@ -752,5 +753,14 @@ describe("coordinatorChatText", () => {
   test("the language follows COORDINATOR_LANG", () => {
     expect(text("digest", "vi")).toContain("Vietnamese");
     expect(text("digest", "en")).toContain("answer in English");
+  });
+});
+
+describe("untrackedThreads", () => {
+  const t = (threadTs: string, channelId = "D1") => ({ channelId, threadTs, lastAt: 1, turns: 5 });
+  test("drops threads an open journey or a watch is on, and ones the picture already carries", () => {
+    const active = [t("1.1"), t("2.2"), t("3.3"), t("4.4"), t("5.5", "D2")];
+    const out = untrackedThreads(active, [{ channelId: "D1", threadTs: "1.1" }, { channelId: "D1", threadTs: "2.2" }], [{ channelId: "D1", threadTs: "3.3" }]);
+    expect(out.map((x) => `${x.channelId}/${x.threadTs}`)).toEqual(["D1/4.4", "D2/5.5"]);
   });
 });

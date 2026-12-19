@@ -10,6 +10,7 @@
  * Nothing here is clever: this file parses the typed line and words the
  * answer; the repo keeps the rows.
  */
+import { SLACK_LINK_RE, linkThread } from "./bugReport.ts";
 import { plainSlack } from "./loop.ts";
 import { parseSpan } from "./reminder.ts";
 import { humanDuration } from "./watch.ts";
@@ -84,12 +85,13 @@ export type JourneyFlags = {
   readonly note?: string;
   readonly title?: string;
   readonly since?: string;
+  readonly thread?: string;
   readonly prs: readonly string[];
   /** A flag that needs a value and has none, or one that is not a flag of ours. */
   readonly error?: string;
 };
 
-const VALUE_FLAGS = ["status", "progress", "now", "next", "area", "note", "title", "since", "pr"] as const;
+const VALUE_FLAGS = ["status", "progress", "now", "next", "area", "note", "title", "since", "pr", "thread"] as const;
 /** Free text a person may blank out (`--now ""`); the rest need a value. */
 const CLEARABLE = ["now", "next", "area", "note"];
 
@@ -159,11 +161,23 @@ export const journeyLine = (
   return bits.filter(Boolean).join(" ");
 };
 
+/** The coordinator's made-up daily thread (`dayThreadTs`): nobody writes there, so no journey may live in it. */
+export const DAY_THREAD_SUFFIX = ".000043";
+export const isDayThread = (threadTs: string): boolean => threadTs.endsWith(DAY_THREAD_SUFFIX);
+
+/** The channel, thread and link a `--thread <slack link>` names, or undefined when it is not a message link. */
+export const threadOfLink = (raw: string): { channelId: string; threadTs: string; permalink: string } | undefined => {
+  const link = unwrapLink(raw.trim());
+  const where = SLACK_LINK_RE.test(link) ? linkThread(link) : undefined;
+  return where ? { ...where, permalink: link } : undefined;
+};
+
 export const helpText = (prefix: string): string =>
   [
     "*journey* - my own record of work I did, am doing, or will do (in my DB, so it outlives any thread)",
     `- \`${prefix} journey add <title> [--area X] [--status planned|doing|blocked] [--now "..."] [--next "..."] [--pr <url>]\``,
     `- \`${prefix} journey update <id> [--status S] [--progress 0-100] [--now "..."] [--next "..."] [--pr <url>] [--note "..."] [--area X] [--title "..."]\``,
+    `- \`${prefix} journey move <id> [--thread <slack link>]\` - the work moved to another thread: run it in the new one, or name it by its link, and the journey follows`,
     `- \`${prefix} journey done <id> [note]\` / \`${prefix} journey drop <id> [reason]\``,
     `- \`${prefix} journey list [planned|doing|blocked|done|dropped|open|all] [--since 7d] [--area X]\` (open ones by default)`,
     `- \`${prefix} journey show <id>\` - the fields and the event trail`,

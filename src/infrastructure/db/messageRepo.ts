@@ -88,7 +88,14 @@ export type MessageRepo = {
    * written between `since` and `before` (ms), oldest first: what nobody answered.
    */
   endedOnUser: (slackUserId: string, since: number, before: number, limit: number) => EndedThread[];
+  /**
+   * Threads this person wrote in (a message of their own, not a bot's) at or after `since`, with at least `minTurns` turns
+   * in all and a newest turn at or after `since`: real back-and-forth, not a one-line question. Newest first.
+   */
+  activeForUser: (slackUserId: string, since: number, minTurns: number, limit: number) => ActiveThread[];
 };
+
+export type ActiveThread = { channelId: string; threadTs: string; lastAt: number; turns: number };
 
 export type EndedThread = { channelId: string; threadTs: string; lastAt: number; slackUserId: string };
 
@@ -113,6 +120,15 @@ export const createMessageRepo = (db: DbClient): MessageRepo => {
      WHERE m.role = 'user' AND m.via_bot = 0 AND m.slack_user_id = ? AND m.created_at >= ? AND m.created_at <= ?
        AND m.id = (SELECT MAX(x.id) FROM messages x WHERE x.channel_id = m.channel_id AND x.thread_ts = m.thread_ts)
      ORDER BY m.created_at ASC LIMIT ?`,
+  );
+  const activeStmt = db.query<{ channel_id: string; thread_ts: string; last_at: number; turns: number }, [number, number, string, number, number]>(
+    `SELECT channel_id, thread_ts, MAX(created_at) AS last_at, COUNT(*) AS turns
+     FROM messages
+     WHERE thread_ts != ''
+     GROUP BY channel_id, thread_ts
+     HAVING MAX(created_at) >= ? AND COUNT(*) >= ?
+       AND SUM(CASE WHEN role = 'user' AND via_bot = 0 AND slack_user_id = ? AND created_at >= ? THEN 1 ELSE 0 END) > 0
+     ORDER BY last_at DESC LIMIT ?`,
   );
   const insertStmt = db.query(
     `INSERT INTO messages (channel_id, slack_user_id, role, content, created_at, slack_ts, thread_ts, via_bot)
@@ -160,6 +176,10 @@ export const createMessageRepo = (db: DbClient): MessageRepo => {
       endedUserStmt
         .all(slackUserId, since, before, Math.max(1, limit))
         .map((r) => ({ channelId: r.channel_id, threadTs: r.thread_ts, lastAt: r.created_at, slackUserId })),
+    activeForUser: (slackUserId, since, minTurns, limit) =>
+      activeStmt
+        .all(since, Math.max(1, minTurns), slackUserId, since, Math.max(1, limit))
+        .map((r) => ({ channelId: r.channel_id, threadTs: r.thread_ts, lastAt: r.last_at, turns: r.turns })),
     append: (message, createdAt) => {
       const row = insertStmt.get({
         $channelId: message.channelId,

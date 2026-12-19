@@ -347,6 +347,50 @@ describe("the judgment turn", () => {
     expect(text).toContain("thread C9 9.9");
   });
 
+  test("an active owner thread with no open journey and no watch reaches the picture, once a day", async () => {
+    const active = [
+      { channelId: "D1", threadTs: "5.5", lastAt: NOON - HOUR_MS, turns: 9 }, // untracked: the work moved here
+      { channelId: "D1", threadTs: "6.6", lastAt: NOON - HOUR_MS, turns: 9 }, // an open journey is linked
+      { channelId: "D1", threadTs: "7.7", lastAt: NOON - HOUR_MS, turns: 9 }, // a watch is set in it
+      { channelId: "D1", threadTs: "8.8", lastAt: NOON - HOUR_MS, turns: 9 }, // already in the unanswered section
+      { channelId: "D1", threadTs: "9.9", lastAt: NOON - HOUR_MS, turns: 9 }, // the coordinator's own chat
+      { channelId: "D1", threadTs: "1797000000.000043", lastAt: NOON - HOUR_MS, turns: 9 }, // the tick's made-up day thread
+      { channelId: "D1", threadTs: "4.4", lastAt: NOON - HOUR_MS, turns: 9 }, // its journey is done: the owner is still working there, untracked
+    ];
+    const asked: number[] = [];
+    const s = setup(NOON, { activeThreads: (_id, _since, minTurns) => (asked.push(minTurns), active) });
+    s.journeys.add({ title: "linked", status: "doing", area: "", channelId: "D1", threadTs: "6.6", permalink: "", prs: [], progress: 10, now: "", next: "", createdBy: OWNER }, NOON - HOUR_MS);
+    const closed = s.journeys.add({ title: "closed", status: "done", area: "", channelId: "D1", threadTs: "4.4", permalink: "", prs: [], progress: 100, now: "", next: "", createdBy: OWNER }, NOON - HOUR_MS);
+    expect(closed.status).toBe("done");
+    s.set.waiting([watch({ channelId: "D1", threadTs: "7.7", state: "waiting" })]);
+    s.set.unanswered([{ channelId: "D1", threadTs: "8.8", lastAt: NOON - 5 * HOUR_MS, slackUserId: OWNER }]);
+    s.repo.addPost("D1", "9.9", "chat", NOON);
+    await s.coordinator.tick();
+    await settle();
+    const text = s.turns[0]!.text;
+    expect(asked).toEqual([4]);
+    expect(text).toContain("no open journey and no watch");
+    expect(text).toContain("thread D1 5.5: 9 turns");
+    expect(text).toContain("thread D1 4.4: 9 turns");
+    expect(text).not.toContain("1797000000.000043: 9 turns");
+    expect(text).toContain("journey move <id> --thread");
+    for (const ts of ["6.6", "7.7", "9.9"]) expect(text).not.toContain(`thread D1 ${ts}:`);
+    expect(text).toContain("thread D1 8.8: the owner's last message");
+    expect(text).not.toContain("thread D1 8.8: 9 turns");
+    // Nudged once a day, not every tick.
+    s.clock.t += 2 * HOUR_MS;
+    await s.coordinator.tick();
+    await settle();
+    expect(s.turns.map((t) => t.text).slice(1).join("")).not.toContain("9 turns");
+  });
+
+  test("without the activeThreads dep no untracked thread is looked for", async () => {
+    const s = setup();
+    await s.coordinator.tick();
+    await settle();
+    expect(s.turns).toHaveLength(0);
+  });
+
   test("quiet hours hold the turn and the first digest post, never the work code does itself", async () => {
     const s = setup(NIGHT);
     journey(s, "stale", 30, NIGHT - 5 * DAY_MS);
