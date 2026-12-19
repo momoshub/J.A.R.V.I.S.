@@ -354,6 +354,7 @@ describe("the judgment turn", () => {
       { channelId: "D1", threadTs: "7.7", lastAt: NOON - HOUR_MS, turns: 9 }, // a watch is set in it
       { channelId: "D1", threadTs: "8.8", lastAt: NOON - HOUR_MS, turns: 9 }, // already in the unanswered section
       { channelId: "D1", threadTs: "9.9", lastAt: NOON - HOUR_MS, turns: 9 }, // the coordinator's own chat
+      { channelId: "D1", threadTs: "1797000000.000043", lastAt: NOON - HOUR_MS, turns: 9 }, // the tick's made-up day thread
       { channelId: "D1", threadTs: "4.4", lastAt: NOON - HOUR_MS, turns: 9 }, // its journey is done: the owner is still working there, untracked
     ];
     const asked: number[] = [];
@@ -371,6 +372,8 @@ describe("the judgment turn", () => {
     expect(text).toContain("no open journey and no watch");
     expect(text).toContain("thread D1 5.5: 9 turns");
     expect(text).toContain("thread D1 4.4: 9 turns");
+    expect(text).not.toContain("1797000000.000043: 9 turns");
+    expect(text).toContain("journey move <id> --thread");
     for (const ts of ["6.6", "7.7", "9.9"]) expect(text).not.toContain(`thread D1 ${ts}:`);
     expect(text).toContain("thread D1 8.8: the owner's last message");
     expect(text).not.toContain("thread D1 8.8: 9 turns");

@@ -73,6 +73,7 @@ import { WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
 import type { JourneyRepo } from "../infrastructure/db/journeyRepo.ts";
 import type { CoordinatorBlocker, CoordinatorRepo } from "../infrastructure/db/coordinatorRepo.ts";
+import { DAY_THREAD_SUFFIX, isDayThread } from "../domain/journey.ts";
 import type { ActiveThread, EndedThread } from "../infrastructure/db/messageRepo.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import { logAndIgnore } from "./ignoredError.ts";
@@ -612,7 +613,8 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     const prProblem = await picturePrs(now, picture).catch((e: unknown) => `open PRs not read: ${e instanceof Error ? e.message : String(e)}`);
     if (prProblem) log(prProblem);
 
-    for (const t of deps.unanswered(deps.ownerSlackId, now - UNANSWERED_WINDOW_MS, now - UNANSWERED_AFTER_MS).slice(0, PICTURE_CAP)) {
+    const unansweredAll = deps.unanswered(deps.ownerSlackId, now - UNANSWERED_WINDOW_MS, now - UNANSWERED_AFTER_MS);
+    for (const t of unansweredAll.slice(0, PICTURE_CAP)) {
       if (fresh("nudge", ref("thread", `${t.channelId}/${t.threadTs}`), now, NUDGE_REPEAT_MS)) {
         picture.unansweredThreads.push({ ref: `thread ${t.channelId} ${t.threadTs}`, line: `the owner's last message there is ${ageLine(now - t.lastAt)} old, nothing answered it` });
       }
@@ -620,12 +622,11 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
 
     if (deps.activeThreads) {
       const open = deps.journeys.list({ statuses: ["planned", "doing", "blocked"], limit: 200 });
-      const unansweredKeys = deps.unanswered(deps.ownerSlackId, now - UNANSWERED_WINDOW_MS, now - UNANSWERED_AFTER_MS);
-      const ownPosts = (t: ActiveThread): boolean => deps.repo.postKind(t.channelId, t.threadTs) !== undefined;
+      const ownPosts = (t: ActiveThread): boolean => isDayThread(t.threadTs) || deps.repo.postKind(t.channelId, t.threadTs) !== undefined;
       const untracked = untrackedThreads(
         deps.activeThreads(deps.ownerSlackId, now - UNTRACKED_WINDOW_MS, UNTRACKED_MIN_TURNS).filter((t) => !ownPosts(t)),
         [...open, ...deps.watches.waiting()],
-        unansweredKeys,
+        unansweredAll,
       );
       for (const t of untracked) {
         if (picture.untrackedThreads.length >= PICTURE_CAP) break;
@@ -805,5 +806,5 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
 export const dayThreadTs = (day: string): string => {
   const [y, m, d] = day.split("-").map(Number);
   const secs = Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 1000);
-  return `${secs}.000043`;
+  return `${secs}${DAY_THREAD_SUFFIX}`;
 };

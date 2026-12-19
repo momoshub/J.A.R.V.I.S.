@@ -53,7 +53,7 @@ describe("journey command", () => {
     await run(withLink, "journey add Scheduled reports", actor(), "1.1");
     clock.t += HOUR;
     const out = await run(withLink, "journey move 1", actor(), "2.2");
-    expect(out).toContain("now follows this thread");
+    expect(out).toContain("now follows that thread");
     expect(journeys.get(1)).toMatchObject({ channelId: "C1", threadTs: "2.2", permalink: "https://slack.test/2.2", updatedAt: clock.t });
     expect(journeys.events(1).at(-1)).toMatchObject({ kind: "note", text: "moved to thread https://slack.test/2.2" });
   });
@@ -61,11 +61,24 @@ describe("journey command", () => {
   test("move refuses outside a thread, for an unknown id, and when already there", async () => {
     const { deps, journeys } = setup();
     await run(deps, "journey add Work", actor(), "1.1");
-    expect(await run(deps, "journey move 1")).toContain("run it in the thread");
+    expect(await run(deps, "journey move 1")).toContain("run it in the thread the work moved to");
     expect(await run(deps, "journey move 9", actor(), "2.2")).toContain("There is no journey #9");
     expect(await run(deps, "journey move", actor(), "2.2")).toContain("Which one?");
     expect(await run(deps, "journey move 1", actor(), "1.1")).toContain("already linked");
     expect(journeys.get(1)?.threadTs).toBe("1.1");
+  });
+
+  test("move --thread names the target by its link, and never lands on the coordinator's day thread", async () => {
+    const { deps, journeys } = setup();
+    await run(deps, "journey add Work", actor(), "1.1");
+    const link = "https://acme.slack.com/archives/D1/p1700000000123456";
+    // Run from a made-up day thread (as the coordinator tick does): the link decides, not the context.
+    expect(await run(deps, `journey move 1 --thread <${link}>`, actor(), "1797000000.000043")).toContain("now follows that thread");
+    expect(journeys.get(1)).toMatchObject({ channelId: "D1", threadTs: "1700000000.123456", permalink: link });
+    // Without a link the day thread is refused, and so is a link that is not a message link.
+    expect(await run(deps, "journey move 1", actor(), "1797000000.000043")).toContain("not a thread anyone writes in");
+    expect(await run(deps, "journey move 1 --thread nonsense", actor(), "2.2")).toContain("Slack link");
+    expect(journeys.get(1)?.threadTs).toBe("1700000000.123456");
   });
 
   test("a failing permalink lookup still saves the journey", async () => {

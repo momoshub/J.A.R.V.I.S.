@@ -936,7 +936,7 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     "- red CI on an own PR: read the failure and fix it through the self-fix procedure.",
     "- PR waiting on a reviewer: chase them in the PR, once, short.",
     "- unanswered owner thread: answer it or say what is blocking.",
-    `- owner thread with no journey and no watch: read it. If it is the work of a journey that moved here, \`${prefix} journey move <id>\` (run in that thread); if it is real work, \`journey add\` it or set a watch; if errors or a silent bot are in it, look into them or say what blocks. Nothing to track: say so in one \`coordinator act\` line.`,
+    `- owner thread with no journey and no watch: read it. If it is the work of a journey that moved here, \`${prefix} journey move <id> --thread <slack link of that thread>\` (you run in a made-up daily thread, so always name it); if it is real work, \`journey add\` it or set a watch; if errors or a silent bot are in it, look into them or say what blocks. Nothing to track: say so in one \`coordinator act\` line.`,
     "- approved blocker: the owner said go ahead, do it.",
     "",
     "Rules that do not bend:",
