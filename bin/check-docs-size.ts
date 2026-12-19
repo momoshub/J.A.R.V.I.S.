@@ -44,7 +44,7 @@ export const checkDocsSize = (input: DocsSizeInput): readonly string[] => {
   return problems;
 };
 
-/** Read the three inputs from a checkout. A missing AGENTS.md or guides folder reads as empty, so the gate reports a cap problem or nothing, never throws. */
+/** Read the three inputs from a checkout. A missing guides folder or CLAUDE.md reads as none, so the gate reports it instead of throwing; a missing AGENTS.md throws (CI fails either way). */
 export const readDocsSizeInput = (root: string): DocsSizeInput => {
   const agentsPath = join(root, "AGENTS.md");
   const guidesDir = join(root, "docs", "agents");
