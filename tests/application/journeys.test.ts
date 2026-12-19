@@ -78,6 +78,9 @@ describe("journey command", () => {
     // Without a link the day thread is refused, and so is a link that is not a message link.
     expect(await run(deps, "journey move 1", actor(), "1797000000.000043")).toContain("not a thread anyone writes in");
     expect(await run(deps, "journey move 1 --thread nonsense", actor(), "2.2")).toContain("Slack link");
+    // A missing value or a misspelled flag is a usage error, never a move to the context thread.
+    expect(await run(deps, "journey move 1 --thread", actor(), "2.2")).toContain("needs a value");
+    expect(await run(deps, "journey move 1 --thred <https://acme.slack.com/archives/D1/p1700000000999999>", actor(), "2.2")).toContain("do not know `--thred`");
     expect(journeys.get(1)?.threadTs).toBe("1700000000.123456");
   });
 

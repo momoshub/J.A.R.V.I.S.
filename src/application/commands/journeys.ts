@@ -175,6 +175,7 @@ export const JOURNEY_COMMANDS: readonly CommandDef[] = [
         // The work moved to another thread: run in the new one, so staleness and watches follow it.
         const id = parseId(flags.words[0]);
         if (id === undefined) return `Which one? \`${prefix} journey move <id>\`, run in the thread the work moved to.`;
+        if (flags.error) return `${flags.error}. \`${prefix} journey help\``;
         const named = flags.thread === undefined ? undefined : threadOfLink(flags.thread);
         if (flags.thread !== undefined && !named) return "`--thread` is the Slack link of the thread the work moved to.";
         const to = named ?? (threadTs ? { channelId, threadTs, permalink: "" } : undefined);
