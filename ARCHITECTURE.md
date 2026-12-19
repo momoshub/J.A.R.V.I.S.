@@ -121,7 +121,8 @@ no classes.
   exactly one `closing reply outcome=<posted|dropped-own-post|dropped-no-reply|dropped-silence-note|stream-rewritten>
   channel= thread= ticket= own_posts= reply_length=` line (`closingLogLine`, written from the handler's `finally`
   through `activity.line`, the sink of `logs/activity-*.log`; `ticket` is only the first 8 characters of the
-  turn ticket, which is a bearer token). Files go through
+  turn ticket, which is a bearer token). A turn addressed to the bot that ends in `NO_REPLY` with `own_posts=0` on a message that
+  asks for something is not left silent: the handler runs it once more with `OWED_ANSWER_STEER` (`owedAnswerLost`, `domain/silence.ts`) and logs `owed answer lost`; the first turn's stream is taken back before the retry, which streams on a fresh one, and the closing line then ends `retried=1`. Files go through
   `/api/slack/file`. `slack-read`, `slack-react`, `slack-file` and `slack-upload`
   are built on it.
 - **Commands from the brain.** The brain runs real commands through
@@ -402,6 +403,7 @@ No I/O, no frameworks. Just data shapes and functions of their inputs.
 - `githubApp.ts` - webhook signature, owner allowlist, trigger detection and what the GitHub App says
 - `*Prompt.ts` - prompts for the preset tasks (quick-review, ticket, investigate, read, note, ...)
 - `blockKit.ts`, `kitEvents.ts`, `slackFormat.ts`, `slackLinks.ts` - Slack formatting, Block Kit (model fences are normalised against Slack's min-length rules and can be rendered as words when Slack refuses them) and links
+- `contextSize.ts` - estimates a turn's per-call context from its usage, the notice a thread gets past `CONTEXT_WARN_TOKENS` and the cost note kept on its open journey.
 - `usageFooter.ts`, `collapseSteps.ts`, `messageFooter.ts` - the one grey line under a message: who wrote it (Jarvis, inner child Jarvis, watch, reminder, ...), what started the turn when it was not a person chatting (`triggered by watch`; the internal sender names it in `runTurn`/`steerViaRespond` -> `InboundMessage.trigger` -> `HandleResult.trigger`, never read off the text), what the turn cost (cache reads and writes shown apart, `cache r 60.5k w 39.4k`), the step summary, and nothing about edits (no "updated" time: an edit keeps or rebuilds the footer as it was); only a message in the session's own thread carries it, so the `post` command, a console post or edit and a cross-thread proxy write have none (`UNSIGNED`); `signedText` posts plain text as one `markdown` block (run through `toSlackMarkdown`, since that block is standard Markdown where mrkdwn `*x*` would be italic; the streaming equivalent is `slack/emphasis.ts`) (never folded behind "Show more", unlike a long section) up to Slack's 12k markdown cap, and `sectionChunks` cuts the rest (and the `signedSections` fallback) into sections Slack accepts, hard-splitting long lines and keeping code fences closed
 
 Fully unit tested, no mocks needed.

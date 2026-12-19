@@ -3,6 +3,10 @@ import {
   MAX_WRITE_TARGETS,
   grantAllows,
   grantNote,
+  isReviewPing,
+  parseReviewPingChannels,
+  reviewPingTargets,
+  coveredBy,
   needsThreadLookup,
   normalizeTargets,
   parseTargets,
@@ -134,4 +138,66 @@ test("the note a fired turn is handed names every target and the limits", () => 
   expect(note).toContain("<#C0TEAM00002>");
   expect(note).toContain("no edits");
   expect(note).toContain("reply in that thread");
+});
+
+describe("review-ping default targets", () => {
+  const ping = [{ channel: "C0TEST00001", ping: true as const }];
+  const line = "<@U0OWNER0001> review https://github.com/acme/app/pull/12";
+
+  test("the setting is read as channel ids only, deduplicated", () => {
+    expect(parseReviewPingChannels("C0TEST00001, C0TEST00001 U0OWNER0001 nope")).toEqual(["C0TEST00001"]);
+    expect(parseReviewPingChannels(undefined)).toEqual([]);
+    expect(reviewPingTargets("C0TEST00001")).toEqual(ping);
+  });
+
+  test("the text must be exactly one review line", () => {
+    expect(isReviewPing(line)).toBe(true);
+    expect(isReviewPing("<@U0OWNER0001> review <https://github.com/acme/app/pull/12|acme/app#12>")).toBe(true);
+    expect(isReviewPing("<@U0OWNER0001> review <https://github.com/acme/app/pull/12>")).toBe(true);
+    for (const bad of [
+      `${line}\nand more`,
+      `hi ${line}`,
+      `${line} please`,
+      "<@U0OWNER0001> review https://evil.example/acme/app/pull/12",
+      "<@U0OWNER0001> review https://github.com/acme/app/issues/12",
+      "<!channel> review https://github.com/acme/app/pull/12",
+      "<@U0OWNER0001> review <https://github.com/acme/app/pull/12|a>b>",
+      "<@U0OWNER0001> review <https://github.com/acme/app/pull/12|a\rb>",
+      "<@U0OWNER0001> review <https://github.com/acme/app/pull/12|a\u2028b>",
+      "",
+    ]) {
+      expect(isReviewPing(bad)).toBe(false);
+    }
+  });
+
+  test("it opens one post and nothing else", () => {
+    expect(grantAllows(ping, "chat.postMessage", "C0TEST00001", { channel: "C0TEST00001", text: line })).toBe(true);
+    expect(grantAllows(ping, "chat.postMessage", "C0TEST00001", { channel: "C0TEST00001", text: line, thread_ts: TS })).toBe(true);
+    expect(grantAllows(ping, "chat.postMessage", "C0TEST00001", { channel: "C0TEST00001", text: "please review" })).toBe(false);
+    expect(grantAllows(ping, "chat.postMessage", "C0TEST00001", { channel: "C0TEST00001", text: line, blocks: "[]" })).toBe(false);
+    expect(grantAllows(ping, "chat.postMessage", "C0TEST00001", { channel: "C0TEST00001", text: line, reply_broadcast: "true" })).toBe(false);
+    expect(grantAllows(ping, "reactions.add", "C0TEST00001", { timestamp: TS })).toBe(false);
+    expect(grantAllows(ping, "files.completeUploadExternal", "C0TEST00001", { thread_ts: TS })).toBe(false);
+    expect(grantAllows(ping, "chat.postMessage", "C0OTHER0001", { channel: "C0OTHER0001", text: line })).toBe(false);
+    expect(needsThreadLookup(ping, "reactions.add", "C0TEST00001", { timestamp: TS })).toBe(false);
+  });
+
+  test("an explicit target for the same channel keeps today's behaviour, and the default never widens a --to", () => {
+    const both = normalizeTargets([...ping, { channel: "C0TEST00001" }]);
+    expect(both).toEqual([{ channel: "C0TEST00001" }]);
+    expect(grantAllows(both, "chat.postMessage", "C0TEST00001", { text: "anything" })).toBe(true);
+    expect(coveredBy(ping, { channel: "C0TEST00001" })).toBe(false);
+  });
+
+  test("it survives the stored form", () => {
+    expect(parseTargets(serializeTargets([{ channel: "C0TEAM00002" }, ...ping]))).toEqual([{ channel: "C0TEAM00002" }, ...ping]);
+    expect(parseTargets('[{"channel":"C0TEST00001","ping":true,"threadTs":"1700000000.000100"}]')).toEqual([]);
+  });
+
+  test("the note tells the turn what is open and not to ask the owner", () => {
+    const note = grantNote(7, ping);
+    expect(note).toContain("<#C0TEST00001>");
+    expect(note).toContain("never ask the owner to post it");
+    expect(grantNote(7, [{ channel: "C0TEAM00002" }])).not.toContain("Review pings");
+  });
 });

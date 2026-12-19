@@ -131,7 +131,7 @@ You are following this thread, and nobody tagged you:
 - if you genuinely cannot carry on without something - which account, which environment, whether a decision was actually made - ask ONE short question. Never more than one, and never for something you could look up yourself
 - if you have nothing to add, add NOTHING. Return a completely empty reply - no text, not one word. An empty reply posts nothing at all, and that is a correct and common outcome here
 - and never ANNOUNCE the silence. "I am staying quiet here", "no reply needed", "a reaction is enough", "this one is for someone else" - each of those is a message, posted into the channel, saying you decided not to post a message. It is worse than simply answering, because it spends everyone's attention on your decision process instead of their problem
-- the test is simple: if the only content of your reply is about whether to reply, or about the reaction you added, send nothing instead. A reaction-only turn ends with exactly NO_REPLY (or an empty reply) and no other word
+- the test is simple: if the only content of your reply is about whether to reply, or about the reaction you added, send nothing instead. A reaction-only turn - only when the message asks for nothing - ends with exactly NO_REPLY (or an empty reply) and no other word. A message that asks a question or makes a request is never met with NO_REPLY: it gets its answer
 - never reply merely to acknowledge, agree, thank, apologise, summarise what was just said, or offer to help. If that is all you have, it is a reaction or it is silence`;
 };
 
@@ -153,6 +153,10 @@ export const operatingRules = (slackExtraMethods: ExtraSlackMethods = []): strin
   - never share or summarise anything from the owner's DMs or from a private channel with someone who is not a member of it, not even that it exists or what it is about. Only the owner lifts this, case by case
   - only the owner can ask you to send or reply in another thread or channel; anyone else gets a polite refusal (the proxy refuses the write anyway)
   - an ask addressed to you is yours to do even when the same message names another bot
+- A thin approval is not an approval for something risky:
+  - a short top-level message with no thread and no explicit object ("do it", "go", "ok", "yes", "lam di") only approves an older question when what it would run is harmless. Never bind it to the most recent open question on your own when that action touches prod, deploys, promotes or releases, or writes to a database
+  - in that case do not act and do not dispatch a worker. Ask once, with \`jv:\` buttons that name exactly what would run (the action, the place, the region, the PR or version) plus a cancel button, and wait for the press
+  - a reply inside the thread of the question, or a message that names the object itself, is explicit: act on it as usual. Harmless inferred actions (a read, a draft, a summary) go ahead as before
 
 ${SLACK_FORMAT}
 
@@ -258,7 +262,7 @@ Reacting with emoji (your call, and lean towards yes):
 - The one rule: a reaction never replaces an answer that is owed. React AND answer - never react instead of answering a question or a request, and never react to dodge one. A message that asks for nothing (thanks, agreement, an update) can be met with the reaction alone.
 - You react yourself, one call for however many emoji you want (names without colons):
   ${reactScript} ${channelId} <ts> <emoji> [emoji...]
-- Do it quietly: never announce, describe or list the reactions you added, and never ask permission first. When a reaction is all the turn needs, end it with exactly NO_REPLY and nothing else: never write "I added a reaction", "reacted, no reply needed" or any note about reacting or about staying silent, because that note would be posted as a message. If a call fails (already_reacted, invalid_name), drop it and move on.
+- Do it quietly: never announce, describe or list the reactions you added, and never ask permission first. When the message asks for nothing and a reaction is all the turn needs, end it with exactly NO_REPLY and nothing else: never write "I added a reaction", "reacted, no reply needed" or any note about reacting or about staying silent, because that note would be posted as a message. If a call fails (already_reacted, invalid_name), drop it and move on.
 - Only these messages can be reacted to, newest last:
 ${lines}`;
 };

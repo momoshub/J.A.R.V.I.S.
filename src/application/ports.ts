@@ -68,6 +68,8 @@ export type LlmUsage = {
   readonly cacheWriteTokens: number;
   readonly costUsd: number;
   readonly durationMs: number;
+  /** API calls the run made (the CLI's `num_turns`), when it said. */
+  readonly calls?: number;
 };
 
 /** Who a run is charged to, and what it was for. */

@@ -810,6 +810,7 @@ const main = async () => {
   });
   const coordinator = createCoordinator({
     name: config.coordinator.name,
+    botUserId: () => slackAdmin.botUserId(),
     clock,
     ownerSlackId: config.ownerSlackId,
     repo: coordinatorRepo,
@@ -867,6 +868,7 @@ const main = async () => {
     botInfo: () => ({ botName: profile().name, model: modelLabel(config) }),
     commandLog,
     usage,
+    contextWarnTokens: config.contextWarnTokens,
     turns,
     watches,
     follows,

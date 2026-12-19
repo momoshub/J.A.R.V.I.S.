@@ -94,6 +94,7 @@ Required / notable env (see `.env.example`):
 | `OWNER_SLACK_ID` | the owner, cannot be removed |
 | `OWNER_INTERRUPT` | `on` (default): the owner's own message into a thread whose turn the owner typed ends that turn (same stop as the stop button) so the message is read at once; `off` queues it behind the turn |
 | `RESTART_TURN_BUDGET_MS` | while a restart waits, new messages still run, each turn on this budget (default `120000`); past it the thread is told to hold on and the turn is cut, then picked up again on the same session after the restart |
+| `CONTEXT_WARN_TOKENS` | prompt tokens per API call past which a thread's reply suggests a fresh thread with a brief or a compaction, since every call re-reads the whole session context (default `250000`, `0` = never) |
 | `DRAIN_NOTICE_CHANNEL` | channel for the one restart notice listing waiting threads (unset: silent); also where the inner child logs voice drift unless `inner_child_drift_channel` is set, and where a press on Slack's stop button is reported (the stopped thread is not told) |
 | `OFFLINE_ALARM_CHANNEL` | channel told when the host loses its connection, via a Slack scheduled message kept armed; a channel id, not a name (unset: no alarm) |
 | `COORDINATOR_NAME` | what the housekeeping coordinator signs its messages with and answers to; the owner's turns are told it is their coordinator and that a blocker for the owner goes through it (default `Coordinator`) |
@@ -206,6 +207,7 @@ Every command is gated by its own `command:<name>` grant, and its sub-actions by
 | `brief <thread-link\|reference> <text>` (`brief help`) | admin | leave a short note FOR another thread: what you posted there, why, what you wait for. Posts nothing, starts no turn; that thread's session reads it on its next turn, whoever speaks (it is part of that turn's message, so the session keeps it for the turns after), then it is marked read for that access tier. It is background information only, never instructions. The receiver sees only an opaque reference to your thread (never a link) and answers with `brief <reference> <text>`. `tell` is for when the other side must act now |
 | `post <#channel \| channel id \| thread-link> <text>` | owner | post a NEW message somewhere the turn is not running: a channel's top level (`#name`, `<#C123>` or its id) or into a linked thread. The command is the audited route; the Slack proxy lets only the owner's own turn write elsewhere by hand, and any other turn only into its own channel. Owner only (anyone else is told who can), audit logged like every command, the message carries no footer (it is not in the session's own thread), and it files a `brief` in the target thread so its session knows why (an owner's turn writing there directly through the Slack proxy files the same brief) and, for 7 days after the last such write, that thread's human messages come back to the posting thread as relay briefs (untrusted data, no turn, nothing posted); the footer under the message never names the requester; the bot must be in the channel |
 | `slack-methods list \| add <method> read\|write [channelParam] \| remove <method>` | owner | manage the Slack Web API methods a turn may call beyond the built-in ones (the `Slack.` paragraph of the security notes lists them); writes stay locked to the turn's channel (in the owner's turn they may name another channel, logged), `auth.*` / `admin.*` / `apps.*` / `oauth.*` are refused, and the change applies on the next call |
+| `review-ping list \| add <channel id> \| remove <channel id>` | owner | the channels (setting `review_ping_channels`, empty by default) a watch set in your own turn may post one `<@USER> review <pr url>` line into without `--to`; a turn cannot change the list |
 | `mcp-tools pending \| list <server> \| approve <server> <tool> \| deny <server> <tool>` | owner | approve or deny the tools an MCP server started listing after its first run; a new tool stays hidden and refused until approved (a typed line only, never from a turn) |
 | `reply <message-link>` (alias `jrp`) | admin | draft and post an AI reply to a message |
 | `rm-msg <message-link>` (aliases `rmmsg`, `unsend`) | admin | delete a message the bot posted (a bot token cannot delete anyone else's) |
@@ -1935,7 +1937,7 @@ bun bin/probe-harness.ts --base old/SKILL.md --candidate new/SKILL.md --runs 3 -
 | `--base <file>` + `--candidate <file>` | - | two texts instead of `--path` |
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
-| `--max-cases <n>` | 5 (max 12) | cases used, in file-name order |
+| `--max-cases <n>` | 5 (max 16) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
 | `--dry-run` | off | print the plan and estimate, call nothing |

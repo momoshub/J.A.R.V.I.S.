@@ -82,6 +82,8 @@ import type { ReviewRounds } from "./reviewRounds.ts";
 import type { DraftReply } from "./draftReply.ts";
 import type { SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { targetsNamedIn, type WatchGrant } from "../domain/writeTargets.ts";
+import { contextNotice, contextTokens, overContextLimit, turnCostNote } from "../domain/contextSize.ts";
+import { OPEN_STATUSES } from "../domain/journey.ts";
 import { isRestartCut } from "./runRegistry.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import { createNameResolver, type NameResolver } from "./nameResolver.ts";
@@ -96,6 +98,8 @@ export type HandleMessageDeps = {
   clock: Clock;
   ownerSlackId: string;
   contextWindow?: number;
+  /** Prompt tokens per call past which a reply says the thread is too long; 0 or absent = never. */
+  contextWarnTokens?: number;
   /** Supplies the editable base prompt + learnings; defaults to the built-in personality. */
   promptContext?: (channelId?: string) => PromptContext;
   /** Learnings repo, for the `learn`/`learnings` commands. */
@@ -417,7 +421,7 @@ export type HandleResult =
    * it was an internal message (watch, loop, nudge, ...), for the footer.
    * `turn` is the turn's run ticket, the key of what it posted itself.
    */
-  | { kind: "reply"; text: string; by?: string; usage?: LlmUsage; trigger?: InternalKind; turn?: string }
+  | { kind: "reply"; text: string; by?: string; usage?: LlmUsage; trigger?: InternalKind; turn?: string; contextNotice?: string }
   | { kind: "denied"; text: string }
   /** `cut`: a restart cut it at its budget, so the next process runs the message again (not a message nobody answers). */
   | { kind: "ignored"; cut?: true };
@@ -866,7 +870,18 @@ const runTurn = async (
     deps.clock(),
   );
 
-  return { kind: "reply", text: safeReply, ...(usage ? { usage } : {}), ...(inbound.trigger ? { trigger: inbound.trigger } : {}), ...(runTicket ? { turn: runTicket } : {}) };
+  // What the turn cost goes on the thread's open journey, and a thread whose context has grown past the limit is told.
+  let notice: string | undefined;
+  if (usage && key) {
+    const open = deps.journeys?.list({ statuses: OPEN_STATUSES }).find((j) => j.channelId === key.channelId && j.threadTs === key.threadTs);
+    if (open) deps.journeys?.annotate(open.id, turnCostNote(usage), deps.clock(), ASSISTANT_AUTHOR);
+    const limit = deps.contextWarnTokens ?? 0;
+    if (overContextLimit(usage, limit)) {
+      console.log(`[context] ${key.channelId}/${key.threadTs} ${contextTokens(usage)} tokens per call, over ${limit}: ${turnCostNote(usage)}`);
+      notice = contextNotice(usage, limit);
+    }
+  }
+  return { kind: "reply", text: safeReply, ...(notice ? { contextNotice: notice } : {}), ...(usage ? { usage } : {}), ...(inbound.trigger ? { trigger: inbound.trigger } : {}), ...(runTicket ? { turn: runTicket } : {}) };
 };
 
 /**

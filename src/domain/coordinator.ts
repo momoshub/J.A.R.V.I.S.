@@ -954,19 +954,31 @@ export const isPostKind = (v: string): v is CoordinatorPostKind => (COORDINATOR_
 /** What may follow the name for it to count as addressing: a space, punctuation or the end (so `Aidean` is not `Aide`). */
 const SEPARATORS = /^[\s,.:;!?\u2026-]+/u;
 
-/**
- * The owner's top-level message addressed to the coordinator by its name ("<name> oi ...", "<name>, ..."), case
- * as typed, with the name and its separator cut off. Undefined when the text does not open with the name, or is
- * only the name. Only the start counts: a name inside a sentence is a sentence about it, not to it.
- */
-export const addressedTo = (name: string, text: string): string | undefined => {
+/** The text after the name and its separator, when the text opens with the name; "" for the bare name. Undefined when it does not open with it. */
+const afterName = (name: string, text: string, botUserId?: string): string | undefined => {
   const n = name.trim().normalize("NFC").toLowerCase();
-  const t = text.trim().normalize("NFC");
+  let t = text.trim().normalize("NFC");
+  // The bot's own tag in front ("<@BOT> Name ...") is how a person calls it in a DM; a tag of anyone else is a message for them.
+  if (botUserId) {
+    const tag = new RegExp(`^<@${botUserId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\|[^>]*)?>[\\s,.:;!?\u2026-]*`, "u");
+    for (let m = tag.exec(t); m; m = tag.exec(t)) t = t.slice(m[0].length);
+  }
   if (!n || !t.toLowerCase().startsWith(n)) return undefined;
   const rest = t.slice(n.length);
   if (rest !== "" && !SEPARATORS.test(rest)) return undefined;
-  return rest.replace(SEPARATORS, "").trim() || undefined;
+  return rest.replace(SEPARATORS, "").trim();
 };
+
+/**
+ * The owner's top-level message addressed to the coordinator by its name ("<name> oi ...", "<name>, ...", also behind the
+ * bot's own tag: "<@BOT> <name> ..."), case as typed, with the tag, the name and its separator cut off. Undefined when the
+ * text does not open with the name, or is only the name (see `opensWithName` for that). Only the start counts: a name inside
+ * a sentence is a sentence about it, not to it.
+ */
+export const addressedTo = (name: string, text: string, botUserId?: string): string | undefined => afterName(name, text, botUserId) || undefined;
+
+/** True when the text opens with the name, the bare name alone included (the owner calling it): what opens a thread with the coordinator. */
+export const opensWithName = (name: string, text: string, botUserId?: string): boolean => afterName(name, text, botUserId) !== undefined;
 
 /** What a reply is under, per kind of post. */
 const UNDER: Readonly<Record<CoordinatorPostKind, string>> = {
@@ -984,13 +996,13 @@ const UNDER: Readonly<Record<CoordinatorPostKind, string>> = {
 export const coordinatorChatText = (
   name: string,
   day: string,
-  under: CoordinatorPostKind | "name",
+  under: CoordinatorPostKind | "name" | "called",
   said: string,
   prefix: string,
   lang: CoordinatorLang = DEFAULT_LANG,
 ): string =>
   [
-    `[coordinator ${day}] You are ${name}, the owner's housekeeping coordinator. The owner wrote to you in their DM${under === "name" ? ", addressing you by name" : `, as a reply under ${UNDER[under]}`}. Nobody else can reach you this way.`,
+    `[coordinator ${day}] You are ${name}, the owner's housekeeping coordinator. The owner wrote to you in their DM${under === "name" ? ", addressing you by name" : under === "called" ? ", calling you by name and nothing else" : `, as a reply under ${UNDER[under]}`}. Nobody else can reach you this way.`,
     `Your state is the journeys, watches, Orca runs, open PRs and threads, never memory: read them back (\`${prefix} journey list\`, \`${prefix} journey show <id>\`, \`${prefix} coordinator status\`) before you answer what you are tracking.`,
     "",
     "- They are awake and talking to you: answer now. Quiet hours do not apply to this turn.",
@@ -1001,6 +1013,7 @@ export const coordinatorChatText = (
       : `- Language: answer in English, and write the text of every \`coordinator act\` in English, same style as ever: no capital at the start of a line, no trailing dot, no em dashes.`,
     `- Sign nothing as Jarvis: you are ${name}.`,
     "",
-    "The owner wrote:",
-    said.trim(),
+    ...(under === "called"
+      ? ["The owner only called your name, with no question: tell them briefly what you are on and what waits for them (read your state back first), and ask nothing back unless something needs their decision."]
+      : ["The owner wrote:", said.trim()]),
   ].join("\n");

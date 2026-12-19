@@ -152,6 +152,11 @@ export type JourneyRepo = {
    * `MAX_PRS` is not added; the caller says so. Undefined when there is no such journey.
    */
   update: (id: number, patch: JourneyPatch, at: number, actor: string) => Journey | undefined;
+  /**
+   * Appends a note event without touching the journey: `updated_at` stays, so a bookkeeping line (a turn's cost)
+   * does not count as activity to the coordinator's quiet-journey nudge. False when there is no such journey.
+   */
+  annotate: (id: number, text: string, at: number, actor: string) => boolean;
   /** Records where the journey's thread lives, once the permalink is known. */
   link: (id: number, permalink: string) => void;
   /** Oldest first; with `limit`, the most recent that many, still oldest first. */
@@ -249,6 +254,11 @@ export const createJourneyRepo = (db: DbClient): JourneyRepo => {
 
   return {
     add: (j, at) => add(j, at),
+    annotate: (id, text, at, actor) => {
+      if (!getStmt.get(id)) return false;
+      event(id, at, "note", text, actor);
+      return true;
+    },
     get: (id) => {
       const r = getStmt.get(id);
       return r ? toJourney(r) : undefined;

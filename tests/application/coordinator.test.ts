@@ -1162,12 +1162,43 @@ describe("the owner talks to the coordinator", () => {
     expect(s.turns[0]!.threadTs).toBe(dayThreadTs("2026-11-27"));
     expect(await s.coordinator.chat(says("Aidean, hello", "8.3"))).toBe(false);
     expect(await s.coordinator.chat(says("ask Aide about it", "8.4"))).toBe(false);
-    expect(await s.coordinator.chat(says("Aide", "8.5"))).toBe(false);
     // a name-opening message in a normal thread (a reply, not top-level) is not it either
     expect(await s.coordinator.chat(says("Aide, hello", "100.1", { messageTs: "100.2" }))).toBe(false);
     // and not in a channel that is not the owner's DM
     expect(await s.coordinator.chat(says("Aide, hello", "8.6", { channelId: "C9" }))).toBe(false);
     expect(s.turns).toHaveLength(2);
+  });
+
+  test("a leading tag of the bot before the name, a bare name, and a bare name behind the tag all open a thread with the coordinator", async () => {
+    const turns: { text: string }[] = [];
+    const s = setup(NOON, { botUserId: async () => "U0BOT000001", runTurn: async (req) => (turns.push(req), { text: "here", ran: true }) });
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide, any thread dead?", "8.1"))).toBe(true);
+    expect(turns.at(-1)!.text).toContain("addressing you by name");
+    expect(await s.coordinator.chat(says("<@U0BOT000001>, Aide ơi", "8.2"))).toBe(true);
+    expect(await s.coordinator.chat(says("Aide", "8.3"))).toBe(true);
+    expect(turns.at(-1)!.text).toContain("calling you by name and nothing else");
+    expect(turns.at(-1)!.text).not.toContain("The owner wrote:");
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide", "8.4"))).toBe(true);
+    expect(turns).toHaveLength(4);
+    expect(s.replies.map((r) => r.threadTs)).toEqual(["8.1", "8.2", "8.3", "8.4"]);
+    // the replies in such a thread stay with the coordinator
+    for (const ts of ["8.1", "8.3"]) expect(await s.coordinator.chat(says("and?", ts, { messageTs: `${ts}1` }))).toBe(true);
+  });
+
+  test("another person's tag in front, the name in a sentence, or a longer word is not routed, even with the bot id known", async () => {
+    const s = setup(NOON, { botUserId: async () => "U0BOT000001" });
+    expect(await s.coordinator.chat(says("<@U0OTHER0002> Aide, hello", "8.1"))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> ask Aide about it", "8.2"))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aidean, hello", "8.3"))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide", "8.4", { channelId: "C9" }))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide", "8.5", { userId: OTHER }))).toBe(false);
+    expect(s.turns).toHaveLength(0);
+  });
+
+  test("without the bot id known the tag is not skipped, and a failing lookup does not break the plain name route", async () => {
+    const s = setup(NOON, { botUserId: async () => { throw new Error("slack down"); } });
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide, hi", "8.1"))).toBe(false);
+    expect(await s.coordinator.chat(says("Aide, hi", "8.2"))).toBe(true);
   });
 
   test("the answer to a name-opened message goes in its thread, and the thread stays the coordinator's", async () => {
