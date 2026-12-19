@@ -13,6 +13,7 @@ describe("restates", () => {
   test("a short meta line is never a restatement", () => {
     expect(restates(a, "reacted.")).toBe(false);
     expect(restates("reacted.", a)).toBe(false);
+    expect(restates("The deploy is green and the migration ran fine.", "Reacted, the deploy is green and fine.")).toBe(false);
   });
 
   test("a long answer is kept when the closing text is a short summary reusing its words", () => {

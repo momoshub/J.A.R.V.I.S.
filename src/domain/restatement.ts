@@ -13,7 +13,7 @@
  * When unsure the answer is no: keeping both copies is better than losing content.
  */
 
-/** Below this many distinct words a text is a one-line note ("reacted."), never a restated answer. */
+/** Below this many distinct words (in either text) a text is a one-line note ("reacted."), never a restated answer. */
 const MIN_WORDS = 8;
 const SAME_WORDS = 0.6;
 
@@ -31,7 +31,7 @@ const negates = (text: string, words: Set<string>): boolean =>
 export const restates = (earlier: string, later: string): boolean => {
   const a = wordsOf(earlier);
   const b = wordsOf(later);
-  if (a.size < MIN_WORDS || b.size < a.size * MIN_LENGTH_RATIO) return false;
+  if (a.size < MIN_WORDS || b.size < Math.max(MIN_WORDS, a.size * MIN_LENGTH_RATIO)) return false;
   if (negates(earlier, a) !== negates(later, b)) return false;
   let shared = 0;
   for (const w of a) if (b.has(w)) shared++;
