@@ -21,6 +21,9 @@ import { linkThreadRoot } from "./linkRoot.ts";
 import { isPlaygroundActor } from "../../domain/playground.ts";
 import { isOwnerRole, roleNamesWith } from "../../domain/roles.ts";
 
+/** How long after a worker's death or stall a new estimated watch on the thread counts as its successor's. */
+const SUCCESSOR_WINDOW_MS = 2 * 3_600_000;
+
 /** How many watches one fired watch may hand its grant to while they wait: enough for a few things followed at once, not a multiplier. */
 const MAX_REARM_CHILDREN = 5;
 const FOLLOW_FILLER = new Set(["thread", "this", "the", "that"]);
@@ -251,7 +254,11 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           pastWait: parsed.pastWait,
           armedAt: now,
           estimateMs: parsed.estimateMs,
-          respawns: parsed.respawns,
+          // The successor of a worker the watch found dead or stalled carries the job's count whatever the model passed (never less).
+          respawns:
+            parsed.estimateMs === undefined
+              ? undefined
+              : Math.max(parsed.respawns ?? 0, deps.watches.takeRespawn(watchChannel, watchThread, now - SUCCESSOR_WINDOW_MS) ?? 0),
         });
         if ("error" in built) return built.error;
         check = built.check;

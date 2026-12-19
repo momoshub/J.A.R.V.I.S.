@@ -7,7 +7,10 @@ import {
   estimateDueAt,
   extendedLine,
   extended,
+  DEADLINE_MARGIN_MS,
+  estimateDeadlineMs,
   extensionOf,
+  renewedDeadlineAt,
   initialEstimate,
   lookOf,
   madeProgress,
@@ -19,7 +22,7 @@ import {
   successorDirective,
   withEstimate,
 } from "../../src/domain/estimateWatch.ts";
-import { builtinCheck, parseWatchArgs, readyMessage, workerDeath } from "../../src/domain/watch.ts";
+import { builtinCheck, parseWatchArgs, readyMessage, WORKER_DEADLINE_MS, workerDeath } from "../../src/domain/watch.ts";
 import { endedWorkerOf } from "../../src/domain/workerTicket.ts";
 
 const MIN = 60_000;
@@ -82,8 +85,12 @@ describe("progress", () => {
 
 describe("what a look reads from worker-show", () => {
   test("terminal output time and the worktree", () => {
-    const shown = JSON.stringify({ result: { terminal: { lastOutputAt: 42 }, worktree: { path: "/wt/a" } } });
+    const shown = JSON.stringify({ ok: true, result: { terminal: { lastOutputAt: 42, worktreePath: "/wt/a" } } });
     expect(lookOf(shown)).toEqual({ outputAt: 42, worktree: "/wt/a" });
+  });
+  test("only terminal.worktreePath is the worktree: a cwd is not one", () => {
+    const shown = JSON.stringify({ result: { terminal: { lastOutputAt: 1, cwd: "/main" }, worktree: { path: "/x" }, cwd: "/y" } });
+    expect(lookOf(shown)).toEqual({ outputAt: 1, worktree: "" });
   });
   test("garbage reads as nothing", () => expect(lookOf("nope")).toEqual({ outputAt: 0, worktree: "" }));
 });
@@ -96,6 +103,30 @@ describe("watch worker --est", () => {
   test("without --est there is no estimation", () => {
     const p = parseWatchArgs("worker ctx_a ship it");
     expect(p.ok && p.estimateMs).toBeFalsy();
+  });
+  test("the default deadline outlives the look: --est 3h is not cut off at 3h", () => {
+    const p = parseWatchArgs("worker ctx_a --est 3h ship it");
+    expect(p.ok && p.deadlineMs).toBe(estimateDeadlineMs(3 * 60 * MIN));
+    expect(p.ok && p.deadlineMs).toBeGreaterThan(Math.ceil(3 * 60 * MIN * 1.2));
+  });
+  test("a short estimate keeps the usual worker deadline", () => {
+    const p = parseWatchArgs("worker ctx_a --est 30m ship it");
+    expect(p.ok && p.deadlineMs).toBe(WORKER_DEADLINE_MS);
+  });
+  test("an explicit --until shorter than the look is refused, a long enough one kept", () => {
+    expect(parseWatchArgs("worker ctx_a --est 3h --until 3h ship it").ok).toBe(false);
+    const ok = parseWatchArgs("worker ctx_a --est 3h --until 5h ship it");
+    expect(ok.ok && ok.deadlineMs).toBe(5 * 60 * MIN);
+  });
+  test("the respawn count is left to the command to default", () => {
+    const p = parseWatchArgs("worker ctx_a --est 30m ship it");
+    expect(p.ok && p.respawns).toBeUndefined();
+  });
+  test("a renewal moves the deadline out to cover the next look, within the cap", () => {
+    const cap = 30 * 24 * 60 * MIN;
+    expect(renewedDeadlineAt(1000, 5000 + 0, 0, cap)).toBe(5000 + DEADLINE_MARGIN_MS);
+    expect(renewedDeadlineAt(10 ** 9, 5000, 0, cap)).toBe(10 ** 9);
+    expect(renewedDeadlineAt(1000, cap * 2, 100, cap)).toBe(100 + cap);
   });
   test("--respawns alone and a bad estimate are refused", () => {
     expect(parseWatchArgs("worker ctx_a --respawns 1 x").ok).toBe(false);

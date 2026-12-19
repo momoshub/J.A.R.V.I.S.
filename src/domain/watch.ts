@@ -19,7 +19,7 @@
  */
 import { NO_REPLY } from "./tellPrompt.ts";
 import { parseWorkerReportLine, REPORT_LINE_PREFIX, reportSummary } from "./workerReport.ts";
-import { estimateArgs, initialEstimate, parseEstimate, respawnsOf, successorDirective } from "./estimateWatch.ts";
+import { estimateArgs, estimateDeadlineMs, initialEstimate, parseEstimate, respawnsOf, successorDirective } from "./estimateWatch.ts";
 import { parseWorkerUsageLine, usageSummary } from "./workerUsage.ts";
 
 /** How often a watch may poll at the fastest. Anything tighter is a spin. */
@@ -312,6 +312,7 @@ export type WatchArgs =
 export const parseWatchArgs = (rest: string): WatchArgs => {
   let everyMs: number | undefined;
   let deadlineMs: number | undefined;
+  let deadlineGiven = false;
   let check = "";
 
   let head = rest.trim();
@@ -418,6 +419,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
       const d = parseDuration(words[++i] ?? "");
       if (d === undefined) return { ok: false, error: "`--until` needs a duration like `45m`, `2h` or `30d`" };
       deadlineMs = d;
+      deadlineGiven = true;
       continue;
     }
     kept.push(words[i] ?? "");
@@ -425,6 +427,14 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
 
   // Defaults depend on what is watched, so they land after every word is read.
   deadlineMs ??= kind === "worker" ? WORKER_DEADLINE_MS : DEFAULT_DEADLINE_MS;
+  // The watch must outlive the look it arms (estimate + 20% + a margin), or it gives up with no look, stop or successor.
+  if (estimateMs !== undefined) {
+    const need = estimateDeadlineMs(estimateMs);
+    if (deadlineMs < need) {
+      if (deadlineGiven) return { ok: false, error: `\`--until\` is shorter than the look this estimate arms: it needs at least ${humanDuration(need)}` };
+      deadlineMs = need;
+    }
+  }
   // A short `--until` with no `--every` means "look once at the end", not an error.
   everyMs ??= Math.min(kind === "worker" ? WORKER_EVERY_MS : kind === "reply" ? REPLY_EVERY_MS : DEFAULT_EVERY_MS, deadlineMs);
   if (everyMs < MIN_EVERY_MS) {
@@ -450,7 +460,7 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(from ? { from } : {}),
     ...(after ? { after } : {}),
     ...(pastWait ? { pastWait } : {}),
-    ...(estimateMs !== undefined ? { estimateMs, respawns: respawns ?? 0 } : {}),
+    ...(estimateMs !== undefined ? { estimateMs, ...(respawns !== undefined ? { respawns } : {}) } : {}),
     ...(to.length ? { to } : {}),
     ...(journey !== undefined ? { journey } : {}),
     ...(critical ? { critical } : {}),

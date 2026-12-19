@@ -34,13 +34,14 @@ import {
   criticalTimeoutEveryMs,
   CRITICAL_TIMEOUT_ALERT_AT,
   isCheckTimeout,
+  MAX_DEADLINE_MS,
   criticalNote,
   heldAlert,
   readHeldAlert,
   type CriticalLapse,
   type WatchState,
 } from "../domain/watch.ts";
-import { extensionOf, withEstimate } from "../domain/estimateWatch.ts";
+import { extensionOf, renewedDeadlineAt, respawnsOf, withEstimate } from "../domain/estimateWatch.ts";
 import { decodeGate, type GateSpec } from "../domain/ciGate.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
@@ -477,7 +478,8 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       // only a change of state (dead, respawned, done, gave up) is worth the thread's attention.
       const next = extensionOf(res.output);
       if (next) {
-        deps.watches.setCheck(w.id, withEstimate(w.check, next), now + w.everyMs, now);
+        // The look after this one must find the watch alive: the deadline moves out with it, bounded by the 30-day cap.
+        deps.watches.setCheck(w.id, withEstimate(w.check, next), now + w.everyMs, renewedDeadlineAt(w.deadlineAt, next.dueAt, w.createdAt, MAX_DEADLINE_MS), now);
         log(`watch ${w.id}: worker alive with progress, estimate renewed to ${Math.round(next.estimateMs / 60_000)}m`);
         return;
       }
@@ -486,6 +488,9 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       // A dead worker is said at once, in one line: its hand-back turn queues
       // behind whatever the thread is doing and may be a long way off.
       const death = workerDeath(res.output);
+      // The successor's watch inherits the job's respawn count from here, so the cap never rests on the model passing it.
+      const done = respawnsOf(res.output);
+      if (death && done !== undefined) deps.watches.noteRespawn(w.id, done + 1, now);
       if (death && deps.say) {
         await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
       }

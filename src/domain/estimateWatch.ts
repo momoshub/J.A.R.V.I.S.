@@ -26,6 +26,19 @@ export const CHECKPOINT_FILE = ".orca-checkpoint.md";
 /** The look is due at the estimate plus the buffer. */
 export const estimateDueAt = (armedAt: number, estimateMs: number): number => armedAt + Math.ceil(estimateMs * (1 + ESTIMATE_BUFFER));
 
+/** Slack kept after a look is due, so the watch is still alive to act on what the look finds (hand-back, stop, successor). */
+export const DEADLINE_MARGIN_MS = 30 * 60_000;
+
+/** The shortest a watch may live with this estimate: the look, plus the margin. */
+export const estimateDeadlineMs = (estimateMs: number): number => Math.ceil(estimateMs * (1 + ESTIMATE_BUFFER)) + DEADLINE_MARGIN_MS;
+
+/**
+ * The deadline of a watch whose estimate was just renewed: never earlier than it was, at least the next look plus the margin,
+ * and never past the 30-day cap counted from the watch's creation (so renewals are bounded, not endless).
+ */
+export const renewedDeadlineAt = (deadlineAt: number, nextDueAt: number, createdAt: number, maxMs: number): number =>
+  Math.min(Math.max(deadlineAt, nextDueAt + DEADLINE_MARGIN_MS), createdAt + maxMs);
+
 /** Half the last estimate, never under {@link MIN_NEXT_ESTIMATE_MS}: what a worker that made progress is given to finish. */
 export const nextEstimateMs = (prevMs: number): number => Math.max(MIN_NEXT_ESTIMATE_MS, Math.round(prevMs / 2));
 
@@ -161,17 +174,15 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 
 /**
  * What a `worker-show --json --full` says of the worker for a look: when its terminal last printed, and where its worktree is
- * (the first of the places Orca keeps it), so the helper can read the head commit there.
+ * (`terminal.worktreePath`, as {@link workerPlace} reads it), so the helper can read the head commit there.
  */
 export const lookOf = (shown: string): { readonly outputAt: number; readonly worktree: string } => {
   try {
     const parsed: unknown = JSON.parse(shown);
     const r = isObj(parsed) && isObj(parsed.result) ? parsed.result : {};
     const terminal = isObj(r.terminal) ? r.terminal : {};
-    const worker = isObj(r.worker) ? r.worker : {};
-    const tree = isObj(r.worktree) ? r.worktree : {};
-    const path = [tree.path, r.worktreePath, worker.worktreePath, worker.cwd, r.cwd, terminal.cwd].find((v): v is string => typeof v === "string" && v !== "");
-    return { outputAt: typeof terminal.lastOutputAt === "number" ? terminal.lastOutputAt : 0, worktree: path ?? "" };
+    const path = terminal.worktreePath;
+    return { outputAt: typeof terminal.lastOutputAt === "number" ? terminal.lastOutputAt : 0, worktree: typeof path === "string" ? path : "" };
   } catch {
     return { outputAt: 0, worktree: "" };
   }
