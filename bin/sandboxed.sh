@@ -7,7 +7,7 @@
 # boundary: the command, and everything it starts, cannot read the keychain, gh's
 # login, the GitHub App key, the bot's .env and databases or the Orca runtime
 # token, cannot reach the ssh agent, and cannot start anything outside the sandbox through the paths the
-# profile names (see its header and the limits in CLAUDE.md: it is a denylist outside the checkout)
+# profile names (see its header and the limits in docs/agents/sandbox-seatbelt.md: it is a denylist outside the checkout)
 # (launchd, LaunchServices, Apple Events, cron/at, shell startup files). What it
 # still needs from those credentials it asks the bot for, over loopback, with its
 # ticket: bin/sandbox-shims/{gh,orca,git-credential-jarvis} are first on its PATH.

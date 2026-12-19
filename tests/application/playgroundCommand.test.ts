@@ -13,6 +13,7 @@ import type { WebClient } from "@slack/web-api";
 import { createSlackAdmin } from "../../src/infrastructure/slack/adminClient.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readAgentDocs } from "../support/agentDocs.ts";
 import { staticBook } from "../../src/domain/roles.ts";
 import { seededBook } from "../../src/domain/roleSeed.ts";
 
@@ -429,8 +430,8 @@ describe("a contained turn's bridge runs an allowlist of commands, and a role ma
     expect(playgroundRoleRefusal(noExecuter, "m")).toContain(PLAYGROUND_ROLE_CEILING);
     // the help and every doc use the same words, and none still says "seeded above executer"
     const root = join(import.meta.dir, "..", "..");
-    for (const f of ["README.md", "SECURITY.md", "AGENTS.md"]) {
-      const text = readFileSync(join(root, f), "utf8");
+    for (const f of ["README.md", "SECURITY.md", "docs/agents"]) {
+      const text = f === "docs/agents" ? readAgentDocs(root) : readFileSync(join(root, f), "utf8");
       expect(text).toContain(PLAYGROUND_ROLE_CEILING);
       expect(text).not.toContain("seeded above executer");
     }
