@@ -27,7 +27,7 @@ describe("classifyDiff: by what the change can do", () => {
     expect(cls(file("docs/setup.md", ...add("export GH_TOKEN=... and allowedTools: Bash(rm:*)")))).toBe("docs");
   });
 
-  test("steering files all owe a reviewer and a verifier; only a prompt guide or an adapter skill also owes the (advisory) probe report", () => {
+  test("steering files all owe a reviewer and a verifier; only the system prompt source, a prompt guide or an adapter skill also owes the (advisory) probe report", () => {
     for (const path of ["data/prompt-guides/self-fix-1.md", "data/adapter-mirror/skills/x/SKILL.md"]) {
       const r = classifyDiff([file(path, ...add(PROSE))]);
       expect(r.class).toBe("runtime");
@@ -38,10 +38,14 @@ describe("classifyDiff: by what the change can do", () => {
       const r = classifyDiff([file(path, ...add(PROSE))]);
       expect([path, r.class, r.routing]).toEqual([path, "runtime", { reviewer: true, verifier: true, probe: false }]);
     }
-    // a prompt string in a code file is a change to a code file: runtime, and no probe report is owed for it
-    expect(cls(file("src/domain/personality.ts", ...add(`  "${PROSE}" +`)))).toBe("runtime");
-    const r = classifyDiff([file("src/domain/personality.ts", ...add(`  "${PROSE}" +`))]);
-    expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: false });
+    // the system prompt's source (personality.ts and the rule modules it imports) and promptGuides.ts owe the report; any other .ts file does not, whatever it holds
+    for (const path of ["src/domain/personality.ts", "src/domain/promptGuides.ts", "src/domain/selfUpdate.ts"]) {
+      const r = classifyDiff([file(path, ...add(`  "${PROSE}" +`))]);
+      expect([path, r.class, r.routing]).toEqual([path, "runtime", { reviewer: true, verifier: true, probe: true }]);
+    }
+    for (const path of ["src/domain/mergeGate.ts", "src/application/handleMessage.ts", "bin/risk-class.ts"]) {
+      expect([path, classifyDiff([file(path, ...add(`  "${PROSE}" +`))]).routing.probe]).toEqual([path, false]);
+    }
   });
 
   test("the folder does not decide: prompt text in a file named like runtime is still read by content", () => {
@@ -104,7 +108,7 @@ describe("classifyDiff: by what the change can do", () => {
   });
 
   test("a mixed diff is as risky as its riskiest file, and owes the probe report when one file is a prompt guide", () => {
-    const r = classifyDiff([file("README.md", ...add("docs")), file("src/domain/personality.ts", ...add(`  "${PROSE}" +`)), file("src/x.ts", ...add("const a = 1;"))]);
+    const r = classifyDiff([file("README.md", ...add("docs")), file("src/domain/mergeGate.ts", ...add(`  "${PROSE}" +`)), file("src/x.ts", ...add("const a = 1;"))]);
     expect(r.class).toBe("runtime");
     expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: false });
     expect(classifyDiff([file("README.md", ...add("docs")), file("data/prompt-guides/x.md", ...add("a")), file("src/x.ts", ...add("const a = 1;"))]).routing.probe).toBe(true);
@@ -316,6 +320,8 @@ describe("classifyDiff: round 11 review blockers", () => {
     expect(classifyDiff([moved(".claude/skills/verify/a.md", "docs/a.md")]).routing).toEqual({ reviewer: true, verifier: true, probe: false });
     expect(classifyDiff([moved("data/prompt-guides/a.md", "docs/a.md")]).routing.probe).toBe(true);
     expect(classifyDiff([moved("docs/a.md", "data/prompt-guides/a.md")]).routing.probe).toBe(true);
+    expect(classifyDiff([moved("src/domain/personality.ts", "src/domain/persona.ts")]).routing.probe).toBe(true);
+    expect(classifyDiff([moved("src/domain/persona.ts", "src/domain/personality.ts")]).routing.probe).toBe(true);
   });
 
   test("a new executable file, a symlink or a gitlink at a doc path is not docs", () => {
@@ -363,7 +369,7 @@ describe("classifyDiff: restored checks that do not depend on the retired line r
 describe("classifyDiff: steering files fail closed (round 16)", () => {
   // the floor of a steering file is a reviewer and a verifier; the probe report is advisory and owed only by a prompt guide or an adapter skill (PROBE_PATH below)
   const OWES = { reviewer: true, verifier: true, probe: false };
-  const owes = (path: string) => ({ ...OWES, probe: /(?:^|\/)(?:prompt-guides|adapter-mirror)\//.test(path) });
+  const owes = (path: string) => ({ ...OWES, probe: /^src\/domain\/(?:personality|promptGuides|selfUpdate)\.ts$|(?:^|\/)(?:prompt-guides|adapter-mirror)\//.test(path) });
   const hunk = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,3 +1,4 @@", " Intro line here.", ...lines, " Outro line here."].join("\n") });
 
   // the fence, the block scalar and the env map are CONTEXT lines (already in the file): only the capitalised three-word line is changed, which is what review 6097075615 used

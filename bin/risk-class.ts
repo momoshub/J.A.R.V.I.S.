@@ -13,7 +13,7 @@
 // diff instead, e.g. `gh pr diff <n>`.
 //
 // Prints the class (docs | runtime | capability) and what it owes:
-// reviewer, verifier, probe report (advisory: only a prompt guide or adapter skill owes it). `--json` prints the whole report. Exit 0
+// reviewer, verifier, probe report (advisory: only the system prompt source, a prompt guide or an adapter skill owes it). `--json` prints the whole report. Exit 0
 // whatever the class (it routes, it does not gate), 2 on a usage problem, a
 // failed git call or a `--diff` it cannot read - the self-fix guide treats that
 // as `runtime`.

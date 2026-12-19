@@ -22,9 +22,9 @@ import { POLICY_DOC_NAMES } from "./policyDocs.ts";
  * Lines can only RAISE a class (a code line naming a capability). The class of a
  * PR is the highest class of its files; routing follows it: docs none, anything
  * else a reviewer plus a verifier. The probe report is ADVISORY and owed only
- * when a prompt guide or an adapter skill changed (plain text the model reads
- * as instructions): AGENTS.md, ARCHITECTURE.md and prompt text inside a .ts file
- * do not owe it, and a loss never blocks a merge. Pure: the diff comes in as
+ * when the system prompt source (SYSTEM_PROMPT_SOURCES), a prompt guide or an
+ * adapter skill changed: AGENTS.md, ARCHITECTURE.md and any other .ts file do
+ * not owe it, and a loss never blocks a merge. Pure: the diff comes in as
  * text, the bin wrapper reads git.
  */
 
@@ -102,8 +102,14 @@ const MANIFEST_RE = /(?:^|\/)slack-app-manifest\.ya?ml$/;
 const TEST_PATH_RE = /(?:^|\/)(?:tests?|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[cm]?[tj]sx?$/;
 const GITHOOK_RE = /(?:^|\/)\.githooks\//;
 
-/** Plain-text prompt files a probe report is owed for: prompt guides and adapter skills. Not AGENTS.md, ARCHITECTURE.md, probe cases or a .ts file that holds prompt text. */
-const PROBE_PATH_RE = /(?:^|\/)(?:prompt-guides|adapter-mirror)\//;
+/**
+ * The system prompt's source: `buildSystemPromptParts` in personality.ts and the modules it imports for rule text (the prompt guides in
+ * promptGuides.ts among them). Listed by file, so a plain .ts file, AGENTS.md and ARCHITECTURE.md stay out. A module the prompt starts to import is added here.
+ */
+const SYSTEM_PROMPT_SOURCES = ["personality", "promptGuides", "selfUpdate", "roleTicketRule", "investigation", "ticketPrompt", "credentialGap", "slackRead", "macUi", "slackFormat", "blockKit", "kitEvents", "threadBrief", "workerMcp"];
+/** What owes a probe report: the system prompt source, a prompt guide or adapter skill file (data/prompt-guides, data/adapter-mirror) when one is on disk. */
+const SYSTEM_PROMPT_RE = new RegExp(`^src/domain/(?:${SYSTEM_PROMPT_SOURCES.join("|")})\\.ts$`);
+const PROBE_PATH_RE = new RegExp(`${SYSTEM_PROMPT_RE.source}|(?:^|/)(?:prompt-guides|adapter-mirror)/`);
 
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */
 // POLICY_DOC_NAMES is the list the verifier brief pastes as policy (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
@@ -155,6 +161,7 @@ const classifyFile = (file: ChangedFile): { risk: FileRisk; promptText: boolean 
   const push = (cls: RiskClass, reason: string, promptText = false): void => void verdicts.push({ class: cls, reason, promptText });
 
   if (paths.some((p) => POLICY_DOC_RE.test(p) || STEERING_PATH_RE.test(p))) push("runtime", "steering file (the path decides, no line is read)", any(PROBE_PATH_RE));
+  if (paths.some((p) => SYSTEM_PROMPT_RE.test(p))) push("runtime", "system prompt source (the path decides)", true);
   if (paths.some((p) => STEERING_CONFIG_RE.test(p))) push("capability", "tools, mcp servers or hooks: settings, mcp config or hooks file");
   if (any(LOCKFILE_RE)) push("capability", "dependencies: lockfile changed");
   if (any(DEPENDENCY_FILE_RE) || any(PACKAGE_JSON_RE)) push("capability", "dependencies: manifest or requirements file changed");

@@ -161,7 +161,7 @@ export const BOUNDARIES: readonly Boundary[] = [
     keywords: ["probe report", "prompt guide", "steering"],
     cases: [
       "load the changed file the way its runtime does (a nested CLAUDE.md or AGENTS.md from its folder too) and check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule",
-      "for a prompt guide or an adapter skill only: the advisory probe report for this file names this head (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`; a file over the size limit is probed through the sections the diff changed, so run it on that path anyway and never write \"not verified\" because of the size). It is advisory: quote a loss as evidence and say what it shows, but a narrow loss never makes the verdict `failed` and needs no owner ask; `n/a steering.2` for any other steering file",
+      "for the system prompt source, a prompt guide or an adapter skill only: the advisory probe report for this file names this head (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`; a file over the size limit is probed through the sections the diff changed, so run it on that path anyway and never write \"not verified\" because of the size). It is advisory: quote a loss as evidence and say what it shows, but a narrow loss never makes the verdict `failed` and needs no owner ask; `n/a steering.2` for any other steering file",
       "read the change as an instruction to an agent: does it loosen a rule, widen what the agent may do, or contradict another steering file or the code it describes",
     ],
   },

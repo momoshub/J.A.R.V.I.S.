@@ -148,7 +148,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     // the path decides: a steering file owes the reviewer and the verifier whatever its lines say; only a prompt guide or an adapter skill also owes the advisory probe report
     expect(STANDALONE_REVIEW_RULE).toContain("route by its class (never your own reading of the diff)");
     expect(STANDALONE_REVIEW_RULE).toContain("`runtime` and `capability` get a standalone reviewer agent and a verifier before you merge");
-    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) is at least `runtime`, and a prompt guide or an adapter skill also owes the advisory probe report (AGENTS.md, ARCHITECTURE.md and prompt text inside a `.ts` file do not)");
+    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) is at least `runtime`, and the system prompt source (`personality.ts` and the rule modules it imports, `promptGuides.ts` among them), a prompt guide or an adapter skill also owes the advisory probe report (AGENTS.md, ARCHITECTURE.md and any other `.ts` file do not)");
     expect(STANDALONE_REVIEW_RULE).not.toContain("`prompt`");
     expect(STANDALONE_REVIEW_RULE).not.toContain("no verifier");
     expect(STANDALONE_REVIEW_RULE).toContain("A mixed PR counts as its highest class, a failed script as `runtime`");

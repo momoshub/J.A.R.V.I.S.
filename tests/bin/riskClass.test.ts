@@ -143,7 +143,7 @@ describe("bin/risk-class.ts", () => {
     expect(r.files.find((f) => f.path === "a b/.mcp.json")?.class).toBe("capability");
   });
 
-  test("the probe report is owed by a prompt guide and not by AGENTS.md or a .ts file holding prompt text", () => {
+  test("the probe report is owed by a prompt guide or the system prompt source, and not by AGENTS.md or another .ts file", () => {
     mkdirSync(join(dir, "data", "prompt-guides"), { recursive: true });
     writeFileSync(join(dir, "data", "prompt-guides", "g.md"), "Intro.\n");
     writeFileSync(join(dir, "AGENTS.md"), "Intro.\n");
@@ -157,6 +157,12 @@ describe("bin/risk-class.ts", () => {
     writeFileSync(join(dir, "data", "prompt-guides", "g.md"), "Intro.\nMore.\n");
     r = JSON.parse(run("--base", "base", "--json").out);
     expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: true });
+    expect(run("--base", "base").out).toContain("probe report (advisory): yes");
+    sh("git", "checkout", "-q", "--", "data", "AGENTS.md");
+    mkdirSync(join(dir, "src", "domain"), { recursive: true });
+    writeFileSync(join(dir, "src", "domain", "mergeGate.ts"), "export const a = 1;\n");
+    expect(run("--base", "base").out).toContain("probe report (advisory): no");
+    writeFileSync(join(dir, "src", "domain", "personality.ts"), "export const b = 1;\n");
     expect(run("--base", "base").out).toContain("probe report (advisory): yes");
   });
 
