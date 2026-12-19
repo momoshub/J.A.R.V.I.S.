@@ -81,7 +81,7 @@ import type { Clock } from "./ports.ts";
 import type { SlackAdminPort } from "./slackAdmin.ts";
 
 /**
- * A lapsed `watch worker`, armed again (the wiring `index.ts` hands to the tick). The new watch is the
+ * A lapsed `watch worker`, armed again (the wiring `watchWiring.ts` hands to the watcher). The new watch is the
  * same job on the same thread; its write grant, if the lapsed one held one, is carried over only inside
  * the limits a fired turn's re-arm has (`rearmPlan`: 30 days counted from the FIRST watch of the chain,
  * walked back through `parentWatchId`, and a bounded number of children), otherwise it is plain.

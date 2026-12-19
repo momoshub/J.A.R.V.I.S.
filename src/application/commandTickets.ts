@@ -172,7 +172,7 @@ export const ticketUser = <U extends { readonly role: string }>(user: U | undefi
 
 /**
  * What the exec proxy asks of a turn ticket: who, where and the ticket's own role. Without the role the owner's playground would
- * be judged as the owner there (`index.ts` wires exactly this, and the test holds it).
+ * be judged as the owner there (`dashboardWiring.ts` wires exactly this, and the test holds it).
  */
 export const peekStanding =
   (tickets: Pick<CommandTickets, "peek">) =>
