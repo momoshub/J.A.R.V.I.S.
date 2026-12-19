@@ -16,6 +16,7 @@
 // Exit: 0 ok, 1 the run could not finish or the check failed, 2 usage.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { isPolicyDocDirPath } from "../src/domain/policyDocs.ts";
 import {
   agentAssignments,
   buildBrief,
@@ -103,7 +104,9 @@ if (args.cmd === "help") {
   const baseSha = verifyRef(baseRef);
   const mergeBase = git("merge-base", baseSha, head).trim();
   const known = git("ls-tree", "-r", "--name-only", mergeBase).split("\n").filter(Boolean);
-  const docs = POLICY_DOC_NAMES.flatMap((name) => {
+  // the named docs and every guide under docs/agents/ (AGENTS.md is only the index of those)
+  const policyNames = [...POLICY_DOC_NAMES, ...known.filter((f) => f.endsWith(".md") && isPolicyDocDirPath(f)).sort()];
+  const docs = policyNames.flatMap((name) => {
     const r = run(["git", "show", `${mergeBase}:${name}`]);
     return r.ok ? [{ name, text: r.out }] : [];
   });

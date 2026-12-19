@@ -811,6 +811,7 @@ const main = async () => {
   });
   const coordinator = createCoordinator({
     name: config.coordinator.name,
+    botUserId: () => slackAdmin.botUserId(),
     clock,
     ownerSlackId: config.ownerSlackId,
     repo: coordinatorRepo,
@@ -839,6 +840,7 @@ const main = async () => {
     scan: stuckWorkProbe.scan,
     ownPrs: coordinatorPrProbe.scan,
     unanswered: (id, since, before) => messages.endedOnUser(id, since, before, 50),
+    activeThreads: (id, since, minTurns) => messages.activeForUser(id, since, minTurns, 50),
     runTurn: (req) => deps.runTurn!(req),
     lang: config.coordinator.lang,
     offsetMinutes: () => config.coordinator.tzOffsetMin,
@@ -868,6 +870,7 @@ const main = async () => {
     botInfo: () => ({ botName: profile().name, model: modelLabel(config) }),
     commandLog,
     usage,
+    contextWarnTokens: config.contextWarnTokens,
     turns,
     watches,
     follows,

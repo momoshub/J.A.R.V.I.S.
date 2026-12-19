@@ -456,6 +456,7 @@ type CliResult = { subtype?: string; is_error?: boolean; result?: string };
 type ResultUsage = {
   total_cost_usd?: number;
   duration_ms?: number;
+  num_turns?: number;
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
@@ -509,6 +510,7 @@ export const usageOf = (result: Record<string, unknown>, requested?: string): Ll
     cacheWriteTokens: num(u.cache_creation_input_tokens),
     costUsd: num(r.total_cost_usd),
     durationMs: num(r.duration_ms),
+    ...(num(r.num_turns) > 0 ? { calls: num(r.num_turns) } : {}),
   };
 };
 

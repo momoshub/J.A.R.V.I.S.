@@ -80,4 +80,24 @@ describe("journey repo", () => {
     expect(repo.get(1)).toMatchObject({ status: "doing", prs: [] });
     expect(repo.events(1)[0]?.kind).toBe("note");
   });
+
+  test("annotate appends a note event and leaves updated_at alone", () => {
+    const repo = createJourneyRepo(openDatabase(":memory:"));
+    const j = repo.add(base, 100);
+    expect(repo.annotate(j.id, "turn $1.00", 500, "bot")).toBe(true);
+    expect(repo.get(j.id)?.updatedAt).toBe(100);
+    expect(repo.events(j.id).at(-1)).toMatchObject({ kind: "note", text: "turn $1.00", at: 500 });
+    expect(repo.annotate(999, "x", 500, "bot")).toBe(false);
+  });
+});
+
+describe("journey repo move", () => {
+  test("re-points channel, thread and permalink, bumps updated_at and appends one note", () => {
+    const repo = createJourneyRepo(openDatabase(":memory:"));
+    const j = repo.add({ ...base, permalink: "old" }, 100);
+    const moved = repo.move(j.id, { channelId: "C2", threadTs: "9.9", permalink: "new" }, 500, "U1");
+    expect(moved).toMatchObject({ channelId: "C2", threadTs: "9.9", permalink: "new", updatedAt: 500, createdAt: 100, status: "doing" });
+    expect(repo.events(j.id).map((e) => [e.kind, e.text])).toEqual([["created", "doing: Ship it"], ["note", "moved to thread new"]]);
+    expect(repo.move(999, { channelId: "C2", threadTs: "9.9", permalink: "" }, 600, "U1")).toBeUndefined();
+  });
 });

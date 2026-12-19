@@ -26,6 +26,10 @@ describe("closingReply", () => {
 });
 
 describe("closingLogLine", () => {
+  test("a turn that was run again says so", () => {
+    expect(closingLogLine({ outcome: "posted", channel: "C1", thread: "1.1", ticket: undefined, ownPosts: 0, replyLength: 5, retried: true })).toEndWith(" retried=1");
+  });
+
   test("one line with outcome, channel, thread, a ticket prefix, own-post count and reply length", () => {
     const line = closingLogLine({ outcome: "dropped-own-post", channel: "C1", thread: "1.1", ticket: "abcdef0123456789secret", ownPosts: 2, replyLength: 258 });
     expect(line).toBe("closing reply outcome=dropped-own-post channel=C1 thread=1.1 ticket=abcdef01 own_posts=2 reply_length=258");

@@ -30,6 +30,8 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: web
       - run: bun run typecheck
+      # AGENTS.md is the short index every session loads; size caps and the CLAUDE.md link (bin/check-docs-size.ts). Part of `checks`, not its own required check.
+      - run: bun run check:docs
       # the leak guard tests need gitleaks, and fail rather than skip under CI
       - name: install gitleaks
         env:

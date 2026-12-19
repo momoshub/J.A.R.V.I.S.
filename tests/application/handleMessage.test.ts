@@ -7,6 +7,7 @@ import { handleMessage, typedByActor, typedByPerson, type HandleMessageDeps } fr
 import type { LlmPort } from "../../src/application/ports.ts";
 import type { PromptMessage } from "../../src/domain/types.ts";
 import type { SlackAdminPort, SlackMessage } from "../../src/application/slackAdmin.ts";
+import { createJourneyRepo } from "../../src/infrastructure/db/journeyRepo.ts";
 import { createThreadSessionRepo } from "../../src/infrastructure/db/threadSessionRepo.ts";
 import type { LlmCompleteParams } from "../../src/application/ports.ts";
 import { readyMessage } from "../../src/domain/watch.ts";
@@ -17,9 +18,12 @@ import { createBackgroundWatch } from "../../src/application/backgroundWatch.ts"
 import { createCommandTickets, type CommandTickets } from "../../src/application/commandTickets.ts";
 import { createBackgroundJobRepo } from "../../src/infrastructure/db/backgroundJobRepo.ts";
 import { createPlaygroundRepo } from "../../src/infrastructure/db/playgroundRepo.ts";
-import { toolPolicyFor } from "../../src/domain/toolPolicy.ts";
+import { mayUseOrca, toolPolicyFor } from "../../src/domain/toolPolicy.ts";
+import { staticBook } from "../../src/domain/roles.ts";
+import { PERM } from "../../src/domain/permissions.ts";
 import { turnSandboxFor } from "../../src/domain/turnSandbox.ts";
 import { playgroundContextLine } from "../../src/domain/playground.ts";
+import { coordinatorContextLine } from "../../src/domain/coordinator.ts";
 
 const slackMsg = (over: Partial<SlackMessage> & { ts: string; userId: string; text: string }): SlackMessage => ({
   userName: "",
@@ -209,6 +213,76 @@ describe("handleMessage", () => {
     });
     const res = await handleMessage(deps, { channelId: "C1", slackUserId: OWNER, text: "ping" });
     expect(res).toEqual({ kind: "reply", text: "Done.", usage });
+  });
+
+  describe("a thread whose context has grown", () => {
+    const heavy = {
+      model: "claude-opus-5-5",
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 4_000_000,
+      cacheWriteTokens: 0,
+      costUsd: 9.5,
+      durationMs: 1000,
+      calls: 8,
+    };
+    const inThread = { channelId: "C1", slackUserId: OWNER, text: "ping", threadTs: "700.1", messageTs: "700.2" };
+    const heavyDeps = () => {
+      const deps = build({
+        complete: async (p) => {
+          p.onUsage?.(heavy);
+          return "Done.";
+        },
+      });
+      deps.threadSessions = createThreadSessionRepo(db);
+      deps.journeys = createJourneyRepo(db);
+      return deps;
+    };
+    const journey = { title: "t", status: "doing" as const, area: "", channelId: "C1", threadTs: "700.1", permalink: "", prs: [], progress: 0, now: "", next: "", createdBy: OWNER };
+
+    test("is told to move to a fresh thread once a call's context passes the limit", async () => {
+      const deps = heavyDeps();
+      deps.contextWarnTokens = 250_000;
+      const res = await handleMessage(deps, inThread);
+      expect(res).toMatchObject({ kind: "reply", text: "Done." });
+      expect(res.kind === "reply" && res.contextNotice).toContain("fresh thread");
+      expect(res.kind === "reply" && res.contextNotice).toContain("500k tokens");
+    });
+
+    test("gets no notice under the limit or with the check off", async () => {
+      const under = heavyDeps();
+      under.contextWarnTokens = 600_000;
+      expect(await handleMessage(under, inThread)).toEqual({ kind: "reply", text: "Done.", usage: heavy });
+      const off = heavyDeps();
+      expect(await handleMessage(off, inThread)).toEqual({ kind: "reply", text: "Done.", usage: heavy });
+    });
+
+    test("a silent turn keeps its text untouched: the notice is a separate field", async () => {
+      const deps = build({
+        complete: async (p) => {
+          p.onUsage?.(heavy);
+          return "NO_REPLY";
+        },
+      });
+      deps.threadSessions = createThreadSessionRepo(db);
+      deps.contextWarnTokens = 250_000;
+      const res = await handleMessage(deps, inThread);
+      expect(res.kind === "reply" && res.text).toBe("NO_REPLY");
+    });
+
+    test("the turn's cost lands on the thread's open journey, and on no other", async () => {
+      const deps = heavyDeps();
+      const mine = deps.journeys!.add(journey, 1);
+      const other = deps.journeys!.add({ ...journey, threadTs: "999.1" }, 1);
+      const closed = deps.journeys!.add({ ...journey, status: "done" }, 1);
+      await handleMessage(deps, inThread);
+      const notes = (id: number) => deps.journeys!.events(id).filter((e) => e.kind === "note").map((e) => e.text);
+      expect(notes(mine.id)).toEqual(["turn $9.50 · ctx 500k · cache read 4M · 8 calls"]);
+      expect(notes(other.id)).toEqual([]);
+      expect(notes(closed.id)).toEqual([]);
+      // bookkeeping, not activity: the coordinator's quiet-journey clock keeps running
+      expect(deps.journeys!.get(mine.id)?.updatedAt).toBe(1);
+    });
   });
 
   test("persists both the user and assistant turns", async () => {
@@ -1319,6 +1393,35 @@ describe("handleMessage: the owner's playground", () => {
     const off = setup({ on: false });
     await handleMessage(off.deps, ask);
     expect(off.seen.raw).not.toContain("playground");
+  });
+
+  test("the owner's turn context names the coordinator and the blocker rule; COORDINATOR=off, an unset name and a playground leave it out", async () => {
+    const line = coordinatorContextLine("Testco", "//bot");
+    const owner = setup({ on: false });
+    await handleMessage({ ...owner.deps, coordinatorName: "Testco" }, ask);
+    expect(owner.seen.raw).toContain(line);
+    expect(owner.seen.raw).toContain("coordinator blocker");
+    expect(owner.seen.system).not.toContain(line);
+    const off = setup({ on: false });
+    await handleMessage({ ...off.deps, coordinatorName: "Testco", coordinatorOff: true }, ask);
+    expect(off.seen.raw).not.toContain("Testco");
+    const unset = setup({ on: false });
+    await handleMessage(unset.deps, ask);
+    expect(unset.seen.raw).not.toContain("coordinator blocker");
+    const playing = setup();
+    await handleMessage({ ...playing.deps, coordinatorName: "Testco" }, ask);
+    expect(playing.seen.raw).not.toContain("Testco");
+  });
+
+  test("a non-owner role holding tools:orca gets no coordinator line: `coordinator` is the owner's alone", async () => {
+    const other = setup({ on: false });
+    const roles = staticBook([{ name: "orcaer", rank: 50, description: "test", enabled: true, grants: [PERM.orca], deniedTools: [] }]);
+    expect(mayUseOrca("orcaer", roles)).toBe(true);
+    other.deps.users.upsert?.({ slackId: "U0ADMIN0001", role: "orcaer", displayName: "Ada", addedBy: "system", createdAt: 0 });
+    const res = await handleMessage({ ...other.deps, roles, coordinatorName: "Testco" }, { ...ask, slackUserId: "U0ADMIN0001" });
+    expect(res.kind).toBe("reply");
+    expect(other.seen.raw).toContain("this turn's context");
+    expect(other.seen.raw).not.toContain("Testco");
   });
 
   test("without a playground the owner's turn is exactly as before: full access, owner ticket", async () => {

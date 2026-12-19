@@ -30,6 +30,21 @@ export const DEFAULT_COORDINATOR_NAME = "Coordinator";
 /** The configured display name, or the neutral default when it is blank. */
 export const coordinatorName = (configured?: string): string => configured?.trim() || DEFAULT_COORDINATOR_NAME;
 
+/** Longest coordinator name the context line carries. */
+export const COORDINATOR_CONTEXT_NAME_MAX = 64;
+
+/** The name as one short line of plain text: control characters and runs of whitespace become one space, trimmed, capped. */
+const contextName = (name: string): string =>
+  name.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, COORDINATOR_CONTEXT_NAME_MAX).trim() || DEFAULT_COORDINATOR_NAME;
+
+/**
+ * One line for the owner's per-turn context block: who the configured coordinator is and that a
+ * blocker or a decision for the owner goes through it, not straight to the owner. The name is the
+ * operator's own config, so it is stated as data.
+ */
+export const coordinatorContextLine = (name: string, prefix: string): string =>
+  `Your coordinator is ${contextName(name)} (the owner's housekeeping coordinator). A blocker or a decision that needs the owner: run \`${prefix} coordinator blocker\`, do not ask the owner directly.`;
+
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
@@ -222,6 +237,24 @@ export const journeyAction = (j: JourneyFacts, now: number, staleMs: number): Jo
   if (j.progress >= 100) return { kind: "close" };
   const idleMs = now - j.updatedAt;
   return idleMs >= staleMs ? { kind: "nudge", idleMs } : undefined;
+};
+
+/** A thread with work going on in it, as the coordinator sees it. */
+export type ThreadKey = { readonly channelId: string; readonly threadTs: string };
+
+/**
+ * Owner threads nobody tracks: active threads that no open journey is linked to and no waiting watch is set in.
+ * The tick looks at journeys, so work that moved to a thread with no journey was invisible to it. `skip` holds
+ * threads another section of the picture already carries (an unanswered one) or that are not work (the coordinator's own).
+ */
+export const untrackedThreads = <T extends ThreadKey>(
+  active: readonly T[],
+  tracked: readonly ThreadKey[],
+  skip: readonly ThreadKey[],
+): T[] => {
+  const key = (t: ThreadKey): string => `${t.channelId}/${t.threadTs}`;
+  const seen = new Set([...tracked, ...skip].map(key));
+  return active.filter((t) => !seen.has(key(t)));
 };
 
 // ---------------------------------------------------------------- worker tickets
@@ -859,6 +892,7 @@ export type Picture = {
   readonly redPrs: readonly PictureItem[];
   readonly chasePrs: readonly PictureItem[];
   readonly unansweredThreads: readonly PictureItem[];
+  readonly untrackedThreads: readonly PictureItem[];
   readonly approvedBlockers: readonly PictureItem[];
 };
 
@@ -869,6 +903,7 @@ export const emptyPicture: Picture = {
   redPrs: [],
   chasePrs: [],
   unansweredThreads: [],
+  untrackedThreads: [],
   approvedBlockers: [],
 };
 
@@ -879,6 +914,7 @@ export const pictureSize = (p: Picture): number =>
   p.redPrs.length +
   p.chasePrs.length +
   p.unansweredThreads.length +
+  p.untrackedThreads.length +
   p.approvedBlockers.length;
 
 const section = (title: string, items: readonly PictureItem[]): string[] =>
@@ -900,6 +936,7 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     "- red CI on an own PR: read the failure and fix it through the self-fix procedure.",
     "- PR waiting on a reviewer: chase them in the PR, once, short.",
     "- unanswered owner thread: answer it or say what is blocking.",
+    `- owner thread with no journey and no watch: read it. If it is the work of a journey that moved here, \`${prefix} journey move <id> --thread <slack link of that thread>\` (you run in a made-up daily thread, so always name it); if it is real work, \`journey add\` it or set a watch; if errors or a silent bot are in it, look into them or say what blocks. Nothing to track: say so in one \`coordinator act\` line.`,
     "- approved blocker: the owner said go ahead, do it.",
     "",
     "Rules that do not bend:",
@@ -922,6 +959,7 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     ...section("Own PRs with red CI", p.redPrs),
     ...section("Own PRs waiting on a reviewer", p.chasePrs),
     ...section("Owner threads nobody answered", p.unansweredThreads),
+    ...section("Owner threads with work going on, no open journey and no watch", p.untrackedThreads),
     ...section("Blockers the owner approved", p.approvedBlockers),
   ]
     .join("\n")
@@ -939,19 +977,31 @@ export const isPostKind = (v: string): v is CoordinatorPostKind => (COORDINATOR_
 /** What may follow the name for it to count as addressing: a space, punctuation or the end (so `Aidean` is not `Aide`). */
 const SEPARATORS = /^[\s,.:;!?\u2026-]+/u;
 
-/**
- * The owner's top-level message addressed to the coordinator by its name ("<name> oi ...", "<name>, ..."), case
- * as typed, with the name and its separator cut off. Undefined when the text does not open with the name, or is
- * only the name. Only the start counts: a name inside a sentence is a sentence about it, not to it.
- */
-export const addressedTo = (name: string, text: string): string | undefined => {
+/** The text after the name and its separator, when the text opens with the name; "" for the bare name. Undefined when it does not open with it. */
+const afterName = (name: string, text: string, botUserId?: string): string | undefined => {
   const n = name.trim().normalize("NFC").toLowerCase();
-  const t = text.trim().normalize("NFC");
+  let t = text.trim().normalize("NFC");
+  // The bot's own tag in front ("<@BOT> Name ...") is how a person calls it in a DM; a tag of anyone else is a message for them.
+  if (botUserId) {
+    const tag = new RegExp(`^<@${botUserId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\|[^>]*)?>[\\s,.:;!?\u2026-]*`, "u");
+    for (let m = tag.exec(t); m; m = tag.exec(t)) t = t.slice(m[0].length);
+  }
   if (!n || !t.toLowerCase().startsWith(n)) return undefined;
   const rest = t.slice(n.length);
   if (rest !== "" && !SEPARATORS.test(rest)) return undefined;
-  return rest.replace(SEPARATORS, "").trim() || undefined;
+  return rest.replace(SEPARATORS, "").trim();
 };
+
+/**
+ * The owner's top-level message addressed to the coordinator by its name ("<name> oi ...", "<name>, ...", also behind the
+ * bot's own tag: "<@BOT> <name> ..."), case as typed, with the tag, the name and its separator cut off. Undefined when the
+ * text does not open with the name, or is only the name (see `opensWithName` for that). Only the start counts: a name inside
+ * a sentence is a sentence about it, not to it.
+ */
+export const addressedTo = (name: string, text: string, botUserId?: string): string | undefined => afterName(name, text, botUserId) || undefined;
+
+/** True when the text opens with the name, the bare name alone included (the owner calling it): what opens a thread with the coordinator. */
+export const opensWithName = (name: string, text: string, botUserId?: string): boolean => afterName(name, text, botUserId) !== undefined;
 
 /** What a reply is under, per kind of post. */
 const UNDER: Readonly<Record<CoordinatorPostKind, string>> = {
@@ -969,13 +1019,13 @@ const UNDER: Readonly<Record<CoordinatorPostKind, string>> = {
 export const coordinatorChatText = (
   name: string,
   day: string,
-  under: CoordinatorPostKind | "name",
+  under: CoordinatorPostKind | "name" | "called",
   said: string,
   prefix: string,
   lang: CoordinatorLang = DEFAULT_LANG,
 ): string =>
   [
-    `[coordinator ${day}] You are ${name}, the owner's housekeeping coordinator. The owner wrote to you in their DM${under === "name" ? ", addressing you by name" : `, as a reply under ${UNDER[under]}`}. Nobody else can reach you this way.`,
+    `[coordinator ${day}] You are ${name}, the owner's housekeeping coordinator. The owner wrote to you in their DM${under === "name" ? ", addressing you by name" : under === "called" ? ", calling you by name and nothing else" : `, as a reply under ${UNDER[under]}`}. Nobody else can reach you this way.`,
     `Your state is the journeys, watches, Orca runs, open PRs and threads, never memory: read them back (\`${prefix} journey list\`, \`${prefix} journey show <id>\`, \`${prefix} coordinator status\`) before you answer what you are tracking.`,
     "",
     "- They are awake and talking to you: answer now. Quiet hours do not apply to this turn.",
@@ -986,6 +1036,7 @@ export const coordinatorChatText = (
       : `- Language: answer in English, and write the text of every \`coordinator act\` in English, same style as ever: no capital at the start of a line, no trailing dot, no em dashes.`,
     `- Sign nothing as Jarvis: you are ${name}.`,
     "",
-    "The owner wrote:",
-    said.trim(),
+    ...(under === "called"
+      ? ["The owner only called your name, with no question: tell them briefly what you are on and what waits for them (read your state back first), and ask nothing back unless something needs their decision."]
+      : ["The owner wrote:", said.trim()]),
   ].join("\n");

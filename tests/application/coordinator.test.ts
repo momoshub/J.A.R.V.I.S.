@@ -347,6 +347,50 @@ describe("the judgment turn", () => {
     expect(text).toContain("thread C9 9.9");
   });
 
+  test("an active owner thread with no open journey and no watch reaches the picture, once a day", async () => {
+    const active = [
+      { channelId: "D1", threadTs: "5.5", lastAt: NOON - HOUR_MS, turns: 9 }, // untracked: the work moved here
+      { channelId: "D1", threadTs: "6.6", lastAt: NOON - HOUR_MS, turns: 9 }, // an open journey is linked
+      { channelId: "D1", threadTs: "7.7", lastAt: NOON - HOUR_MS, turns: 9 }, // a watch is set in it
+      { channelId: "D1", threadTs: "8.8", lastAt: NOON - HOUR_MS, turns: 9 }, // already in the unanswered section
+      { channelId: "D1", threadTs: "9.9", lastAt: NOON - HOUR_MS, turns: 9 }, // the coordinator's own chat
+      { channelId: "D1", threadTs: "1797000000.000043", lastAt: NOON - HOUR_MS, turns: 9 }, // the tick's made-up day thread
+      { channelId: "D1", threadTs: "4.4", lastAt: NOON - HOUR_MS, turns: 9 }, // its journey is done: the owner is still working there, untracked
+    ];
+    const asked: number[] = [];
+    const s = setup(NOON, { activeThreads: (_id, _since, minTurns) => (asked.push(minTurns), active) });
+    s.journeys.add({ title: "linked", status: "doing", area: "", channelId: "D1", threadTs: "6.6", permalink: "", prs: [], progress: 10, now: "", next: "", createdBy: OWNER }, NOON - HOUR_MS);
+    const closed = s.journeys.add({ title: "closed", status: "done", area: "", channelId: "D1", threadTs: "4.4", permalink: "", prs: [], progress: 100, now: "", next: "", createdBy: OWNER }, NOON - HOUR_MS);
+    expect(closed.status).toBe("done");
+    s.set.waiting([watch({ channelId: "D1", threadTs: "7.7", state: "waiting" })]);
+    s.set.unanswered([{ channelId: "D1", threadTs: "8.8", lastAt: NOON - 5 * HOUR_MS, slackUserId: OWNER }]);
+    s.repo.addPost("D1", "9.9", "chat", NOON);
+    await s.coordinator.tick();
+    await settle();
+    const text = s.turns[0]!.text;
+    expect(asked).toEqual([4]);
+    expect(text).toContain("no open journey and no watch");
+    expect(text).toContain("thread D1 5.5: 9 turns");
+    expect(text).toContain("thread D1 4.4: 9 turns");
+    expect(text).not.toContain("1797000000.000043: 9 turns");
+    expect(text).toContain("journey move <id> --thread");
+    for (const ts of ["6.6", "7.7", "9.9"]) expect(text).not.toContain(`thread D1 ${ts}:`);
+    expect(text).toContain("thread D1 8.8: the owner's last message");
+    expect(text).not.toContain("thread D1 8.8: 9 turns");
+    // Nudged once a day, not every tick.
+    s.clock.t += 2 * HOUR_MS;
+    await s.coordinator.tick();
+    await settle();
+    expect(s.turns.map((t) => t.text).slice(1).join("")).not.toContain("9 turns");
+  });
+
+  test("without the activeThreads dep no untracked thread is looked for", async () => {
+    const s = setup();
+    await s.coordinator.tick();
+    await settle();
+    expect(s.turns).toHaveLength(0);
+  });
+
   test("quiet hours hold the turn and the first digest post, never the work code does itself", async () => {
     const s = setup(NIGHT);
     journey(s, "stale", 30, NIGHT - 5 * DAY_MS);
@@ -1162,12 +1206,43 @@ describe("the owner talks to the coordinator", () => {
     expect(s.turns[0]!.threadTs).toBe(dayThreadTs("2026-11-27"));
     expect(await s.coordinator.chat(says("Aidean, hello", "8.3"))).toBe(false);
     expect(await s.coordinator.chat(says("ask Aide about it", "8.4"))).toBe(false);
-    expect(await s.coordinator.chat(says("Aide", "8.5"))).toBe(false);
     // a name-opening message in a normal thread (a reply, not top-level) is not it either
     expect(await s.coordinator.chat(says("Aide, hello", "100.1", { messageTs: "100.2" }))).toBe(false);
     // and not in a channel that is not the owner's DM
     expect(await s.coordinator.chat(says("Aide, hello", "8.6", { channelId: "C9" }))).toBe(false);
     expect(s.turns).toHaveLength(2);
+  });
+
+  test("a leading tag of the bot before the name, a bare name, and a bare name behind the tag all open a thread with the coordinator", async () => {
+    const turns: { text: string }[] = [];
+    const s = setup(NOON, { botUserId: async () => "U0BOT000001", runTurn: async (req) => (turns.push(req), { text: "here", ran: true }) });
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide, any thread dead?", "8.1"))).toBe(true);
+    expect(turns.at(-1)!.text).toContain("addressing you by name");
+    expect(await s.coordinator.chat(says("<@U0BOT000001>, Aide ơi", "8.2"))).toBe(true);
+    expect(await s.coordinator.chat(says("Aide", "8.3"))).toBe(true);
+    expect(turns.at(-1)!.text).toContain("calling you by name and nothing else");
+    expect(turns.at(-1)!.text).not.toContain("The owner wrote:");
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide", "8.4"))).toBe(true);
+    expect(turns).toHaveLength(4);
+    expect(s.replies.map((r) => r.threadTs)).toEqual(["8.1", "8.2", "8.3", "8.4"]);
+    // the replies in such a thread stay with the coordinator
+    for (const ts of ["8.1", "8.3"]) expect(await s.coordinator.chat(says("and?", ts, { messageTs: `${ts}1` }))).toBe(true);
+  });
+
+  test("another person's tag in front, the name in a sentence, or a longer word is not routed, even with the bot id known", async () => {
+    const s = setup(NOON, { botUserId: async () => "U0BOT000001" });
+    expect(await s.coordinator.chat(says("<@U0OTHER0002> Aide, hello", "8.1"))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> ask Aide about it", "8.2"))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aidean, hello", "8.3"))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide", "8.4", { channelId: "C9" }))).toBe(false);
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide", "8.5", { userId: OTHER }))).toBe(false);
+    expect(s.turns).toHaveLength(0);
+  });
+
+  test("without the bot id known the tag is not skipped, and a failing lookup does not break the plain name route", async () => {
+    const s = setup(NOON, { botUserId: async () => { throw new Error("slack down"); } });
+    expect(await s.coordinator.chat(says("<@U0BOT000001> Aide, hi", "8.1"))).toBe(false);
+    expect(await s.coordinator.chat(says("Aide, hi", "8.2"))).toBe(true);
   });
 
   test("the answer to a name-opened message goes in its thread, and the thread stays the coordinator's", async () => {
