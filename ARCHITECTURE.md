@@ -476,7 +476,10 @@ Concrete implementations of the seams and the transports.
 ### Composition roots
 
 - `src/index.ts` - imports every layer, builds the graph, starts the Slack
-  listener (socket or inbox), the timers and the dashboard
+  listener (socket or inbox), the timers and the dashboard. Its wiring is
+  split into `buildLlm` / `buildRepos` (infrastructure) and the
+  `*Wiring`, `restartDrain` and `timers` modules in `src/application/`, which
+  are parts of the composition root and are called only from `index.ts`
 - `src/gateway.ts` - reads only `SLACK_APP_TOKEN` and the inbox path, on
   purpose, so a new bot setting can never stop the gateway from starting
 

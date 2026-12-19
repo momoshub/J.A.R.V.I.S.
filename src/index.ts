@@ -10,7 +10,8 @@
 //   `infrastructure/`), and in `application/` the `systemWiring`, `restartDrain`, `dashboardWiring`, `watchWiring`,
 //   `githubWiring` and `timers` modules.
 // TODO(split): big file, deliberately not refactored in one go. What is left is the respond deps, the Slack app, the inner
-//   child and the learning harvest. Rule: split the part you touch into its own module.
+//   child and the learning harvest. Rule: split the part you touch into its own module under `application/`
+//   (e.g. `slackWiring.ts`, `innerChildWiring.ts`).
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { buildLlm, containerRuntimeFor } from "./infrastructure/llm/buildLlm.ts";
 import { buildRepos } from "./infrastructure/persistence/buildRepos.ts";
