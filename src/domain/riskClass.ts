@@ -104,11 +104,12 @@ const GITHOOK_RE = /(?:^|\/)\.githooks\//;
 
 /**
  * The system prompt's source: `buildSystemPromptParts` in personality.ts and the modules it imports for rule text (the prompt guides in
- * promptGuides.ts among them). Listed by file, so a plain .ts file, AGENTS.md and ARCHITECTURE.md stay out. A module the prompt starts to import is added here.
+ * promptGuides.ts among them). Listed by file, so a plain .ts file, AGENTS.md and ARCHITECTURE.md stay out. A module the prompt starts to import is added here (a test walks the imports and fails on one that is not).
  */
-const SYSTEM_PROMPT_SOURCES = ["personality", "promptGuides", "selfUpdate", "roleTicketRule", "investigation", "ticketPrompt", "credentialGap", "slackRead", "macUi", "slackFormat", "blockKit", "kitEvents", "threadBrief", "workerMcp"];
+export const SYSTEM_PROMPT_SOURCES: readonly string[] = ["personality", "promptGuides", "selfUpdate", "roleTicketRule", "investigation", "ticketPrompt", "credentialGap", "slackRead", "macUi", "slackFormat", "blockKit", "kitEvents", "threadBrief", "workerMcp", "reviewConvergence", "workerReport", "playground", "adapter"];
 /** What owes a probe report: the system prompt source, a prompt guide or adapter skill file (data/prompt-guides, data/adapter-mirror) when one is on disk. */
-const SYSTEM_PROMPT_RE = new RegExp(`^src/domain/(?:${SYSTEM_PROMPT_SOURCES.join("|")})\\.ts$`);
+/** The one regex for "is this path the system prompt source": the classifier and the verifier brief both use it. */
+export const SYSTEM_PROMPT_RE = new RegExp(`^src/domain/(?:${SYSTEM_PROMPT_SOURCES.join("|")})\\.ts$`);
 const PROBE_PATH_RE = new RegExp(`${SYSTEM_PROMPT_RE.source}|(?:^|/)(?:prompt-guides|adapter-mirror)/`);
 
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { POLICY_DOC_NAMES } from "../../src/domain/verifyBrief.ts";
 import { touchesRuntime } from "../../src/domain/mergeGate.ts";
 import { STEERING_PATHS as STEERING } from "../support/steeringPaths.ts";
-import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
+import { RISK_ORDER, SYSTEM_PROMPT_SOURCES, classifyDiff, formatRiskReport, isDocPath, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
 
 const file = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,1 +1,1 @@", ...lines].join("\n") });
 const add = (...t: string[]) => t.map((x) => `+${x}`);
@@ -612,5 +614,37 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
     expect(classifyDiff([untrackedFile("docs/linkdir", { kind: "link" })]).class).toBe("runtime");
     expect(classifyDiff([untrackedFile("docs/x.md", { kind: "link" })]).class).toBe("runtime");
     expect(classifyDiff([untrackedFile("x y/SKILL.md", { kind: "text", executable: false, text: "Be kind.\n" })]).routing).toEqual(OWES);
+  });
+});
+
+describe("SYSTEM_PROMPT_SOURCES keeps step with what personality.ts imports", () => {
+  // modules the prompt builder imports whose text never reaches the prompt: types, ids, env names, action-id prefixes, helpers
+  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles"];
+  const dir = join(import.meta.dir, "../../src/domain");
+  const importsOf = (name: string): string[] =>
+    [...readFileSync(join(dir, `${name}.ts`), "utf8").matchAll(/^\s*(?:import|export)\b[^;]*?from\s+"\.\/(\w+)\.ts"/gm)].map((m) => m[1]!);
+
+  test("every module reachable from personality.ts is a system prompt source or listed as not prompt text", () => {
+    const seen = new Set<string>(["personality"]);
+    const queue = ["personality"];
+    while (queue.length > 0) {
+      for (const dep of importsOf(queue.shift()!)) {
+        if (seen.has(dep) || NOT_PROMPT_TEXT.includes(dep)) continue;
+        seen.add(dep);
+        queue.push(dep);
+      }
+    }
+    const unclassified = [...seen].filter((m) => !SYSTEM_PROMPT_SOURCES.includes(m));
+    expect(unclassified).toEqual([]);
+  });
+
+  test("a module is never both a source and not prompt text", () => {
+    expect(NOT_PROMPT_TEXT.filter((m) => SYSTEM_PROMPT_SOURCES.includes(m))).toEqual([]);
+  });
+
+  test("the modules the review named owe the probe report", () => {
+    for (const m of ["reviewConvergence", "workerReport", "playground", "adapter"]) {
+      expect([m, classifyDiff([file(`src/domain/${m}.ts`, ...add("// x"))]).routing.probe]).toEqual([m, true]);
+    }
   });
 });

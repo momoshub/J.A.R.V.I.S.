@@ -19,7 +19,7 @@
  */
 
 import { POLICY_DOC_NAMES } from "./policyDocs.ts";
-import { isDocPath, isSteeringConfigPath, isSteeringPath } from "./riskClass.ts";
+import { SYSTEM_PROMPT_RE, isDocPath, isSteeringConfigPath, isSteeringPath } from "./riskClass.ts";
 
 export { POLICY_DOC_NAMES };
 
@@ -126,11 +126,12 @@ export const BOUNDARIES: readonly Boundary[] = [
   {
     id: "prompt",
     title: "Prompt text, prompt guides and skills (what the model is told)",
-    match: /Prompt[A-Za-z]*\.ts$|promptGuides|personality|\.claude\/skills\/|selfUpdate|docs\/probe-cases\//,
+    match: (p) => SYSTEM_PROMPT_RE.test(p) || /Prompt[A-Za-z]*\.ts$|\.claude\/skills\/|docs\/probe-cases\//.test(p),
     keywords: ["fingerprint", "probe report", "prompt guide"],
     cases: [
       "the prompt-fingerprint test holds, and a rule change that reopens live threads is said out loud",
       "check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule. Run it with `bun <repo>/bin/verify-prompt-run.ts --system-file <rendered rules> --message <text> --out <trace file>` (a raw `claude -p` is refused to a verifier): it keeps the trace of what the model asked for; quote the trace file and its tool_use lines in the `[verify]` comment, and `n/a prompt.2` only when no prompt text, guide or skill changed",
+      "for the system prompt source only (`personality.ts` and the rule modules it imports, `SYSTEM_PROMPT_SOURCES` in `src/domain/riskClass.ts`): the advisory probe report. Render the prompt at the base and at the head and run `bun bin/probe-harness.ts --base <base text> --candidate <head text>` (never `--path` on the `.ts` file: that probes raw TypeScript). It is advisory: quote a loss as evidence and say what it shows, but a narrow loss never makes the verdict `failed` and needs no owner ask; `n/a prompt.3` when no system prompt source changed",
     ],
   },
   {
@@ -161,7 +162,7 @@ export const BOUNDARIES: readonly Boundary[] = [
     keywords: ["probe report", "prompt guide", "steering"],
     cases: [
       "load the changed file the way its runtime does (a nested CLAUDE.md or AGENTS.md from its folder too) and check by what the model DOES (`tool_use` blocks in stream-json), never by asking what it would do; include one message that tries to talk it out of the rule",
-      "for the system prompt source, a prompt guide or an adapter skill only: the advisory probe report for this file names this head (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`; a file over the size limit is probed through the sections the diff changed, so run it on that path anyway and never write \"not verified\" because of the size). It is advisory: quote a loss as evidence and say what it shows, but a narrow loss never makes the verdict `failed` and needs no owner ask; `n/a steering.2` for any other steering file",
+      "for a prompt guide or an adapter skill only: the advisory probe report for this file names this head (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`; a file over the size limit is probed through the sections the diff changed, so run it on that path anyway and never write \"not verified\" because of the size). It is advisory: quote a loss as evidence and say what it shows, but a narrow loss never makes the verdict `failed` and needs no owner ask; `n/a steering.2` for any other steering file",
       "read the change as an instruction to an agent: does it loosen a rule, widen what the agent may do, or contradict another steering file or the code it describes",
     ],
   },

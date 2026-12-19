@@ -288,6 +288,15 @@ describe("a steering, settings or mcp change is never docs-only for the verifier
     expect(steering).toMatch(/\*\*steering\.2\*\*[^\n]*`n\/a steering\.2`/);
   });
 
+  test("a diff touching only a system prompt source module gets the probe item, with the render-then---base/--candidate instruction", () => {
+    for (const p of ["src/domain/roleTicketRule.ts", "src/domain/workerReport.ts", "src/domain/personality.ts"]) {
+      expect([p, boundariesFor([p]).some((x) => x.id === "prompt")]).toEqual([p, true]);
+      const text = brief([p]);
+      expect(text).toMatch(/advisory probe report[^\n]*Render the prompt at the base and at the head[^\n]*--base <base text> --candidate <head text>/);
+      expect(text).toMatch(/never makes the verdict `failed`/);
+    }
+  });
+
   test("only a diff of plain doc files is docs-only; any other path owes at least one case", () => {
     for (const p of ["README.md", "docs/setup.md", "docs/a.png", "LICENSE"]) {
       expect(isDocPath(p)).toBe(true);
