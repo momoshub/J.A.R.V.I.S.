@@ -115,7 +115,7 @@ export type WatcherDeps = {
    */
   onFired?: (watch: Watch, output: string) => void;
   /**
-   * A critical watch whose fired turn failed or left no successor is armed again through this (index.ts wires the coordinator's
+   * A critical watch whose fired turn failed or left no successor is armed again through this (`watchWiring.ts` wires the coordinator's
    * `rearmWatch`, which keeps the write grant inside its limits); returns the new watch's id. Absent: nothing is re-armed, the
    * owner is still told.
    */

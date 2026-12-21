@@ -32,6 +32,7 @@ import {
 } from "../domain/coordinator.ts";
 import { DEFAULT_REAP_IDLE_MS, DEFAULT_REAP_INTERVAL_MS } from "../domain/idleWorkers.ts";
 import { DEFAULT_REVIEW_IDLE_DAYS, DEFAULT_REVIEW_ROUNDS } from "../domain/reviewRounds.ts";
+import { DEFAULT_CONTEXT_WARN_TOKENS } from "../domain/contextSize.ts";
 import { parseSelfPrAccounts, RESTART_TURN_BUDGET_MS, type SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { parseDenyList } from "../domain/workerMcp.ts";
 
@@ -171,6 +172,9 @@ const schema = z
     // budget (ms). Past it the thread is told to hold on and the turn is cut,
     // then picked up again by the next process on the same session.
     RESTART_TURN_BUDGET_MS: z.coerce.number().int().positive().default(RESTART_TURN_BUDGET_MS),
+    // Prompt tokens per API call past which a thread's reply suggests a fresh thread or a compaction
+    // (every call re-reads the whole session context). 0 = never.
+    CONTEXT_WARN_TOKENS: z.coerce.number().int().nonnegative().default(DEFAULT_CONTEXT_WARN_TOKENS),
     OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
     // Not config of the bot: JARVIS_TEST_LOCK, JARVIS_TEST_LOCK_TIMEOUT_MS,
     // JARVIS_TEST_NICE and JARVIS_TEST_LOCK_DIR are read by the `bun test`
@@ -197,7 +201,8 @@ const schema = z
     STALE_PROMISE_MAX_NUDGES: z.coerce.number().int().min(1).default(DEFAULT_MAX_NUDGES),
     // The housekeeping coordinator that lives only in the owner's DM. COORDINATOR_NAME is what it
     // signs its messages with and answers to (a personal setting, so the repo carries a neutral
-    // default; a top-level owner DM that opens with it is addressed to it); then how
+    // default; a top-level owner DM that opens with it is addressed to it; the owner's turns are told it is
+    // their coordinator and that a blocker for the owner goes through `coordinator blocker`); then how
     // often (ms) its tick rebuilds the picture (journeys, worker tickets, watches,
     // Orca, own PRs, unanswered threads) and acts. 0 turns it off. Default 30 min.
     COORDINATOR_NAME: z.string().default(DEFAULT_COORDINATOR_NAME),
@@ -449,6 +454,7 @@ export type AppConfig = {
   drainNoticeChannel?: string;
   /** How long a turn started while a restart waits may run before it is cut. */
   restartTurnBudgetMs: number;
+  contextWarnTokens: number;
   /** The owner's message ends the thread's running turn so it is read at once (`OWNER_INTERRUPT`, default on). */
   ownerInterrupt: boolean;
   /** Idle-worker reaper: sweep interval (0 = off), idle threshold, log-only mode. */
@@ -567,6 +573,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     releasesDir: env.JARVIS_RELEASES_DIR,
     ...(env.DRAIN_NOTICE_CHANNEL ? { drainNoticeChannel: env.DRAIN_NOTICE_CHANNEL } : {}),
     restartTurnBudgetMs: env.RESTART_TURN_BUDGET_MS,
+    contextWarnTokens: env.CONTEXT_WARN_TOKENS,
     ownerInterrupt: env.OWNER_INTERRUPT === "on",
     orcaReap: { intervalMs: env.ORCA_REAP_INTERVAL_MS, idleMs: env.ORCA_REAP_IDLE_MS, dryRun: env.ORCA_REAP_DRY_RUN },
     stalePromise: {

@@ -167,6 +167,13 @@ describe("buildBrief", () => {
     expect(buildBrief(base)).not.toContain("This diff edits policy docs");
   });
 
+  test("an edited guide under docs/agents/ is flagged as an edited policy doc, and a guide's paragraphs are policy for the brief", () => {
+    const a = buildBrief({ ...base, paths: ["src/application/commandTickets.ts", "docs/agents/mcp.md"] });
+    expect(a).toContain("This diff edits policy docs (`docs/agents/mcp.md`)");
+    const b = buildBrief({ ...base, paths: ["src/domain/roles.ts"], docs: [{ name: "docs/agents/roles-permissions.md", text: "- **Roles are data; only `owner` is code.** The allowlist grants a role." }] });
+    expect(b).toContain("(docs/agents/roles-permissions.md, ");
+  });
+
   test("lists at most 60 paths", () => {
     const many = Array.from({ length: 70 }, (_, i) => `src/domain/f${i}.ts`);
     expect(buildBrief({ ...base, paths: many })).toContain("and 10 more");

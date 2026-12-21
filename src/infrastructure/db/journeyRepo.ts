@@ -152,8 +152,18 @@ export type JourneyRepo = {
    * `MAX_PRS` is not added; the caller says so. Undefined when there is no such journey.
    */
   update: (id: number, patch: JourneyPatch, at: number, actor: string) => Journey | undefined;
+  /**
+   * Appends a note event without touching the journey: `updated_at` stays, so a bookkeeping line (a turn's cost)
+   * does not count as activity to the coordinator's quiet-journey nudge. False when there is no such journey.
+   */
+  annotate: (id: number, text: string, at: number, actor: string) => boolean;
   /** Records where the journey's thread lives, once the permalink is known. */
   link: (id: number, permalink: string) => void;
+  /**
+   * Re-points the journey at another thread (the work moved): channel, thread and permalink change, `updated_at` is bumped
+   * (moving is activity) and one note event records it. Undefined when there is no such journey.
+   */
+  move: (id: number, to: { channelId: string; threadTs: string; permalink: string }, at: number, actor: string) => Journey | undefined;
   /** Oldest first; with `limit`, the most recent that many, still oldest first. */
   events: (journeyId: number, limit?: number) => JourneyEvent[];
   /** Every event at or after `since`, oldest first: "what happened last week". */
@@ -180,6 +190,9 @@ export const createJourneyRepo = (db: DbClient): JourneyRepo => {
     "SELECT * FROM journey_events WHERE at >= ? ORDER BY id ASC LIMIT ?",
   );
   const linkStmt = db.query("UPDATE journeys SET permalink = $permalink WHERE id = $id");
+  const moveStmt = db.query(
+    "UPDATE journeys SET channel_id = $channelId, thread_ts = $threadTs, permalink = $permalink, updated_at = $at WHERE id = $id",
+  );
   const saveStmt = db.query(
     `UPDATE journeys SET title = $title, status = $status, area = $area, prs = $prs, progress = $progress,
        now_text = $now, next_text = $next, updated_at = $at, done_at = $doneAt
@@ -247,8 +260,22 @@ export const createJourneyRepo = (db: DbClient): JourneyRepo => {
     return toJourney(getStmt.get(id) as Row);
   });
 
+  const move = db.transaction(
+    (id: number, to: { channelId: string; threadTs: string; permalink: string }, at: number, actor: string): Journey | undefined => {
+      if (!getStmt.get(id)) return undefined;
+      moveStmt.run({ $id: id, $channelId: to.channelId, $threadTs: to.threadTs, $permalink: to.permalink, $at: at });
+      event(id, at, "note", `moved to thread ${to.permalink || to.threadTs}`, actor);
+      return toJourney(getStmt.get(id) as Row);
+    },
+  );
+
   return {
     add: (j, at) => add(j, at),
+    annotate: (id, text, at, actor) => {
+      if (!getStmt.get(id)) return false;
+      event(id, at, "note", text, actor);
+      return true;
+    },
     get: (id) => {
       const r = getStmt.get(id);
       return r ? toJourney(r) : undefined;
@@ -274,6 +301,7 @@ export const createJourneyRepo = (db: DbClient): JourneyRepo => {
     },
     update: (id, patch, at, actor) => update(id, patch, at, actor),
     link: (id, permalink) => void linkStmt.run({ $id: id, $permalink: permalink }),
+    move: (id, to, at, actor) => move(id, to, at, actor),
     events: (journeyId, limit = 20) => eventsStmt.all(journeyId, Math.max(1, limit)).map(toEvent),
     eventsSince: (since, limit = 200) => eventsSinceStmt.all(since, Math.max(1, limit)).map(toEvent),
   };

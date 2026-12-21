@@ -23,6 +23,7 @@ import {
   DEFAULT_STALE_JOURNEY_MS,
   NUDGE_REPEAT_MS,
   ageLine,
+  untrackedThreads,
   blockerDue,
   blockerText,
   MAX_UNBLOCKS_PER_DAY,
@@ -40,6 +41,7 @@ import {
   coordinatorTurnText,
   coordinatorChatText,
   addressedTo,
+  opensWithName,
   localDay,
   jobDone,
   lapsedWorkerDispatch,
@@ -71,14 +73,15 @@ import { WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
 import type { JourneyRepo } from "../infrastructure/db/journeyRepo.ts";
 import type { CoordinatorBlocker, CoordinatorRepo } from "../infrastructure/db/coordinatorRepo.ts";
-import type { EndedThread } from "../infrastructure/db/messageRepo.ts";
+import { DAY_THREAD_SUFFIX, isDayThread } from "../domain/journey.ts";
+import type { ActiveThread, EndedThread } from "../infrastructure/db/messageRepo.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import type { Clock } from "./ports.ts";
 import type { SlackAdminPort } from "./slackAdmin.ts";
 
 /**
- * A lapsed `watch worker`, armed again (the wiring `index.ts` hands to the tick). The new watch is the
+ * A lapsed `watch worker`, armed again (the wiring `watchWiring.ts` hands to the watcher). The new watch is the
  * same job on the same thread; its write grant, if the lapsed one held one, is carried over only inside
  * the limits a fired turn's re-arm has (`rearmPlan`: 30 days counted from the FIRST watch of the chain,
  * walked back through `parentWatchId`, and a bounded number of children), otherwise it is plain.
@@ -133,6 +136,10 @@ export const COORDINATOR_ACTOR = "coordinator";
 export const UNANSWERED_AFTER_MS = 2 * HOUR_MS;
 /** Only the last days are looked at. */
 export const UNANSWERED_WINDOW_MS = 3 * DAY_MS;
+/** A thread the owner wrote in this recently, with no journey or watch, is looked at. */
+export const UNTRACKED_WINDOW_MS = 12 * HOUR_MS;
+/** Turns a thread needs to count as work and not a one-line question. */
+export const UNTRACKED_MIN_TURNS = 4;
 /** A dead worker is put to the turn again after this long. */
 export const WORKER_REPEAT_MS = 6 * HOUR_MS;
 /** A `coordinator fixed` is accepted this long after the `blocker` that answered `self-fix`. */
@@ -172,6 +179,8 @@ export type CoordinatorDeps = {
   readonly ownerSlackId: string;
   /** The display name every message is signed with and the turn answers to (`COORDINATOR_NAME`). */
   readonly name: string;
+  /** The bot's own Slack user id, so its tag in front of the name ("<@BOT> Name ...") still counts as addressing. */
+  readonly botUserId?: () => Promise<string | undefined>;
   readonly repo: CoordinatorRepo;
   readonly journeys: JourneyRepo;
   readonly slack: Pick<SlackAdminPort, "postDm" | "update" | "postDmInteractive" | "settleInteractive" | "post"> & {
@@ -202,6 +211,8 @@ export type CoordinatorDeps = {
   /** Open PRs of the bot's own repo with CI and reviewer state. */
   readonly ownPrs: () => Promise<{ readonly prs: readonly OwnPr[]; readonly problem?: string }>;
   readonly unanswered: (slackUserId: string, since: number, before: number) => readonly EndedThread[];
+  /** Threads the owner wrote in since `since` with at least `minTurns` turns, newest first. Absent: untracked threads are not looked for. */
+  readonly activeThreads?: (slackUserId: string, since: number, minTurns: number) => readonly ActiveThread[];
   /** `usage` is what the turn cost, when the model reported it: it goes into the digest's footer, and only for a turn that `ran`. */
   readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; cut?: boolean; usage?: FooterUsage } | undefined | void>;
   /** The language of the digest, of blockers and of what the turn writes. Vietnamese when left out. */
@@ -579,6 +590,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       redPrs: [] as PictureItem[],
       chasePrs: [] as PictureItem[],
       unansweredThreads: [] as PictureItem[],
+      untrackedThreads: [] as PictureItem[],
       approvedBlockers: [] as PictureItem[],
     };
 
@@ -601,9 +613,26 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     const prProblem = await picturePrs(now, picture).catch((e: unknown) => `open PRs not read: ${e instanceof Error ? e.message : String(e)}`);
     if (prProblem) log(prProblem);
 
-    for (const t of deps.unanswered(deps.ownerSlackId, now - UNANSWERED_WINDOW_MS, now - UNANSWERED_AFTER_MS).slice(0, PICTURE_CAP)) {
+    const unansweredAll = deps.unanswered(deps.ownerSlackId, now - UNANSWERED_WINDOW_MS, now - UNANSWERED_AFTER_MS);
+    for (const t of unansweredAll.slice(0, PICTURE_CAP)) {
       if (fresh("nudge", ref("thread", `${t.channelId}/${t.threadTs}`), now, NUDGE_REPEAT_MS)) {
         picture.unansweredThreads.push({ ref: `thread ${t.channelId} ${t.threadTs}`, line: `the owner's last message there is ${ageLine(now - t.lastAt)} old, nothing answered it` });
+      }
+    }
+
+    if (deps.activeThreads) {
+      const open = deps.journeys.list({ statuses: ["planned", "doing", "blocked"], limit: 200 });
+      const ownPosts = (t: ActiveThread): boolean => isDayThread(t.threadTs) || deps.repo.postKind(t.channelId, t.threadTs) !== undefined;
+      const untracked = untrackedThreads(
+        deps.activeThreads(deps.ownerSlackId, now - UNTRACKED_WINDOW_MS, UNTRACKED_MIN_TURNS).filter((t) => !ownPosts(t)),
+        [...open, ...deps.watches.waiting()],
+        unansweredAll,
+      );
+      for (const t of untracked) {
+        if (picture.untrackedThreads.length >= PICTURE_CAP) break;
+        if (fresh("nudge", ref("thread-untracked", `${t.channelId}/${t.threadTs}`), now, NUDGE_REPEAT_MS)) {
+          picture.untrackedThreads.push({ ref: `thread ${t.channelId} ${t.threadTs}`, line: `${t.turns} turns, the last ${ageLine(now - t.lastAt)} ago, no open journey and no watch on it` });
+        }
       }
     }
 
@@ -623,6 +652,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       redPrs: picture.redPrs.slice(0, PICTURE_CAP),
       chasePrs: picture.chasePrs.slice(0, PICTURE_CAP),
       unansweredThreads: picture.unansweredThreads,
+      untrackedThreads: picture.untrackedThreads,
       approvedBlockers: picture.approvedBlockers,
     };
     // Judgment waits for morning when it may message people. Nothing is marked while it waits, so the same items are in the next tick's picture.
@@ -689,11 +719,15 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
    */
   const chat = async (m: OwnerMessage): Promise<boolean> => {
     if (m.userId !== deps.ownerSlackId || !m.text.trim()) return false;
-    let under: CoordinatorPostKind | "name" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
+    let under: CoordinatorPostKind | "name" | "called" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
     let opened = false;
-    if (!under && m.threadTs === m.messageTs && addressedTo(deps.name, m.text) !== undefined && m.channelId === (await ownerDm())) {
-      under = "name";
-      opened = true;
+    if (!under && m.threadTs === m.messageTs) {
+      const me = await deps.botUserId?.().catch(logAndIgnore("coordinator bot user id lookup"));
+      if (opensWithName(deps.name, m.text, me) && m.channelId === (await ownerDm())) {
+        // The bare name has nothing after it to answer: the turn is told the owner called it.
+        under = addressedTo(deps.name, m.text, me) === undefined ? "called" : "name";
+        opened = true;
+      }
     }
     if (!under) return false;
     // The thread the owner opened is the coordinator's from now on: replies in it route here too.
@@ -772,5 +806,5 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
 export const dayThreadTs = (day: string): string => {
   const [y, m, d] = day.split("-").map(Number);
   const secs = Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 1000);
-  return `${secs}.000043`;
+  return `${secs}${DAY_THREAD_SUFFIX}`;
 };

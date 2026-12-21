@@ -20,7 +20,7 @@
 // an empty temp folder as cwd, and an environment cut down to what the CLI needs to log
 // in. It measures how the model WRITES to a message, not what it does with tools.
 //
-// A text over MAX_TEXT_CHARS (AGENTS.md is) is not refused: only the heading sections that differ
+// A text over MAX_TEXT_CHARS (the old single-file AGENTS.md was) is not refused: only the heading sections that differ
 // between base and candidate are probed, each with a few lines of context (`probeTexts`). It is
 // refused, with the reason, only when those sections alone are still over the limit.
 //
@@ -108,7 +108,7 @@ if (options.path !== undefined) {
   candidateName = basename(options.candidateFile as string);
 }
 
-// A text over the size limit (AGENTS.md on main is) is probed through the sections that differ, not refused.
+// A text over the size limit (the old single-file AGENTS.md was) is probed through the sections that differ, not refused.
 const texts = ((r) => (r.ok ? r : fail(r.message)))(probeTexts(fullBase, fullCandidate));
 const baseText = texts.base;
 const candidateText = texts.candidate;

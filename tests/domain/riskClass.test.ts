@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { POLICY_DOC_NAMES } from "../../src/domain/verifyBrief.ts";
 import { touchesRuntime } from "../../src/domain/mergeGate.ts";
+import { readAgentDocs } from "../support/agentDocs.ts";
 import { STEERING_PATHS as STEERING } from "../support/steeringPaths.ts";
 import { RISK_ORDER, SYSTEM_PROMPT_SOURCES, classifyDiff, formatRiskReport, isDocPath, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
 
@@ -341,8 +342,7 @@ describe("classifyDiff: round 11 review blockers", () => {
   });
 
   test("AGENTS.md no longer says comments are docs", async () => {
-    const { readFileSync } = await import("node:fs");
-    const text = readFileSync("AGENTS.md", "utf8");
+    const text = readAgentDocs();
     expect(text).not.toContain("prose and comments only");
     expect(text).not.toContain("(prose and comments)");
   });
@@ -439,6 +439,16 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
     expect(touchesRuntime(["SECURITY.md", "ARCHITECTURE.md"])).toBe(true);
   });
 
+  test("the agent guides under docs/agents/ are policy docs and steering whatever their extension: never docs-only", () => {
+    for (const path of ["docs/agents/mcp.md", "docs/agents/README.md", "sub/docs/agents/x.txt"]) {
+      expect([path, isDocPath(path), classifyDiff([file(path, ...add("A note."))]).routing]).toEqual([path, false, OWES]);
+      expect([path, touchesRuntime([path])]).toEqual([path, true]);
+    }
+    // a neighbour folder is a plain doc as before
+    expect(isDocPath("docs/agentsmith/x.md")).toBe(true);
+    expect(isDocPath("docs/setup.md")).toBe(true);
+  });
+
   test("round 16 blocker 2: the wrapper's header names the classes the code has", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("bin/risk-class.ts", "utf8");
@@ -460,8 +470,7 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
   });
 
   test("AGENTS.md says the path decides and no steering line is read for content", async () => {
-    const { readFileSync } = await import("node:fs");
-    const text = readFileSync("AGENTS.md", "utf8");
+    const text = readAgentDocs();
     expect(text).toContain("fails closed");
     expect(text).not.toContain("only a line that reads as a sentence");
     expect(text).not.toContain("is not a sentence");
@@ -512,8 +521,8 @@ describe("classifyDiff and touchesRuntime agree on every path (round 17)", () =>
 describe("the docs describe the merge gate and the steering list as the code has them (round 19)", () => {
   test("no doc keeps the old touchesRuntime list (anything but *.md, docs/, web/, skills, guides, .env.example)", async () => {
     const { readFileSync } = await import("node:fs");
-    for (const f of ["AGENTS.md", "README.md", "ARCHITECTURE.md"]) {
-      const text = readFileSync(f, "utf8");
+    for (const f of ["AGENTS.md", "docs/agents", "README.md", "ARCHITECTURE.md"]) {
+      const text = f === "docs/agents" ? readAgentDocs() : readFileSync(f, "utf8");
       expect([f, text.includes("anything but `*.md`")]).toEqual([f, false]);
       expect([f, text.includes("anything that is not `*.md`")]).toEqual([f, false]);
       expect([f, text.includes("`.claude/skills/`, `data/prompt-guides/`, `.env.example`")]).toEqual([f, false]);
@@ -522,12 +531,12 @@ describe("the docs describe the merge gate and the steering list as the code has
 
   test("AGENTS.md and README.md say the gate counts everything isDocPath does not call a plain doc file", async () => {
     const { readFileSync } = await import("node:fs");
-    for (const f of ["AGENTS.md", "README.md"]) expect([f, readFileSync(f, "utf8").includes("`isDocPath` does not call a plain doc file")]).toEqual([f, true]);
+    expect(readAgentDocs().includes("`isDocPath` does not call a plain doc file")).toBe(true);
+    expect(readFileSync("README.md", "utf8").includes("`isDocPath` does not call a plain doc file")).toBe(true);
   });
 
   test("AGENTS.md's steering list names every folder and file the classifier has", async () => {
-    const { readFileSync } = await import("node:fs");
-    const text = readFileSync("AGENTS.md", "utf8");
+    const text = readAgentDocs();
     for (const name of [".windsurf/", ".roo/", ".kiro/", ".junie/", ".gemini/", ".amazonq/", ".continue/", ".augment/", ".trae/", ".agent/", "CONVENTIONS.md", "output-styles/", "ADAPTER.md", "CARD.md", "SECURITY.md", "ARCHITECTURE.md"]) expect([name, text.includes(`\`${name}\``)]).toEqual([name, true]);
   });
 
@@ -619,7 +628,7 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
 
 describe("SYSTEM_PROMPT_SOURCES keeps step with what personality.ts imports", () => {
   // modules the prompt builder imports whose text never reaches the prompt: types, ids, env names, action-id prefixes, helpers
-  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles"];
+  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles", "ciGate", "journey", "lowRisk", "usageFooter", "watch", "workerTicket", "reminder", "tellPrompt", "workerUsage", "githubAppAction"];
   const dir = join(import.meta.dir, "../../src/domain");
   const importsOf = (name: string): string[] =>
     [...readFileSync(join(dir, `${name}.ts`), "utf8").matchAll(/^\s*(?:import|export)\b[^;]*?from\s+"\.\/(\w+)\.ts"/gm)].map((m) => m[1]!);

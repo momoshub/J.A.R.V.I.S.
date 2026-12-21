@@ -57,6 +57,9 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
   test("docs and tests move with the code, the probe report is advisory and a behaviour change adds one probe case", () => {
     expect(rules).toContain("docs and tests move with the code, in the same branch and PR, never as a follow-up");
     expect(rules).toContain("`CLAUDE.md`");
+    // the area's entry lives in its guide, never in the size-capped index
+    expect(rules).toContain("its guide under `docs/agents/`");
+    expect(rules).not.toContain('"Key facts"');
     expect(rules).toContain("`ARCHITECTURE.md`");
     expect(rules).toContain("`.env.example`");
     expect(rules).toContain("no doc change: internal only");
