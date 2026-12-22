@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   RESTART_DELAY_MS,
   RESTART_MAX_WAIT_MS,
@@ -46,6 +48,33 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     // below owner there is no dispatch id to bind, the claim is taken and lapses
     expect(agentRules).toContain("`claim take bug:<id>`");
     expect(agentRules).not.toContain("claim bind");
+  });
+
+  test("a non-trivial plan is read by a read-only opus reviewer before the code, a trivial or docs-only one skips it", () => {
+    expect(rules).toContain("plan check (before any code, a non-trivial change only");
+    expect(rules).toContain("a trivial fix or a docs-only one skips it");
+    expect(rules).toContain("role `reviewer`, opus, read-only");
+    expect(rules).toContain("It is not a review round and not a gate");
+    expect(rules).toContain("still `bun bin/risk-class.ts` on the final diff");
+    expect(rules.indexOf("plan check (before any code")).toBeLessThan(rules.indexOf("- docs and tests move with the code"));
+    // below owner there is no Orca worker to start
+    expect(agentRules).toContain("a background Agent tool agent on opus, read-only");
+    expect(agentRules).not.toContain("an Orca worker (role `reviewer`, opus");
+  });
+
+  test("the PR body follows the template: a guard line and a test plan", () => {
+    expect(rules).toContain("`.github/pull_request_template.md`");
+    expect(rules).toContain("a `guard:` line naming what now stops the regression");
+    const tpl = readFileSync(resolve(import.meta.dir, "..", "..", ".github", "pull_request_template.md"), "utf8");
+    expect(tpl).toContain("## guard:");
+    expect(tpl).toContain("## Test plan");
+  });
+
+  test("dependabot covers the root, the dashboard and the workflows", () => {
+    const cfg = readFileSync(resolve(import.meta.dir, "..", "..", ".github", "dependabot.yml"), "utf8");
+    expect(cfg).toContain("package-ecosystem: bun");
+    expect(cfg).toContain("directory: /web");
+    expect(cfg).toContain("package-ecosystem: github-actions");
   });
 
   test("below owner the writer is never an Orca worker", () => {
