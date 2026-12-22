@@ -15,6 +15,7 @@ import { toBlockMessage, type Block } from "../../domain/blockKit.ts";
 import { isPersonMessage } from "../../domain/acceptedBots.ts";
 import type { Transcriber } from "../../application/voiceTranscript.ts";
 import { hasAudio, type RawAudioFile } from "../../domain/voiceMessage.ts";
+import type { RawAttachment } from "../../domain/forwardedMessage.ts";
 import { isSpeech } from "../../domain/threadFollow.ts";
 import type { ToolPolicy } from "../../domain/toolPolicy.ts";
 import type { SelfPosts } from "../../application/selfPosts.ts";
@@ -128,6 +129,8 @@ export type RawMessage = {
   bot_id?: string;
   /** Attachments; a voice message is a clip here with no text. */
   files?: RawAudioFile[];
+  /** A forwarded message lives here; `text` is only what the person typed beside it. */
+  attachments?: RawAttachment[];
   /** Set when the DM is a reply inside a thread; absent on a top-level message. */
   thread_ts?: string;
 };

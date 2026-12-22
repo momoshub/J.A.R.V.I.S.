@@ -41,6 +41,7 @@ import { bookOf, commandLineOf, dispatchCommand } from "../../application/comman
 import { hasContent } from "../../domain/mentions.ts";
 import { createBotLoopGuard, isAcceptedBot } from "../../domain/acceptedBots.ts";
 import { textWithVoice } from "../../application/voiceTranscript.ts";
+import { withForwards, type RawAttachment } from "../../domain/forwardedMessage.ts";
 import { hasAudio } from "../../domain/voiceMessage.ts";
 import { couldFollowThread, followVerdict, isOneOnOneThread, isSpeech } from "../../domain/threadFollow.ts";
 import { gateRoute, takesOverBatch, gateSettings, GATE_CONTEXT_LINES, leastPrivilegedAuthor, type GateContextLine } from "../../domain/followGate.ts";
@@ -335,7 +336,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
 
   // @-mentions in channels -> reply in the same thread.
   app.event("app_mention", async ({ event, client, say, context }) => {
-    const e = event as { channel: string; user?: string; bot_id?: string; text: string; ts: string; thread_ts?: string };
+    const e = event as { channel: string; user?: string; bot_id?: string; text: string; ts: string; thread_ts?: string; attachments?: RawAttachment[] };
     if (!e.user) return;
     // A person writing starts the run of bot turns over, muted or not.
     if (!e.bot_id) botLoops.human(loopKey(e.channel, threadKeyOf(e)));
@@ -366,7 +367,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
       userId: e.user,
       teamId: context.teamId,
       inbox: inboxOf(context as InboxContext),
-      text: e.text,
+      text: withForwards(e.text, e.attachments),
       mentioned: true,
       ...(mentionBot ? { viaBot: true } : {}),
       typed: true,
@@ -653,7 +654,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
       // Only for somebody on the allowlist: a stranger's message is ignored anyway, and
       // must not cost a download, ffmpeg and a whisper run.
       const allowed = decideAccess(m.user!, deps.ownerSlackId, deps.users.get).allowed;
-      const said = await textWithVoice(m.text ?? "", allowed ? m.files : undefined, config.transcribe, log);
+      const said = withForwards(await textWithVoice(m.text ?? "", allowed ? m.files : undefined, config.transcribe, log), allowed ? m.attachments : undefined);
       // Tagged messages, DMs, one-on-one threads and command lines are never
       // held: they are answered at once, as before. Only the untagged routes
       // into a thread it is a guest in wait for a quiet moment and the gate.
@@ -716,7 +717,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
     }
     if (viaBot && !admitBotTurn(m.channel, threadKeyOf(m), m.user)) return;
     // A voice message is heard before anything else sees it: its transcript is its text.
-    const said = await textWithVoice(m.text ?? "", m.files, config.transcribe, log);
+    const said = withForwards(await textWithVoice(m.text ?? "", m.files, config.transcribe, log), m.attachments);
     await handle({
       channelId: m.channel,
       userId: m.user!,
