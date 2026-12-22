@@ -46,6 +46,13 @@ describe("bin/probe-harness.ts", () => {
     const r = run("--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--max-cases", "2", "--runs", "1", "--dry-run");
     expect(r.out).toContain("2 cases x 1 run x 2 versions + 2 judgements = 6 model calls");
   });
+  test("--case picks the one case a PR added, whatever its place in file-name order, and an unknown id exits 1", () => {
+    const r = run("--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--case", "plain-thanks", "--runs", "1", "--dry-run");
+    expect(r.out).toContain("1 case x 1 run x 2 versions + 1 judgements = 3 model calls");
+    expect(r.out).toContain("dry run: cases plain-thanks;");
+    const bad = run("--base", "base.md", "--candidate", "cand.md", "--cases", cases, "--case", "nope", "--dry-run");
+    expect([bad.code, bad.err]).toEqual([1, expect.stringContaining("no case with id nope")]);
+  });
   test("identical texts are flagged", () => {
     const r = run("--base", "base.md", "--candidate", "base.md", "--cases", cases, "--dry-run");
     expect(r.out).toContain("identical");

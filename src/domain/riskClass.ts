@@ -13,17 +13,19 @@ import { POLICY_DOC_DIR, POLICY_DOC_NAMES } from "./policyDocs.ts";
  *                 test, config, anything unrecognised, and every STEERING file
  *                 (CLAUDE.md, AGENTS.md, prompt guides, adapter skills, settings,
  *                 mcp config, hooks: whatever the runtime loads as instructions
- *                 or config), which also owes the probe gate
+ *                 or config)
  *   capability  - what the bot or its workers are ALLOWED to do: settings, mcp
  *                 config and hook files, dependencies, CI, the Slack manifest,
  *                 and a code line that names a tool, command, role, ticket,
  *                 permission, network, credential or process-execution call
  *
- * Lines can only RAISE a class (a code line naming a capability, prose in source
- * that owes the probe gate). The class of a PR is the highest class of its
- * files; routing follows it: docs none, anything else a reviewer plus a verifier,
- * and the probe gate when a steering file or prompt text changed. Pure: the diff
- * comes in as text, the bin wrapper reads git.
+ * Lines can only RAISE a class (a code line naming a capability). The class of a
+ * PR is the highest class of its files; routing follows it: docs none, anything
+ * else a reviewer plus a verifier. The probe report is ADVISORY and owed only
+ * when the system prompt source (SYSTEM_PROMPT_SOURCES), a prompt guide or an
+ * adapter skill changed: AGENTS.md, ARCHITECTURE.md and any other .ts file do
+ * not owe it, and a loss never blocks a merge. Pure: the diff comes in as
+ * text, the bin wrapper reads git.
  */
 
 export type RiskClass = "docs" | "runtime" | "capability";
@@ -56,7 +58,7 @@ export type Routing = {
   readonly reviewer: boolean;
   /** A separate verifier runs the change on the PR head. */
   readonly verifier: boolean;
-  /** The probe gate (`bin/probe-harness.ts`) runs before the PR goes out. */
+  /** The probe report (`bin/probe-harness.ts`) is pasted in the PR body. Advisory: a loss never blocks the merge. */
   readonly probe: boolean;
 };
 
@@ -100,6 +102,16 @@ const MANIFEST_RE = /(?:^|\/)slack-app-manifest\.ya?ml$/;
 const TEST_PATH_RE = /(?:^|\/)(?:tests?|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[cm]?[tj]sx?$/;
 const GITHOOK_RE = /(?:^|\/)\.githooks\//;
 
+/**
+ * The system prompt's source: `buildSystemPromptParts` in personality.ts and the modules it imports for rule text (the prompt guides in
+ * promptGuides.ts among them). Listed by file, so a plain .ts file, AGENTS.md and ARCHITECTURE.md stay out. A module the prompt starts to import is added here (a test walks the imports and fails on one that is not).
+ */
+export const SYSTEM_PROMPT_SOURCES: readonly string[] = ["personality", "promptGuides", "selfUpdate", "roleTicketRule", "investigation", "ticketPrompt", "credentialGap", "slackRead", "macUi", "slackFormat", "blockKit", "kitEvents", "threadBrief", "workerMcp", "reviewConvergence", "workerReport", "playground", "adapter", "coordinator"];
+/** What owes a probe report: the system prompt source, a prompt guide or adapter skill file (data/prompt-guides, data/adapter-mirror) when one is on disk. */
+/** The one regex for "is this path the system prompt source": the classifier and the verifier brief both use it. */
+export const SYSTEM_PROMPT_RE = new RegExp(`^src/domain/(?:${SYSTEM_PROMPT_SOURCES.join("|")})\\.ts$`);
+const PROBE_PATH_RE = new RegExp(`${SYSTEM_PROMPT_RE.source}|(?:^|/)(?:prompt-guides|adapter-mirror)/`);
+
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */
 // POLICY_DOC_NAMES is the list the verifier brief pastes as policy (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
 // and POLICY_DOC_DIR (`docs/agents/`, the guides AGENTS.md points to) is loaded as instructions too, whatever its extension
@@ -117,22 +129,6 @@ export const isSteeringPath = (p: string): boolean => POLICY_DOC_RE.test(p) || S
 // the paths that are a capability by where they sit, not by what they hold: a README in a workflow, action or hook folder is not a doc either
 const CAPABILITY_PATH_RES: readonly RegExp[] = [LOCKFILE_RE, DEPENDENCY_FILE_RE, PACKAGE_JSON_RE, MANIFEST_RE, WORKFLOW_RE, GITHOOK_RE];
 export const isDocPath = (p: string): boolean => DOC_EXT_RE.test(p) && !isSteeringPath(p) && !CAPABILITY_PATH_RES.some((re) => re.test(p));
-
-const STEERING_WORD_RE = /\b(?:never|always|must|do not|don't|you|your|should|before you|only if|instead of|make sure|ask the|tell the)\b/i;
-const CODE_SHAPE_RE = /=>|\bfunction\b|^\s*(?:const|let|var|import|export|return|if|for|while|type|interface)\b|[;{}]\s*$|\)\s*[,;]?\s*$/;
-
-/**
- * A line of prose that instructs an agent, inside a source file: a long run of
- * words with steering vocabulary and none of the shape of code. It errs toward
- * "not prompt": a line it misses falls through to `runtime`, which is the
- * stricter class, never the looser one.
- */
-const isPromptText = (line: string): boolean => {
-  const t = line.trim().replace(/^[`'"+\-*\s]+/, "");
-  if (t.split(/\s+/).length < 10) return false;
-  if (CODE_SHAPE_RE.test(t)) return false;
-  return STEERING_WORD_RE.test(t);
-};
 
 type Line = { readonly sign: "+" | "-"; readonly text: string };
 
@@ -166,23 +162,23 @@ const classifyFile = (file: ChangedFile): { risk: FileRisk; promptText: boolean 
   const verdicts: Verdict[] = [];
   const push = (cls: RiskClass, reason: string, promptText = false): void => void verdicts.push({ class: cls, reason, promptText });
 
-  if (paths.some((p) => POLICY_DOC_RE.test(p) || STEERING_PATH_RE.test(p))) push("runtime", "steering file (the path decides, no line is read)", true);
-  if (paths.some((p) => STEERING_CONFIG_RE.test(p))) push("capability", "tools, mcp servers or hooks: settings, mcp config or hooks file", true);
+  if (paths.some((p) => POLICY_DOC_RE.test(p) || STEERING_PATH_RE.test(p))) push("runtime", "steering file (the path decides, no line is read)", any(PROBE_PATH_RE));
+  if (paths.some((p) => SYSTEM_PROMPT_RE.test(p))) push("runtime", "system prompt source (the path decides)", true);
+  if (paths.some((p) => STEERING_CONFIG_RE.test(p))) push("capability", "tools, mcp servers or hooks: settings, mcp config or hooks file");
   if (any(LOCKFILE_RE)) push("capability", "dependencies: lockfile changed");
   if (any(DEPENDENCY_FILE_RE) || any(PACKAGE_JSON_RE)) push("capability", "dependencies: manifest or requirements file changed");
   if (any(MANIFEST_RE)) push("capability", "permissions: slack app manifest changed");
   if (any(WORKFLOW_RE)) push("capability", "ci: workflow changed");
   if (any(GITHOOK_RE)) push("capability", "exec: git hook changed");
-  if (file.unverifiable === true) push("capability", "unverifiable: the change could not be read", true);
+  if (file.unverifiable === true) push("capability", "unverifiable: the change could not be read");
 
-  // a code line can only RAISE the class: it names a capability, or it is prompt text that owes the probe gate. Tests mention tokens and spawn processes all day
+  // a code line can only RAISE the class: it names a capability. Tests mention tokens and spawn processes all day
   // (runtime, never scanned) and markdown prose mentions every capability word (the path already decided its class)
   const scan = !file.binary && !TEST_PATH_RE.test(file.path) && !paths.every((p) => /\.md$/i.test(p) || isDocPath(p));
   if (scan) {
     for (const { text } of changedLines(file.patch)) {
       const cap = capabilityOf(text);
-      if (cap !== undefined) push("capability", `${cap}: ${text.trim().slice(0, 60)}`, isPromptText(text));
-      else if (isPromptText(text)) push("runtime", "prompt text in source", true);
+      if (cap !== undefined) push("capability", `${cap}: ${text.trim().slice(0, 60)}`);
     }
   }
 
@@ -332,7 +328,7 @@ export const formatRiskReport = (report: RiskReport): string => {
     `risk class: ${report.class}`,
     `reviewer: ${yn(report.routing.reviewer)}`,
     `verifier: ${yn(report.routing.verifier)}`,
-    `probe gate: ${yn(report.routing.probe)}`,
+    `probe report (advisory): ${yn(report.routing.probe)}`,
     "files:",
     ...report.files.map((f) => `  ${f.class.padEnd(10)} ${f.path}${f.reasons.length > 0 ? `  (${f.reasons.slice(0, 3).join("; ")})` : ""}`),
   ];

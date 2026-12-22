@@ -47,6 +47,9 @@ describe("parseProbeArgs", () => {
   });
   test("bounds the cost knobs", () => {
     for (const bad of ["0", "6", "1.5", "x", ""]) expect(() => parseProbeArgs(["--path", "a", "--runs", bad])).toThrow("--runs");
+    expect(parseProbeArgs(["--path", "a"]).caseIds).toEqual([]);
+    expect(parseProbeArgs(["--path", "a", "--case", "x", "--case", "y"]).caseIds).toEqual(["x", "y"]);
+    expect(() => parseProbeArgs(["--path", "a", "--case"])).toThrow("--case needs a value");
     for (const bad of ["0", "17"]) expect(() => parseProbeArgs(["--path", "a", "--max-cases", bad])).toThrow("--max-cases");
     expect(parseProbeArgs(["--path", "a", "--runs", "5", "--max-cases", "10"]).runs).toBe(5);
   });

@@ -82,10 +82,10 @@ describe("how-to guides", () => {
     expect(datadog?.summary).toContain("`cloudwatch` command is the only allowed path");
   });
 
-  test("both self-fix index lines route by the risk classifier: docs get no reviewer, a steering file or prompt text also the probe gate", () => {
+  test("both self-fix index lines route by the risk classifier: docs get no reviewer, a prompt guide or adapter skill also the advisory probe report (a behaviour change adds one probe case, a loss never blocks)", () => {
     for (const line of [GUIDE_SUMMARIES["self-fix"], AGENT_GUIDE_SUMMARIES["self-fix"]]) {
       expect(line).toContain("`bun bin/risk-class.ts` routes it: plain docs get no reviewer, anything else a");
-      expect(line).toContain("a steering file or prompt text also the probe gate");
+      expect(line).toContain("a prompt guide or adapter skill also the advisory probe report (a behaviour change adds one probe case, a loss never blocks)");
       expect(line).not.toContain("runtime code a standalone reviewer");
     }
   });

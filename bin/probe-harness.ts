@@ -5,7 +5,7 @@
 //   probe-harness.ts --path <file> [--base-ref origin/main] [options]
 //   probe-harness.ts --base <file> --candidate <file> [options]
 //
-// Runs each replay case (docs/probe-cases/*.json) --runs times on the base text and on
+// Runs each replay case (docs/probe-cases/*.json; `--case <id>` picks the one a PR added) --runs times on the base text and on
 // the candidate text with `claude -p`, then has a judge model compare the two answers
 // pairwise and writes a short report (wins, losses, ties, the behaviour contrasts) to
 // stdout and to a markdown file (--out, default in the system temp folder: a report is for a PR body, not for a commit). No ground truth: the judge compares behaviour, after
@@ -126,7 +126,13 @@ try {
 }
 let cases: ProbeCase[] = [];
 try {
-  cases = loadCases(caseFiles.map((file) => ({ file, text: readFileSync(join(options.casesDir, file), "utf8") }))).slice(0, options.maxCases);
+  const all = loadCases(caseFiles.map((file) => ({ file, text: readFileSync(join(options.casesDir, file), "utf8") })));
+  if (options.caseIds.length === 0) cases = all.slice(0, options.maxCases);
+  else {
+    const missing = options.caseIds.filter((id) => !all.some((c) => c.id === id));
+    if (missing.length > 0) fail(`no case with id ${missing.join(", ")} in ${options.casesDir} (have ${all.map((c) => c.id).join(", ")})`);
+    cases = all.filter((c) => options.caseIds.includes(c.id));
+  }
 } catch (err) {
   fail(err instanceof Error ? err.message : `cannot load cases in ${options.casesDir}`);
 }
