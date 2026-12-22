@@ -5,6 +5,7 @@ import { refinePrompt } from "../../domain/refinePrompt.ts";
 import { adapterRules, isBlank } from "../../domain/adapter.ts";
 import { ALWAYS_ON_BUDGET, describeCheck } from "../../domain/adapterCheck.ts";
 import { adapterStatus, commitAdapter, factPaths, forgetFactEverywhere, migrateLearnings, revertAdapter } from "../adapterMemory.ts";
+import { tunedPolicy } from "../taskTuning.ts";
 import { type CommandDef, adapterDepsOf, botNameOf } from "./shared.ts";
 
 /** A refine pass reads every file and rewrites most of them. */
@@ -135,7 +136,7 @@ export const ADAPTER_COMMANDS: readonly CommandDef[] = [
         system: refinePrompt({ currentBytes, budget, note: note || undefined }, name),
         messages: [{ role: "user" as const, content: note || "Curate my memory." }],
         assistantName: name,
-        policy: { ...full, cwd: staging, timeoutMs: REFINE_TIMEOUT_MS },
+        policy: tunedPolicy(deps.settings, "adapter", { ...full, cwd: staging, timeoutMs: REFINE_TIMEOUT_MS }),
         bill: { actor: actor.slackId, kind: "adapter", channel: channelId, threadTs: ctx.threadTs },
       };
 

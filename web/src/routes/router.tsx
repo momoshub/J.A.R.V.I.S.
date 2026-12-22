@@ -11,6 +11,7 @@ import * as users from "../pages/users.tsx";
 import * as roles from "../pages/roles.tsx";
 import * as memory from "../pages/memory.tsx";
 import * as identity from "../pages/identity.tsx";
+import * as tasks from "../pages/tasks.tsx";
 import * as commands from "../pages/commands.tsx";
 import * as spend from "../pages/spend.tsx";
 import { ConsolePage } from "../pages/console.tsx";
@@ -35,6 +36,7 @@ export const router = createBrowserRouter([
       { path: "roles", loader: roles.loader, action: roles.action, element: <roles.RolesPage /> },
       { path: "learnings", loader: memory.loader, action: memory.action, element: <memory.LearningsPage /> },
       { path: "identity", loader: identity.loader, action: identity.action, element: <identity.IdentityPage /> },
+      { path: "tasks", loader: tasks.loader, action: tasks.action, element: <tasks.TasksPage /> },
       // `/console`, `/console/<channel>`, `/console/<channel>/<thread_ts>`: the page reads the rest of the path itself.
       { path: "console/*", element: <ConsolePage /> },
       { path: "commands", loader: commands.loader, action: commands.action, element: <commands.CommandsPage /> },

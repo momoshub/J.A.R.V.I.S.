@@ -422,6 +422,18 @@ describe("dashboard mutations", () => {
     expect(settings.get(SETTING_KEYS.systemPrompt)).toBe("You are terse.");
   });
 
+  test("tasks save validates server side and blank clears", async () => {
+    const { dash, settings } = build();
+    const listed = (await (await dash.handle(api(`/api/tasks`))).json()) as { tasks: { id: string }[] };
+    expect(listed.tasks.map((t) => t.id)).toContain("quick-review");
+    expect((await dash.handle(postJson(`/api/tasks`, { id: "quick-review", model: "opus", effort: "max" }))).status).toBe(200);
+    expect(settings.get("task_effort:quick-review")).toBe("max");
+    expect((await dash.handle(postJson(`/api/tasks`, { id: "quick-review", model: "opus", effort: "turbo" }))).status).toBe(400);
+    expect(settings.get("task_effort:quick-review")).toBe("max");
+    await dash.handle(postJson(`/api/tasks`, { id: "quick-review", model: "", effort: "" }));
+    expect(settings.get("task_effort:quick-review")).toBeUndefined();
+  });
+
   test("identity requires a name", async () => {
     const res = await build().dash.handle(postJson(`/api/identity`, { name: "  " }));
     expect(res.status).toBe(400);

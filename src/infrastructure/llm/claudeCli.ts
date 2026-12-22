@@ -561,6 +561,7 @@ const buildArgs = (
   // not warrant the expensive default.
   const model = requestedModel(config, policy);
   if (model) args.push("--model", model);
+  if (policy?.effort) args.push("--effort", policy.effort);
   const agents = config.agents?.();
   if (agents && Object.keys(agents).length > 0) args.push("--agents", JSON.stringify(agents));
   // A thread keeps one CLI session alive across turns: claim the id on the

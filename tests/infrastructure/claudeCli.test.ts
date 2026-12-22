@@ -325,6 +325,17 @@ describe("createClaudeCliLlm", () => {
     expect(out).toBe("haiku");
   });
 
+  test("a policy effort goes out as --effort, and nothing when unset", async () => {
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\nARGS="$*"\nif [[ "$ARGS" == *"--effort xhigh"* ]]; then R="effort"; else R="none"; fi\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$R\\"}"`,
+    );
+    const llm = createClaudeCliLlm({ binPath: bin });
+    const ask = (policy: { skipPermissions: boolean; effort?: "xhigh" }) =>
+      llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], policy });
+    expect(await ask({ skipPermissions: true, effort: "xhigh" })).toBe("effort");
+    expect(await ask({ skipPermissions: true })).toBe("none");
+  });
+
   test("agent definitions go out as one --agents JSON argument, asked per turn", async () => {
     // the fake echoes the argument after --agents
     const bin = fakeBin(

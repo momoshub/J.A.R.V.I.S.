@@ -5,6 +5,7 @@ import { createSettingsRepo } from "../../src/infrastructure/db/settingsRepo.ts"
 import { createSelfIssueRepo } from "../../src/infrastructure/db/selfIssueRepo.ts";
 import { dispatchCommand, isQuietCommand, listCommandInfo } from "../../src/application/commands.ts";
 import { claudeAuthError } from "../../src/domain/threadSession.ts";
+import type { ToolPolicy } from "../../src/domain/toolPolicy.ts";
 import type { LlmPort } from "../../src/application/ports.ts";
 import { db, actor, slackCalls, build } from "./commandsFixture.ts";
 
@@ -44,6 +45,31 @@ describe("reviews run on the bot's own default login", () => {
     expect(everything).not.toContain("setup-token");
     expect(everything.toLowerCase()).not.toContain("your own claude code token");
     expect(slackCalls.buttons).toHaveLength(0); // no "paste my token" button
+  });
+
+  test("quick-review takes its task's model and effort, and runs as before with none set", async () => {
+    const { deps } = withLlm();
+    const policies: (ToolPolicy | undefined)[] = [];
+    deps.toolPolicy = () => ({ skipPermissions: true, model: "global-model" });
+    deps.llm = {
+      complete: async (p) => {
+        policies.push(p.policy);
+        return "the review";
+      },
+    };
+    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
+    expect(policies[0]).toMatchObject({ model: "global-model" });
+    expect(policies[0]?.effort).toBeUndefined();
+
+    deps.settings!.set("task_model:quick-review", "opus");
+    deps.settings!.set("task_effort:quick-review", "xhigh");
+    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
+    expect(policies[1]).toMatchObject({ skipPermissions: true, model: "opus", effort: "xhigh" });
+    expect(policies[1]?.timeoutMs).toBeGreaterThan(0);
+
+    deps.settings!.set("task_effort:quick-review", "bogus");
+    await dispatchCommand(deps, actor(), "C1", `rv ${PR}`);
+    expect(policies[2]?.effort).toBeUndefined();
   });
 
   test("it runs the same with no Slack to post into", async () => {

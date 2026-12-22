@@ -22,7 +22,8 @@ import type { ConversationDirectory } from "./conversationDirectory.ts";
 import { cleanIds, CHANNEL_ID, USER_ID, userLabel } from "../domain/slackNames.ts";
 import type { NameResolver } from "./nameResolver.ts";
 import { KIT_MODAL_PREFIX, viewProblem, type KitView } from "../domain/kitEvents.ts";
-import { SETTING_KEYS } from "../infrastructure/db/settingsRepo.ts";
+import { SETTING_KEYS, taskEffortKey, taskModelKey } from "../infrastructure/db/settingsRepo.ts";
+import { asEffort, asTaskId, EFFORT_LEVELS, MODEL_PATTERN, TASKS } from "../domain/taskTuning.ts";
 import { listCommandInfo } from "./commands.ts";
 import type { BotProfile } from "./botProfile.ts";
 import type { Clock } from "./ports.ts";
@@ -662,6 +663,36 @@ export const createDashboardService = (p: DashboardPorts) => {
   },
 
   resetPrompt: () => p.settings.remove(SETTING_KEYS.systemPrompt),
+
+  /** Each task with the model and effort pinned for it ("" = not set: today's behaviour), and the effort levels a select offers. */
+  tasks: () => ({
+    efforts: EFFORT_LEVELS,
+    tasks: TASKS.map((t) => ({
+      id: t.id,
+      summary: t.summary,
+      model: p.settings.get(taskModelKey(t.id))?.trim() ?? "",
+      effort: asEffort(p.settings.get(taskEffortKey(t.id))) ?? "",
+    })),
+  }),
+
+  /**
+   * One task's model and effort. A blank value clears it back to the default; an unknown task, a model that is not a
+   * plain alias or id, or an effort the claude CLI does not accept is refused, and nothing is stored.
+   */
+  saveTask: (idIn: unknown, modelIn: unknown, effortIn: unknown): Outcome<null> => {
+    const id = asTaskId(idIn);
+    if (!id) return refuse("Unknown task");
+    const model = text(modelIn);
+    if (model && !MODEL_PATTERN.test(model)) return refuse("That is not a model alias or id");
+    const effortText = text(effortIn);
+    const effort = effortText ? asEffort(effortText) : undefined;
+    if (effortText && !effort) return refuse(`Effort is one of ${EFFORT_LEVELS.join(", ")}, or blank for the default`);
+    if (model) p.settings.set(taskModelKey(id), model);
+    else p.settings.remove(taskModelKey(id));
+    if (effort) p.settings.set(taskEffortKey(id), effort);
+    else p.settings.remove(taskEffortKey(id));
+    return done(null);
+  },
 
   /**
    * What the bot's DB (the `messages` store) holds, per channel: the badges the
