@@ -12,6 +12,7 @@ const setup = () => {
     blocker: async (i) => (blockers.push(i), "raised"),
     act: async (l) => void calls.push(`act:${l}`),
     fixed: async (k, l) => (calls.push(`fixed:${k}:${l}`), k !== "not-granted"),
+    stopRearm: (d) => void calls.push(`stop-rearm:${d}`),
     status: () => "status text",
     chat: async () => false,
   };
@@ -35,6 +36,17 @@ describe("coordinator command", () => {
     expect(await run(deps, 'coordinator blocker pg-full --kind prod-write --prod --incident --reversible "disk is filling"')).toBe("raised");
     expect(blockers[0]).toMatchObject({ key: "pg-full", kind: "prod-write", text: "disk is filling" });
     expect(blockers[0]!.facts).toMatchObject({ prod: true, incident: true, reversible: true, dataWrite: false });
+  });
+
+  test("stop-rearm takes a dispatch id and reaches the coordinator; anything else is refused with the usage", async () => {
+    const { deps, calls } = setup();
+    expect(await run(deps, "coordinator stop-rearm ctx_2dbce3064fde")).toContain("Will leave ctx_2dbce3064fde alone");
+    expect(await run(deps, "coordinator stop-rearm")).toContain("coordinator stop-rearm <ctx_...>");
+    expect(await run(deps, "coordinator stop-rearm 12")).toContain("dispatch id");
+    expect(await run(deps, `coordinator stop-rearm ctx_${"a".repeat(65)}`)).toContain("dispatch id");
+    expect(calls).toEqual(["stop-rearm:ctx_2dbce3064fde"]);
+    expect(await run(deps, "coordinator help")).toContain("coordinator stop-rearm <ctx_...>");
+    expect(await run(deps, "coordinator help")).toContain("does not stop the worker");
   });
 
   test("fixed without a granted self-fix says so and reports nothing as done", async () => {

@@ -21,6 +21,7 @@
 import { PERM, mcpPerm } from "./permissions.ts";
 import { can, type RoleBook } from "./roles.ts";
 import { mcpCatalogue, seededBook } from "./roleSeed.ts";
+import type { Effort } from "./taskTuning.ts";
 import type { UserRole } from "./types.ts";
 
 export type ToolPolicy = {
@@ -32,6 +33,8 @@ export type ToolPolicy = {
   timeoutMs?: number;
   /** Model for this call, overriding the adapter default. */
   model?: string;
+  /** Thinking effort for this call (`--effort`), overriding the CLI's default. Omitted when undefined. */
+  effort?: Effort;
   /**
    * The turn must run in the container sandbox or not at all (the owner's playground): if it would land anywhere else
    * (`TURN_SANDBOX` is not `container`, a host-login spawn) the spawn is refused, never run on the host as if contained.

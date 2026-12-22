@@ -665,6 +665,8 @@ const main = async () => {
     jobFacts: createJobFacts({
       claims: writerClaims,
       journeyPrs: (id) => journeys.get(id)?.prs ?? [],
+      journeyStatus: (id) => journeys.get(id)?.status,
+      owners: config.githubApp.allowedOwners,
       gh: defaultRunner(repoPath),
     }),
     // The idle writer of a finished job never reports again: stopping it is what settles its dispatch.

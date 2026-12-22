@@ -437,7 +437,7 @@ Orchestrates the domain and depends on **ports**, not concrete adapters.
 - `adapterMemory.ts`, `botProfile.ts` - memory and instance identity (`adapterMemory.ts` also holds `rememberFact` / `forgetFact`: `adapter forget <fact>` drops one fact's line as a new revision, since an approved fact has no learnings row left to delete by id)
 - `slackAdmin.ts`, `draftReply.ts` - Console + power tools port, AI reply drafting
 - `conversationDirectory.ts` - every channel and DM (`conversations.list`, all cursor pages) held in memory for the Console sidebar's search, refreshed every 10 min, a failed refresh keeps the last list
-- `dashboard.ts` - the dashboard's use cases (users, roles, memory, identity, commands, usage, modals) over narrow ports, returning an `Outcome` the server maps to a status
+- `dashboard.ts` - the dashboard's use cases (users, roles, memory, identity, per-task model and effort, commands, usage, modals) over narrow ports, returning an `Outcome` the server maps to a status
 - `roles.ts` - seeds the built-in roles (folding in the old deny policies and `note`/`read` floors on the first boot) and holds the owner's role edits (create, grant, revoke, rename, delete); `rolePolicies.ts` - wraps the allowlist so a switched-off role is off it for every check in the bot; the dashboard alone gets the raw repo
 - `slackDirectory.ts` - the workspace's members (`users.list`, every cursor page) held in memory for the Users page search, refreshed at most every 10 minutes, one sweep shared by concurrent searches, last good copy kept on a failed refresh; the filter itself is `domain/slackMembers.ts`
 - `nameResolver.ts` - cached Slack names (conversations.info / users.info) for the dashboard, so a render never calls Slack per row

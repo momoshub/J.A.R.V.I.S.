@@ -38,6 +38,7 @@ import { containerRunArgs, containerTurnEnv, safeStateKey, turnMounts, turnSandb
 import { TURN_NAME_PREFIX, worktreeOf, type ContainerRuntime } from "../system/containerRuntime.ts";
 import { PIPE_RELEASE_MS, releasable, stopProcess, trackGroup } from "./killTree.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
+import { restates } from "../../domain/restatement.ts";
 import { turnMcpEnv } from "../../domain/mcpCodeMode.ts";
 import { DEFAULT_MCP_SCHEMA_CACHE_DIR, NO_CLAUDEAI_CONNECTORS_ENV, SLACK_CONNECTOR_SERVER, createClaudeJsonReader, mcpConfigFor } from "./mcpConfig.ts";
 
@@ -560,6 +561,7 @@ const buildArgs = (
   // not warrant the expensive default.
   const model = requestedModel(config, policy);
   if (model) args.push("--model", model);
+  if (policy?.effort) args.push("--effort", policy.effort);
   const agents = config.agents?.();
   if (agents && Object.keys(agents).length > 0) args.push("--agents", JSON.stringify(agents));
   // A thread keeps one CLI session alive across turns: claim the id on the
@@ -1298,7 +1300,9 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     else tellTasks(onBackgroundTasks, []);
     // finalText is the last round's text only; an answer streamed before a
     // react call belongs in front of it.
-    const lead = reactAnswers.map((t) => t.trim()).filter((t) => t && !finalText.includes(t));
+    // Not when the last round restates it in other words (answer, react, then the answer again): the reply
+    // would hold the same paragraph twice.
+    const lead = reactAnswers.map((t) => t.trim()).filter((t) => t && !finalText.includes(t) && !restates(t, finalText));
     const finished = (finalText ? [...lead, finalText].join("\n\n") : streamedText).trim();
     const refused = authRejected || isRefusedResult(resultEvent);
     return { exitCode, finished, finalText, resultEvent, refused, stderr: stderrPromise, emit, backgroundTasks, tellsCutOff: !!onBackgroundCutOff, ownerTicket, visible };

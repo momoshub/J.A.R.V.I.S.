@@ -99,6 +99,11 @@ export const SETTING_KEYS = {
 /** Model override for one role, e.g. `model:pal`. Empty means "use the default". */
 export const modelKey = (role: string): string => `model:${role}`;
 
+/** Model pinned for one task (`domain/taskTuning.ts`), e.g. `task_model:quick-review`. Empty means "use the default". */
+export const taskModelKey = (task: string): string => `task_model:${task}`;
+/** Effort pinned for one task, e.g. `task_effort:quick-review`. Empty means the CLI's default. */
+export const taskEffortKey = (task: string): string => `task_effort:${task}`;
+
 /** Review policy for one repository, e.g. `review_policy:owner/repo`. */
 export const reviewPolicyKey = (repo: string): string => `review_policy:${repo.toLowerCase()}`;
 /** Same, keyed by PR author login (already normalised by `authorRefOf`). */

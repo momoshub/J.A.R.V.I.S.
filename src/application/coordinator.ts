@@ -250,6 +250,8 @@ export type Coordinator = {
   act: (line: string) => Promise<void>;
   /** A prod item fixed under the self-fix rule: the digest line and one direct DM line. False (nothing posted) when no self-fix was granted for that key. */
   fixed: (key: string, line: string) => Promise<boolean>;
+  /** The owner says to leave this dispatch's worker alone: recorded, read when its watch lapses (the idle worker of a finished job is then not stopped). */
+  stopRearm: (dispatchId: string) => void;
   /** What the coordinator holds right now, for `coordinator status`. */
   status: () => string;
   /**
@@ -260,6 +262,9 @@ export type Coordinator = {
 };
 
 const ref = (kind: string, id: string | number): string => `${kind}:${id}`;
+
+/** The mark (`coordinator_actions`, kept for good) of a dispatch whose worker is left alone when its watch lapses. */
+const STOP_REARM_MARK = "rearm-stop";
 
 export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   const log = deps.log ?? (() => {});
@@ -514,7 +519,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   /**
    * A `watch worker` that ran out is closed for good, never armed again: its hand-back already told the thread once, and a new
    * watch would hand the same lapse back every 12 hours (bug #72). All that is done here is the idle worker of a finished job
-   * (PR merged or closed, claim released): it never reports again, so it is stopped, or nothing will settle its dispatch.
+   * (PR merged or closed, journey done or dropped, claim released): it never reports again, so it is stopped, or nothing will settle its dispatch.
    */
   const watchesStep = async (now: number, deadDispatches: ReadonlySet<string>): Promise<void> => {
     if (!deps.stopWorker) return;
@@ -522,25 +527,28 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       const d = lapsedWorkerDispatch(w, dispatchIdsOf(w.check));
       if (!d || deadDispatches.has(d) || deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
       if (!doneOnce("rewatch", d, now, DAY_MS)) continue;
+      // The owner said `coordinator stop-rearm`: this worker is left alone, whatever its job looks like.
+      if (deps.repo.lastMark(STOP_REARM_MARK, d) !== undefined) continue;
       const job = await deps.jobFacts?.(d).catch(() => undefined);
       const done = jobDone(job);
       if (!done) continue;
-      // The facts took an await: a turn may have set a new watch on this worker meanwhile, which is then the live one.
+      // The facts took an await: a turn may have set a new watch on this worker meanwhile (the live one), or the owner may have said `stop-rearm`.
       if (deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
+      if (deps.repo.lastMark(STOP_REARM_MARK, d) !== undefined) continue;
       const stopped = await deps.stopWorker(d).catch(() => false);
       await act(words.finishedWorker(d, w.id, done, stopped));
     }
   };
 
   /**
-   * The writer claims: a claim whose worker is gone or finished, or that never got one, is released here (the `watch worker`
+   * The writer claims (returns the dispatches found gone): a claim whose worker is gone or finished, or that never got one, is released here (the `watch worker`
    * hook normally does it at the worker's end, but a watch that fired early on an idle worker is swapped for another and
    * nothing then ends the claim), and two writers on one job are reported. The scan only sees dispatches still marked
    * `dispatched`, so the bound dispatch of each live claim is asked of Orca once per tick; Orca unreachable changes nothing.
    * Each finding is a digest line, once a day per key and kind; nothing else is said, no turn is needed.
    */
-  const claimsStep = async (now: number, dead: ReadonlySet<string>): Promise<void> => {
-    if (!deps.claims) return;
+  const claimsStep = async (now: number, dead: ReadonlySet<string>): Promise<ReadonlySet<string>> => {
+    if (!deps.claims) return dead;
     const live = deps.claims.live();
     if (live.length > 0) log(`live claims: ${live.map((c) => `${c.key} (${holderLine(c, now)})`).join("; ")}`);
     const ids = [...new Set(live.map((c) => c.dispatchId).filter((d) => d !== "" && !dead.has(d)))];
@@ -556,6 +564,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       }
       await act(findingLine(f, now));
     }
+    return gone;
   };
 
   const picturePrs = async (now: number, picture: { redPrs: PictureItem[]; chasePrs: PictureItem[] }): Promise<string | undefined> => {
@@ -608,8 +617,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
 
     await journeysStep(now, picture);
     await ticketsStep(now, picture);
-    await watchesStep(now, dead);
-    await claimsStep(now, dead);
+    // Claims first: a worker Orca says has exited loses its claims (and its lapsed watch is left to the other steps) in this same tick.
+    const gone = await claimsStep(now, dead);
+    await watchesStep(now, gone);
     const prProblem = await picturePrs(now, picture).catch((e: unknown) => `open PRs not read: ${e instanceof Error ? e.message : String(e)}`);
     if (prProblem) log(prProblem);
 
@@ -797,6 +807,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     blocker,
     act,
     fixed,
+    stopRearm: (dispatchId) => deps.repo.mark(STOP_REARM_MARK, dispatchId, deps.clock()),
     status,
     chat,
   };
