@@ -81,6 +81,41 @@ describe("bin/judge-from-base.sh", () => {
       expect(out).toContain('zz-new.json {"id":"zz-new"}');
       expect(out).toContain('01.json {"id":"one"}');
     });
+    test("added 00-*.json without --case leave the run on the base set", () => {
+      baseLister();
+      for (const l of "abcde") writeFileSync(join(repo, "docs/probe-cases", `00-${l}.json`), `{"id":"00-${l}"}`);
+      git("add", "-A");
+      git("commit", "-q", "-m", "add five");
+      const out = run("probe-harness").out;
+      expect(out).not.toContain("00-");
+      expect(out).toContain('01.json {"id":"one"}');
+    });
+    test("only the added case named by --case is copied, in either spelling", () => {
+      baseLister();
+      for (const l of "ab") writeFileSync(join(repo, "docs/probe-cases", `00-${l}.json`), `{"id":"00-${l}"}`);
+      git("add", "-A");
+      git("commit", "-q", "-m", "add two");
+      const out = run("probe-harness", "--case", "00-a").out;
+      expect(out).toContain('00-a.json {"id":"00-a"}');
+      expect(out).not.toContain("00-b");
+      expect(run("probe-harness", "--case=00-b").out).toContain('00-b.json');
+    });
+    test("a case main later deleted is not counted as added by the PR", () => {
+      baseLister();
+      git("checkout", "-q", "main");
+      writeFileSync(join(repo, "docs/probe-cases", "old.json"), '{"id":"old"}');
+      git("add", "-A");
+      git("commit", "-q", "-m", "old");
+      git("checkout", "-q", "pr");
+      git("rebase", "-q", "main");
+      git("checkout", "-q", "main");
+      git("rm", "-q", "docs/probe-cases/old.json");
+      git("commit", "-q", "-m", "delete old");
+      git("tag", "-f", "base");
+      git("checkout", "-q", "pr");
+      const out = run("probe-harness", "--case", "old").out;
+      expect(out).not.toContain("old.json");
+    });
     test("a case the PR modifies is still read from the base", () => {
       baseLister();
       writeFileSync(join(repo, "docs/probe-cases", "01.json"), '{"id":"one","edited":1}');
@@ -94,7 +129,7 @@ describe("bin/judge-from-base.sh", () => {
       writeFileSync(join(repo, "docs/probe-cases", "99-shadow.json"), '{"id":"one","shadow":1}');
       git("add", "-A");
       git("commit", "-q", "-m", "shadow");
-      const r = run("probe-harness");
+      const r = run("probe-harness", "--case", "one");
       expect(r.out).toContain('01.json {"id":"one"}');
       expect(r.out).not.toContain("shadow");
       expect(r.err).toContain("id one is a base case");

@@ -7,7 +7,7 @@
 # the probe reads) live in the same tree the PR edits, so a PR that changes one would grade itself
 # with its own change, and the wrapper is one of them: run it as the base's copy,
 # `bash <(git show origin/main:bin/judge-from-base.sh) <name> <args>`. This unpacks bin/, src/ and docs/probe-cases/ of origin/main, fetched first, into a temp folder and runs the script from there, keeping the current folder
-# as the working directory (the case files the PR adds, git diff <base>..HEAD, are copied in too so `--case <its id>` finds them; a case the base has, by file or by id, stays the base's): the diff, the candidate file and the git state stay the PR's, the rules
+# as the working directory (a case file the PR adds, git diff <base>...HEAD, is copied in only when `--case <its id>` names it, so without --case the run keeps the base's default set; a case the base has, by file or by id, stays the base's): the diff, the candidate file and the git state stay the PR's, the rules
 # and the cases come from the base. The probe's --cases and --ledger are pinned (the base's cases, the repository's shared ledger), so they are refused here (in the --flag=value form too), as are --extend-rounds, which is the owner's to grant, and a --base-ref other than origin/main, and no other ref is accepted: a run that picks its own judge or its own ledger is a rerun until it wins.
 # JUDGE_BASE_REF, with JUDGE_ALLOW_TEST_REF=1, is the seam the tests use.
 # The script runs with the base's own imports only (no node_modules needed). Exit: the script's, 2 usage, 1 the base could not be read.
@@ -46,15 +46,25 @@ if [ "$NAME" = probe-harness ]; then
     [ "$PREV" = --base-ref ] && [ "$a" != origin/main ] && { echo "--base-ref is pinned to origin/main here" >&2; exit 2; }
     PREV=$a
   done
-  # a case the PR ADDS is copied in so `--case <its id>` finds it; a file the base has, or one whose id a base case has, stays the base's
+  # a case the PR ADDS is copied in only when --case names its id, so the run's case set stays the base's unless the PR's one new case is asked for by id; a file the base has, or one whose id a base case has, stays the base's
+  WANT=()
+  PREV=
+  for a in "$@"; do
+    case "$a" in --case=*) WANT+=("${a#--case=}") ;; esac
+    [ "$PREV" = --case ] && WANT+=("$a")
+    PREV=$a
+  done
   case_id() { grep -o '"id"[[:space:]]*:[[:space:]]*"[^"]*"' "$1" 2>/dev/null | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//'; }
-  BASE_IDS=$(for f in "$TMP"/docs/probe-cases/*.json; do case_id "$f"; done)
-  while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$f" ] && [ ! -e "$TMP/$f" ] || continue
-    ID=$(case_id "$f")
-    if [ -n "$ID" ] && printf '%s\n' "$BASE_IDS" | grep -qxF -- "$ID"; then echo "ignoring added case $f: id $ID is a base case" >&2; continue; fi
-    cp "$f" "$TMP/$f"
-  done < <(git diff --diff-filter=A --name-only "$SHA..HEAD" -- docs/probe-cases/ | grep '\.json$')
+  if [ ${#WANT[@]} -gt 0 ]; then
+    BASE_IDS=$(for f in "$TMP"/docs/probe-cases/*.json; do case_id "$f"; done)
+    while IFS= read -r f; do
+      [ -n "$f" ] && [ -f "$f" ] && [ ! -e "$TMP/$f" ] || continue
+      ID=$(case_id "$f")
+      [ -n "$ID" ] && printf '%s\n' "${WANT[@]}" | grep -qxF -- "$ID" || continue
+      if printf '%s\n' "$BASE_IDS" | grep -qxF -- "$ID"; then echo "ignoring added case $f: id $ID is a base case" >&2; continue; fi
+      cp "$f" "$TMP/$f"
+    done < <(git diff --diff-filter=A --name-only "$SHA...HEAD" -- docs/probe-cases/ | grep -E '^docs/probe-cases/[^/]+\.json$')
+  fi
   EXTRA=(--cases "$TMP/docs/probe-cases")
 fi
 
