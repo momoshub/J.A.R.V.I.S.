@@ -30,6 +30,21 @@ export const DEFAULT_COORDINATOR_NAME = "Coordinator";
 /** The configured display name, or the neutral default when it is blank. */
 export const coordinatorName = (configured?: string): string => configured?.trim() || DEFAULT_COORDINATOR_NAME;
 
+/** Longest coordinator name the context line carries. */
+export const COORDINATOR_CONTEXT_NAME_MAX = 64;
+
+/** The name as one short line of plain text: control characters and runs of whitespace become one space, trimmed, capped. */
+const contextName = (name: string): string =>
+  name.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, COORDINATOR_CONTEXT_NAME_MAX).trim() || DEFAULT_COORDINATOR_NAME;
+
+/**
+ * One line for the owner's per-turn context block: who the configured coordinator is and that a
+ * blocker or a decision for the owner goes through it, not straight to the owner. The name is the
+ * operator's own config, so it is stated as data.
+ */
+export const coordinatorContextLine = (name: string, prefix: string): string =>
+  `Your coordinator is ${contextName(name)} (the owner's housekeeping coordinator). A blocker or a decision that needs the owner: run \`${prefix} coordinator blocker\`, do not ask the owner directly.`;
+
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
@@ -82,8 +97,7 @@ export type Words = {
   readonly selfFixDm: (key: string, line: string) => string;
   readonly closedJourney: (id: number, title: string) => string;
   readonly renewedTicket: (id: string, dispatchId: string, lapsed: boolean, left: string) => string;
-  readonly rearmedWatch: (dispatchId: string, oldId: number, newId: number) => string;
-  readonly notRearmedWatch: (dispatchId: string, oldId: number, why: RearmRefusal, stopped: boolean) => string;
+  readonly finishedWorker: (dispatchId: string, oldId: number, why: JobDone, stopped: boolean) => string;
   readonly blockerPut: (prod: boolean, id: number, kind: string, text: string) => string;
   readonly blockerClosed: (id: number, why: string) => string;
   readonly nowFixed: string;
@@ -94,20 +108,15 @@ export type Words = {
   readonly chatFailed: string;
 };
 
-/** A re-arm chain of one dispatch's worker watch is armed again at most this many times (6 x 12h = 3 days), counted by the dispatch's lapsed watches. */
-export const MAX_WORKER_REARMS = 6;
-
-const REFUSAL_EN: Readonly<Record<RearmRefusal, string>> = {
+const REFUSAL_EN: Readonly<Record<JobDone, string>> = {
   "pr-merged": "its PR is merged",
   "pr-closed": "its PR is closed",
   "claim-released": "its claim is released",
-  cap: `already re-armed ${MAX_WORKER_REARMS} times`,
 };
-const REFUSAL_VI: Readonly<Record<RearmRefusal, string>> = {
+const REFUSAL_VI: Readonly<Record<JobDone, string>> = {
   "pr-merged": "PR của nó đã merge",
   "pr-closed": "PR của nó đã đóng",
   "claim-released": "claim của nó đã được nhả",
-  cap: `đã bật lại ${MAX_WORKER_REARMS} lần`,
 };
 
 const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
@@ -132,9 +141,8 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     selfFixDm: (key, line) => `*${name}* - fixed a prod item myself (urgent and low-risk, inside your role): ${line} (\`${key}\`)`,
     closedJourney: (id, title) => `closed journey #${id} "${title}": it sat at 100%`,
     renewedTicket: (id, dispatchId, lapsed, left) => `renewed worker ticket ${id} for ${dispatchId}${lapsed ? " (it had lapsed)" : ""}: good for ${left} more`,
-    rearmedWatch: (d, oldId, newId) => `re-armed the lapsed watch on worker ${d} (#${oldId}, now #${newId})`,
-    notRearmedWatch: (d, oldId, why, stopped) =>
-      `did not re-arm the lapsed watch on worker ${d} (#${oldId}): ${REFUSAL_EN[why]}${stopped ? "; stopped the idle worker" : why === "cap" ? "" : "; could not stop the idle worker, it stays open"}`,
+    finishedWorker: (d, oldId, why, stopped) =>
+      `the watch on worker ${d} (#${oldId}) ran out and is closed for good; its job is done (${REFUSAL_EN[why]}): ${stopped ? "stopped the idle worker" : "could not stop the idle worker, it stays open"}`,
     blockerPut: (prod, id, kind, text) => `${prod ? "prod " : ""}blocker #${id} (${kind}) put to you: ${text}`,
     blockerClosed: (id, why) => `prod blocker #${id} closed: ${why}`,
     nowFixed: "now fixed by me (urgent, low-risk)",
@@ -164,9 +172,8 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     selfFixDm: (key, line) => `*${name}* - em vừa tự sửa một việc prod (gấp và rủi ro thấp, trong quyền của anh): ${line} (\`${key}\`)`,
     closedJourney: (id, title) => `đã đóng journey #${id} "${title}": đã 100% mà chưa ai đóng`,
     renewedTicket: (id, dispatchId, lapsed, left) => `đã gia hạn ticket worker ${id} cho ${dispatchId}${lapsed ? " (đã hết hạn)" : ""}: dùng được thêm ${left}`,
-    rearmedWatch: (d, oldId, newId) => `đã bật lại watch hết hạn trên worker ${d} (#${oldId}, nay là #${newId})`,
-    notRearmedWatch: (d, oldId, why, stopped) =>
-      `không bật lại watch hết hạn trên worker ${d} (#${oldId}): ${REFUSAL_VI[why]}${stopped ? "; đã dừng worker đang rảnh" : why === "cap" ? "" : "; không dừng được worker đang rảnh, nó vẫn mở"}`,
+    finishedWorker: (d, oldId, why, stopped) =>
+      `watch trên worker ${d} (#${oldId}) đã hết hạn và đóng hẳn; việc đã xong (${REFUSAL_VI[why]}): ${stopped ? "đã dừng worker đang rảnh" : "không dừng được worker đang rảnh, nó vẫn mở"}`,
     blockerPut: (prod, id, kind, text) => `đã hỏi anh việc vướng${prod ? " prod" : ""} #${id} (${kind}): ${text}`,
     blockerClosed: (id, why) => `việc vướng prod #${id} đã đóng: ${why}`,
     nowFixed: "em đã tự sửa xong (gấp, rủi ro thấp)",
@@ -232,6 +239,24 @@ export const journeyAction = (j: JourneyFacts, now: number, staleMs: number): Jo
   return idleMs >= staleMs ? { kind: "nudge", idleMs } : undefined;
 };
 
+/** A thread with work going on in it, as the coordinator sees it. */
+export type ThreadKey = { readonly channelId: string; readonly threadTs: string };
+
+/**
+ * Owner threads nobody tracks: active threads that no open journey is linked to and no waiting watch is set in.
+ * The tick looks at journeys, so work that moved to a thread with no journey was invisible to it. `skip` holds
+ * threads another section of the picture already carries (an unanswered one) or that are not work (the coordinator's own).
+ */
+export const untrackedThreads = <T extends ThreadKey>(
+  active: readonly T[],
+  tracked: readonly ThreadKey[],
+  skip: readonly ThreadKey[],
+): T[] => {
+  const key = (t: ThreadKey): string => `${t.channelId}/${t.threadTs}`;
+  const seen = new Set([...tracked, ...skip].map(key));
+  return active.filter((t) => !seen.has(key(t)));
+};
+
 // ---------------------------------------------------------------- worker tickets
 
 export type TicketFacts = {
@@ -283,7 +308,7 @@ export const lapsedWorkerDispatch = (w: LapsedWatch, dispatchIds: readonly strin
 export const dispatchIdsOf = (check: string): string[] =>
   check.includes("orca-worker-wait") ? [...check.matchAll(/'(ctx_[A-Za-z0-9_-]+)'/g)].map((m) => m[1] ?? "") : [];
 
-/** A re-armed worker watch runs this long before it needs arming again. */
+/** A critical watch armed again after its fired turn failed runs this long before it needs arming again. */
 export const REARM_DEADLINE_MS = 12 * HOUR_MS;
 /** One fired watch sets at most this many children that inherit its grant (the rule of `watch` in a fired turn). */
 export const MAX_GRANT_CHILDREN = 5;
@@ -292,7 +317,7 @@ const CHAIN_END_MARGIN_MS = MINUTE_MS;
 /** The longest one watch, and so one re-arm chain counted from its first watch, may last. */
 export const CHAIN_MAX_MS = 30 * DAY_MS;
 
-/** What is known of the job a lapsed worker watch follows, read from its claim and PR. */
+/** What is known of the job a lapsed worker watch followed, read from its claim and PR. */
 export type JobFacts = {
   /** States of the job's PRs (the claim's branch, the journey's PR links). Empty when none is known. */
   readonly prs?: readonly ("open" | "merged" | "closed")[];
@@ -300,16 +325,14 @@ export type JobFacts = {
   readonly claimReleased?: boolean;
 };
 
-/** Why a lapsed worker watch is not armed again. `pr-merged`, `pr-closed` and `claim-released` mean the work is done; `cap` only that the chain ran its course. */
-export type RearmRefusal = "pr-merged" | "pr-closed" | "claim-released" | "cap";
+/** Why a lapsed worker watch's job counts as done: its PR merged or closed, or its claim released. */
+export type JobDone = "pr-merged" | "pr-closed" | "claim-released";
 
 export type RearmPlan = {
   /** When the new watch runs out. */
   readonly deadlineAt: number;
   /** Carry the write grant over (never wider than the lapsed watch's, never past the chain's 30 days). */
   readonly grant: boolean;
-  /** Set when the watch is not to be armed again at all. */
-  readonly refused?: RearmRefusal;
 };
 
 /**
@@ -338,42 +361,33 @@ export const parsePrStates = (stdout: string, since?: number): ("open" | "merged
   return states.map((st) => (st === "MERGED" ? "merged" : st === "CLOSED" ? "closed" : "open"));
 };
 
-/** The refusal that means the job is finished, so the idle worker behind the watch is stopped. */
-export const workIsDone = (why: RearmRefusal): boolean => why !== "cap";
+/**
+ * Whether the job a lapsed worker watch followed is finished: none of its PRs still open (merged wins over closed), or its
+ * claim released. Unknown facts say nothing, so they never count as done.
+ */
+export const jobDone = (job: JobFacts | undefined): JobDone | undefined => {
+  const prs = job?.prs ?? [];
+  if (prs.length > 0 && !prs.includes("open")) return prs.includes("merged") ? "pr-merged" : "pr-closed";
+  return job?.claimReleased ? "claim-released" : undefined;
+};
 
 /**
- * How a lapsed `watch worker` is armed again. The grant it carries is the one a fired turn's re-arm
- * would inherit, under the same limits: counted from the FIRST watch of the chain (`rootCreatedAt`),
- * 30 days in all, and at most `MAX_GRANT_CHILDREN` waiting children per parent. Past either, the new
- * watch is plain: it still follows the worker, it just writes nowhere beyond its own thread.
+ * How a critical watch whose fired turn failed is armed again. The grant it carries is the one a fired turn's re-arm
+ * inherits, under the same limits: counted from the FIRST watch of the chain (`rootCreatedAt`), 30 days in all, and at
+ * most `MAX_GRANT_CHILDREN` waiting children per parent. Past either, the new watch is plain.
  *
- * `chain` (the lapse path only) adds the refusals: the job's PR merged or closed (none of its PRs still open),
- * its claim released, or `MAX_WORKER_REARMS` re-arms already made in the chain. A worker that sat idle at its prompt
- * after reporting never settles, so without them its watch would be armed again every 12 hours for ever.
+ * A watch that lapsed (ran past its `--until`, or its check kept failing) is NEVER armed again: its hand-back already
+ * told the thread once, and a second watch would hand back the same lapse every 12 hours (bug #72).
  */
 export const rearmPlan = (
   w: { readonly writeTargets: readonly unknown[]; readonly createdBy: string },
   now: number,
   rootCreatedAt: number,
   waitingChildren: number,
-  chain?: { readonly rearms: number; readonly job?: JobFacts },
 ): RearmPlan => {
   const chainEnd = rootCreatedAt + CHAIN_MAX_MS;
   const grant = !!w.createdBy && w.writeTargets.length > 0 && chainEnd - now > CHAIN_END_MARGIN_MS && waitingChildren < MAX_GRANT_CHILDREN;
-  const plan = { grant, deadlineAt: grant ? Math.min(now + REARM_DEADLINE_MS, chainEnd) : now + REARM_DEADLINE_MS };
-  if (!chain) return plan;
-  const prs = chain.job?.prs ?? [];
-  const refused: RearmRefusal | undefined =
-    prs.length > 0 && !prs.includes("open")
-      ? prs.includes("merged")
-        ? "pr-merged"
-        : "pr-closed"
-      : chain.job?.claimReleased
-        ? "claim-released"
-        : chain.rearms >= MAX_WORKER_REARMS
-          ? "cap"
-          : undefined;
-  return refused ? { ...plan, refused } : plan;
+  return { grant, deadlineAt: grant ? Math.min(now + REARM_DEADLINE_MS, chainEnd) : now + REARM_DEADLINE_MS };
 };
 
 // ---------------------------------------------------------------- pull requests
@@ -878,6 +892,7 @@ export type Picture = {
   readonly redPrs: readonly PictureItem[];
   readonly chasePrs: readonly PictureItem[];
   readonly unansweredThreads: readonly PictureItem[];
+  readonly untrackedThreads: readonly PictureItem[];
   readonly approvedBlockers: readonly PictureItem[];
 };
 
@@ -888,6 +903,7 @@ export const emptyPicture: Picture = {
   redPrs: [],
   chasePrs: [],
   unansweredThreads: [],
+  untrackedThreads: [],
   approvedBlockers: [],
 };
 
@@ -898,6 +914,7 @@ export const pictureSize = (p: Picture): number =>
   p.redPrs.length +
   p.chasePrs.length +
   p.unansweredThreads.length +
+  p.untrackedThreads.length +
   p.approvedBlockers.length;
 
 const section = (title: string, items: readonly PictureItem[]): string[] =>
@@ -919,6 +936,7 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     "- red CI on an own PR: read the failure and fix it through the self-fix procedure.",
     "- PR waiting on a reviewer: chase them in the PR, once, short.",
     "- unanswered owner thread: answer it or say what is blocking.",
+    `- owner thread with no journey and no watch: read it. If it is the work of a journey that moved here, \`${prefix} journey move <id> --thread <slack link of that thread>\` (you run in a made-up daily thread, so always name it); if it is real work, \`journey add\` it or set a watch; if errors or a silent bot are in it, look into them or say what blocks. Nothing to track: say so in one \`coordinator act\` line.`,
     "- approved blocker: the owner said go ahead, do it.",
     "",
     "Rules that do not bend:",
@@ -941,6 +959,7 @@ export const coordinatorTurnText = (name: string, day: string, quiet: boolean, p
     ...section("Own PRs with red CI", p.redPrs),
     ...section("Own PRs waiting on a reviewer", p.chasePrs),
     ...section("Owner threads nobody answered", p.unansweredThreads),
+    ...section("Owner threads with work going on, no open journey and no watch", p.untrackedThreads),
     ...section("Blockers the owner approved", p.approvedBlockers),
   ]
     .join("\n")
@@ -958,19 +977,31 @@ export const isPostKind = (v: string): v is CoordinatorPostKind => (COORDINATOR_
 /** What may follow the name for it to count as addressing: a space, punctuation or the end (so `Aidean` is not `Aide`). */
 const SEPARATORS = /^[\s,.:;!?\u2026-]+/u;
 
-/**
- * The owner's top-level message addressed to the coordinator by its name ("<name> oi ...", "<name>, ..."), case
- * as typed, with the name and its separator cut off. Undefined when the text does not open with the name, or is
- * only the name. Only the start counts: a name inside a sentence is a sentence about it, not to it.
- */
-export const addressedTo = (name: string, text: string): string | undefined => {
+/** The text after the name and its separator, when the text opens with the name; "" for the bare name. Undefined when it does not open with it. */
+const afterName = (name: string, text: string, botUserId?: string): string | undefined => {
   const n = name.trim().normalize("NFC").toLowerCase();
-  const t = text.trim().normalize("NFC");
+  let t = text.trim().normalize("NFC");
+  // The bot's own tag in front ("<@BOT> Name ...") is how a person calls it in a DM; a tag of anyone else is a message for them.
+  if (botUserId) {
+    const tag = new RegExp(`^<@${botUserId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\|[^>]*)?>[\\s,.:;!?\u2026-]*`, "u");
+    for (let m = tag.exec(t); m; m = tag.exec(t)) t = t.slice(m[0].length);
+  }
   if (!n || !t.toLowerCase().startsWith(n)) return undefined;
   const rest = t.slice(n.length);
   if (rest !== "" && !SEPARATORS.test(rest)) return undefined;
-  return rest.replace(SEPARATORS, "").trim() || undefined;
+  return rest.replace(SEPARATORS, "").trim();
 };
+
+/**
+ * The owner's top-level message addressed to the coordinator by its name ("<name> oi ...", "<name>, ...", also behind the
+ * bot's own tag: "<@BOT> <name> ..."), case as typed, with the tag, the name and its separator cut off. Undefined when the
+ * text does not open with the name, or is only the name (see `opensWithName` for that). Only the start counts: a name inside
+ * a sentence is a sentence about it, not to it.
+ */
+export const addressedTo = (name: string, text: string, botUserId?: string): string | undefined => afterName(name, text, botUserId) || undefined;
+
+/** True when the text opens with the name, the bare name alone included (the owner calling it): what opens a thread with the coordinator. */
+export const opensWithName = (name: string, text: string, botUserId?: string): boolean => afterName(name, text, botUserId) !== undefined;
 
 /** What a reply is under, per kind of post. */
 const UNDER: Readonly<Record<CoordinatorPostKind, string>> = {
@@ -988,13 +1019,13 @@ const UNDER: Readonly<Record<CoordinatorPostKind, string>> = {
 export const coordinatorChatText = (
   name: string,
   day: string,
-  under: CoordinatorPostKind | "name",
+  under: CoordinatorPostKind | "name" | "called",
   said: string,
   prefix: string,
   lang: CoordinatorLang = DEFAULT_LANG,
 ): string =>
   [
-    `[coordinator ${day}] You are ${name}, the owner's housekeeping coordinator. The owner wrote to you in their DM${under === "name" ? ", addressing you by name" : `, as a reply under ${UNDER[under]}`}. Nobody else can reach you this way.`,
+    `[coordinator ${day}] You are ${name}, the owner's housekeeping coordinator. The owner wrote to you in their DM${under === "name" ? ", addressing you by name" : under === "called" ? ", calling you by name and nothing else" : `, as a reply under ${UNDER[under]}`}. Nobody else can reach you this way.`,
     `Your state is the journeys, watches, Orca runs, open PRs and threads, never memory: read them back (\`${prefix} journey list\`, \`${prefix} journey show <id>\`, \`${prefix} coordinator status\`) before you answer what you are tracking.`,
     "",
     "- They are awake and talking to you: answer now. Quiet hours do not apply to this turn.",
@@ -1005,6 +1036,7 @@ export const coordinatorChatText = (
       : `- Language: answer in English, and write the text of every \`coordinator act\` in English, same style as ever: no capital at the start of a line, no trailing dot, no em dashes.`,
     `- Sign nothing as Jarvis: you are ${name}.`,
     "",
-    "The owner wrote:",
-    said.trim(),
+    ...(under === "called"
+      ? ["The owner only called your name, with no question: tell them briefly what you are on and what waits for them (read your state back first), and ask nothing back unless something needs their decision."]
+      : ["The owner wrote:", said.trim()]),
   ].join("\n");

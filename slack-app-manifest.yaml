@@ -13,6 +13,9 @@ features:
     home_tab_enabled: false
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
+  # `assistant.threads.setTitle` only titles an assistant thread, so it needs this view and `assistant:write`.
+  assistant_view:
+    assistant_description: The Slack front end of Jarvis.
   bot_user:
     display_name: Assistant
     always_online: true
@@ -38,6 +41,7 @@ oauth_config:
   scopes:
     bot:
       - app_mentions:read
+      - assistant:write
       - chat:write
       - commands
       - files:read

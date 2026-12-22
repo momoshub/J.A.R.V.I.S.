@@ -90,15 +90,20 @@ export const toMrkdwn = (text: string): string => {
  */
 const GROUP_AS_USER = /<@(S[A-Z0-9]+)(?::[^<>|\n]*)?(\|[^<>\n]*)?>/g;
 const GROUP_NAMED = /<!subteam\^(S[A-Z0-9]+):[^<>|\n]*(\|[^<>\n]*)?>/g;
+/**
+ * A user tag the model copied from its context with the inbound name still in it, `<@U1:Kai>`: Slack
+ * shows that as plain text and pings nobody, so it goes back to `<@U1>`. A real `|label` is kept.
+ */
+const USER_NAMED = /<@([UW][A-Z0-9]+):[^<>|\n]*(\|[^<>\n]*)?>/g;
 const fixGroupMentions = (text: string): string =>
-  text.replace(GROUP_AS_USER, "<!subteam^$1$2>").replace(GROUP_NAMED, "<!subteam^$1$2>");
+  text.replace(GROUP_AS_USER, "<!subteam^$1$2>").replace(GROUP_NAMED, "<!subteam^$1$2>").replace(USER_NAMED, "<@$1$2>");
 
 /**
  * The group fix on text that nothing else has converted (a post a turn makes
  * itself through the Slack proxy): code, fenced or inline, is held out first.
  */
 export const fixGroupMentionsInText = (text: string): string => {
-  if (!text.includes("<@S") && !text.includes("<!subteam^")) return text;
+  if (!text.includes("<@") && !text.includes("<!subteam^")) return text;
   const held: string[] = [];
   const stash = (s: string): string => {
     held.push(s);
@@ -110,10 +115,15 @@ export const fixGroupMentionsInText = (text: string): string => {
 
 /**
  * `fixGroupMentionsInText` over the text a `chat.postMessage` / `chat.update`
- * carries: `text`, `markdown_text`, and every `text` string inside `blocks`
+ * carries (and the `initial_comment` of a `files.completeUploadExternal`): `text`, `markdown_text`, and every `text` string inside `blocks`
  * (a JSON string; one that does not parse is sent as it is).
  */
 export const fixGroupMentionsInCall = (method: string, params: Readonly<Record<string, string>>): Readonly<Record<string, string>> => {
+  if (method === "files.completeUploadExternal") {
+    // The comment that rides with an upload (`bin/slack-upload.sh`) is posted as a message.
+    const comment = params.initial_comment;
+    return typeof comment === "string" ? { ...params, initial_comment: fixGroupMentionsInText(comment) } : params;
+  }
   if (method !== "chat.postMessage" && method !== "chat.update") return params;
   const walk = (v: unknown): unknown =>
     Array.isArray(v)
@@ -123,7 +133,7 @@ export const fixGroupMentionsInCall = (method: string, params: Readonly<Record<s
         : v;
   const out: Record<string, string> = { ...params };
   for (const k of ["text", "markdown_text"]) if (typeof out[k] === "string") out[k] = fixGroupMentionsInText(out[k]!);
-  if (typeof out.blocks === "string" && (out.blocks.includes("<@S") || out.blocks.includes("<!subteam^"))) {
+  if (typeof out.blocks === "string" && (out.blocks.includes("<@") || out.blocks.includes("<!subteam^"))) {
     try {
       out.blocks = JSON.stringify(walk(JSON.parse(out.blocks)));
     } catch {
@@ -162,7 +172,7 @@ export const toSlackMarkdown = (raw: string): string => {
   // written the mrkdwn way (content on the opening line, "...```" closing a
   // line) swallows that first line as its language and never closes.
   const text = normalizeFences(raw);
-  if (!text || (!text.includes("*") && !text.includes("~") && !text.includes("<@S") && !text.includes("<!subteam^"))) return text;
+  if (!text || (!text.includes("*") && !text.includes("~") && !text.includes("<@") && !text.includes("<!subteam^"))) return text;
   const held: string[] = [];
   const stash = (s: string): string => {
     held.push(s);

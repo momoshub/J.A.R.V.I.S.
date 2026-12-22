@@ -23,6 +23,7 @@ import {
   DEFAULT_STALE_JOURNEY_MS,
   NUDGE_REPEAT_MS,
   ageLine,
+  untrackedThreads,
   blockerDue,
   blockerText,
   MAX_UNBLOCKS_PER_DAY,
@@ -40,15 +41,15 @@ import {
   coordinatorTurnText,
   coordinatorChatText,
   addressedTo,
+  opensWithName,
   localDay,
+  jobDone,
   lapsedWorkerDispatch,
   wordsOf,
   pictureSize,
   prFindings,
   rearmPlan,
-  workIsDone,
   type JobFacts,
-  type RearmRefusal,
   renderDigest,
   routeBlocker,
   selfFixDmText,
@@ -72,14 +73,15 @@ import { WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
 import type { JourneyRepo } from "../infrastructure/db/journeyRepo.ts";
 import type { CoordinatorBlocker, CoordinatorRepo } from "../infrastructure/db/coordinatorRepo.ts";
-import type { EndedThread } from "../infrastructure/db/messageRepo.ts";
+import { DAY_THREAD_SUFFIX, isDayThread } from "../domain/journey.ts";
+import type { ActiveThread, EndedThread } from "../infrastructure/db/messageRepo.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import type { Clock } from "./ports.ts";
 import type { SlackAdminPort } from "./slackAdmin.ts";
 
 /**
- * A lapsed `watch worker`, armed again (the wiring `index.ts` hands to the tick). The new watch is the
+ * A lapsed `watch worker`, armed again (the wiring `watchWiring.ts` hands to the watcher). The new watch is the
  * same job on the same thread; its write grant, if the lapsed one held one, is carried over only inside
  * the limits a fired turn's re-arm has (`rearmPlan`: 30 days counted from the FIRST watch of the chain,
  * walked back through `parentWatchId`, and a bounded number of children), otherwise it is plain.
@@ -91,39 +93,20 @@ export const rearmWatch = (
   /** A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already accounted for. */
   extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
 ): number => {
-  const made = armAgain(watches, w, now, undefined, extra);
+  const made = armAgain(watches, w, now, extra);
   return made.id;
-};
-
-/**
- * A lapsed `watch worker` armed again, or refused (`rearmPlan`'s `chain` rules): its job's PR merged or closed, its claim
- * released, or `MAX_WORKER_REARMS` re-arms already made for this dispatch. The re-arms made are the lapsed watches of the
- * dispatch less the one being re-armed (a watch a turn set again after a fired mail never lapsed, and is no re-arm), so the count survives plain (grant-less) re-arms, which keep no parent link.
- */
-export const rearmWorkerWatch = (
-  watches: Pick<WatchRepo, "get" | "waiting" | "add" | "lapsedOfDispatch">,
-  w: Watch,
-  now: number,
-  dispatchId: string,
-  job: JobFacts | undefined,
-): { readonly id: number } | { readonly refused: RearmRefusal } => {
-  const rearms = Math.max(0, watches.lapsedOfDispatch(dispatchId) - 1);
-  const made = armAgain(watches, w, now, { rearms, ...(job ? { job } : {}) });
-  return made.refused ? { refused: made.refused } : { id: made.id };
 };
 
 const armAgain = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
-  chain: { readonly rearms: number; readonly job?: JobFacts } | undefined,
   extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
-): { readonly id: number; readonly refused?: undefined } | { readonly id: 0; readonly refused: RearmRefusal } => {
+): { readonly id: number } => {
   let root = w;
   for (let hops = 0; root.parentWatchId && hops < 100; hops++) root = watches.get(root.parentWatchId) ?? root;
   const children = watches.waiting(500).filter((x) => x.parentWatchId === w.id).length;
-  const plan = rearmPlan(w, now, root.createdAt, children, chain);
-  if (plan.refused) return { id: 0, refused: plan.refused };
+  const plan = rearmPlan(w, now, root.createdAt, children);
   return {
     id: watches.add(
       {
@@ -153,6 +136,10 @@ export const COORDINATOR_ACTOR = "coordinator";
 export const UNANSWERED_AFTER_MS = 2 * HOUR_MS;
 /** Only the last days are looked at. */
 export const UNANSWERED_WINDOW_MS = 3 * DAY_MS;
+/** A thread the owner wrote in this recently, with no journey or watch, is looked at. */
+export const UNTRACKED_WINDOW_MS = 12 * HOUR_MS;
+/** Turns a thread needs to count as work and not a one-line question. */
+export const UNTRACKED_MIN_TURNS = 4;
 /** A dead worker is put to the turn again after this long. */
 export const WORKER_REPEAT_MS = 6 * HOUR_MS;
 /** A `coordinator fixed` is accepted this long after the `blocker` that answered `self-fix`. */
@@ -192,6 +179,8 @@ export type CoordinatorDeps = {
   readonly ownerSlackId: string;
   /** The display name every message is signed with and the turn answers to (`COORDINATOR_NAME`). */
   readonly name: string;
+  /** The bot's own Slack user id, so its tag in front of the name ("<@BOT> Name ...") still counts as addressing. */
+  readonly botUserId?: () => Promise<string | undefined>;
   readonly repo: CoordinatorRepo;
   readonly journeys: JourneyRepo;
   readonly slack: Pick<SlackAdminPort, "postDm" | "update" | "postDmInteractive" | "settleInteractive" | "post"> & {
@@ -205,9 +194,6 @@ export type CoordinatorDeps = {
   readonly watches: {
     waiting: () => readonly Watch[];
     lapsedSince: (since: number) => readonly Watch[];
-    /** A new watch with the same job; returns its id. */
-    /** A lapsed worker watch armed again, or refused (the job is done, or the chain ran its course). `job` is what `jobFacts` read. */
-    rearm: (w: Watch, now: number, dispatchId: string, job: JobFacts | undefined) => { readonly id: number } | { readonly refused: RearmRefusal };
   };
   /** The live writer claims (one writer per job, domain/writerClaim.ts) and the release of one. Absent: no claims are watched. */
   readonly claims?: {
@@ -225,6 +211,8 @@ export type CoordinatorDeps = {
   /** Open PRs of the bot's own repo with CI and reviewer state. */
   readonly ownPrs: () => Promise<{ readonly prs: readonly OwnPr[]; readonly problem?: string }>;
   readonly unanswered: (slackUserId: string, since: number, before: number) => readonly EndedThread[];
+  /** Threads the owner wrote in since `since` with at least `minTurns` turns, newest first. Absent: untracked threads are not looked for. */
+  readonly activeThreads?: (slackUserId: string, since: number, minTurns: number) => readonly ActiveThread[];
   /** `usage` is what the turn cost, when the model reported it: it goes into the digest's footer, and only for a turn that `ran`. */
   readonly runTurn: (req: CoordinatorTurnRequest) => Promise<{ text: string; ran?: boolean; cut?: boolean; usage?: FooterUsage } | undefined | void>;
   /** The language of the digest, of blockers and of what the turn writes. Vietnamese when left out. */
@@ -239,6 +227,8 @@ export type CoordinatorDeps = {
   readonly prefix: string;
   /** False when no tick is scheduled (`COORDINATOR_INTERVAL_MS=0`): nothing would raise a held blocker later, so an unblock is put at once. */
   readonly scheduled?: boolean;
+  /** False (`SELF_FIX=off`): the prod `self-fix` route is closed, so an urgent low-risk prod blocker is put to the owner like any other. */
+  readonly selfFix?: boolean;
   readonly log?: (msg: string) => void;
 };
 
@@ -393,7 +383,9 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     // With no tick scheduled nothing would raise a held unblock later, so quiet hours do not hold it.
     const quiet = quietNow() && !(input.subject && deps.scheduled === false);
     // A person's unblock is always kind `unblock` for the rules (never an `other` wall the coordinator may approve itself).
-    const route: BlockerRoute = routeBlocker(input.facts, prior, now, { quiet, repingMs, kind: input.subject ? "unblock" : input.kind, text });
+    // SELF_FIX=off: a prod item is never reported reversible here, which is what keeps it out of the `self-fix` route (a fact not stated is false).
+    const facts = deps.selfFix === false && input.facts.prod ? { ...input.facts, reversible: false } : input.facts;
+    const route: BlockerRoute = routeBlocker(facts, prior, now, { quiet, repingMs, kind: input.subject ? "unblock" : input.kind, text });
     if (route.route === "self-fix") {
       // The grant `fixed` checks, and the end of any earlier ask: an owner asked about something the coordinator is now fixing would be asked all night.
       deps.repo.mark("selffix", key, now);
@@ -519,24 +511,24 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     }
   };
 
-  /** A `watch worker` that ran out under a worker nobody found dead is armed again, once a day per worker, unless its job is done (PR merged or closed, claim released) or the chain ran out of re-arms. */
+  /**
+   * A `watch worker` that ran out is closed for good, never armed again: its hand-back already told the thread once, and a new
+   * watch would hand the same lapse back every 12 hours (bug #72). All that is done here is the idle worker of a finished job
+   * (PR merged or closed, claim released): it never reports again, so it is stopped, or nothing will settle its dispatch.
+   */
   const watchesStep = async (now: number, deadDispatches: ReadonlySet<string>): Promise<void> => {
-    const waiting = deps.watches.waiting();
+    if (!deps.stopWorker) return;
     for (const w of deps.watches.lapsedSince(now - DAY_MS)) {
       const d = lapsedWorkerDispatch(w, dispatchIdsOf(w.check));
-      if (!d || deadDispatches.has(d) || waiting.some((x) => watchesWorker(x.check, d))) continue;
+      if (!d || deadDispatches.has(d) || deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
       if (!doneOnce("rewatch", d, now, DAY_MS)) continue;
       const job = await deps.jobFacts?.(d).catch(() => undefined);
+      const done = jobDone(job);
+      if (!done) continue;
       // The facts took an await: a turn may have set a new watch on this worker meanwhile, which is then the live one.
       if (deps.watches.waiting().some((x) => watchesWorker(x.check, d))) continue;
-      const r = deps.watches.rearm(w, now, d, job);
-      if (!("refused" in r)) {
-        await act(words.rearmedWatch(d, w.id, r.id));
-        continue;
-      }
-      // The work is done but the worker sat idle at its prompt, so Orca never settled it: stop it, or nothing will.
-      const stopped = workIsDone(r.refused) && deps.stopWorker ? await deps.stopWorker(d).catch(() => false) : false;
-      await act(words.notRearmedWatch(d, w.id, r.refused, stopped));
+      const stopped = await deps.stopWorker(d).catch(() => false);
+      await act(words.finishedWorker(d, w.id, done, stopped));
     }
   };
 
@@ -598,6 +590,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       redPrs: [] as PictureItem[],
       chasePrs: [] as PictureItem[],
       unansweredThreads: [] as PictureItem[],
+      untrackedThreads: [] as PictureItem[],
       approvedBlockers: [] as PictureItem[],
     };
 
@@ -620,9 +613,26 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     const prProblem = await picturePrs(now, picture).catch((e: unknown) => `open PRs not read: ${e instanceof Error ? e.message : String(e)}`);
     if (prProblem) log(prProblem);
 
-    for (const t of deps.unanswered(deps.ownerSlackId, now - UNANSWERED_WINDOW_MS, now - UNANSWERED_AFTER_MS).slice(0, PICTURE_CAP)) {
+    const unansweredAll = deps.unanswered(deps.ownerSlackId, now - UNANSWERED_WINDOW_MS, now - UNANSWERED_AFTER_MS);
+    for (const t of unansweredAll.slice(0, PICTURE_CAP)) {
       if (fresh("nudge", ref("thread", `${t.channelId}/${t.threadTs}`), now, NUDGE_REPEAT_MS)) {
         picture.unansweredThreads.push({ ref: `thread ${t.channelId} ${t.threadTs}`, line: `the owner's last message there is ${ageLine(now - t.lastAt)} old, nothing answered it` });
+      }
+    }
+
+    if (deps.activeThreads) {
+      const open = deps.journeys.list({ statuses: ["planned", "doing", "blocked"], limit: 200 });
+      const ownPosts = (t: ActiveThread): boolean => isDayThread(t.threadTs) || deps.repo.postKind(t.channelId, t.threadTs) !== undefined;
+      const untracked = untrackedThreads(
+        deps.activeThreads(deps.ownerSlackId, now - UNTRACKED_WINDOW_MS, UNTRACKED_MIN_TURNS).filter((t) => !ownPosts(t)),
+        [...open, ...deps.watches.waiting()],
+        unansweredAll,
+      );
+      for (const t of untracked) {
+        if (picture.untrackedThreads.length >= PICTURE_CAP) break;
+        if (fresh("nudge", ref("thread-untracked", `${t.channelId}/${t.threadTs}`), now, NUDGE_REPEAT_MS)) {
+          picture.untrackedThreads.push({ ref: `thread ${t.channelId} ${t.threadTs}`, line: `${t.turns} turns, the last ${ageLine(now - t.lastAt)} ago, no open journey and no watch on it` });
+        }
       }
     }
 
@@ -642,6 +652,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       redPrs: picture.redPrs.slice(0, PICTURE_CAP),
       chasePrs: picture.chasePrs.slice(0, PICTURE_CAP),
       unansweredThreads: picture.unansweredThreads,
+      untrackedThreads: picture.untrackedThreads,
       approvedBlockers: picture.approvedBlockers,
     };
     // Judgment waits for morning when it may message people. Nothing is marked while it waits, so the same items are in the next tick's picture.
@@ -708,11 +719,15 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
    */
   const chat = async (m: OwnerMessage): Promise<boolean> => {
     if (m.userId !== deps.ownerSlackId || !m.text.trim()) return false;
-    let under: CoordinatorPostKind | "name" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
+    let under: CoordinatorPostKind | "name" | "called" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
     let opened = false;
-    if (!under && m.threadTs === m.messageTs && addressedTo(deps.name, m.text) !== undefined && m.channelId === (await ownerDm())) {
-      under = "name";
-      opened = true;
+    if (!under && m.threadTs === m.messageTs) {
+      const me = await deps.botUserId?.().catch(logAndIgnore("coordinator bot user id lookup"));
+      if (opensWithName(deps.name, m.text, me) && m.channelId === (await ownerDm())) {
+        // The bare name has nothing after it to answer: the turn is told the owner called it.
+        under = addressedTo(deps.name, m.text, me) === undefined ? "called" : "name";
+        opened = true;
+      }
     }
     if (!under) return false;
     // The thread the owner opened is the coordinator's from now on: replies in it route here too.
@@ -791,5 +806,5 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
 export const dayThreadTs = (day: string): string => {
   const [y, m, d] = day.split("-").map(Number);
   const secs = Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 1000);
-  return `${secs}.000043`;
+  return `${secs}${DAY_THREAD_SUFFIX}`;
 };

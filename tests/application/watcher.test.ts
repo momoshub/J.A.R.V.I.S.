@@ -8,6 +8,7 @@ import {
   describeCheck,
   OWNER_DM_TIMEOUT_MS,
   type CheckResult,
+  type Watcher,
 } from "../../src/application/watcher.ts";
 import { MAX_CONSECUTIVE_ERRORS, MAX_DEADLINE_MS } from "../../src/domain/watch.ts";
 
@@ -205,6 +206,77 @@ describe("watcher", () => {
     expect(turns).toHaveLength(1);
   });
 
+  describe("an expired watch hands back exactly once (bug #72)", () => {
+    const never = async (): Promise<CheckResult> => ({ code: 1, output: "" });
+    const expireIt = async (w: Watcher) => {
+      now += 11 * EVERY;
+      await w.tick();
+    };
+
+    test("a plain timer and a predicate watch alike: one turn, the row closed, no new row", async () => {
+      add({ check: "" });
+      add();
+      const w = build(never);
+      await expireIt(w);
+      expect(turns).toHaveLength(2);
+      for (let i = 0; i < 5; i++) {
+        now += 13 * 3_600_000;
+        await w.tick();
+      }
+      expect(turns).toHaveLength(2);
+      expect(watches.waiting()).toHaveLength(0);
+      expect(db.query("SELECT COUNT(*) AS n FROM watches").get()).toEqual({ n: 2 });
+    });
+
+    test("a restart re-scans the table: a fresh watcher on the same rows hands nothing back again", async () => {
+      add();
+      await expireIt(build(never));
+      expect(turns).toHaveLength(1);
+      const restarted = build(never);
+      now += 13 * 3_600_000;
+      await restarted.tick();
+      await restarted.tick();
+      expect(turns).toHaveLength(0);
+      expect(watches.waiting()).toHaveLength(0);
+    });
+
+    test("a hand-back turn that fails is not queued again and no watch is armed for it", async () => {
+      const created = add();
+      let runs = 0;
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: never,
+        runTurn: async () => {
+          runs++;
+          throw new Error("slack is down");
+        },
+        say: async (_c, text) => void (said = [...said, text]),
+      });
+      said = [];
+      await expireIt(w);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(runs).toBe(1);
+      expect(said.some((t) => t.includes("could not pick the thread back up"))).toBe(true);
+      for (let i = 0; i < 3; i++) {
+        now += 13 * 3_600_000;
+        await w.tick();
+      }
+      expect(runs).toBe(1);
+      expect(watches.get(created.id)?.state).toBe("expired");
+      expect(watches.waiting()).toHaveLength(0);
+      expect(db.query("SELECT COUNT(*) AS n FROM watches").get()).toEqual({ n: 1 });
+    });
+
+    test("a tick that throws while the turn is handed back does not leave the row waiting", async () => {
+      const created = add();
+      const w = build(never);
+      await expireIt(w);
+      expect(watches.get(created.id)?.state).toBe("expired");
+      expect(watches.due(now + 100 * EVERY)).toHaveLength(0);
+    });
+  });
+
   test("a check that will not run gives up eventually, rather than retrying forever", async () => {
     const created = add();
     const w = build(async () => ({ code: 0, output: "", error: "command not found: gh" }));
@@ -315,6 +387,31 @@ describe("watcher", () => {
     await w.tick();
     await Bun.sleep(0); // the turn is not awaited by the tick, its failure lands just after
     expect(said[0]).toContain("could not pick the thread back up");
+  });
+
+  test("a failed hand-back posts one short line, never the raw CLI error, and logs the full one", async () => {
+    add();
+    const logged: string[] = [];
+    const raw = "claude CLI exited with code 1: Error: No deferred tool marker found in the resumed session.\nat resume (cli.js:1)";
+    const w = createWatcher({
+      watches,
+      clock: () => now,
+      check: async () => ({ code: 0, output: "" }),
+      runTurn: async () => {
+        throw new Error(raw);
+      },
+      say: async (_c, text) => void (said ??= []).push(text),
+      log: (m) => void logged.push(m),
+    });
+    said = [];
+    now += EVERY;
+    await w.tick();
+    await Bun.sleep(0);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("could not pick the thread back up");
+    expect(said[0]).not.toContain("deferred");
+    expect(said[0]).not.toContain("\n");
+    expect(logged.some((l) => l.includes("No deferred tool marker"))).toBe(true);
   });
   test("a hand-back that never ends does not hold the other watches", async () => {
     // #190 fired a turn that ran for half an hour; the tick awaited it, so #191

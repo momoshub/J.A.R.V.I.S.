@@ -19,6 +19,19 @@ import type { PromptMessage } from "../../src/domain/types.ts";
 import type { BillingContext, LlmStreamEvent, ToolTrace, ToolTraceSink } from "../../src/application/ports.ts";
 
 describe("renderPrompt", () => {
+  test("a named speaker is tagged <@id:Name>, an unnamed one stays the bare tag", () => {
+    const out = renderPrompt([
+      { role: "user", content: "from a named one", speakerId: "U1", speakerName: "Sam Sample" },
+      { role: "user", content: "from a bot", speakerId: "U2", speakerName: "Fake Bot", viaBot: true },
+      { role: "user", content: "from an unknown", speakerId: "U3" },
+      { role: "user", content: "newest", speakerId: "U1", speakerName: "Sam Sample" },
+    ]);
+    expect(out).toContain("<@U1:Sam Sample>: from a named one");
+    expect(out).toContain("<@U2:Fake Bot> (via bot): from a bot");
+    expect(out).toContain("<@U3>: from an unknown");
+    expect(out).toContain("Respond to this newest message (from <@U1:Sam Sample>):");
+  });
+
   test("empty window renders nothing", () => {
     expect(renderPrompt([])).toBe("");
   });
@@ -1719,6 +1732,7 @@ describe("usageOf", () => {
       cacheWriteTokens: 14216,
       costUsd: 0.119019,
       durationMs: 2557,
+      calls: 1,
     });
   });
 

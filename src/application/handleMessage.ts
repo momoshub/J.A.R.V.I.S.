@@ -69,7 +69,7 @@ import type { CommandTickets } from "./commandTickets.ts";
 import type { PlaygroundPort } from "./commands/shared.ts";
 import { playgroundRoleRefusal } from "../domain/playground.ts";
 import type { TotpPort } from "./totp.ts";
-import { isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
+import { carriesText, isEmptyResume, isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
 import { promptFingerprint } from "../domain/promptFingerprint.ts";
 import type { ThreadSessionRepo } from "../infrastructure/db/threadSessionRepo.ts";
 import type { ThreadBriefRepo } from "../infrastructure/db/threadBriefRepo.ts";
@@ -82,8 +82,12 @@ import type { ReviewRounds } from "./reviewRounds.ts";
 import type { DraftReply } from "./draftReply.ts";
 import type { SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { targetsNamedIn, type WatchGrant } from "../domain/writeTargets.ts";
+import { contextNotice, contextTokens, overContextLimit, turnCostNote } from "../domain/contextSize.ts";
+import { OPEN_STATUSES } from "../domain/journey.ts";
 import { isRestartCut } from "./runRegistry.ts";
 import { logAndIgnore } from "./ignoredError.ts";
+import { createNameResolver, type NameResolver } from "./nameResolver.ts";
+import { annotateMentions, extractMentionIds } from "../domain/mentions.ts";
 
 export type HandleMessageDeps = {
   /** Tells a thread when background work its turn started was cut off. */
@@ -94,6 +98,8 @@ export type HandleMessageDeps = {
   clock: Clock;
   ownerSlackId: string;
   contextWindow?: number;
+  /** Prompt tokens per call past which a reply says the thread is too long; 0 or absent = never. */
+  contextWarnTokens?: number;
   /** Supplies the editable base prompt + learnings; defaults to the built-in personality. */
   promptContext?: (channelId?: string) => PromptContext;
   /** Learnings repo, for the `learn`/`learnings` commands. */
@@ -129,6 +135,10 @@ export type HandleMessageDeps = {
   /** The coordinator, the owner's housekeeping coordinator, for the internal `coordinator` command. */
   coordinator?: Coordinator;
   coordinatorName?: string;
+  /** `COORDINATOR=off`, for the commands (see `CommandDeps`). */
+  coordinatorOff?: boolean;
+  /** `SELF_FIX=off`, for the commands (see `CommandDeps`). */
+  selfFixOff?: boolean;
   /** Who holds which writer job, for the internal `claim` command. */
   writerClaims?: WriterClaims;
   /** The bug reports the bot raised about itself, for the `bug-report` command. */
@@ -411,7 +421,7 @@ export type HandleResult =
    * it was an internal message (watch, loop, nudge, ...), for the footer.
    * `turn` is the turn's run ticket, the key of what it posted itself.
    */
-  | { kind: "reply"; text: string; by?: string; usage?: LlmUsage; trigger?: InternalKind; turn?: string }
+  | { kind: "reply"; text: string; by?: string; usage?: LlmUsage; trigger?: InternalKind; turn?: string; contextNotice?: string }
   | { kind: "denied"; text: string }
   /** `cut`: a restart cut it at its budget, so the next process runs the message again (not a message nobody answers). */
   | { kind: "ignored"; cut?: true };
@@ -576,7 +586,8 @@ const runTurn = async (
     (await loadThread(deps, inbound)) ??
     deps.messages.recentForThread(inbound.channelId, inbound.threadTs ?? "", window);
   const ctx = deps.promptContext?.(inbound.channelId) ?? { learnings: [] };
-  const participants = collectParticipants(deps, history, inbound);
+  const names = nameResolverFor(deps);
+  const participants = await collectParticipants(deps, names, history, inbound);
   // Needed before the prompt is built: a sandboxed turn cannot read the
   // adapter's files, so it must not be offered skills it could never open.
   const book = deps.roles ?? seededBook();
@@ -636,6 +647,8 @@ const runTurn = async (
     // An allow-listed shell denies a chained line whole, so it is told to split.
     sandboxed: tierOf(policy) === "sandbox",
     playgroundRole: playground?.role,
+    // The owner's threads only (the coordinator is the owner's), and not with COORDINATOR=off.
+    coordinatorName: !!deps.ownerSlackId && decision.user.slackId === deps.ownerSlackId && !deps.coordinatorOff && !playground ? deps.coordinatorName : undefined,
     following: inbound.following === true,
     interrupted: inbound.interrupted === true,
     coalesced: inbound.coalesced,
@@ -691,6 +704,8 @@ const runTurn = async (
   }
   const bound = found && (!stale || inbound.keepSession) ? found : undefined;
   const cold = () => buildContextWindow(history, window);
+  // Names ride in each turn: the speaker and every `<@U…>` in the text as `<@U…:Name>`, the shape the trigger message already has.
+  const named = (messages: PromptMessage[]) => nameTurns(names, messages);
 
   // Notes another thread left for this one ride in the MESSAGE of the turn, not
   // the system prompt: the CLI keeps messages in the resumed session's
@@ -794,22 +809,39 @@ const runTurn = async (
   // out of time in the first place. The CLI writes its session as it goes, so
   // resuming a killed one picks up everything it had already done.
   if (key && !bound) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
+  // What a resumed session is handed when the thread holds nothing new for it (a hand-back whose text Slack lags on, a
+  // stored memory without it): the turn's own text. A resume with an empty prompt is the CLI's deferred-tool path
+  // ("No deferred tool marker found in the resumed session", exit 1), which a session that was never deferred cannot take.
+  const ownText = async (): Promise<PromptMessage[]> => {
+    const text = cleanInboundText(inbound.text);
+    return text.trim() ? [{ role: "user", content: text }] : [];
+  };
+  const decorated = async (turns: PromptMessage[], fresh: boolean): Promise<PromptMessage[]> => withTurnContext(withBriefs(await named(turns), fresh));
   let raw: string;
   try {
+    let turns = bound ? buildContextWindow(unseenTurns(history, bound.lastTs), window) : cold();
+    if (bound && !carriesText(turns)) turns = await ownText();
     raw = await run({
       ...base,
-      messages: withTurnContext(withBriefs(bound ? buildContextWindow(unseenTurns(history, bound.lastTs), window) : cold(), !bound)),
+      messages: await decorated(turns, !bound),
       ...(key ? { session: { id: sessionId, resume: resumed, name } } : {}),
     });
   } catch (err) {
-    // The CLI prunes its own history and a database outlives the machine it was
-    // written on, so a session that will not resume is expected, not an error to
-    // put in front of anyone: start a new one and hand it the thread cold.
-    if (!bound || !isMissingSession(err)) throw err;
-    sessionId = deps.newSessionId?.() ?? crypto.randomUUID();
-    resumed = false;
-    if (key) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
-    raw = await run({ ...base, messages: withTurnContext(withBriefs(cold(), true)), session: { id: sessionId, resume: false, name } });
+    // The same refusal from a prompt that looked non-empty to us: resume plainly, with the turn's own text.
+    const plain = bound && isEmptyResume(err) ? await ownText() : [];
+    if (bound && plain.length > 0) {
+      console.log(`[session] ${sessionId} refused a bare resume, resuming it with the turn's text: ${err instanceof Error ? err.message : String(err)}`);
+      raw = await run({ ...base, messages: await decorated(plain, false), session: { id: sessionId, resume: true, name } });
+    } else {
+      // The CLI prunes its own history and a database outlives the machine it was
+      // written on, so a session that will not resume is expected, not an error to
+      // put in front of anyone: start a new one and hand it the thread cold.
+      if (!bound || !isMissingSession(err)) throw err;
+      sessionId = deps.newSessionId?.() ?? crypto.randomUUID();
+      resumed = false;
+      if (key) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
+      raw = await run({ ...base, messages: withTurnContext(withBriefs(await named(cold()), true)), session: { id: sessionId, resume: false, name } });
+    }
   }
   const reply = raw.trim();
 
@@ -838,7 +870,18 @@ const runTurn = async (
     deps.clock(),
   );
 
-  return { kind: "reply", text: safeReply, ...(usage ? { usage } : {}), ...(inbound.trigger ? { trigger: inbound.trigger } : {}), ...(runTicket ? { turn: runTicket } : {}) };
+  // What the turn cost goes on the thread's open journey, and a thread whose context has grown past the limit is told.
+  let notice: string | undefined;
+  if (usage && key) {
+    const open = deps.journeys?.list({ statuses: OPEN_STATUSES }).find((j) => j.channelId === key.channelId && j.threadTs === key.threadTs);
+    if (open) deps.journeys?.annotate(open.id, turnCostNote(usage), deps.clock(), ASSISTANT_AUTHOR);
+    const limit = deps.contextWarnTokens ?? 0;
+    if (overContextLimit(usage, limit)) {
+      console.log(`[context] ${key.channelId}/${key.threadTs} ${contextTokens(usage)} tokens per call, over ${limit}: ${turnCostNote(usage)}`);
+      notice = contextNotice(usage, limit);
+    }
+  }
+  return { kind: "reply", text: safeReply, ...(notice ? { contextNotice: notice } : {}), ...(usage ? { usage } : {}), ...(inbound.trigger ? { trigger: inbound.trigger } : {}), ...(runTicket ? { turn: runTicket } : {}) };
 };
 
 /**
@@ -916,22 +959,70 @@ const withAttachments = (m: SlackMessage): string => {
 const canTeach = (book: RoleBook, role: UserRole): boolean => can(book, role, PERM.selfUpdate);
 const canDrive = (book: RoleBook, role: UserRole): boolean => can(book, role, PERM.desktop);
 
-/** Distinct people who have spoken in this channel, resolved to names we know. */
-const collectParticipants = (
+/** Longest a turn waits for Slack to name people: a slow `users.info` leaves them as bare ids rather than holding the turn. */
+const NAME_LOOKUP_TIMEOUT_MS = 3_000;
+
+const resolvers = new WeakMap<HandleMessageDeps, NameResolver>();
+
+/** One cached resolver per deps (users.info through the Slack port), so a person is looked up once, not once per turn. */
+const nameResolverFor = (deps: HandleMessageDeps): NameResolver => {
+  const found = resolvers.get(deps);
+  if (found) return found;
+  const made = createNameResolver({
+    clock: deps.clock,
+    knownName: (id) => deps.users.get(id)?.displayName || undefined,
+    lookups: deps.slack ? { users: (ids) => deps.slack!.resolveNames([...ids]), conversation: async () => undefined } : undefined,
+  });
+  resolvers.set(deps, made);
+  return made;
+};
+
+/** Names for these ids, "" where unknown. Never throws and never waits past `NAME_LOOKUP_TIMEOUT_MS`. */
+const lookUpNames = async (names: NameResolver, ids: readonly string[]): Promise<Record<string, string>> => {
+  if (ids.length === 0) return {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<Record<string, string>>((resolve) => {
+    timer = setTimeout(() => resolve({}), NAME_LOOKUP_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([names.userNames(ids).catch(logAndIgnore("prompt name lookup", {} as Record<string, string>)), slow]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** One line without `<`, `>` or `|`, so a display name cannot break the transcript's layout or a `<@U1:Name>` tag. */
+const tidyName = (name: string | undefined): string | undefined => name?.replace(/[<>|]/g, "").replace(/\s+/g, " ").trim() || undefined;
+
+/** The turns with each speaker's name and every mention in the text named; ids nobody could name stay bare. */
+const nameTurns = async (names: NameResolver, messages: PromptMessage[]): Promise<PromptMessage[]> => {
+  const ids = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "user" && m.speakerId) ids.add(m.speakerId);
+    for (const id of extractMentionIds(m.content)) if (/^[UW]/.test(id)) ids.add(id);
+  }
+  const found = await lookUpNames(names, [...ids]);
+  return messages.map((m) => {
+    const speakerName = m.role === "user" && m.speakerId ? tidyName(found[m.speakerId]) : undefined;
+    return { ...m, content: annotateMentions(m.content, (id) => tidyName(found[id])), ...(speakerName ? { speakerName } : {}) };
+  });
+};
+
+/** Distinct people who have spoken in this channel, resolved to names we know (the users table first, then Slack). */
+const collectParticipants = async (
   deps: HandleMessageDeps,
+  names: NameResolver,
   history: readonly { role: "user" | "assistant"; slackUserId: string }[],
   inbound: InboundMessage,
 ) => {
   const ids = new Set<string>();
   for (const m of history) if (m.role === "user") ids.add(m.slackUserId);
   ids.add(inbound.slackUserId);
-  return [...ids].map((id) => {
-    const name =
-      deps.users.get(id)?.displayName ||
-      (id === inbound.slackUserId ? inbound.displayName : undefined) ||
-      undefined;
-    return { id, name };
-  });
+  const known = (id: string): string | undefined =>
+    deps.users.get(id)?.displayName || (id === inbound.slackUserId ? inbound.displayName : undefined) || undefined;
+  const unknown = [...ids].filter((id) => !known(id));
+  const found = await lookUpNames(names, unknown);
+  return [...ids].map((id) => ({ id, name: tidyName(known(id) ?? found[id]) }));
 };
 
 const ensureUserRecord = (

@@ -32,6 +32,7 @@ import {
 } from "../domain/coordinator.ts";
 import { DEFAULT_REAP_IDLE_MS, DEFAULT_REAP_INTERVAL_MS } from "../domain/idleWorkers.ts";
 import { DEFAULT_REVIEW_IDLE_DAYS, DEFAULT_REVIEW_ROUNDS } from "../domain/reviewRounds.ts";
+import { DEFAULT_CONTEXT_WARN_TOKENS } from "../domain/contextSize.ts";
 import { parseSelfPrAccounts, RESTART_TURN_BUDGET_MS, type SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { parseDenyList } from "../domain/workerMcp.ts";
 
@@ -47,6 +48,9 @@ const parseList = (raw: string | undefined): string[] =>
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+
+/** The on/off flags that are on unless set to `off` (any case, trimmed), read like the inner child's setting. */
+export const isOff = (v: string | undefined): boolean => v?.trim().toLowerCase() === "off";
 
 const boolFromString = (def: boolean) =>
   z
@@ -168,6 +172,9 @@ const schema = z
     // budget (ms). Past it the thread is told to hold on and the turn is cut,
     // then picked up again by the next process on the same session.
     RESTART_TURN_BUDGET_MS: z.coerce.number().int().positive().default(RESTART_TURN_BUDGET_MS),
+    // Prompt tokens per API call past which a thread's reply suggests a fresh thread or a compaction
+    // (every call re-reads the whole session context). 0 = never.
+    CONTEXT_WARN_TOKENS: z.coerce.number().int().nonnegative().default(DEFAULT_CONTEXT_WARN_TOKENS),
     OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
     // Not config of the bot: JARVIS_TEST_LOCK, JARVIS_TEST_LOCK_TIMEOUT_MS,
     // JARVIS_TEST_NICE and JARVIS_TEST_LOCK_DIR are read by the `bun test`
@@ -194,10 +201,20 @@ const schema = z
     STALE_PROMISE_MAX_NUDGES: z.coerce.number().int().min(1).default(DEFAULT_MAX_NUDGES),
     // The housekeeping coordinator that lives only in the owner's DM. COORDINATOR_NAME is what it
     // signs its messages with and answers to (a personal setting, so the repo carries a neutral
-    // default; a top-level owner DM that opens with it is addressed to it); then how
+    // default; a top-level owner DM that opens with it is addressed to it; the owner's turns are told it is
+    // their coordinator and that a blocker for the owner goes through `coordinator blocker`); then how
     // often (ms) its tick rebuilds the picture (journeys, worker tickets, watches,
     // Orca, own PRs, unanswered threads) and acts. 0 turns it off. Default 30 min.
     COORDINATOR_NAME: z.string().default(DEFAULT_COORDINATOR_NAME),
+    // `off` (any case, trimmed) switches the whole coordinator off: no tick, no auto-approval (a
+    // bug report goes to the owner's buttons), no chat, and its commands say it is off. Anything
+    // else, or unset, leaves it on. Like the `inner_child` setting, but from the environment.
+    COORDINATOR: z.string().optional(),
+    // `off` (same reading) stops the bot from fixing itself on its own: no fix turn starts when a
+    // bug report is approved (a report is still filed and the owner told, with a note), and the
+    // coordinator's prod self-fix route is closed and the inner child's autofix stays off whatever its
+    // setting says. Anything else leaves it on.
+    SELF_FIX: z.string().optional(),
     COORDINATOR_INTERVAL_MS: z.coerce.number().int().min(0).default(DEFAULT_INTERVAL_MS),
     // An open journey untouched this long (ms) is stale and handed to the coordinator's turn. Default 3 days.
     COORDINATOR_STALE_JOURNEY_MS: z.coerce.number().int().min(60_000).default(DEFAULT_STALE_JOURNEY_MS),
@@ -437,6 +454,7 @@ export type AppConfig = {
   drainNoticeChannel?: string;
   /** How long a turn started while a restart waits may run before it is cut. */
   restartTurnBudgetMs: number;
+  contextWarnTokens: number;
   /** The owner's message ends the thread's running turn so it is read at once (`OWNER_INTERRUPT`, default on). */
   ownerInterrupt: boolean;
   /** Idle-worker reaper: sweep interval (0 = off), idle threshold, log-only mode. */
@@ -448,7 +466,9 @@ export type AppConfig = {
   /** Stale-promise sweep: interval (0 = off), minimum age of the promise, look-back window, nudges per sweep. */
   stalePromise: { intervalMs: number; minAgeMs: number; windowMs: number; maxNudges: number };
   /** The coordinator (domain/coordinator.ts): its display name (what it signs with), tick interval (0 = off), stale journey age, prod blocker re-ask, quiet hours (local hours) and the zone's offset in minutes east of UTC. */
-  coordinator: { name: string; intervalMs: number; staleJourneyMs: number; prodRepingMs: number; quietStartHour: number; quietEndHour: number; tzOffsetMin: number; lang: CoordinatorLang };
+  coordinator: { enabled: boolean; name: string; intervalMs: number; staleJourneyMs: number; prodRepingMs: number; quietStartHour: number; quietEndHour: number; tzOffsetMin: number; lang: CoordinatorLang };
+  /** `SELF_FIX`: false when it is `off` - no fix turn starts on its own (bug report approval, inner child autofix). */
+  selfFixEnabled: boolean;
   /** Channel the offline alarm posts to when the host drops off; unset is off. */
   offlineAlarmChannel?: string;
   /** Channel for the owner's copy of other people's slash commands; unset is the owner's DM. */
@@ -553,6 +573,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     releasesDir: env.JARVIS_RELEASES_DIR,
     ...(env.DRAIN_NOTICE_CHANNEL ? { drainNoticeChannel: env.DRAIN_NOTICE_CHANNEL } : {}),
     restartTurnBudgetMs: env.RESTART_TURN_BUDGET_MS,
+    contextWarnTokens: env.CONTEXT_WARN_TOKENS,
     ownerInterrupt: env.OWNER_INTERRUPT === "on",
     orcaReap: { intervalMs: env.ORCA_REAP_INTERVAL_MS, idleMs: env.ORCA_REAP_IDLE_MS, dryRun: env.ORCA_REAP_DRY_RUN },
     stalePromise: {
@@ -561,7 +582,9 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
       windowMs: env.STALE_PROMISE_WINDOW_MS,
       maxNudges: env.STALE_PROMISE_MAX_NUDGES,
     },
+    selfFixEnabled: !isOff(env.SELF_FIX),
     coordinator: {
+      enabled: !isOff(env.COORDINATOR),
       name: coordinatorName(env.COORDINATOR_NAME),
       intervalMs: env.COORDINATOR_INTERVAL_MS,
       staleJourneyMs: env.COORDINATOR_STALE_JOURNEY_MS,

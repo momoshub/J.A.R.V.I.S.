@@ -91,11 +91,13 @@ describe("gh requestChanges", () => {
 });
 
 describe("gh approve and mergeability", () => {
-  test("approve always sends the reason as the review body", async () => {
+  test("approve sends no review body at all: the bot's reason never reaches GitHub", async () => {
     const { bin, log } = fakeGh("gh-approve", "{}");
-    const res = await createGhCli({ binPath: bin }).approve(URL, "the review came back clean");
+    const res = await createGhCli({ binPath: bin }).approve(URL);
     expect(res).toEqual({ ok: true });
-    expect(readFileSync(log, "utf8")).toContain("pr review https://github.com/o/r/pull/1 --approve --body the review came back clean");
+    const logged = readFileSync(log, "utf8");
+    expect(logged).toContain("pr review https://github.com/o/r/pull/1 --approve");
+    expect(logged).not.toContain("--body");
   });
 
   test("mergeability reads gh's words", async () => {

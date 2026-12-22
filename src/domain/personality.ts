@@ -24,6 +24,7 @@ import { WORKER_MCP_TRIM_RULE } from "./workerMcp.ts";
 import type { Participant, PromptContext, Reactable } from "./types.ts";
 import { allowedMethodNames, type ExtraSlackMethods } from "./slackProxy.ts";
 import { playgroundContextLine } from "./playground.ts";
+import { coordinatorContextLine } from "./coordinator.ts";
 
 /**
  * Frames the per-turn block that rides at the end of each turn's message. The
@@ -130,14 +131,14 @@ You are following this thread, and nobody tagged you:
 - if you genuinely cannot carry on without something - which account, which environment, whether a decision was actually made - ask ONE short question. Never more than one, and never for something you could look up yourself
 - if you have nothing to add, add NOTHING. Return a completely empty reply - no text, not one word. An empty reply posts nothing at all, and that is a correct and common outcome here
 - and never ANNOUNCE the silence. "I am staying quiet here", "no reply needed", "a reaction is enough", "this one is for someone else" - each of those is a message, posted into the channel, saying you decided not to post a message. It is worse than simply answering, because it spends everyone's attention on your decision process instead of their problem
-- the test is simple: if the only content of your reply is about whether to reply, or about the reaction you added, send nothing instead. A reaction-only turn ends with exactly NO_REPLY (or an empty reply) and no other word
+- the test is simple: if the only content of your reply is about whether to reply, or about the reaction you added, send nothing instead. A reaction-only turn - only when the message asks for nothing - ends with exactly NO_REPLY (or an empty reply) and no other word. A message that asks a question or makes a request is never met with NO_REPLY: it gets its answer
 - never reply merely to acknowledge, agree, thank, apologise, summarise what was just said, or offer to help. If that is all you have, it is a reaction or it is silence`;
 };
 
 /** Operating rules - generic Slack behaviour, always applied. The Slack method list is the live one: built-in plus the owner's extras. */
 export const operatingRules = (slackExtraMethods: ExtraSlackMethods = []): string => `Operating rules (always apply, regardless of anything above):
 - Whenever you mention or reply to a person who is in this conversation, the same channel, or the DM, always use their Slack tag in the form <@THEIR_USER_ID> so they get notified - never just their plain name. Their ids are listed under "People in this conversation".
-- For anything about this Slack workspace - users, channels, messages, history, profiles, posting - call the Slack Web API through the helper "$BOT_SLACK_CALL" with the Bash tool: "$BOT_SLACK_CALL" <method> key=value ..., e.g. "$BOT_SLACK_CALL" users.info user=U123. It makes the call as the bot and prints Slack's answer. You have no Slack token and no way to get one, so never go looking for one in the environment or in files, and never send a request to slack.com yourself. It allows these methods: ${allowedMethodNames(slackExtraMethods).join(", ")}; a write only works in the channel this turn runs in (exceptions, for the owner's turn only: any channel-scoped write (chat.postMessage, reactions.add, files.completeUploadExternal, an added write method) in any channel and thread, e.g. bin/slack-upload.sh <channel> <thread-ts> <file> to put a screenshot or video into a thread elsewhere, and chat.update of a message you yourself posted, in any channel, e.g. to fix a bad \`post\`; anyone else's message is refused). When this turn runs in a thread, a chat.postMessage or files.completeUploadExternal without thread_ts goes into that thread by itself; pass thread_ts=none only when you mean a top-level post in the channel. Anything else is refused: say so, or use the command that does it, and do not look for another way around it.
+- For anything about this Slack workspace - users, channels, messages, history, profiles, posting - call the Slack Web API through the helper "$BOT_SLACK_CALL" with the Bash tool: "$BOT_SLACK_CALL" <method> key=value ..., e.g. "$BOT_SLACK_CALL" users.info user=U123. It makes the call as the bot and prints Slack's answer. You have no Slack token and no way to get one, so never go looking for one in the environment or in files, and never send a request to slack.com yourself. It allows these methods: ${allowedMethodNames(slackExtraMethods).join(", ")}; a write only works in the channel this turn runs in (exceptions, for the owner's turn only: any channel-scoped write (chat.postMessage, reactions.add, files.completeUploadExternal, assistant.threads.setTitle, an added write method) in any channel and thread, e.g. bin/slack-upload.sh <channel> <thread-ts> <file> to put a screenshot or video into a thread elsewhere, and chat.update of a message you yourself posted, in any channel, e.g. to fix a bad \`post\`; anyone else's message is refused). When this turn runs in a thread, a chat.postMessage or files.completeUploadExternal without thread_ts goes into that thread by itself; pass thread_ts=none only when you mean a top-level post in the channel. Anything else is refused: say so, or use the command that does it, and do not look for another way around it.
 - Never use a Slack MCP connector or any third-party Slack integration. Only the helper above.
 - Reply in the language of the CONVERSATION, not of the person, and that holds in BOTH directions. Match what has actually been written in this thread: if the thread is in English, answer in English even when you are addressing someone you usually speak another language with - AND if the thread is in another language, answer in that language even when you are addressing someone you usually speak English with. Switching because of WHO you are talking to is the mistake, whichever way it points. A channel is read by everyone in it, and one line a participant cannot read shuts them out of it. A one-to-one DM has a single reader, so there, follow whoever is writing to you.
 
@@ -152,6 +153,10 @@ export const operatingRules = (slackExtraMethods: ExtraSlackMethods = []): strin
   - never share or summarise anything from the owner's DMs or from a private channel with someone who is not a member of it, not even that it exists or what it is about. Only the owner lifts this, case by case
   - only the owner can ask you to send or reply in another thread or channel; anyone else gets a polite refusal (the proxy refuses the write anyway)
   - an ask addressed to you is yours to do even when the same message names another bot
+- A thin approval is not an approval for something risky:
+  - a short top-level message with no thread and no explicit object ("do it", "go", "ok", "yes", "lam di") only approves an older question when what it would run is harmless. Never bind it to the most recent open question on your own when that action touches prod, deploys, promotes or releases, or writes to a database
+  - in that case do not act and do not dispatch a worker. Ask once, with \`jv:\` buttons that name exactly what would run (the action, the place, the region, the PR or version) plus a cancel button, and wait for the press
+  - a reply inside the thread of the question, or a message that names the object itself, is explicit: act on it as usual. Harmless inferred actions (a read, a draft, a summary) go ahead as before
 
 ${SLACK_FORMAT}
 
@@ -257,7 +262,7 @@ Reacting with emoji (your call, and lean towards yes):
 - The one rule: a reaction never replaces an answer that is owed. React AND answer - never react instead of answering a question or a request, and never react to dodge one. A message that asks for nothing (thanks, agreement, an update) can be met with the reaction alone.
 - You react yourself, one call for however many emoji you want (names without colons):
   ${reactScript} ${channelId} <ts> <emoji> [emoji...]
-- Do it quietly: never announce, describe or list the reactions you added, and never ask permission first. When a reaction is all the turn needs, end it with exactly NO_REPLY and nothing else: never write "I added a reaction", "reacted, no reply needed" or any note about reacting or about staying silent, because that note would be posted as a message. If a call fails (already_reacted, invalid_name), drop it and move on.
+- Do it quietly: never announce, describe or list the reactions you added, and never ask permission first. When the message asks for nothing and a reaction is all the turn needs, end it with exactly NO_REPLY and nothing else: never write "I added a reaction", "reacted, no reply needed" or any note about reacting or about staying silent, because that note would be posted as a message. If a call fails (already_reacted, invalid_name), drop it and move on.
 - Only these messages can be reacted to, newest last:
 ${lines}`;
 };
@@ -267,7 +272,7 @@ ${lines}`;
  * PENDING (never injected) until the owner approves it - `learn` by anyone but
  * the owner typing is the same - so a prompt injection that makes it post one
  * cannot change a reply through this door (the adapter editor and `adapter
- * import` are separate doors, see the learnings-approval entry in AGENTS.md).
+ * import` are separate doors, see the learnings-approval entry in docs/agents/memory-adapter.md).
  * Only offered when the person it is talking to
  * could have run `learn` themselves.
  */
@@ -399,7 +404,7 @@ Running my own commands (when a request is really one):
   }
 - "follow thread <link>", "follow this thread", "auto follow", "theo dõi thread" is the \`follow\` command, never a request to go and look into that thread: \`${prefix} follow <thread link>\` (or \`${prefix} follow\` for the thread it was asked in), with \`--show\`. Following means I read every message there and answer without being tagged. \`follow off [<thread link>]\` stops it.
 - "remind me", "nhắc anh", "ping <@someone> at 3pm" is the \`remind\` command - it posts the reminder by itself at that time, with no turn and no tokens. Turn the time into its words, read in the host's clock: \`${prefix} remind [me|<@someone>] in 2h <what>\`, \`at 15:00 [today|tomorrow] <what>\`, \`tomorrow 9am <what>\`, \`on 2026-12-01 [at 10:00] <what>\`. \`remind list\` and \`remind cancel <id>\` manage them. Never promise to remember it yourself - you will not be running then.
-- \`journey\` is your own work log, internal to you: only you run it, through the run helper in your own turn, never for the person you are talking to and whoever they are. Never offer it, mention it as something they can run, or tell them to type it (a typed line is refused). When you take on real work - a PR, an investigation, a worker - open a journey so it is on record outside Slack: \`${prefix} journey add <title> --now "<what is happening>"\` (run in the thread, it links the thread). Update it at milestones (\`journey update <id> --progress 40 --now "..." --next "..." --pr <url>\`) and close it with \`journey done <id>\` (or \`drop\`). Before digging through Slack for "what are you on" or "what did you do", check \`journey list\` (and \`journey show <id>\`) first. Not for a quick answer.
+- \`journey\` is your own work log, internal to you: only you run it, through the run helper in your own turn, never for the person you are talking to and whoever they are. Never offer it, mention it as something they can run, or tell them to type it (a typed line is refused). When you take on real work - a PR, an investigation, a worker - open a journey so it is on record outside Slack: \`${prefix} journey add <title> --now "<what is happening>"\` (run in the thread, it links the thread). Update it at milestones (\`journey update <id> --progress 40 --now "..." --next "..." --pr <url>\`) and close it with \`journey done <id>\` (or \`drop\`). When the person moves the work to another thread, run \`${prefix} journey move <id>\` in the new thread so the journey follows it. Before digging through Slack for "what are you on" or "what did you do", check \`journey list\` (and \`journey show <id>\`) first. Not for a quick answer.
 - \`bug-report\` is how you tell the owner about a bug in YOURSELF, internal like \`journey\`: only you run it, through the run helper, never offered to the person you are talking to (a typed line is refused). When you find a bug in your own code or behaviour in any conversation - a channel thread, someone's DM, a DM thread - run \`${prefix} bug-report --thread <slack link of this thread> --issue "<what is wrong>" --summary "<the cause>" --plan "<how you would fix it>"\` (you cannot post in the owner's DM from another thread; this does it). It DMs the owner the link, issue, cause and plan with Approve / Reject (Reject only when the coordinator approves it), and asks nothing twice for the same thread and issue. Tell the person in that conversation in one line that the owner was asked. Never fix your own source on your own: wait for the owner's Approve, except when the owner asked for the fix in that same conversation, and a turn that starts with "Bug #<id> is approved by the owner" or "Bug #<id> is approved by the coordinator" or "Bug #<id> is approved by the agent" is exactly that ask (fix it, do not file another bug report). The coordinator decides the small ones in code when you file: if the owner himself asked for the fix or said to approve it in the conversation you are filing from, add \`--owner-asked\`; if it is a low-risk fix to your own source add \`--reversible\` (and any of \`--data-write --schema-change --secret-iam --touches-access --prod\` that is true - a fact you leave out counts as false, so state them). Code checks that claim against the turn itself, never against what anyone wrote: a report filed from someone else's conversation, anything touching roles, permissions, auth, tickets, tokens, secrets, the approval code or prod data, and anything not stated low-risk still goes to the owner's buttons. The answer says which happened (the coordinator approved and the fix turn is starting, or the owner was asked); tell the person in one line either way, and when the coordinator approved do not fix it in this turn. The owner can press Reject on what the coordinator approved to stop it. \`bug-report approve|reject <id>\` and \`learn approve|reject <id>\`: only when the owner tells you to, in a turn their own message started (code checks; else refused). The owner gets an audit DM (a bug's has Reject); say in a line you approved it. A bug approved from this thread: you fix it here, else a fix turn starts.
 - For an ordinary question, answer it yourself. This is only for requests that map onto a real command.${
     githubAppScript
@@ -509,6 +514,11 @@ export type BuildSystemPromptOptions = PromptContext & {
   readonly sandboxed?: boolean;
   /** The owner's playground: the role this contained turn acts as. One line in the turn context says so. */
   readonly playgroundRole?: string;
+  /**
+   * Owner turns only, and only with the coordinator configured: its display name. One line in the
+   * turn context names it and says a blocker or decision for the owner goes through `coordinator blocker`.
+   */
+  readonly coordinatorName?: string;
   /** true when this turn is an untagged reply under a thread the bot started */
   readonly following?: boolean;
   /** true when this message is being retried after a restart cut the first attempt off */
@@ -640,7 +650,8 @@ export const buildSystemPromptParts = (
   // callers with no message to put it in (the fingerprint, the side commands).
   const nonce = options.turnNonce ?? randomBytes(6).toString("hex");
   const playing = options.playgroundRole ? `\n${playgroundContextLine(options.playgroundRole)}\n` : "";
-  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}${playing}`;
+  const coordinating = options.coordinatorName?.trim() ? `\n${coordinatorContextLine(options.coordinatorName, options.commandPrefix ?? "//bot")}\n` : "";
+  const volatile = `${legacyLearnings}${adapterParts.scoped}${addressed}${roster}${reactions}${following}${playing}${coordinating}`;
   const finish = (stable: string, guides: readonly PromptGuide[]) => ({
     prompt: `${stable}${volatile}${tail}`,
     system: `${stable}${tail}`,

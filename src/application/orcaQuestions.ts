@@ -13,6 +13,10 @@
  *   still waiting to the thread through the ordinary turn path (same queue,
  *   same session, same role checks), as whoever started the worker.
  *
+ * A worker no turn's trace linked (its `worker-start` output was never seen) is
+ * still reached through the writer claim bound to its dispatch (`claimThread`),
+ * by a sweep of the all-mailboxes inbox.
+ *
  * Exactly once: the question's row is written before its turn starts, so a
  * second tick never delivers it again; a row a dead process left half-done is
  * delivered again only while the question is still unanswered and its worker
@@ -21,6 +25,7 @@
  */
 import {
   answeredIn,
+  questionsAnywhere,
   questionsIn,
   questionTurnText,
   workerLinksIn,
@@ -29,7 +34,7 @@ import {
 } from "../domain/orcaQuestions.ts";
 import { bashCommand, orcaWorkerLiveness, runsOrcaWorkerStart } from "../domain/threadBackground.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
-import type { OrcaQuestionRepo } from "../infrastructure/db/orcaQuestionRepo.ts";
+import type { OrcaQuestionRepo, OrcaThread } from "../infrastructure/db/orcaQuestionRepo.ts";
 import type { BillingContext, Clock, ToolTrace } from "./ports.ts";
 
 /** How often the mailboxes are read. */
@@ -64,6 +69,16 @@ export type OrcaQuestionDeps = {
     unprompted?: boolean;
     trigger?: InternalKind;
   }) => Promise<unknown>;
+  /**
+   * The thread a live writer claim bound this dispatch to (`claim bind`), for a worker the
+   * `observe` sink never linked. Without it such a worker's ask sat in the Run inbox for good.
+   */
+  claimThread?: (dispatchId: string) => OrcaThread | undefined;
+  /**
+   * Where the bot's own workers run (`$BOT_WORKER_HOME`). A claim is followed only for a dispatch whose workspace is under it:
+   * `claim bind` alone never proves this thread started the worker.
+   */
+  workerHome?: string;
   /** Whether whoever started the worker may still run turns. */
   mayRun: (slackUserId: string) => boolean;
   log?: (msg: string) => void;
@@ -129,6 +144,19 @@ export const createOrcaQuestionBridge = (deps: OrcaQuestionDeps): OrcaQuestionBr
     return orcaWorkerLiveness(shown.stdout) === "gone" ? "closed" : "waiting";
   };
 
+  /** Whether a dispatch is one of the bot's own workers: its workspace lies under the worker home. */
+  const botWorker = async (dispatchId: string): Promise<boolean> => {
+    if (!deps.workerHome) return false;
+    const shown = await deps.orca(["orchestration", "worker-show", "--dispatch", dispatchId, "--json"]);
+    try {
+      const r: unknown = JSON.parse(shown.stdout);
+      const ws = typeof r === "object" && r !== null ? ((r as { result?: { workspace?: unknown } }).result?.workspace) : undefined;
+      return typeof ws === "string" && ws.split("::").pop()?.startsWith(deps.workerHome) === true;
+    } catch {
+      return false;
+    }
+  };
+
   /** The terminal the turn's env will carry; a lookup that fails is "none", never a lost question. */
   const terminalNow = async (): Promise<TurnTerminal> => {
     try {
@@ -171,8 +199,12 @@ export const createOrcaQuestionBridge = (deps: OrcaQuestionDeps): OrcaQuestionBr
     if (inFlight.has(q.id)) return;
     const row = deps.repo.question(q.id);
     if (row && row.state !== "delivering") return;
-    const thread = deps.repo.threadOf(q.dispatchId) ?? deps.repo.threadOf(q.runId);
-    if (!thread) return;
+    let thread = deps.repo.threadOf(q.dispatchId) ?? deps.repo.threadOf(q.runId);
+    if (!thread) {
+      const claimed = deps.claimThread?.(q.dispatchId);
+      if (!claimed || !(await botWorker(q.dispatchId))) return;
+      thread = claimed;
+    }
     const state = await stillWaiting(q);
     if (state === undefined) return;
     const now = deps.clock();
@@ -210,12 +242,10 @@ export const createOrcaQuestionBridge = (deps: OrcaQuestionDeps): OrcaQuestionBr
     running = true;
     try {
       const runs = deps.repo.runsSince(now - ORCA_QUESTION_WINDOW_MS, MAX_RUNS_PER_POLL);
-      if (runs.length === 0 || !(await deps.ready())) return;
+      const claimed = deps.claimThread !== undefined;
+      if ((runs.length === 0 && !claimed) || !(await deps.ready())) return;
       if (runs.length >= MAX_RUNS_PER_POLL) log(`${runs.length} Runs linked in the window; only the newest ${MAX_RUNS_PER_POLL} are read`);
-      for (const runId of runs) {
-        const box = await deps.orca(["orchestration", "inbox", "--terminal", `run:${runId}`, "--limit", "100", "--full", "--json"]);
-        const questions = questionsIn(box.stdout, runId);
-        if (!questions) continue;
+      const each = async (questions: OrcaQuestion[]): Promise<void> => {
         for (const q of questions) {
           try {
             await one(q);
@@ -224,6 +254,19 @@ export const createOrcaQuestionBridge = (deps: OrcaQuestionDeps): OrcaQuestionBr
             log(`question ${q.id} failed: ${message(e)}`);
           }
         }
+      };
+      for (const runId of runs) {
+        const box = await deps.orca(["orchestration", "inbox", "--terminal", `run:${runId}`, "--limit", "100", "--full", "--json"]);
+        const questions = questionsIn(box.stdout, runId);
+        if (questions) await each(questions);
+      }
+      if (claimed) {
+        // Sweep: a question in a Run no thread linked still reaches the thread its dispatch's claim names.
+        const box = await deps.orca(["orchestration", "inbox", "--limit", "100", "--full", "--json"]);
+        const known = new Set(runs);
+        const questions = questionsAnywhere(box.stdout);
+        if (questions && questions.length >= MAX_RUNS_PER_POLL) log(`the sweep read ${questions.length} questions; older mail is not seen`);
+        if (questions) await each(questions.filter((q) => !known.has(q.runId)));
       }
     } catch (e) {
       log(`poll failed: ${message(e)}`);

@@ -115,7 +115,7 @@ export type WatcherDeps = {
    */
   onFired?: (watch: Watch, output: string) => void;
   /**
-   * A critical watch whose fired turn failed or left no successor is armed again through this (index.ts wires the coordinator's
+   * A critical watch whose fired turn failed or left no successor is armed again through this (`watchWiring.ts` wires the coordinator's
    * `rearmWatch`, which keeps the write grant inside its limits); returns the new watch's id. Absent: nothing is re-armed, the
    * owner is still told.
    */
@@ -209,9 +209,10 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     // the thread rather than only a line in the log.
     const lost = (e: unknown): Promise<void> => {
       const msg = e instanceof Error ? e.message : String(e);
+      // The full error (a CLI's stderr, a stack) stays in the log; the thread gets one short line.
       log(`watch ${w.id} could not start its turn: ${msg}`);
       return (
-        deps.say?.(w.channelId, `I finished waiting but could not pick the thread back up: ${msg}`, w.threadTs) ??
+        deps.say?.(w.channelId, "I finished waiting but could not pick the thread back up. It is in my log; ask me to try again.", w.threadTs) ??
         Promise.resolve()
       )
         .catch(logAndIgnore("watch resume-failed notice"))

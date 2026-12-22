@@ -21,6 +21,7 @@ import { createBugReportRepo } from "../../src/infrastructure/db/bugReportRepo.t
 import { createCoordinatorRepo } from "../../src/infrastructure/db/coordinatorRepo.ts";
 import type { SlackAdminPort } from "../../src/application/slackAdmin.ts";
 import type { Coordinator, OwnerMessage } from "../../src/application/coordinator.ts";
+import { createThreadSessionRepo } from "../../src/infrastructure/db/threadSessionRepo.ts";
 import { createUserRepo } from "../../src/infrastructure/db/userRepo.ts";
 import { createMuteRepo, type MuteRepo } from "../../src/infrastructure/db/muteRepo.ts";
 import { createMessageRepo } from "../../src/infrastructure/db/messageRepo.ts";
@@ -118,6 +119,8 @@ const build = (opts: {
   repliesThrows?: boolean;
   /** The coordinator's `chat`, to see which messages the intake hands it. */
   coordinatorChat?: (m: OwnerMessage) => Promise<boolean>;
+  /** Per-call context limit: with it a threaded turn over it carries a `contextNotice`. */
+  contextWarnTokens?: number;
 }) => {
   const db = openDatabase(":memory:");
   const users = createUserRepo(db);
@@ -130,6 +133,7 @@ const build = (opts: {
     llm: opts.llm,
     clock: () => t++,
     ownerSlackId: OWNER,
+    ...(opts.contextWarnTokens ? { contextWarnTokens: opts.contextWarnTokens, threadSessions: createThreadSessionRepo(db) } : {}),
     ...(opts.withBriefs ? { briefs: createThreadBriefRepo(db) } : {}),
     ...(opts.mutes ? { mutes: opts.mutes } : {}),
     ...(opts.threadQueue ? { threadQueue: opts.threadQueue } : {}),
@@ -243,6 +247,50 @@ const lingeringLlm = (final: string, events: LlmStreamEvent[] = [], lingerMs = 2
     await new Promise((r) => setTimeout(r, lingerMs));
     return final;
   },
+});
+
+/** The model reports a turn whose context is far over any limit, then answers `final`. */
+const heavyLlm = (final: string, events: LlmStreamEvent[] = []): LlmPort => ({
+  complete: async () => final,
+  stream: async (p, sink) => {
+    p.onUsage?.({ model: "m", inputTokens: 10, outputTokens: 5, cacheReadTokens: 4_000_000, cacheWriteTokens: 0, costUsd: 9, durationMs: 1, calls: 8 });
+    for (const e of events) sink(e);
+    return final;
+  },
+});
+
+describe("the context notice of a thread that grew too long", () => {
+  test("is posted as its own message after the reply", async () => {
+    const r = build({ llm: heavyLlm("hello there", [{ type: "text", delta: "hello there" }]), streamUpdates: true, contextWarnTokens: 250_000 });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said).toHaveLength(1);
+    expect(String(r.said[0]?.text)).toContain("fresh thread");
+  });
+
+  test("is posted after a reply that rolled over into several messages", async () => {
+    const head = "a".repeat(10_000);
+    const tail = "b".repeat(3_000);
+    const r = build({
+      llm: heavyLlm(head + tail, [{ type: "text", delta: head }, { type: "text", delta: tail }]),
+      streamUpdates: true,
+      contextWarnTokens: 250_000,
+    });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said).toHaveLength(1);
+    expect(String(r.said[0]?.text)).toContain("fresh thread");
+  });
+
+  test("is not posted when the reply is a NO_REPLY drop", async () => {
+    const r = build({ llm: heavyLlm("NO_REPLY"), streamUpdates: false, contextWarnTokens: 250_000 });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said).toHaveLength(0);
+  });
+
+  test("is not posted under the limit", async () => {
+    const r = build({ llm: heavyLlm("hello there"), streamUpdates: false, contextWarnTokens: 900_000 });
+    await r.handle(r.msg("hi", "000.9"));
+    expect(r.said.map((m) => String(m.text)).join(" ")).not.toContain("fresh thread");
+  });
 });
 
 describe("createHandler agent session status", () => {
@@ -2126,6 +2174,22 @@ describe("coordinator blocker press listener", () => {
     expect(String(posts[0]!.text)).toContain("said no");
   });
 
+  test("COORDINATOR=off (no approval deps): a press is answered privately that the coordinator is off, nothing is decided or run", async () => {
+    const turns: Incoming[] = [];
+    const ephemeral: Record<string, unknown>[] = [];
+    const listeners = createKitListeners(undefined, async (m) => void turns.push(m), () => {});
+    const client = { chat: { postMessage: async () => ({}), postEphemeral: async (a: Record<string, unknown>) => void ephemeral.push(a) } };
+    await listeners.onCoordinatorPress({
+      ack: async () => {},
+      client,
+      body: { user: { id: OWNER }, channel: { id: NOTICE.channel }, message: { ts: NOTICE.ts } },
+      action: { action_id: "jv:coordinator:approve", type: "button", value: "1" },
+    });
+    expect(ephemeral).toHaveLength(1);
+    expect(String(ephemeral[0]!.text)).toContain("COORDINATOR=off");
+    expect(turns).toHaveLength(0);
+  });
+
   test("the generic kit listener never turns a legacy-id press into a model turn either", async () => {
     const r = rig();
     await r.listeners.onKitAction({
@@ -2171,6 +2235,125 @@ describe("createHandler marks what people typed, for the linked-thread relay", (
     });
     const quotes = briefs!.recent(there.channelId, there.threadTs, 10).map((b) => b.text.match(/Quote: "(.*)"/)?.[1]);
     expect(quotes).toEqual(["is it deployed?", "one", "two"]);
+  });
+});
+
+describe("createHandler runs a turn once more when NO_REPLY left an owed answer (bug #92)", () => {
+  const ASK = "can you check whether staging is green?";
+  const ANSWER = "Staging is green.";
+  /** A model whose n-th call streams `scripts[n]` (its text, then returned as the reply); calls past the script repeat the last one. */
+  const scripted = (scripts: string[], prompts: string[] = []): LlmPort => {
+    let n = 0;
+    const next = (): string => scripts[Math.min(n++, scripts.length - 1)] ?? "";
+    return {
+      complete: async (p) => {
+        prompts.push(p.messages.at(-1)?.content ?? "");
+        return next();
+      },
+      stream: async (p, sink) => {
+        prompts.push(p.messages.at(-1)?.content ?? "");
+        const text = next();
+        sink({ type: "text", delta: text });
+        return text;
+      },
+    };
+  };
+  const typed = <T extends Incoming>(m: T): T => ({ ...m, typed: true });
+  const allText = (r: { updates: Record<string, unknown>[]; said: { text: string }[]; rec: Recorded }) =>
+    JSON.stringify([r.updates, r.said, r.rec.appends.filter((a) => (a as { markdown_text?: string }).markdown_text !== undefined).slice(1)]);
+
+  test("a typed, non-followed ask that ended in NO_REPLY is run again, the answer replaces it and the sentinel never reaches the thread", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["Looking now.\nNO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(r.opened()).toBe(2);
+    // turn 1's stream is taken back before the retry, turn 2 streams on a fresh one
+    expect(r.deletes).toContain("222.2");
+    const appended = r.rec.appends.map((a) => (a as { markdown_text?: string }).markdown_text ?? "");
+    expect(appended).toEqual(["Looking now.\nNO_REPLY", ANSWER]);
+    // the closing code sees turn 2 only: its message carries the answer, nothing of turn 1
+    const finalUpdate = r.updates.at(-1) as { ts: string; text: string };
+    expect(finalUpdate.ts).toBe("222.3");
+    expect(finalUpdate.text).toContain(ANSWER);
+    expect(JSON.stringify(r.updates)).not.toContain("NO_REPLY");
+    expect(r.said).toHaveLength(0);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("[internal]");
+    const line = r.logs.find((l) => l.startsWith("closing reply outcome="));
+    expect(line).toContain("outcome=posted");
+    expect(line).toContain(`reply_length=${ANSWER.length}`);
+    expect(line).toContain("retried=1");
+    expect(r.logs.some((l) => l.startsWith("owed answer lost"))).toBe(true);
+  });
+
+  test("a retry that is silent again is dropped: no third call, nothing left in the thread", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY"], prompts), streamUpdates: true });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(prompts).toHaveLength(2);
+    expect(r.said).toHaveLength(0);
+    expect(r.updates).toHaveLength(0);
+    // both streams' messages are gone
+    expect(r.deletes).toEqual(expect.arrayContaining(["222.2", "222.3"]));
+    const line = r.logs.find((l) => l.startsWith("closing reply outcome="));
+    expect(line).toMatch(/outcome=dropped-(no-reply|silence-note)/);
+    expect(line).toContain("retried=1");
+  });
+
+  test("a retry works without streaming too: the answer is posted and the sentinel is not", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: false });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(prompts).toHaveLength(2);
+    expect(r.said.map((m) => m.text).join("\n")).toContain(ANSWER);
+    expect(allText(r)).not.toContain("NO_REPLY");
+  });
+
+  test("a followed thread is never run again", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle({ ...typed(r.msg(ASK, "000.9")), following: true });
+    expect(prompts).toHaveLength(1);
+    expect(r.said).toHaveLength(0);
+    expect(r.logs.some((l) => l.startsWith("owed answer lost"))).toBe(false);
+    expect(r.logs.find((l) => l.startsWith("closing reply outcome="))).not.toContain("retried");
+  });
+
+  test("a turn that is not typed (a button, a reaction) is never run again", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle(r.msg(ASK, "000.9"));
+    expect(prompts).toHaveLength(1);
+    expect(r.said).toHaveLength(0);
+  });
+
+  test("a message that asks for nothing is not run again", async () => {
+    const prompts: string[] = [];
+    const r = build({ llm: scripted(["NO_REPLY", ANSWER], prompts), streamUpdates: true });
+    await r.handle(typed(r.msg("thanks!", "000.9")));
+    expect(prompts).toHaveLength(1);
+  });
+
+  test("a turn that posted its own answer is never run again", async () => {
+    const prompts: string[] = [];
+    const selfPosts = createSelfPosts();
+    const llm: LlmPort = {
+      complete: async () => "NO_REPLY",
+      stream: async (p, sink) => {
+        prompts.push(p.messages.at(-1)?.content ?? "");
+        if (p.runTicket)
+          selfPosts.record(p.runTicket, "000.9", {
+            method: "chat.postMessage",
+            params: { channel: "C1", thread_ts: "000.9", text: ANSWER },
+            answer: JSON.stringify({ ok: true, ts: "333.3" }),
+          });
+        sink({ type: "text", delta: "NO_REPLY" });
+        return "NO_REPLY";
+      },
+    };
+    const r = build({ llm, streamUpdates: true, selfPosts, stored: { "333.3": { text: ANSWER } } });
+    await r.handle(typed(r.msg(ASK, "000.9")));
+    expect(prompts).toHaveLength(1);
   });
 });
 

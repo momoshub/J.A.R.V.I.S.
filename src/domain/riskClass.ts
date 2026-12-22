@@ -1,4 +1,4 @@
-import { POLICY_DOC_NAMES } from "./policyDocs.ts";
+import { POLICY_DOC_DIR, POLICY_DOC_NAMES } from "./policyDocs.ts";
 
 /**
  * Risk by behaviour, not by folder: classify a diff by what it can CHANGE, and
@@ -102,7 +102,8 @@ const GITHOOK_RE = /(?:^|\/)\.githooks\//;
 
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */
 // POLICY_DOC_NAMES is the list the verifier brief pastes as policy (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
-const POLICY_DOC_RE = new RegExp(`(?:^|/)(?:${POLICY_DOC_NAMES.map((n) => n.replace(".", "\\.")).join("|")})$`, "i");
+// and POLICY_DOC_DIR (`docs/agents/`, the guides AGENTS.md points to) is loaded as instructions too, whatever its extension
+const POLICY_DOC_RE = new RegExp(`(?:^|/)(?:${POLICY_DOC_NAMES.map((n) => n.replace(".", "\\.")).join("|")})$|(?:^|/)${POLICY_DOC_DIR.replace(/[./]/g, "\\$&")}`, "i");
 const STEERING_PATH_RE = /(?:^|\/)(?:CLAUDE|AGENTS?|GEMINI|ADAPTER|CARD)(?:\.local|\.override)?\.md$|(?:^|\/)\.(?:windsurf|roo|kiro|junie|gemini|amazonq|continue|augment|trae|agent)\/|(?:^|\/)(?:CONVENTIONS\.md|output-styles\/)|(?:^|\/)(?:commands|agents)\/|(?:^|\/)SKILL\.md$|(?:^|\/)\.claude\/|(?:^|\/)skills\/|(?:^|\/)adapter-mirror\/|(?:^|\/)prompt-guides\/|(?:^|\/)docs\/probe-cases\/|(?:^|\/)\.github\/(?:copilot-instructions\.md|(?:instructions|prompts|agents|chatmodes)\/)|(?:^|\/)\.(?:cursor|clinerules)\//i;
 /** What the runtime loads as config that grants tools or runs commands: settings, mcp config, hooks. */
 const STEERING_CONFIG_RE = /(?:^|\/)settings[^/]*\.json$|(?:^|\/)\.?mcp[^/]*\.json$|(?:^|\/)\.?hooks?\/|(?:^|\/)\.husky\//i;

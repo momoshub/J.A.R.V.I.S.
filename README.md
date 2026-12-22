@@ -31,7 +31,7 @@ The codebase is generic - the bot's identity (name, persona, labels) lives in th
 
 ## Quickstart
 
-1. **Create the Slack app** from [`slack-app-manifest.yaml`](./slack-app-manifest.yaml) (api.slack.com/apps -> Create New App -> From a manifest). It enables Socket Mode and carries the scopes, events and slash commands the code uses. Rename the app and the slash commands if you change `SLASH_COMMAND`.
+1. **Create the Slack app** from [`slack-app-manifest.yaml`](./slack-app-manifest.yaml) (api.slack.com/apps -> Create New App -> From a manifest). It enables Socket Mode and carries the scopes, events and slash commands the code uses. Rename the app and the slash commands if you change `SLASH_COMMAND`. An app created before `assistant:write` and the assistant view were added to the manifest must add both and reinstall to the workspace, or `assistant.threads.setTitle` answers `missing_scope`.
 2. **Get the tokens**: install the app to the workspace and copy the Bot User OAuth Token (`xoxb-...`); under Basic Information -> App-Level Tokens create one with `connections:write` (`xapp-...`).
 3. **Install and configure**: `bun run setup`, then `cp .env.example .env` and set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `OWNER_SLACK_ID` (your own member id: profile -> three dots -> Copy member ID) and, for the CLI brain, `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
 4. **Seed the owner**: `bun run db:seed` writes `OWNER_SLACK_ID` into the database as `owner` (it is also done at every boot, and safe to repeat).
@@ -94,9 +94,11 @@ Required / notable env (see `.env.example`):
 | `OWNER_SLACK_ID` | the owner, cannot be removed |
 | `OWNER_INTERRUPT` | `on` (default): the owner's own message into a thread whose turn the owner typed ends that turn (same stop as the stop button) so the message is read at once; `off` queues it behind the turn |
 | `RESTART_TURN_BUDGET_MS` | while a restart waits, new messages still run, each turn on this budget (default `120000`); past it the thread is told to hold on and the turn is cut, then picked up again on the same session after the restart |
+| `CONTEXT_WARN_TOKENS` | prompt tokens per API call past which a thread's reply suggests a fresh thread with a brief or a compaction, since every call re-reads the whole session context (default `250000`, `0` = never) |
 | `DRAIN_NOTICE_CHANNEL` | channel for the one restart notice listing waiting threads (unset: silent); also where the inner child logs voice drift unless `inner_child_drift_channel` is set, and where a press on Slack's stop button is reported (the stopped thread is not told) |
 | `OFFLINE_ALARM_CHANNEL` | channel told when the host loses its connection, via a Slack scheduled message kept armed; a channel id, not a name (unset: no alarm) |
-| `COORDINATOR_NAME` | what the housekeeping coordinator signs its messages with and answers to (default `Coordinator`) |
+| `COORDINATOR_NAME` | what the housekeeping coordinator signs its messages with and answers to; the owner's turns are told it is their coordinator and that a blocker for the owner goes through it (default `Coordinator`) |
+| `COORDINATOR`, `SELF_FIX` | `off` (any case) switches that part off, unset or anything else leaves it on. `COORDINATOR=off`: no coordinator tick, chat or auto-approval (a bug report goes to the owner's buttons), its commands say it is off. `SELF_FIX=off`: no fix turn starts on a bug-report approval (reports are still filed and DMed with a note, with only a Reject button), the coordinator's prod self-fix route is closed, and the inner child's autofix stays off |
 | `COORDINATOR_INTERVAL_MS`, `COORDINATOR_STALE_JOURNEY_MS`, `COORDINATOR_PROD_REPING_MS`, `COORDINATOR_QUIET_START_HOUR`, `COORDINATOR_QUIET_END_HOUR`, `COORDINATOR_TZ_OFFSET_MIN`, `COORDINATOR_LANG` | The housekeeping coordinator that lives only in the owner's DM: tick every 30 min (0 = off), journeys stale after 3 days, an undecided prod blocker asked again every 30 min, quiet hours 22 -> 5 in UTC+7 (prod blockers excepted; the tagged DM of a critical watch that stopped waits them out too), digest and blockers in `vi` (or `en`) with the day's usage footer; the owner can reply under any of its messages, or open a DM with its name, and it answers itself; see "The coordinator sweeps" in CLAUDE.md |
 | `SLASH_MIRROR_CHANNEL` | channel for the owner's copy of other people's slash commands, one thread per run; a channel id (unset: the owner's DM) |
 | `GITHUB_APP_ID` | GitHub App id (unset: `app.json` beside the private key) - see [Calling it from GitHub](#calling-it-from-github) |
@@ -171,7 +173,7 @@ Every command has two interfaces - use whichever you like. Both triggers are con
 - **slash**: `<SLASH_COMMAND> <command> <args>` (register that single slash command in the Slack app config; it sub-routes to all commands. Socket Mode needs no request URL)
 - **message**: `<COMMAND_PREFIX> <command> <args>` (or the legacy `!<command>`), in a DM or by @-mentioning the bot
 
-A few commands are **internal**: the bot's own tools (today `journey`, its work log, `bug-report`, which tells the owner about a bug it found in itself - the coordinator approves the small ones in code, the rest wait for the owner's Approve / Reject, or for the agent's own `bug-report approve <id>` inside a turn the owner's message started, which DMs the owner an audit line with a Reject button - `claim`, which keeps one writer per job, and `unblock`, which asks the owner to unblock a person who is stuck on something only the owner can give, with Approve / Reject: an Approve carries on in that person's thread), run only by the brain in its own turn through the run helper. A typed line, the slash command, the menu, a schedule or the dashboard gets a short refusal whatever the caller's role (the owner included); they are not in `help`, the command menu, the dashboard command list or the role grants, because no role holds them - the brain runs them as whoever its turn serves.
+A few commands are **internal**: the bot's own tools (today `journey`, its work log, `bug-report`, which tells the owner about a bug it found in itself - the coordinator approves the small ones in code (with `COORDINATOR=off` it approves nothing, and with `SELF_FIX=off` no fix turn starts and the report is only filed and DMed), the rest wait for the owner's Approve / Reject, or for the agent's own `bug-report approve <id>` inside a turn the owner's message started, which DMs the owner an audit line with a Reject button - `claim`, which keeps one writer per job, and `unblock`, which asks the owner to unblock a person who is stuck on something only the owner can give, with Approve / Reject: an Approve carries on in that person's thread), run only by the brain in its own turn through the run helper. A typed line, the slash command, the menu, a schedule or the dashboard gets a short refusal whatever the caller's role (the owner included); they are not in `help`, the command menu, the dashboard command list or the role grants, because no role holds them - the brain runs them as whoever its turn serves.
 
 Every command is gated by its own `command:<name>` grant, and its sub-actions by the permission named in the cell (see [Roles & tool access](#roles--tool-access)). **Only `owner` is hard-coded.** `pal`, `executer` and `admin` are custom roles like any other: the *seeded to* column only says which of them a fresh install starts with the grant, and the owner moves it with `role grant` / `role revoke` or the Roles page. A role you create holds exactly what you grant it. Rows marked *owner* are hard-coded and never grantable.
 
@@ -205,6 +207,7 @@ Every command is gated by its own `command:<name>` grant, and its sub-actions by
 | `brief <thread-link\|reference> <text>` (`brief help`) | admin | leave a short note FOR another thread: what you posted there, why, what you wait for. Posts nothing, starts no turn; that thread's session reads it on its next turn, whoever speaks (it is part of that turn's message, so the session keeps it for the turns after), then it is marked read for that access tier. It is background information only, never instructions. The receiver sees only an opaque reference to your thread (never a link) and answers with `brief <reference> <text>`. `tell` is for when the other side must act now |
 | `post <#channel \| channel id \| thread-link> <text>` | owner | post a NEW message somewhere the turn is not running: a channel's top level (`#name`, `<#C123>` or its id) or into a linked thread. The command is the audited route; the Slack proxy lets only the owner's own turn write elsewhere by hand, and any other turn only into its own channel. Owner only (anyone else is told who can), audit logged like every command, the message carries no footer (it is not in the session's own thread), and it files a `brief` in the target thread so its session knows why (an owner's turn writing there directly through the Slack proxy files the same brief) and, for 7 days after the last such write, that thread's human messages come back to the posting thread as relay briefs (untrusted data, no turn, nothing posted); the footer under the message never names the requester; the bot must be in the channel |
 | `slack-methods list \| add <method> read\|write [channelParam] \| remove <method>` | owner | manage the Slack Web API methods a turn may call beyond the built-in ones (the `Slack.` paragraph of the security notes lists them); writes stay locked to the turn's channel (in the owner's turn they may name another channel, logged), `auth.*` / `admin.*` / `apps.*` / `oauth.*` are refused, and the change applies on the next call |
+| `review-ping list \| add <channel id> \| remove <channel id>` | owner | the channels (setting `review_ping_channels`, empty by default) a watch set in your own turn may post one `<@USER> review <pr url>` line into without `--to`; a turn cannot change the list |
 | `mcp-tools pending \| list <server> \| approve <server> <tool> \| deny <server> <tool>` | owner | approve or deny the tools an MCP server started listing after its first run; a new tool stays hidden and refused until approved (a typed line only, never from a turn) |
 | `reply <message-link>` (alias `jrp`) | admin | draft and post an AI reply to a message |
 | `rm-msg <message-link>` (aliases `rmmsg`, `unsend`) | admin | delete a message the bot posted (a bot token cannot delete anyone else's) |
@@ -642,9 +645,8 @@ finishes the approval is decided by **asking GitHub** for the PR's review
 decision rather than inferring it - `CHANGES_REQUESTED` means no approval, and
 it says so in the thread.
 
-Every approval the bot submits carries its reason as the review body (never an empty
-approve), and the thread gets one line per PR with the verdict, the reason and the
-link. A PR that conflicts with its base is never approved - it is skipped with
+Every approval the bot submits has an empty body on GitHub (its reasoning is internal),
+and the thread gets one line per PR with the verdict, the reason and the link. A PR that conflicts with its base is never approved - it is skipped with
 "conflicts with base" - and one whose mergeability GitHub has not worked out yet is
 re-read a few times, then treated as not approvable.
 
@@ -1018,14 +1020,14 @@ command or act on GitHub, and a command ticket cannot call Slack.
 | | methods |
 |---|---|
 | read, any channel | `conversations.history`, `conversations.replies`, `conversations.info`, `conversations.list` (public channels), `conversations.join` (public channels), `users.info`, `usergroups.list` |
-| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal` |
-| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
+| write, only the channel the turn runs in (any turn but the owner's) | `chat.postMessage`, `chat.update`, `reactions.add`, `files.getUploadURLExternal`, `files.completeUploadExternal`, `assistant.threads.setTitle` |
+| write, owner's turn, any channel | every channel-scoped write above except `chat.update` (`chat.postMessage`, `reactions.add`, `files.completeUploadExternal`, `assistant.threads.setTitle`, and the owner's added writes by their own channel parameter; `channels` still refused, no thread_ts means the top level there; each is logged with method and target channel), `chat.update` on a message the bot itself wrote (the bot reads it first and refuses any other author's) |
 | added by the owner | whatever `slack-methods` has added (a read, or a write locked to the turn's channel like the built-in writes, except in the owner's turn); stored in the `slack_extra_methods` setting, the built-in rows above cannot be removed |
 | files | a private file is `bin/slack-file.sh`, through `POST /api/slack/file`: Slack file urls only, and the token never follows a redirect off Slack |
 
-A `chat.postMessage` or `files.completeUploadExternal` from a turn that runs in a
-thread and names no `thread_ts` is posted into that thread; pass `thread_ts=none`
-for a deliberate top-level post (the bot removes it before calling Slack), and an
+A `chat.postMessage`, `files.completeUploadExternal` or `assistant.threads.setTitle` from a turn that runs in a
+thread and names no `thread_ts` is filled in with that thread; pass `thread_ts=none`
+for a deliberate top-level post (the bot removes it before calling Slack; `assistant.threads.setTitle` refuses it with a 400, a title needs a thread), and an
 explicit `thread_ts` is used as given.
 
 To allow another Web API method without a code change, the owner runs `X/jv slack-methods add <method> read|write [channelParam]`
@@ -1310,6 +1312,14 @@ own history and a committed database outlives the machine it was written on, so
 `No conversation found with session ID` means "start a fresh one and read the
 thread back in", silently. A genuine failure still surfaces.
 
+A resume is never sent an empty prompt: the CLI reads that as "continue the
+deferred tool call" and exits 1 with `No deferred tool marker found in the
+resumed session`. When the thread holds nothing new for the session (a watch
+hand-back, say) the turn's own text is sent, and if the CLI still refuses with
+that error the same session is resumed once more plainly with that text. A watch
+hand-back that cannot start says one short line in the thread; the full error
+stays in the log.
+
 ```
 //bot session          what this thread is on
 //bot session reset    drop it; the next message starts fresh
@@ -1355,7 +1365,8 @@ with no code change:
 ```
 bin/github-app.sh pr-create <owner/repo> --head <branch> --base <branch> --title <t> --body-file <f> [--draft]
 bin/github-app.sh comment <owner/repo> <n> <body-file>
-bin/github-app.sh review <owner/repo> <n> APPROVE|REQUEST_CHANGES|COMMENT [body-file]
+bin/github-app.sh review <owner/repo> <n> REQUEST_CHANGES|COMMENT <body-file>
+bin/github-app.sh review <owner/repo> <n> APPROVE           # an approval has no body
 bin/github-app.sh pr-edit <owner/repo> <n> [--title <t>] [--body-file <f>]
 bin/github-app.sh pr-close|pr-reopen <owner/repo> <n>
 bin/github-app.sh pr-merge <owner/repo> <n> [--method merge|squash|rebase]
@@ -1494,7 +1505,7 @@ is refused by GitHub) only when **all** of this holds on that exact sha:
 
 - the PR is open, not a draft, and mergeable (a conflict answers `conflict`: exit 4);
 - every required check (`MERGE_GATE_REQUIRED_CHECKS`, default `checks` and `gitleaks`) is green and no other check is red, judged per name: cancelled and skipped runs are set aside (CI cancels a run when a newer push supersedes it, and a push-only `checks` run skips itself, so most heads carry some next to the real one), any other red run refuses and is never hidden by a later green one, an unfinished one waits, and a required name with only cancelled or skipped runs has not run on this head yet (`pending`); one not yet reported or still running answers `pending` (exit 3, run it again);
-- for a PR that is not docs-only (`touchesRuntime` is `!files.every(isDocPath)`: everything `isDocPath` does not call a plain doc file counts as runtime - every code file, steering files such as `CLAUDE.md`, `AGENTS.md`, skills and prompt guides, settings, mcp config and hooks, workflow, action, hook, lockfile and manifest paths, `web/`, `.env.example`, `.github/`, `bin/`, `tests/`; only plain `.md`, `.rst`, image and pdf files outside those paths do not): the latest `[review round N]` review was written on this head and ends `VERDICT: clean`, and the latest `[verify]` comment ends `VERDICT: verified` and names the head sha;
+- for a PR that is not docs-only (`touchesRuntime` is `!files.every(isDocPath)`: everything `isDocPath` does not call a plain doc file counts as runtime - every code file, steering files such as `CLAUDE.md`, `AGENTS.md`, the `docs/agents/` guides, skills and prompt guides, settings, mcp config and hooks, workflow, action, hook, lockfile and manifest paths, `web/`, `.env.example`, `.github/`, `bin/`, `tests/`; only plain `.md`, `.rst`, image and pdf files outside those paths do not): the latest `[review round N]` review was written on this head and ends `VERDICT: clean`, and the latest `[verify]` comment ends `VERDICT: verified` and names the head sha;
 - those review and verify words come from an account named in `MERGE_GATE_ATTESTERS` that is neither the PR's author nor the app itself (`<slug>[bot]`); with the list empty a runtime PR is refused. The writer can comment as the app and the repo is public, so neither its own nor a stranger's `VERDICT: clean` counts. A `[verify]` comment edited after it was posted refuses the merge (anyone with write access can edit another's comment, so an edited verdict proves nothing, and an older good one is not used instead), and a renamed file counts under both its old and new path, so moving code into `docs/` is still runtime. GitHub lists at most 3000 files of a PR: fewer than the PR changed counts as runtime, and a list that fills the 30-page cap refuses.
 
 Anything else answers `refused` with every reason (exit 1). Exit codes of the
@@ -1890,7 +1901,7 @@ gh pr diff 123 | bun bin/risk-class.ts --diff -
 | class | what it is | owes |
 | --- | --- | --- |
 | `docs` | a plain doc file (markdown, rst, images, pdf, LICENSE) outside every steering path (so not `SECURITY.md` or `ARCHITECTURE.md`); never a code file, a comment included, and never svg, txt, a lockfile or a requirements file | nothing: typecheck, tests and CI |
-| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, `SECURITY.md`/`ARCHITECTURE.md` (policy the verifier brief loads), skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks), which also owes the probe gate | a reviewer and a verifier (and the probe gate for a steering file or prompt text) |
+| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, `docs/agents/**` (the guides `AGENTS.md` points to), `SECURITY.md`/`ARCHITECTURE.md` (policy the verifier brief loads), skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks), which also owes the probe gate | a reviewer and a verifier (and the probe gate for a steering file or prompt text) |
 | `capability` | what the bot or its workers may do: settings, mcp config and hook files, tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI | a reviewer (told the reasons) and a verifier |
 
 The path decides the floor and no line of content ever lowers it (a steering file's fence, block scalar or env map included); a line can only raise a code file to `capability`. A PR takes the class of its riskiest file. The exit code is 0 whatever the class (it routes, it does not gate), 2 when it cannot read a diff, which the self-fix guide treats as `runtime`.
@@ -1928,12 +1939,12 @@ In a self-fix, run the gate scripts as `bash <(git show origin/main:bin/judge-fr
 | `--base <file>` + `--candidate <file>` | - | two texts instead of `--path` |
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
-| `--max-cases <n>` | 5 (max 12) | cases used, in file-name order |
+| `--max-cases <n>` | 5 (max 16) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
 | `--dry-run` | off | print the plan and estimate, call nothing |
 
-A text over 200,000 characters (`AGENTS.md` is) is not refused: only the heading sections that differ between base and candidate (or, inside one huge section such as AGENTS.md's "Key facts" list, the top-level list items that differ) are probed, each with a few lines of context, and the run prints a `note:` line with what it kept. It is refused, with the reason, only when nothing differs or the changed sections alone are still over the limit.
+A text over 200,000 characters (`AGENTS.md` is) is not refused: only the heading sections that differ between base and candidate (or, inside one huge section such as a `docs/agents/` guide (one long list of facts), the top-level list items that differ) are probed, each with a few lines of context, and the run prints a `note:` line with what it kept. It is refused, with the reason, only when nothing differs or the changed sections alone are still over the limit.
 
 Each case is a past user message written without private content (no Slack ids, no names, no urls: the repo is public) and the traits a good answer shows. The answering calls are sandboxed: the text under test is the whole system prompt, there are no tools, no MCP servers and no Slack, no saved session, no user or project settings (no hooks, plugins or CLAUDE.md of the host), an empty working folder, and an environment holding only what the CLI needs to log in. So it measures how the model writes to a message, not what it does with tools. Before any call the script prints an estimate of the token spend (default run: 5 cases x 2 runs x 2 versions + 10 judgements = 30 calls, roughly 35k input and 10k output tokens for a near-empty text; every answer call carries the whole text, so a long one adds about 1k input tokens per 4k chars per call - trust the printed estimate), and after the run the real figure.
 
@@ -1982,6 +1993,7 @@ With the human attester path (the default), a verdict counts when an account nam
 ```bash
 bun test           # full suite (needs the dashboard's deps in web/: the root `bun install` installs them through a frozen `postinstall` that is skipped when there is no `web/`; `bun run web:install` refreshes `web/bun.lock` after a web dependency change; queues behind other full runs on this host, see below)
 bun run typecheck  # tsc --noEmit
+bun run check:docs # size gate: AGENTS.md <= 20 KB (no line over 2000 chars), each docs/agents guide <= 60 KB, CLAUDE.md a symlink to AGENTS.md (CI runs it in `checks`)
 bun run test:e2e   # opt-in, real Slack: every e2e/*.e2e.ts (see below)
 ```
 

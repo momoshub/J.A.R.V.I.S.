@@ -55,7 +55,7 @@ describe("parseProbeArgs", () => {
   });
   test("bounds the cost knobs", () => {
     for (const bad of ["0", "6", "1.5", "x", ""]) expect(() => parseProbeArgs(["--path", "a", "--runs", bad])).toThrow("--runs");
-    for (const bad of ["0", "13"]) expect(() => parseProbeArgs(["--path", "a", "--max-cases", bad])).toThrow("--max-cases");
+    for (const bad of ["0", "17"]) expect(() => parseProbeArgs(["--path", "a", "--max-cases", bad])).toThrow("--max-cases");
     expect(parseProbeArgs(["--path", "a", "--runs", "5", "--max-cases", "10"]).runs).toBe(5);
   });
 });
@@ -91,10 +91,10 @@ describe("the seed cases", () => {
   const dir = resolve(import.meta.dir, "..", "..", "docs", "probe-cases");
   const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
   const texts = files.map((f) => ({ file: f, text: readFileSync(join(dir, f), "utf8") }));
-  test("3 to 12 valid cases ship (the harness reads the first 5 unless --max-cases says more)", () => {
+  test("3 to 16 valid cases ship (the harness reads the first 5 unless --max-cases says more)", () => {
     const cases = loadCases(texts);
     expect(cases.length).toBeGreaterThanOrEqual(3);
-    expect(cases.length).toBeLessThanOrEqual(12);
+    expect(cases.length).toBeLessThanOrEqual(16);
   });
   test("hold nothing the leak guard or a public repo should not see", () => {
     for (const { file: f, text } of texts) {

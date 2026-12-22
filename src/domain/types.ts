@@ -50,6 +50,8 @@ export type PromptMessage = {
   readonly content: string;
   /** Slack id of who sent a user turn, so transcripts can attribute + tag them. */
   readonly speakerId?: string;
+  /** Display name of `speakerId` when Slack (or the users table) knew it; the transcript prints `id:Name`, the bare id otherwise. */
+  readonly speakerName?: string;
   /** The turn came from an allowlisted bot posting for `speakerId` (a person's user token), not from the person. */
   readonly viaBot?: boolean;
 };

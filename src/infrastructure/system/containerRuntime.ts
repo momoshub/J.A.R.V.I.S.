@@ -10,11 +10,15 @@
  *  - a host service on loopback is NOT reachable from the VM, one on 0.0.0.0 IS (also through the LAN
  *    address): the broker therefore binds the gateway address alone.
  *  - the gateway address can vanish from every host interface while the keeper still runs (Bun then says "port in
- *    use"): a failed bind recycles the keeper and reads the network again before it gives up.
+ *    use", which is misleading: the address is simply not there). So the runtime checks the host's interfaces
+ *    (`os.networkInterfaces()`) before it binds, and when the address is missing it recycles the keeper and, if that does
+ *    not bring the bridge back, deletes and recreates the network with the same subnet. Only a still-missing address fails
+ *    closed, saying so; a bind that fails while the address IS there is a port really taken, and says that.
  *  - killing the `container run` client does not stop the VM: a turn is stopped by name (`killTurn`),
  *    and VMs left by a crashed bot are reaped at start (`reap`).
  */
 import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { CONTAINER_USER } from "../../domain/turnSandbox.ts";
 import { startBroker, type BrokerServer } from "./containerBroker.ts";
@@ -39,6 +43,10 @@ export type ContainerRuntimeConfig = {
   /** For tests. */
   exec?: Exec;
   startBroker?: typeof startBroker;
+  /** The addresses on the host's interfaces (default: `os.networkInterfaces()`). */
+  hostAddresses?: () => string[];
+  /** How long a missing gateway address gets to show up after the keeper or network was (re)started, ms. */
+  settleMs?: number;
 };
 
 export const KEEPER_NAME = "jarvis-turn-keeper";
@@ -61,9 +69,14 @@ export const parseNetwork = (stdout: string): Gateway | string => {
   }
 };
 
+/** Every address on the host's interfaces. */
+export const hostInterfaceAddresses = (): string[] => Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((i) => i.address));
+
 export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
   const exec = config.exec ?? defaultExec;
   const serve = config.startBroker ?? startBroker;
+  const hostAddresses = config.hostAddresses ?? hostInterfaceAddresses;
+  const settleMs = config.settleMs ?? 3000;
   let broker: BrokerServer | undefined;
   let url: string | undefined;
   let pending: Promise<string> | undefined;
@@ -118,23 +131,44 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
     };
     const bind = (g: Gateway): BrokerServer => serve({ hostname: g.gateway, port: config.brokerPort, dashboardPort: config.dashboardPort, subnet: g.subnet });
     const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+    /** The gateway address on a host interface, given a moment to appear. */
+    const onHost = async (gateway: string): Promise<boolean> => {
+      for (let waited = 0; ; waited += 250) {
+        if (hostAddresses().includes(gateway)) return true;
+        if (waited >= settleMs) return false;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    };
     if (!(await keeperRunning())) await startKeeper();
     let parsed = await readNetwork();
+    // a running keeper does not prove the gateway address is on a host interface: the bridge can vanish while it lives
+    if (!(await onHost(parsed.gateway))) {
+      broker?.stop();
+      broker = undefined;
+      await startKeeper();
+      parsed = await readNetwork();
+      if (!(await onHost(parsed.gateway))) {
+        // the recycle did not bring the bridge back: rebuild the network itself, same subnet
+        await exec([config.bin, "rm", "--force", KEEPER_NAME]);
+        const gone = await exec([config.bin, "network", "delete", config.network]);
+        if (gone.code !== 0) throw new Error(`the gateway ${parsed.gateway} of ${config.network} is on no host interface, and the network could not be deleted to rebuild it: ${gone.stderr.trim().slice(0, 200)}`);
+        const made = await exec([config.bin, "network", "create", "--internal", "--subnet", parsed.subnet, config.network]);
+        if (made.code !== 0) throw new Error(`the gateway ${parsed.gateway} of ${config.network} is on no host interface, and the network could not be recreated: ${made.stderr.trim().slice(0, 200)}`);
+        await startKeeper();
+        parsed = await readNetwork();
+        if (!(await onHost(parsed.gateway))) {
+          throw new Error(`the gateway address ${parsed.gateway} of ${config.network} is on no host interface, also after recycling the keeper and recreating the network (the bridge did not come back)`);
+        }
+      }
+    }
     if (!broker || broker.hostname !== parsed.gateway) {
       broker?.stop();
       broker = undefined;
       try {
         broker = bind(parsed);
-      } catch (first) {
-        // a running keeper does not prove the gateway address is on a host interface: it can vanish while the keeper lives
-        // (Bun then reports a misleading "port in use"). Recycle the keeper, read the network again and bind once more.
-        await startKeeper();
-        parsed = await readNetwork();
-        try {
-          broker = bind(parsed);
-        } catch (second) {
-          throw new Error(`could not bind the broker on ${parsed.gateway}:${config.brokerPort} (also after recycling the keeper): ${reason(second)} (first try: ${reason(first)})`);
-        }
+      } catch (e) {
+        // the address is on a host interface (checked above), so the port is the problem
+        throw new Error(`could not bind the broker on ${parsed.gateway}:${config.brokerPort}: the address is on a host interface, so the port is probably taken by another process: ${reason(e)}`);
       }
     }
     const target = `http://${parsed.gateway}:${config.brokerPort}`;

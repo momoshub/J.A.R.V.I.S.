@@ -11,6 +11,7 @@ import {
   ago,
   cleanLine,
   helpText,
+  isDayThread,
   isStatus,
   journeyLine,
   parseFlags,
@@ -18,6 +19,7 @@ import {
   parseProgress,
   sinceCutoff,
   statusEmoji,
+  threadOfLink,
   tokenize,
   type JourneyFlags,
   type JourneyStatus,
@@ -68,8 +70,8 @@ export const JOURNEY_COMMANDS: readonly CommandDef[] = [
     internal: true,
     minRole: "pal",
     ownHelp: true,
-    usage: "add <title> [--area X] [--now ...] | update <id> [--status S] [--progress N] [--now ...] [--next ...] [--pr url] [--note ...] | done <id> | drop <id> | list [status] [--since 7d] | show <id> | help",
-    summary: "my own record of work I did, am doing, or will do: add, update, done, drop, list, show",
+    usage: "add <title> [--area X] [--now ...] | move <id> [--thread link] | update <id> [--status S] [--progress N] [--now ...] [--next ...] [--pr url] [--note ...] | done <id> | drop <id> | list [status] [--since 7d] | show <id> | help",
+    summary: "my own record of work I did, am doing, or will do: add, update, move, done, drop, list, show",
     run: async ({ deps, actor, rest, prefix, threadTs, channelId }) => {
       if (!deps.journeys) return "I have nowhere to keep journeys right now.";
       const repo = deps.journeys;
@@ -167,6 +169,25 @@ export const JOURNEY_COMMANDS: readonly CommandDef[] = [
         const j = repo.update(id, patch, now, actor.slackId);
         if (!j) return `There is no journey #${id}. \`${prefix} journey list\``;
         return `${statusEmoji(j.status)} #${j.id} *${j.title}* - ${j.status}${j.status === "done" || j.status === "dropped" ? "" : ` ${j.progress}%`}`;
+      }
+
+      if (sub === "move") {
+        // The work moved to another thread: run in the new one, so staleness and watches follow it.
+        const id = parseId(flags.words[0]);
+        if (id === undefined) return `Which one? \`${prefix} journey move <id>\`, run in the thread the work moved to.`;
+        if (flags.error) return `${flags.error}. \`${prefix} journey help\``;
+        const named = flags.thread === undefined ? undefined : threadOfLink(flags.thread);
+        if (flags.thread !== undefined && !named) return "`--thread` is the Slack link of the thread the work moved to.";
+        const to = named ?? (threadTs ? { channelId, threadTs, permalink: "" } : undefined);
+        if (!to) return `\`${prefix} journey move\` links the thread it is run in, or the one \`--thread <link>\` names: run it in the thread the work moved to.`;
+        if (isDayThread(to.threadTs)) return "That is not a thread anyone writes in; name the thread the work moved to with `--thread <link>`.";
+        const before = repo.get(id);
+        if (!before) return `There is no journey #${id}. \`${prefix} journey list\``;
+        if (before.channelId === to.channelId && before.threadTs === to.threadTs) return `#${id} is already linked to that thread.`;
+        const link = to.permalink || ((deps.slack?.permalink ? await deps.slack.permalink(to.channelId, to.threadTs).catch(logAndIgnore("journey permalink")) : undefined) ?? "");
+        const j = repo.move(id, { channelId: to.channelId, threadTs: to.threadTs, permalink: link }, now, actor.slackId);
+        if (!j) return `There is no journey #${id}. \`${prefix} journey list\``;
+        return `${statusEmoji(j.status)} #${j.id} *${j.title}* now follows that thread.`;
       }
 
       return `I do not know \`${sub}\`. \`${prefix} journey help\``;
