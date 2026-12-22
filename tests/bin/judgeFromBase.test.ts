@@ -53,6 +53,54 @@ describe("bin/judge-from-base.sh", () => {
     expect(r.err).toContain("pinned");
   });
 
+  describe("cases the PR adds", () => {
+    // the judge lists the case folder it was given, so the test sees which files, and what is in them
+    const lister = 'import { readdirSync, readFileSync } from "node:fs"; const d = process.argv[process.argv.indexOf("--cases") + 1]!; for (const f of readdirSync(d).sort()) console.log(f, readFileSync(`${d}/${f}`, "utf8").trim());\n';
+    beforeEach(() => {
+      writeFileSync(join(repo, "docs/probe-cases", "01.json"), '{"id":"one"}');
+      git("add", "-A");
+      git("commit", "-q", "-m", "base2");
+      git("tag", "-f", "base");
+      git("checkout", "-q", "-b", "pr");
+    });
+    // the lister is a PR edit too: the run must still use the base's judge, so give the base the lister
+    const baseLister = () => {
+      git("checkout", "-q", "main");
+      writeFileSync(join(repo, "bin", "probe-harness.ts"), lister);
+      git("commit", "-qam", "lister");
+      git("tag", "-f", "base");
+      git("checkout", "-q", "pr");
+      git("rebase", "-q", "main");
+    };
+    test("a case the PR adds is in the folder, so --case can find it", () => {
+      baseLister();
+      writeFileSync(join(repo, "docs/probe-cases", "zz-new.json"), '{"id":"zz-new"}');
+      git("add", "-A");
+      git("commit", "-q", "-m", "add case");
+      const out = run("probe-harness", "--case", "zz-new").out;
+      expect(out).toContain('zz-new.json {"id":"zz-new"}');
+      expect(out).toContain('01.json {"id":"one"}');
+    });
+    test("a case the PR modifies is still read from the base", () => {
+      baseLister();
+      writeFileSync(join(repo, "docs/probe-cases", "01.json"), '{"id":"one","edited":1}');
+      git("commit", "-qam", "edit case");
+      const out = run("probe-harness").out;
+      expect(out).toContain('01.json {"id":"one"}');
+      expect(out).not.toContain("edited");
+    });
+    test("an added file carrying a base case's id does not override it", () => {
+      baseLister();
+      writeFileSync(join(repo, "docs/probe-cases", "99-shadow.json"), '{"id":"one","shadow":1}');
+      git("add", "-A");
+      git("commit", "-q", "-m", "shadow");
+      const r = run("probe-harness");
+      expect(r.out).toContain('01.json {"id":"one"}');
+      expect(r.out).not.toContain("shadow");
+      expect(r.err).toContain("id one is a base case");
+    });
+  });
+
   test("--ledger is refused like --cases", () => {
     const r = run("probe-harness", "--path", "g.md", "--ledger", "/tmp/fresh.jsonl");
     expect(r.code).toBe(2);
