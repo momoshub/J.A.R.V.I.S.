@@ -50,6 +50,12 @@ describe("shouldHandleDm", () => {
   test("accepts a plain human DM", () => {
     expect(shouldHandleDm(base)).toBe(true);
   });
+  test("a forward with no typed line is still a message to answer, an empty one is not", () => {
+    const fwd = { ...base, text: "", attachments: [{ is_share: true, text: "disk full on db-2" }] };
+    expect(shouldHandleDm(fwd)).toBe(true);
+    expect(shouldHandleDm({ ...fwd, attachments: [{ is_share: true }] })).toBe(false);
+    expect(shouldHandleDm({ ...fwd, attachments: [{ text: "a plain attachment" }] })).toBe(false);
+  });
   test("rejects bot echoes and subtypes (loop protection)", () => {
     expect(shouldHandleDm({ ...base, bot_id: "B1" })).toBe(false);
     expect(shouldHandleDm({ ...base, subtype: "message_changed" })).toBe(false);
