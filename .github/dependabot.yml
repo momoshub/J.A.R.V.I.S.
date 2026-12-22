@@ -1,5 +1,6 @@
 # Weekly dependency PRs, grouped so a week is one PR per ecosystem and not one per package. The bot
-# only opens PRs; they go through the same review, CI and merge gate as any other change.
+# only opens PRs. They stay red (the gitleaks job needs LEAK_NAMES_TOML, which Dependabot PRs only get
+# as a Dependabot secret) until the owner adds that secret under Settings > Secrets > Dependabot.
 version: 2
 updates:
   - package-ecosystem: bun
