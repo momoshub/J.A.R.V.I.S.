@@ -46,6 +46,8 @@ const CLASSIFIED: Record<string, { kind: Kind; starts: number; why: string }> = 
   "infrastructure/slack/appShared.ts": { kind: "types", starts: 0, why: "the adapter's Deps type, which names ToolPolicy" },
   "application/ports.ts": { kind: "types", starts: 0, why: "the LlmPort type" },
   "application/commands/shared.ts": { kind: "types", starts: 0, why: "CommandDeps types" },
+  "application/taskTuning.ts": { kind: "types", starts: 0, why: "lays a task's model and effort over a policy; starts nothing" },
+  "domain/taskTuning.ts": { kind: "types", starts: 0, why: "the task table and the ToolPolicy type it tunes" },
   "domain/toolPolicy.ts": { kind: "types", starts: 0, why: "the ToolPolicy type and builders" },
 };
 

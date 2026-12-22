@@ -347,6 +347,8 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
           return Response.json(app.adapterView());
         case "/api/identity":
           return Response.json(app.identity());
+        case "/api/tasks":
+          return Response.json(app.tasks());
         case "/api/commands":
           return Response.json(app.commands());
         case "/api/command-log":
@@ -474,6 +476,8 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
             thinkingLabels: body.thinkingLabels,
             prompt: body.prompt,
           }));
+        case "/api/tasks":
+          return reply(app.saveTask(body.id, body.model, body.effort));
         case "/api/prompt/reset":
           app.resetPrompt();
           return ok();

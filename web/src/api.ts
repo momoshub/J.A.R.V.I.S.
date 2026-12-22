@@ -134,6 +134,9 @@ export type Identity = {
   usingDefault: boolean;
   defaultPersona: string;
 };
+/** One task's pinned model and effort (`/api/tasks`); "" = not set. */
+export type TaskSetting = { id: string; summary: string; model: string; effort: string };
+export type Tasks = { efforts: string[]; tasks: TaskSetting[] };
 /** What the bot's DB holds for a Slack channel (`/api/memory/channels`); a channel with no row has nothing stored. */
 export type MemoryChannel = { channelId: string; count: number; lastAt: number };
 /** The same per thread (`/api/memory/threads`), keyed by the thread root's ts. */

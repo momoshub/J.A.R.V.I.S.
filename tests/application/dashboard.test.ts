@@ -197,6 +197,25 @@ describe("dashboard use cases", () => {
     expect(app.identity().usingDefault).toBe(true);
   });
 
+  test("tasks lists every task with what is pinned; saveTask validates and blank clears", () => {
+    const { app, settings } = ports();
+    const row = (id: string) => app.tasks().tasks.find((t) => t.id === id);
+    expect(app.tasks().efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(row("quick-review")).toMatchObject({ model: "", effort: "" });
+    expect(row("chat")).toBeDefined();
+    expect(app.saveTask("quick-review", " opus ", "high")).toEqual({ ok: true, value: null });
+    expect(settings.get("task_model:quick-review")).toBe("opus");
+    expect(row("quick-review")).toMatchObject({ model: "opus", effort: "high" });
+    // unknown task, flag-looking model, unknown effort: refused, nothing changes
+    expect(app.saveTask("nope", "opus", "high").ok).toBe(false);
+    expect(app.saveTask("quick-review", "--dangerous", "high").ok).toBe(false);
+    expect(app.saveTask("quick-review", "opus", "ultra").ok).toBe(false);
+    expect(row("quick-review")).toMatchObject({ model: "opus", effort: "high" });
+    expect(app.saveTask("quick-review", "", "").ok).toBe(true);
+    expect(settings.has("task_model:quick-review")).toBe(false);
+    expect(settings.has("task_effort:quick-review")).toBe(false);
+  });
+
   test("toggleCommand keeps the disabled list as csv", () => {
     const { app, settings } = ports();
     expect(app.toggleCommand("", false).ok).toBe(false);

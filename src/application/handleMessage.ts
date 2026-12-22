@@ -26,6 +26,7 @@ import { adapterRules } from "../domain/adapter.ts";
 import { hasContent } from "../domain/mentions.ts";
 import type { Clock, LlmPort, LlmStreamSink, LlmUsage } from "./ports.ts";
 import type { PromptContext, PromptMessage, StoredMessage, UserRole } from "../domain/types.ts";
+import { tuningOf } from "./taskTuning.ts";
 import { mayUseOrca, type ToolPolicy } from "../domain/toolPolicy.ts";
 import { PERM, type PermissionInfo } from "../domain/permissions.ts";
 import type { RoleRepo } from "../infrastructure/db/roleRepo.ts";
@@ -593,7 +594,12 @@ const runTurn = async (
   const book = deps.roles ?? seededBook();
   const builtPolicy = deps.toolPolicy?.(turnRole, inbound.channelId);
   const rolePolicy = builtPolicy && playground ? { ...builtPolicy, requireContainer: true } : builtPolicy;
-  const policy = rolePolicy && inbound.model ? { ...rolePolicy, model: inbound.model } : rolePolicy;
+  const chatTuning = tuningOf(deps.settings, "chat");
+  // The chat task's model is the floor: a role or channel model (already in the policy) and an explicit per-message model win over it.
+  const tunedChat = rolePolicy
+    ? { ...rolePolicy, ...(rolePolicy.model || !chatTuning.model ? {} : { model: chatTuning.model }), ...(chatTuning.effort ? { effort: chatTuning.effort } : {}) }
+    : rolePolicy;
+  const policy = tunedChat && inbound.model ? { ...tunedChat, model: inbound.model } : tunedChat;
   const promptOptions: Parameters<typeof buildSystemPromptParts>[0] = {
     botName: ctx.botName,
     base: ctx.base,
