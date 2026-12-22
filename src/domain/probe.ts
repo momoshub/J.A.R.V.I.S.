@@ -32,6 +32,8 @@ export type ProbeOptions = {
   readonly casesDir: string;
   readonly runs: number;
   readonly maxCases: number;
+  /** Only these case ids (a PR's own case, `--case`, repeatable); empty = the first `maxCases` in file-name order. */
+  readonly caseIds: readonly string[];
   readonly model: string;
   readonly judgeModel: string;
   readonly out?: string;
@@ -63,6 +65,7 @@ export const PROBE_USAGE = `usage: bun bin/probe-harness.ts (--path <file> [--ba
   --cases <dir>        replay cases, one JSON file each (default ${DEFAULT_CASES_DIR})
   --runs <n>           runs per case and version, 1-${MAX_RUNS} (default ${DEFAULT_RUNS})
   --max-cases <n>      cases to use, 1-${HARD_MAX_CASES} (default ${DEFAULT_MAX_CASES}), in file-name order
+  --case <id>          use only the case with this id (repeatable; the cheap probe of the one case a PR adds; --max-cases is ignored)
   --model <name>       model that answers the cases (default ${DEFAULT_MODEL})
   --judge-model <name> model that compares the answers (default ${DEFAULT_JUDGE_MODEL})
   --out <file>         report file (default probe-<UTC stamp>.md in the system temp folder)
@@ -84,6 +87,7 @@ export const parseProbeArgs = (argv: readonly string[]): ProbeOptions => {
     casesDir: DEFAULT_CASES_DIR,
     runs: DEFAULT_RUNS,
     maxCases: DEFAULT_MAX_CASES,
+    caseIds: [],
     model: DEFAULT_MODEL,
     judgeModel: DEFAULT_JUDGE_MODEL,
     extendRounds: 0,
@@ -105,6 +109,7 @@ export const parseProbeArgs = (argv: readonly string[]): ProbeOptions => {
       case "--cases": opts.casesDir = value(); break;
       case "--runs": opts.runs = intIn(flag, value(), 1, MAX_RUNS); break;
       case "--max-cases": opts.maxCases = intIn(flag, value(), 1, HARD_MAX_CASES); break;
+      case "--case": opts.caseIds = [...opts.caseIds, value()]; break;
       case "--model": opts.model = value(); break;
       case "--judge-model": opts.judgeModel = value(); break;
       case "--out": opts.out = value(); break;

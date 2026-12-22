@@ -54,7 +54,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(agentRules).not.toContain("worker-start --run <runId> --spec-file <brief> --task-title <short> --worktree path:$BOT_WORKER_HOME-writer --agent claude --model \"$BOT_WORKER_MODEL\"");
   });
 
-  test("docs and tests move with the code, and prompt text goes through the probe gate", () => {
+  test("docs and tests move with the code, the probe report is advisory and a behaviour change adds one probe case", () => {
     expect(rules).toContain("docs and tests move with the code, in the same branch and PR, never as a follow-up");
     expect(rules).toContain("`CLAUDE.md`");
     // the area's entry lives in its guide, never in the size-capped index
@@ -65,6 +65,12 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("no doc change: internal only");
     expect(rules).toContain("bin/judge-from-base.sh) probe-harness --path <file> --base-ref origin/main");
     expect(rules).toContain("docs/probe-cases/");
+    expect(rules).toContain("probe report (advisory, never a gate");
+    expect(rules).toContain("A loss does not block the merge and needs no ask to the owner");
+    expect(rules).toContain("adds ONE case in `docs/probe-cases/`");
+    expect(rules).toContain("--case <id>");
+    expect(rules).not.toContain("is rethought before the merge");
+    expect(rules).not.toContain("probe gate");
     expect(rules).toContain("the repo is public");
   });
 
@@ -151,10 +157,10 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
       expect(text).toContain("`docs` (plain doc files outside the steering paths) gets no reviewer");
       expect(text).not.toContain("prose and comments only");
     }
-    // the path decides: a steering file and prompt text in code owe the probe gate on top of the reviewer and the verifier, whatever their lines say
+    // the path decides: a steering file owes the reviewer and the verifier whatever its lines say; only a prompt guide or an adapter skill also owes the advisory probe report
     expect(STANDALONE_REVIEW_RULE).toContain("route by its class (never your own reading of the diff)");
     expect(STANDALONE_REVIEW_RULE).toContain("`runtime` and `capability` get a standalone reviewer agent and a verifier before you merge");
-    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) also owes the probe gate, and so does prompt text in code");
+    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) is at least `runtime`, and the system prompt source (`personality.ts` and the rule modules it imports, `promptGuides.ts` among them), a prompt guide or an adapter skill also owes the advisory probe report (AGENTS.md, ARCHITECTURE.md and any other `.ts` file do not)");
     expect(STANDALONE_REVIEW_RULE).not.toContain("`prompt`");
     expect(STANDALONE_REVIEW_RULE).not.toContain("no verifier");
     expect(STANDALONE_REVIEW_RULE).toContain("A mixed PR counts as its highest class, a failed script as `runtime`");

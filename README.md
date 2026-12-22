@@ -1892,7 +1892,7 @@ Identity and learnings are stored in the DB and applied on the next reply - no r
 A self-fix PR is reviewed by risk, and the risk is read off what the diff can change, not off the folder it sits in. `bin/risk-class.ts` classifies the diff of a worktree (the merge base with `origin/main` to the working tree, plus untracked files) or a unified diff you hand it:
 
 ```bash
-bun bin/risk-class.ts                       # text: class, reviewer / verifier / probe gate, one line per file
+bun bin/risk-class.ts                       # text: class, reviewer / verifier / probe report (advisory), one line per file
 bun bin/risk-class.ts --json                # the whole report with the reasons
 bun bin/risk-class.ts --base origin/main    # the default base
 gh pr diff 123 | bun bin/risk-class.ts --diff -
@@ -1901,7 +1901,7 @@ gh pr diff 123 | bun bin/risk-class.ts --diff -
 | class | what it is | owes |
 | --- | --- | --- |
 | `docs` | a plain doc file (markdown, rst, images, pdf, LICENSE) outside every steering path (so not `SECURITY.md` or `ARCHITECTURE.md`); never a code file, a comment included, and never svg, txt, a lockfile or a requirements file | nothing: typecheck, tests and CI |
-| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, `docs/agents/**` (the guides `AGENTS.md` points to), `SECURITY.md`/`ARCHITECTURE.md` (policy the verifier brief loads), skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks), which also owes the probe gate | a reviewer and a verifier (and the probe gate for a steering file or prompt text) |
+| `runtime` | everything else: any code file, tests, config, anything the script does not recognise, and every steering file (`CLAUDE.md`/`AGENTS.md`, `docs/agents/**` (the guides `AGENTS.md` points to), `SECURITY.md`/`ARCHITECTURE.md` (policy the verifier brief loads), skills, prompt guides, adapter skills, probe cases, `.claude/`, settings, mcp config, hooks) | a reviewer and a verifier (and the advisory probe report for the system prompt source, a prompt guide or an adapter skill; AGENTS.md, ARCHITECTURE.md and any other `.ts` file do not owe it) |
 | `capability` | what the bot or its workers may do: settings, mcp config and hook files, tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI | a reviewer (told the reasons) and a verifier |
 
 The path decides the floor and no line of content ever lowers it (a steering file's fence, block scalar or env map included); a line can only raise a code file to `capability`. A PR takes the class of its riskiest file. The exit code is 0 whatever the class (it routes, it does not gate), 2 when it cannot read a diff, which the self-fix guide treats as `runtime`.
@@ -1920,7 +1920,7 @@ It also breaks the numbers down by risk class and counts the PRs the classifier 
 
 ## Probing a prompt or skill change
 
-A change to the system prompt, an adapter skill or a prompt guide changes what the model does, and a reader cannot see that in a diff. `bin/probe-harness.ts` runs the same replay cases on the text before and after the change and has a judge model compare the answers pairwise, after Harness2's Propose-Probe-Compose ([google-research/harness2](https://github.com/google-research/harness2)). It needs no ground truth: it compares behaviour.
+A change to the system prompt (`src/domain/personality.ts` and the rule modules it imports, `promptGuides.ts` among them), a prompt guide or an adapter skill changes what the model does, and a reader cannot see that in a diff. The probe is advisory, never a gate: its report is pasted in the PR body, a narrow loss does not block the merge or need the owner's ask (a handful of pairs flips on a rerun), and `AGENTS.md`, `ARCHITECTURE.md` and any other `.ts` file do not owe it. A PR that changes behaviour adds ONE case in `docs/probe-cases/` aimed at exactly that behaviour (see `docs/probe-cases/README.md`) and probes it alone with `--case <id>`. `bin/probe-harness.ts` runs the same replay cases on the text before and after the change and has a judge model compare the answers pairwise, after Harness2's Propose-Probe-Compose ([google-research/harness2](https://github.com/google-research/harness2)). It needs no ground truth: it compares behaviour.
 
 ```bash
 # a plain-text file as it is now against the same path on origin/main (a skill, a guide, an exported prompt - not a .ts module that builds one)
@@ -1939,6 +1939,7 @@ In a self-fix, run the gate scripts as `bash <(git show origin/main:bin/judge-fr
 | `--base <file>` + `--candidate <file>` | - | two texts instead of `--path` |
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
+| `--case <id>` | - | use only the case with this id (repeatable); `--max-cases` is then ignored |
 | `--max-cases <n>` | 5 (max 16) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
@@ -1948,7 +1949,7 @@ A text over 200,000 characters (`AGENTS.md` is) is not refused: only the heading
 
 Each case is a past user message written without private content (no Slack ids, no names, no urls: the repo is public) and the traits a good answer shows. The answering calls are sandboxed: the text under test is the whole system prompt, there are no tools, no MCP servers and no Slack, no saved session, no user or project settings (no hooks, plugins or CLAUDE.md of the host), an empty working folder, and an environment holding only what the CLI needs to log in. So it measures how the model writes to a message, not what it does with tools. Before any call the script prints an estimate of the token spend (default run: 5 cases x 2 runs x 2 versions + 10 judgements = 30 calls, roughly 35k input and 10k output tokens for a near-empty text; every answer call carries the whole text, so a long one adds about 1k input tokens per 4k chars per call - trust the printed estimate), and after the run the real figure.
 
-The report gives the totals (candidate wins, base wins, ties), a row per case, and what each version did in the judge's words for every pair that was not a tie. A handful of pairs is a signal, not a measurement: read the contrasts, and rerun with a higher `--runs` before a close call. Paste the report in the PR body of every docs, prompt-text or skill change (the `jarvis-source` skill step follows this PR: the skill lives in the DB). Add a case in `docs/probe-cases/` when a voice or behaviour rule keeps slipping.
+The report gives the totals (candidate wins, base wins, ties), a row per case, and what each version did in the judge's words for every pair that was not a tie. A handful of pairs is a signal, not a measurement: read the contrasts, and rerun with a higher `--runs` before a close call. Paste the report in the PR body of every prompt guide or adapter skill change (the `jarvis-source` skill step follows this PR: the skill lives in the DB). Add ONE case in `docs/probe-cases/` for each behaviour change, aimed at exactly that behaviour, and when a voice or behaviour rule keeps slipping.
 
 ## Briefing a verifier
 
