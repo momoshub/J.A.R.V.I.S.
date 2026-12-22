@@ -1,0 +1,20 @@
+# Weekly dependency PRs, grouped so a week is one PR per ecosystem and not one per package. The bot
+# only opens PRs; they go through the same review, CI and merge gate as any other change.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups:
+      bun-root: { patterns: ['*'] }
+  - package-ecosystem: bun
+    directory: /web
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups:
+      bun-web: { patterns: ['*'] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 2
