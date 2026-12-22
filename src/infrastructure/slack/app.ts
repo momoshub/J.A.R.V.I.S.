@@ -41,7 +41,7 @@ import { bookOf, commandLineOf, dispatchCommand } from "../../application/comman
 import { hasContent } from "../../domain/mentions.ts";
 import { createBotLoopGuard, isAcceptedBot } from "../../domain/acceptedBots.ts";
 import { textWithVoice } from "../../application/voiceTranscript.ts";
-import { withForwards, type RawAttachment } from "../../domain/forwardedMessage.ts";
+import { hasForward, withForwards, type RawAttachment } from "../../domain/forwardedMessage.ts";
 import { hasAudio } from "../../domain/voiceMessage.ts";
 import { couldFollowThread, followVerdict, isOneOnOneThread, isSpeech } from "../../domain/threadFollow.ts";
 import { gateRoute, takesOverBatch, gateSettings, GATE_CONTEXT_LINES, leastPrivilegedAuthor, type GateContextLine } from "../../domain/followGate.ts";
@@ -355,7 +355,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
       takesOverBatch({
         allowed: decideAccess(e.user, deps.ownerSlackId, deps.users.get).allowed,
         isCommand: commandLineOf(e.text, config.commandPrefix) !== undefined || reviewRequestIn(e.text) !== undefined,
-        hasText: hasContent(e.text),
+        hasText: hasContent(withForwards(e.text, e.attachments)),
       })
     ) {
       followGate.cancel({ channel: e.channel, threadTs: threadKeyOf(e) }, "tagged message");
@@ -602,7 +602,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
     const asPerson = !m.bot_id || viaBot;
     // Muted: nothing from a person gets through, tagged, followed or a DM
     // reply - and nothing is touched on the way, not even a retired card.
-    if (m.user && asPerson && isSpeech(m.subtype) && (m.text || hasAudio(m.files)) && mutedAway(deps.mutes, config.commandPrefix, m.channel, threadKeyOf(m), m.text ?? "")) {
+    if (m.user && asPerson && isSpeech(m.subtype) && (m.text || hasAudio(m.files) || hasForward(m.attachments)) && mutedAway(deps.mutes, config.commandPrefix, m.channel, threadKeyOf(m), m.text ?? "")) {
       log(`mute drop channel=${m.channel} thread=${threadKeyOf(m)} user=${m.user}`);
       return;
     }
@@ -733,7 +733,7 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
       // is the only sign the bot was addressed - which `respond` needs before a
       // spoken "review <pr>" may run. Only the bot's own tag counts, not every
       // DM. A thread reply in a DM comes through here too (never `following`).
-      ...(opensWithBotTag(m.text!, await deps.slack?.botUserId().catch(ignoreQuietly("bot user id lookup")))
+      ...(opensWithBotTag(m.text ?? "", await deps.slack?.botUserId().catch(ignoreQuietly("bot user id lookup")))
         ? { mentioned: true }
         : {}),
       say: say as Incoming["say"],

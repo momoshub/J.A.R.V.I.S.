@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FORWARD_BODY_CAP, FORWARD_MARKER, FORWARD_MAX, FORWARD_READ_NOTE, isForward, withForwards } from "../../src/domain/forwardedMessage.ts";
+import { FORWARD_BODY_CAP, FORWARD_MARKER, FORWARD_MAX, FORWARD_READ_NOTE, hasForward, isForward, withForwards } from "../../src/domain/forwardedMessage.ts";
 
 const alert = {
   is_share: true,
@@ -48,6 +48,33 @@ describe("withForwards", () => {
     const out = withForwards("x", many);
     expect(out).toContain(`item-${FORWARD_MAX - 1}`);
     expect(out).not.toContain(`item-${FORWARD_MAX}`);
+  });
+});
+
+describe("hasForward", () => {
+  test("only a forward with words counts", () => {
+    expect(hasForward([alert])).toBe(true);
+    expect(hasForward([{ is_share: true }])).toBe(false);
+    expect(hasForward([{ text: "plain" }])).toBe(false);
+    expect(hasForward()).toBe(false);
+  });
+  test("the author falls back to the subname when the name is empty", () => {
+    expect(withForwards("", [{ is_share: true, author_name: "", author_subname: "pat", text: "x" }])).toContain("from pat:");
+  });
+});
+
+describe("malformed attachments", () => {
+  test("null entries, wrong types and absurd nesting never throw and add nothing", () => {
+    const bad = JSON.parse('[null, 5, "x", {"is_share": true, "text": 7, "author_name": {}, "message_blocks": [null, {"message": 3}]}]');
+    expect(withForwards("hi", bad)).toBe("hi");
+    expect(hasForward(bad)).toBe(false);
+    expect(withForwards("hi", "not a list" as never)).toBe("hi");
+    let deep: Record<string, unknown> = { text: "bottom" };
+    for (let i = 0; i < 20000; i++) deep = { elements: [deep] };
+    expect(() => withForwards("hi", [{ is_share: true, message_blocks: [{ message: { blocks: [deep] } }] }])).not.toThrow();
+  });
+  test("a good forward next to a bad entry is still read", () => {
+    expect(withForwards("hi", [null as never, alert])).toContain("CPU above 90%");
   });
 });
 
