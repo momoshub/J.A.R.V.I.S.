@@ -148,13 +148,13 @@ no classes.
   review inbox channel and runs the quick review in it on the bot's own login
   (a request to the GitHub App arrives on its webhook and takes the same road,
   answered as the app; the approval is always the host account's, see
-  "Reviews that start by themselves" in CLAUDE.md; with `review_auto` off the
+  "Reviews that start by themselves" in `docs/agents/reviews.md`; with `review_auto` off the
   inbox only announces); `reviewRounds` follows every PR a quick review finished
   on (a row per PR in `review_rounds`: reviewed head, round, asker, identity,
   thread) and polls it once a minute: a new head that stays still for two minutes
   gets the next round by itself, in the same thread as the same asker,
   reviewing the delta since the last reviewed head; it stops on merge or close,
-  after the round cap and after an idle week (see "Review rounds" in CLAUDE.md); `orcaQuestions` reads the Orca mailbox of every Run a thread
+  after the round cap and after an idle week (see "Review rounds" in `docs/agents/reviews.md`); `orcaQuestions` reads the Orca mailbox of every Run a thread
   started a worker in (linked from the turn's tool trace as `worker-start`
   prints it, or by the writer claim bound to the dispatch) and hands each question a worker is still blocked on to that
   thread as a turn that answers it with `orca orchestration reply`, once per
@@ -267,7 +267,7 @@ no classes.
   reported in the digest. The `ticket` command checks them too: a claim held by its
   thread or on a key its report names means no fix PR from the ticket (it links the
   existing worker), otherwise its own fix takes a claim for the run that refuses any writer in the same thread, and keeps it (bound to the PR, ended by a 12 h bound or `claim release`) when the run opened a PR. A ticket run with a claim in flight is also denied `gh pr create` / `gh pr edit` / `github-app.sh pr-create` by its tool policy. See "The
-  coordinator sweeps" and "One writer per job" in CLAUDE.md.
+  coordinator sweeps" and "One writer per job" in `docs/agents/coordinator-journeys.md`.
 - **Followed threads: debounce and gate.** An untagged message in a thread the bot
   follows (the `asked` and `own-thread` routes; tagged messages, DMs, one-on-one
   threads and command lines skip all of this) is not a turn yet. `app.ts` hands it
@@ -283,7 +283,7 @@ no classes.
   alone. Like the other timers it holds no session and no queue slot while it waits,
   and `follow_gate=off` removes it.
 - **Muted threads.** `mute` (`commands/schedule.ts`, `db/muteRepo.ts`, table
-  `muted_threads`) turns the bot off for one thread. `mutedAway` in `slack/app.ts`
+  `muted_threads`) turns the bot off for one thread. `mutedAway` in `slack/appShared.ts`
   runs first in the `app_mention` and `message` listeners and again at the top of
   the handler (a gate batch buffered before the mute, a button press and a reaction
   arrive there): a muted thread's message that is not a known command is dropped
@@ -335,7 +335,7 @@ no classes.
   and a one-shot push credential, the reviewer and verifier a non-admin login that can only post reviews and comments, the app's private key and the merge live in the bot alone
   (the owner's by-hand steps to finish this are in the README, "Who merges"). The class of the change is read off the
   diff, not the folder (`bin/risk-class.ts`): `docs` (plain doc files outside the steering paths) need no reviewer; everything else gets a reviewer Orca worker and a
-  verifier, and the path decides, never a line: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, guides, adapter skills, settings, mcp config, hooks) is at least `runtime` and also owes the probe gate,
+  verifier, and the path decides, never a line: a steering file (CLAUDE.md, AGENTS.md, `docs/agents/**`, SECURITY.md, ARCHITECTURE.md, guides, adapter skills, settings, mcp config, hooks) is at least `runtime` and also owes the probe gate,
   `capability` changes (tools, commands, roles, tickets, permissions, network, credentials, process execution, dependencies, CI) are told to the reviewer; a mixed PR counts as its highest class. The reviewer reads it first, up to 3 rounds (each round is a real GitHub review, request changes or approve; fixes are pushes answered by a `[fix round N]` comment); `bin/reviewer-metrics.ts`
   measures it afterwards from the merged PRs (rounds, blockers, false positives, defects that got past a clean verdict). `bin/jarvis-restart.sh` returns at once (it detaches into its own session and prints its log path, `~/.jarvis/restart/restart.log`, which holds the outcome), and in that run it runs typecheck and tests, rebuilds the
   dashboard bundle, and only restarts when all three pass. Under the release supervisor
@@ -450,9 +450,9 @@ Concrete implementations of the seams and the transports.
 
 - `slack/gateway.ts` - the gateway's socket, writing envelopes to the inbox
 - `slack/inboxReceiver.ts` - the Bolt receiver that reads the inbox instead of a socket
-- `slack/app.ts` - Bolt listeners + slash commands mapping Slack events to `respond`
+- `slack/app.ts` - composition: the Bolt app, connection watchdog, follow gate and the mention/message/approval listeners mapping Slack events to `respond`; it re-exports the adapter's public API. The rest of the adapter lives beside it: `appShared.ts` (config/dependency types, `Incoming`, shared helpers such as `mutedAway`, `threadKeyOf`, `idleSession`), `handler.ts` (`createHandler`, the message intake), `kitListeners.ts` (`createKitListeners`, `retireOpenKit`), `credentialModals.ts` (2FA setup-key modal), `menuHandlers.ts` (command menu), `reactionHandlers.ts` (`reaction_added`), `threadFollow.ts` (`threadInfo`, `autoFollow`) and `slashCommands.ts`
 - `slack/statusMessage.ts` + `domain/statusSteps.ts` + `db/statusMessageRepo.ts` - the turn's tool steps as ONE separate message in the thread: posted at the first visible step, edited about once a second (trailing edit always lands, 429 waits retry-after), rendered as a title-only header `task_card` (a random one of the dashboard thinking labels, a new pick on every send, never the one just shown: `domain/thinkingLabels.ts`), one top-level `task_card` per step carrying `details` / `output` / `sources` rich_text (clipped and secret-scrubbed) and a last `context` line with the step count (no `plan` block: it folds the cards and Slack allows only one per message), capped to the running steps plus the last few finished, deleted 3 s after a clean turn or collapsed to its failed steps when a step failed; recorded in `status_messages` so a boot sweeps what a dead process left
-- `slack/stream.ts` (+ `domain/fences.ts`, which `toSlackMarkdown` also runs so a finished or one-shot `markdown` block gets the same fence fix) - bridges the `LlmStreamSink` onto Slack's `chatStream` (text and Block Kit fences only: tool steps go to the turn's status message instead;  a blocks chunk Slack refuses is written as its words and the stream carries on; a failed append, rollover stop or final stop makes `finish` answer false and `app.ts` rewrites the first message, or deletes the stream's messages and posts the full reply, so a streamed message is never left blank), falling back to a single post
+- `slack/stream.ts` (+ `domain/fences.ts`, which `toSlackMarkdown` also runs so a finished or one-shot `markdown` block gets the same fence fix) - bridges the `LlmStreamSink` onto Slack's `chatStream` (text and Block Kit fences only: tool steps go to the turn's status message instead;  a blocks chunk Slack refuses is written as its words and the stream carries on; a failed append, rollover stop or final stop makes `finish` answer false and `handler.ts` rewrites the first message, or deletes the stream's messages and posts the full reply, so a streamed message is never left blank), falling back to a single post
 - `slack/adminClient.ts` - `SlackAdminPort` over the Slack Web API; every post and edit carries the signed footer (`by` names the poster; `post` also takes a turn's usage, so an unwatched turn's reply shows the same usage line as a live one), falling back to bare text when Slack refuses the blocks
 - `slack/offlineAlarmClient.ts` - the offline alarm's scheduled-message calls
 - `inbox/inboxRepo.ts` - the inbox queue shared by both processes
@@ -476,7 +476,10 @@ Concrete implementations of the seams and the transports.
 ### Composition roots
 
 - `src/index.ts` - imports every layer, builds the graph, starts the Slack
-  listener (socket or inbox), the timers and the dashboard
+  listener (socket or inbox), the timers and the dashboard. Its wiring is
+  split into `buildLlm` / `buildRepos` (infrastructure) and the
+  `*Wiring`, `restartDrain` and `timers` modules in `src/application/`, which
+  are parts of the composition root and are called only from `index.ts`
 - `src/gateway.ts` - reads only `SLACK_APP_TOKEN` and the inbox path, on
   purpose, so a new bot setting can never stop the gateway from starting
 

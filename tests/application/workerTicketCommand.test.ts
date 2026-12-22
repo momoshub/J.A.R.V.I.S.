@@ -189,7 +189,7 @@ describe("worker-ticket renew", () => {
 });
 
 describe("who may set the run-bridge marker", () => {
-  test("only the composition root's /api/commands/run handler does, after redeeming a turn ticket", async () => {
+  test("only the dashboard wiring's /api/commands/run handler (built by the composition root) does, after redeeming a turn ticket", async () => {
     const hits: string[] = [];
     const walk = async (dir: string): Promise<void> => {
       for (const e of await readdir(dir, { withFileTypes: true })) {
@@ -199,8 +199,8 @@ describe("who may set the run-bridge marker", () => {
       }
     };
     await walk(join(import.meta.dir, "../../src"));
-    expect(hits).toEqual(["src/index.ts"]);
-    const index = await Bun.file(join(import.meta.dir, "../../src/index.ts")).text();
+    expect(hits).toEqual(["src/application/dashboardWiring.ts"]);
+    const index = await Bun.file(join(import.meta.dir, "../../src/application/dashboardWiring.ts")).text();
     const at = index.indexOf("fromBrainRun: true");
     expect(index.lastIndexOf("commandTickets.redeem(ticket)", at)).toBeGreaterThan(index.lastIndexOf("runCommand: async", at));
   });

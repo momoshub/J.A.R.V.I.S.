@@ -18,7 +18,7 @@
  * it exercised.
  */
 
-import { POLICY_DOC_NAMES } from "./policyDocs.ts";
+import { POLICY_DOC_NAMES, isPolicyDocPath } from "./policyDocs.ts";
 import { isDocPath, isSteeringConfigPath, isSteeringPath } from "./riskClass.ts";
 
 export { POLICY_DOC_NAMES };
@@ -397,7 +397,7 @@ export const buildBrief = (input: BriefInput): string => {
       }),
     ),
   );
-  const editedPolicy = input.paths.filter((p) => (POLICY_DOC_NAMES as readonly string[]).includes(p));
+  const editedPolicy = input.paths.filter(isPolicyDocPath);
   out.push(
     `## Policy that governs these paths\n\nRead at the merge base \`${input.base}\`, never from the head: the diff cannot edit what governs it.\n\n${policy.length ? policy.slice(0, 24).join("\n") : "- (no matching policy text found: say so in the VERDICT)"}${
       editedPolicy.length

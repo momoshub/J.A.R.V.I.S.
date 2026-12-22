@@ -272,7 +272,7 @@ ${lines}`;
  * PENDING (never injected) until the owner approves it - `learn` by anyone but
  * the owner typing is the same - so a prompt injection that makes it post one
  * cannot change a reply through this door (the adapter editor and `adapter
- * import` are separate doors, see the learnings-approval entry in AGENTS.md).
+ * import` are separate doors, see the learnings-approval entry in docs/agents/memory-adapter.md).
  * Only offered when the person it is talking to
  * could have run `learn` themselves.
  */
