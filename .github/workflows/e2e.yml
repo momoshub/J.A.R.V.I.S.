@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 15
     environment: e2e
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3 # same as the host and ci.yml; bump together
