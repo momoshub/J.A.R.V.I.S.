@@ -1451,6 +1451,68 @@ describe("createClaudeCliLlm.stream", () => {
     expect(final).toBe("the full answer\n\nreacted.");
   });
 
+  test("an answer restated after the react call is returned once, not twice", async () => {
+    // the duplicated-reply incident: answer + react in one message, then the same answer reworded as the closing
+    // message. The result event holds only the second copy, so the first was joined in front of it.
+    const se = (event: unknown) => ({ type: "stream_event", event });
+    const react = JSON.stringify({ command: "/Users/me/Workspaces/J.A.R.V.I.S./bin/slack-react.sh C1 1700000000.0001 fire" });
+    const first = "The deploy is green, the migration ran on both regions and the dashboard shows the new build since this morning.";
+    const second = "Deploy is green: the migration ran on both regions, and the dashboard now shows the new build since this morning.";
+    const events = [
+      se({ type: "message_start" }),
+      se({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+      se({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: first } }),
+      se({ type: "content_block_stop", index: 0 }),
+      se({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t1", name: "Bash" } }),
+      se({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: react } }),
+      se({ type: "content_block_stop", index: 1 }),
+      se({ type: "message_delta", delta: { stop_reason: "tool_use" } }),
+      se({ type: "message_stop" }),
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: false }] } },
+      se({ type: "message_start" }),
+      se({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+      se({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: second } }),
+      se({ type: "content_block_stop", index: 0 }),
+      se({ type: "message_delta", delta: { stop_reason: "end_turn" } }),
+      se({ type: "message_stop" }),
+      { type: "result", subtype: "success", result: second },
+    ];
+    const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
+    const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
+    expect(final).toBe(second);
+  });
+
+  test("a long answer before the react call is kept when the closing message is a short summary", async () => {
+    const se = (event: unknown) => ({ type: "stream_event", event });
+    const react = JSON.stringify({ command: "/Users/me/Workspaces/J.A.R.V.I.S./bin/slack-react.sh C1 1700000000.0001 fire" });
+    const first =
+      "Deploy report: us-east finished in 4 minutes and sg in 6, the migration ran on both regions, 2 alerts fired and cleared, ticket #431 tracks the slow query, next step is to rerun the backfill tomorrow.";
+    const second = "In short: the deploy is green and the migration ran on both regions.";
+    const events = [
+      se({ type: "message_start" }),
+      se({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+      se({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: first } }),
+      se({ type: "content_block_stop", index: 0 }),
+      se({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t1", name: "Bash" } }),
+      se({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: react } }),
+      se({ type: "content_block_stop", index: 1 }),
+      se({ type: "message_delta", delta: { stop_reason: "tool_use" } }),
+      se({ type: "message_stop" }),
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: false }] } },
+      se({ type: "message_start" }),
+      se({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+      se({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: second } }),
+      se({ type: "content_block_stop", index: 0 }),
+      se({ type: "message_delta", delta: { stop_reason: "end_turn" } }),
+      se({ type: "message_stop" }),
+      { type: "result", subtype: "success", result: second },
+    ];
+    const llm = createClaudeCliLlm({ binPath: fakeStreamBin(events) });
+    const final = await llm.stream!({ system: "s", messages: [{ role: "user", content: "hi" }] }, () => {});
+    expect(final).toContain(first);
+    expect(final).toContain(second);
+  });
+
   test("text before a react call that is chained with a real command is still dropped", async () => {
     const se = (event: unknown) => ({ type: "stream_event", event });
     const cmd = JSON.stringify({ command: "slack-react.sh C1 1.1 fire && rm -rf /tmp/x" });
