@@ -210,9 +210,44 @@ describe("the tick settles what code can, and says so in one digest message", ()
   });
 });
 
+describe("coordinator stop-rearm", () => {
+  test("the marked dispatch is left alone: its finished job stops nothing and says nothing, another dispatch's does", async () => {
+    const s = setup();
+    s.set.facts({ prs: ["merged"] });
+    s.set.lapsed([watch({ id: 4 })]);
+    s.coordinator.stopRearm("ctx_other");
+    await s.coordinator.tick();
+    expect(s.stopped).toEqual(["ctx_w1"]);
+    const t = setup();
+    t.set.facts({ prs: ["merged"] });
+    t.set.lapsed([watch({ id: 4 })]);
+    t.coordinator.stopRearm("ctx_w1");
+    await t.coordinator.tick();
+    expect(t.stopped).toEqual([]);
+    expect(t.posts).toEqual([]);
+  });
+});
+
+describe("coordinator stop-rearm during the facts read", () => {
+  test("a stop-rearm made while the job facts are read still leaves the worker alone", async () => {
+    const holder: { stop?: () => void } = {};
+    const s = setup(NOON, {
+      jobFacts: async () => {
+        holder.stop?.();
+        return { prs: ["merged"] };
+      },
+    });
+    holder.stop = () => s.coordinator.stopRearm("ctx_w1");
+    s.set.lapsed([watch({ id: 4 })]);
+    await s.coordinator.tick();
+    expect(s.stopped).toEqual([]);
+    expect(s.posts).toEqual([]);
+  });
+});
+
 describe("a lapsed worker watch whose work is done", () => {
   test("closes nothing new, and the idle worker is stopped so its dispatch settles", async () => {
-    for (const facts of [{ prs: ["merged" as const] }, { prs: ["closed" as const] }, { claimReleased: true }]) {
+    for (const facts of [{ prs: ["merged" as const] }, { prs: ["closed" as const] }, { journeyEnded: true }, { claimReleased: true }]) {
       const s = setup();
       s.set.facts(facts);
       s.set.lapsed([watch({ id: 4 })]);
@@ -990,6 +1025,24 @@ describe("writer claims on the tick", () => {
     expect(claims.live().map((c) => c.key)).toEqual(["bug:30", "bug:32"]);
     expect(asked).toEqual([["ctx_done", "ctx_running"]]);
     expect(s.posts[0]!.text).toContain("released the claim on bug:29: its worker ctx_done is gone");
+  });
+
+  test("a worker Orca says exited loses its claims and its lapsed watch is left to the other steps, in the same tick", async () => {
+    const db = new Database(":memory:");
+    migrate(db);
+    const claims = createWriterClaimRepo(db);
+    const s = setup(NOON, {
+      claims: { live: claims.live, release: (id, why) => claims.release(id, why, NOON), ended: async (ids) => new Set(ids.filter((d) => d === "ctx_w1")) },
+      watches: { waiting: () => [], lapsedSince: () => [watch({ id: 4 })] },
+      // the released claim would read as a finished job, and stop the (already exited) worker
+      jobFacts: async () => ({ claimReleased: true }),
+    });
+    take(claims, "bug:73", "ctx_w1");
+    await s.coordinator.tick();
+    expect(claims.live()).toEqual([]);
+    expect(claims.ofDispatch("ctx_w1")[0]).toMatchObject({ released: true, releasedWhy: "its worker is gone" });
+    expect(s.stopped).toEqual([]);
+    expect(s.posts.map((p) => p.text).join("\n")).not.toContain("closed for good");
   });
 
   test("Orca unreachable (the check throws) releases nothing and the tick goes on", async () => {

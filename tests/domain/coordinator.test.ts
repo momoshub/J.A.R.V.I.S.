@@ -181,6 +181,15 @@ describe("rearmPlan", () => {
   });
 });
 
+describe("jobDone: a done or dropped journey", () => {
+  test("counts as finished beside an open PR, after a merged or closed one, before a released claim", () => {
+    expect(jobDone({ journeyEnded: true })).toBe("journey-ended");
+    expect(jobDone({ journeyEnded: true, prs: ["open"] })).toBe("journey-ended");
+    expect(jobDone({ journeyEnded: true, prs: ["merged"] })).toBe("pr-merged");
+    expect(jobDone({ journeyEnded: true, claimReleased: true })).toBe("journey-ended");
+  });
+});
+
 describe("jobDone: a lapsed worker watch's job is finished", () => {
   test("a merged PR, a closed PR or a released claim", () => {
     expect(jobDone({ prs: ["merged"] })).toBe("pr-merged");
