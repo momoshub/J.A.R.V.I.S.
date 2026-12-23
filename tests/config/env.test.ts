@@ -29,6 +29,18 @@ describe("loadConfig: the merge gate's flow audit and app-only verdicts", () => 
   });
 });
 
+describe("loadConfig: the auto-compact point", () => {
+  test("defaults to 200k tokens, can be set, 0 means the CLI default, blank is the default, and out-of-range values are refused", () => {
+    expect(loadConfig(base).claudeAutocompactTokens).toBe(200_000);
+    expect(loadConfig({ ...base, CLAUDE_AUTOCOMPACT_TOKENS: "500000" }).claudeAutocompactTokens).toBe(500_000);
+    expect(loadConfig({ ...base, CLAUDE_AUTOCOMPACT_TOKENS: "0" }).claudeAutocompactTokens).toBe(0);
+    expect(loadConfig({ ...base, CLAUDE_AUTOCOMPACT_TOKENS: "" }).claudeAutocompactTokens).toBe(200_000);
+    expect(loadConfig({ ...base, CLAUDE_AUTOCOMPACT_TOKENS: "  " }).claudeAutocompactTokens).toBe(200_000);
+    expect(() => loadConfig({ ...base, CLAUDE_AUTOCOMPACT_TOKENS: "-1" })).toThrow("CLAUDE_AUTOCOMPACT_TOKENS");
+    expect(() => loadConfig({ ...base, CLAUDE_AUTOCOMPACT_TOKENS: "2000000" })).toThrow("CLAUDE_AUTOCOMPACT_TOKENS");
+  });
+});
+
 describe("loadConfig", () => {
   test("the release supervisor's source checkout and releases folder are unset by default and read from the env", () => {
     const c = loadConfig(base);

@@ -56,6 +56,7 @@ export const buildLlm = (
             }
           : {}),
         model: config.claudeModel,
+        autocompactTokens: config.claudeAutocompactTokens,
         skipPermissions: config.claudeSkipPermissions,
         cwd,
         timeoutMs: config.claudeTimeoutMs,

@@ -72,6 +72,8 @@ export type ClaudeCliConfig = {
   };
   /** Model alias or id passed as --model (e.g. "opus"). Omitted when undefined. */
   model?: string;
+  /** Context size at which a session auto-compacts (see `autocompactWindowEnv`). 0 or undefined: the CLI's default. */
+  autocompactTokens?: number;
   /** Pass --dangerously-skip-permissions for full tool access. Default true. */
   skipPermissions?: boolean;
   /** Working directory the CLI runs in (scopes tool access). */
@@ -648,6 +650,7 @@ const spawnClaude = (
   // The environment the turn would have had: in the container only an allow-list of it crosses.
   const turnEnvFull: Record<string, string | undefined> = {
     ...hostLoginEnv(useHostLogin, config.envPassthrough, !!ownerTicket),
+    ...autocompactWindowEnv(config.autocompactTokens),
     ...extraEnv,
     // A turn's proxy standing is its ticket (and its role), never a bare session: the wrapper must not mint one.
     ...(config.seatbelt ? { JARVIS_CLAUDE_BIN: config.binPath ?? "claude", SEATBELT_NO_SESSION: "1" } : {}),
@@ -834,6 +837,22 @@ const hostLoginEnv = (
   // The account's claude.ai connectors are never wanted in a bot turn.
   Object.assign(env, NO_CLAUDEAI_CONNECTORS_ENV);
   return env;
+};
+
+/** How far below its window the CLI (2.1.x) starts an auto-compaction; read from its bundle and checked against a real session. */
+const AUTOCOMPACT_BUFFER_TOKENS = 13_000;
+/** The CLI accepts a compaction window between these (it caps the value at the model's own window). */
+const AUTOCOMPACT_WINDOW_MIN = 100_000;
+const AUTOCOMPACT_WINDOW_MAX = 1_000_000;
+
+/**
+ * The env that makes a session auto-compact once it holds about `tokens`. The CLI takes a window, not a threshold
+ * (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), and compacts `AUTOCOMPACT_BUFFER_TOKENS` below it. For 0 or unset the variable is removed (undefined), so an inherited one never reaches the turn: the CLI's default.
+ */
+export const autocompactWindowEnv = (tokens: number | undefined): Record<string, string | undefined> => {
+  if (!tokens || tokens <= 0) return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined };
+  const window = Math.min(AUTOCOMPACT_WINDOW_MAX, Math.max(AUTOCOMPACT_WINDOW_MIN, Math.round(tokens) + AUTOCOMPACT_BUFFER_TOKENS));
+  return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) };
 };
 
 /** A result the CLI itself marks as a 401 - the one structured sign of a refused token. */
