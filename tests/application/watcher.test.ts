@@ -11,6 +11,7 @@ import {
   type Watcher,
 } from "../../src/application/watcher.ts";
 import { MAX_CONSECUTIVE_ERRORS, MAX_DEADLINE_MS } from "../../src/domain/watch.ts";
+import { DEADLINE_MARGIN_MS } from "../../src/domain/estimateWatch.ts";
 
 let db: DbClient;
 let watches: WatchRepo;
@@ -555,6 +556,82 @@ describe("watcher: CI gate rows", () => {
     await w.tick();
     expect(shell).toBe(0);
     expect(watches.get(1)?.state).toBe("failed");
+  });
+
+  test("an estimation watch that finds its worker moving is armed again with the new estimate, silently", async () => {
+    add({ check: "'bun' 'orca-worker-wait.ts' 'ctx_abc123' '--est=1800000' '--est-due=1' '--est-seen=-:0:0' '--respawns=0'" });
+    const w = build(async () => ({
+      code: 0,
+      output: "orca worker ctx_abc123 estimate-extended: alive with progress --est=900000 --est-due=99999999 --est-seen=abc1234:50:10 --respawns=0",
+    }));
+    now += EVERY;
+    await w.tick();
+    expect(said).toEqual([]);
+    expect(turns).toEqual([]);
+    const row = watches.get(1);
+    expect(row?.state).toBe("waiting");
+    expect(row?.check).toContain("'--est=900000'");
+    expect(row?.check).toContain("'ctx_abc123'");
+    expect(row?.nextAt).toBe(now + EVERY);
+  });
+
+  test("a renewal moves the deadline out past the next look, so the watch outlives it", async () => {
+    add({ deadlineAt: now + 3 * EVERY, check: "'bun' 'orca-worker-wait.ts' 'ctx_abc123' '--est=1800000' '--est-due=1' '--est-seen=-:0:0' '--respawns=0'" });
+    const dueAt = now + 5 * 3_600_000;
+    const w = build(async () => ({
+      code: 0,
+      output: `orca worker ctx_abc123 estimate-extended: alive with progress --est=900000 --est-due=${dueAt} --est-seen=abc1234:50:10 --respawns=0`,
+    }));
+    now += EVERY;
+    await w.tick();
+    expect(watches.get(1)?.deadlineAt).toBe(dueAt + DEADLINE_MARGIN_MS);
+    expect(watches.get(1)?.state).toBe("waiting");
+  });
+
+  test("a renewal never takes the deadline past the 30-day cap", async () => {
+    const row = add({ check: "'bun' 'x' 'ctx_abc123' '--est=1800000' '--est-due=1' '--est-seen=-:0:0' '--respawns=0'" });
+    const dueAt = now + 2 * MAX_DEADLINE_MS;
+    const w = build(async () => ({
+      code: 0,
+      output: `orca worker ctx_abc123 estimate-extended: x --est=900000 --est-due=${dueAt} --est-seen=-:0:0 --respawns=0`,
+    }));
+    now += EVERY;
+    await w.tick();
+    expect(watches.get(1)?.deadlineAt).toBe(row.createdAt + MAX_DEADLINE_MS);
+  });
+
+  test("a death with a respawn count is noted, and the successor's watch inherits it once", async () => {
+    add({ check: "bun orca-worker-wait.ts ctx_abc123" });
+    const w = build(async () => ({
+      code: 0,
+      output: "orca worker ctx_abc123 died: stopped\norca worker ctx_abc123 respawns 1 of 2",
+    }));
+    now += EVERY;
+    await w.tick();
+    expect(watches.takeRespawn("C1", "9.9", now - 3_600_000)).toBe(2);
+    expect(watches.takeRespawn("C1", "9.9", now - 3_600_000)).toBeUndefined();
+  });
+
+  test("a death of a worker without an estimate leaves nothing to inherit", async () => {
+    add({ check: "bun orca-worker-wait.ts ctx_abc123" });
+    const w = build(async () => ({ code: 0, output: "orca worker ctx_abc123 died: stopped" }));
+    now += EVERY;
+    await w.tick();
+    expect(watches.takeRespawn("C1", "9.9", 0)).toBeUndefined();
+  });
+
+  test("a stalled worker is announced and handed back once", async () => {
+    add({ check: "bun orca-worker-wait.ts ctx_abc123" });
+    const w = build(async () => ({
+      code: 0,
+      output: "orca worker ctx_abc123 stalled: alive but no new commit or output for 40m\norca worker ctx_abc123 respawns 0 of 2",
+    }));
+    now += EVERY;
+    await w.tick();
+    expect(said).toHaveLength(1);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain("STALLED");
+    expect(turns[0]?.text).toContain("--respawns 1");
   });
 
   test("a worker found dead is told to the thread at once, then handed back once", async () => {

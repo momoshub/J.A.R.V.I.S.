@@ -539,6 +539,27 @@ describe("dispatchCommand", () => {
     expect(past).not.toContain("stop for input");
   });
 
+  test("watch worker --est outlives its look and a successor inherits the respawn count without --respawns", async () => {
+    const deps = { ...build(), watches: createWatchRepo(db), orcaWorkerWait: ["/b/bun", "/x/orca-worker-wait.ts"] };
+    const now = deps.clock();
+    const dead = deps.watches.add(
+      { channelId: "C1", threadTs: "7.7", slackUserId: "U1", note: "x", check: "true", everyMs: 30_000, deadlineAt: now + 3_600_000, createdAt: now },
+      now,
+    );
+    deps.watches.claim(dead.id, now);
+    deps.watches.noteRespawn(dead.id, 2, now);
+    await dispatchCommand(deps, actor(), "C1", "watch worker ctx_b3290a07f606 --est 3h merge its PR", { threadTs: "7.7" });
+    const [w] = deps.watches.waiting();
+    expect(w?.check).toContain("'--respawns=2'");
+    expect(w?.deadlineAt).toBeGreaterThan(now + Math.ceil(3 * 3_600_000 * 1.2));
+    // The note was taken: an unrelated job on the thread starts at zero.
+    await dispatchCommand(deps, actor(), "C1", "watch worker ctx_c3290a07f606 --est 1h other job", { threadTs: "7.7" });
+    expect(deps.watches.waiting().at(-1)?.check).toContain("'--respawns=0'");
+    // A count the model passes is never lowered below what is passed.
+    await dispatchCommand(deps, actor(), "C1", "watch worker ctx_d3290a07f606 --est 1h --respawns 1 again", { threadTs: "6.6" });
+    expect(deps.watches.waiting().at(-1)?.check).toContain("'--respawns=1'");
+  });
+
   test("a named wait with the wrong sort of target is refused", async () => {
     const out = await dispatchCommand(
       { ...build(), watches: createWatchRepo(db) },

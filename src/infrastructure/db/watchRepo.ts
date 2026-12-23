@@ -132,6 +132,12 @@ export type WatchRepo = {
   get: (id: number) => Watch | undefined;
   /** Push the next check out, counting the attempt (and any error). */
   reschedule: (id: number, nextAt: number, at: number, error?: string) => void;
+  /** Swap a waiting watch's stored check (the estimation watch carries its state in it) and push its next look out. */
+  setCheck: (id: number, check: string, nextAt: number, deadlineAt: number, at: number) => void;
+  /** A watched worker ended dead or stalled: the next estimated watch on its thread carries `successors` (the job's respawn count) unless told otherwise. */
+  noteRespawn: (id: number, successors: number, at: number) => void;
+  /** The respawn count a new estimated watch on this thread inherits (the latest unclaimed note since `since`), claimed so no later job inherits it too; undefined when none. */
+  takeRespawn: (channelId: string, threadTs: string, since: number) => number | undefined;
   /** A check of a critical watch timed out: push the next check out and count it in `timeouts`, leaving `errors` (the give-up streak) alone. Returns the new streak. */
   rescheduleTimeout: (id: number, nextAt: number, at: number, error: string) => number;
   settle: (id: number, state: WatchState, at: number, error?: string) => void;
@@ -188,6 +194,12 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
        last_error = $error
      WHERE id = $id`,
   );
+  const noteRespawnStmt = db.query("UPDATE watches SET last_error = $note, updated_at = $at WHERE id = $id AND state = 'fired'");
+  const takeRespawnStmt = db.query<{ id: number; last_error: string }, { $channel: string; $thread: string; $since: number }>(
+    "SELECT id, last_error FROM watches WHERE channel_id = $channel AND thread_ts = $thread AND last_error LIKE 'respawn:%' AND updated_at >= $since ORDER BY updated_at DESC, id DESC LIMIT 1",
+  );
+  const claimRespawnStmt = db.query("UPDATE watches SET last_error = 'respawn-taken:' || substr(last_error, 9) WHERE id = $id");
+  const setCheckStmt = db.query("UPDATE watches SET check_cmd = $check, next_at = $nextAt, deadline_at = $deadlineAt, errors = 0, timeouts = 0, updated_at = $at WHERE id = $id AND state = 'waiting'");
   const rescheduleTimeoutStmt = db.query<{ timeouts: number }, { $id: number; $nextAt: number; $at: number; $error: string }>(
     `UPDATE watches SET next_at = $nextAt, attempts = attempts + 1, updated_at = $at,
        timeouts = timeouts + 1, last_error = $error
@@ -274,6 +286,15 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     },
     reschedule: (id, nextAt, at, error = "") =>
       void rescheduleStmt.run({ $id: id, $nextAt: nextAt, $at: at, $error: error.slice(0, 300) }),
+    setCheck: (id, check, nextAt, deadlineAt, at) => void setCheckStmt.run({ $id: id, $check: check, $nextAt: nextAt, $deadlineAt: deadlineAt, $at: at }),
+    noteRespawn: (id, successors, at) => void noteRespawnStmt.run({ $id: id, $note: `respawn:${successors}`, $at: at }),
+    takeRespawn: (channelId, threadTs, since) => {
+      const row = takeRespawnStmt.get({ $channel: channelId, $thread: threadTs, $since: since });
+      if (!row) return undefined;
+      claimRespawnStmt.run({ $id: row.id });
+      const n = Number(row.last_error.slice(8));
+      return Number.isInteger(n) && n >= 0 ? n : undefined;
+    },
     rescheduleTimeout: (id, nextAt, at, error) =>
       rescheduleTimeoutStmt.get({ $id: id, $nextAt: nextAt, $at: at, $error: error.slice(0, 300) })?.timeouts ?? 0,
     settle: (id, state, at, error) =>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseWorkerUsageLine } from "../../src/domain/workerUsage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,5 +126,111 @@ describe("bin/orca-worker-wait.ts", () => {
   test("an answer that is not a worker record is not yet (1), never a broken check (2)", async () => {
     const r = await run(fakeOrca({ ok: false, error: { code: "runtime_unavailable" } }), ["ctx_abc"]);
     expect(r.code).toBe(1);
+  });
+
+  describe("the estimation watch's look", () => {
+    const worktree = () => {
+      const wt = join(dir, "wt");
+      mkdirSync(wt, { recursive: true });
+      const git = (...a: string[]) => Bun.spawnSync(["git", "-C", wt, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdout: "pipe" });
+      git("init", "-q");
+      git("commit", "-q", "--allow-empty", "-m", "one");
+      return { wt, head: new TextDecoder().decode(git("rev-parse", "HEAD").stdout).trim() };
+    };
+    const live = (wt: string, lastOutputAt: number) => ({
+      ok: true,
+      result: { projection: { outcome: "in_progress", liveness: { verdict: "live" } }, terminal: { worktreePath: wt, lastOutputAt } },
+    });
+    const dead = { ok: true, result: { state: "stopped", projection: { outcome: "in_progress", liveness: { verdict: "exited" } } } };
+    const done = { ok: true, result: { projection: { outcome: "succeeded", liveness: { verdict: "exited" } } } };
+    /** A fake orca whose `worker-show` answers `before` until `worker-stop` has run, then `after`; each call is logged. */
+    const stoppable = (before: unknown, after: unknown): { bin: string; calls: () => string } => {
+      const bin = join(dir, "orca");
+      const log = join(dir, "calls.log");
+      const marker = join(dir, "stopped");
+      writeFileSync(
+        bin,
+        `#!/bin/sh\necho "$*" >> ${log}\ncase "$*" in\n  *worker-stop*) touch ${marker};;\n  *) if [ -f ${marker} ]; then cat <<'JSON'\n${JSON.stringify(after)}\nJSON\n  else cat <<'JSON'\n${JSON.stringify(before)}\nJSON\n  fi;;\nesac\n`,
+      );
+      chmodSync(bin, 0o755);
+      return { bin, calls: () => (existsSync(log) ? readFileSync(log, "utf8") : "") };
+    };
+    /** Output five minutes ago (inside the idle window) and a look a minute after it: nothing printed since. */
+    const QUIET = Date.now() - 5 * 60_000;
+    const args = (seen: string, due = 1) => ["ctx_abc", "--est=3600000", `--est-due=${due}`, `--est-seen=${seen}`, "--respawns=1"];
+
+    test("not yet due: nothing is looked at and the worker is just running", async () => {
+      const { wt } = worktree();
+      const o = stoppable(live(wt, QUIET), dead);
+      const r = await run(o.bin, args("-:0:0", Date.now() + 3_600_000));
+      expect(r.code).toBe(1);
+      expect(r.stdout.trim()).toBe("orca worker ctx_abc still running");
+      expect(o.calls()).not.toContain("worker-stop");
+    });
+
+    test("due and moving (new output): prints estimate-extended, exits 0, stops nothing", async () => {
+      const { wt } = worktree();
+      const o = stoppable(live(wt, Date.now() - 1000), dead);
+      const r = await run(o.bin, args("-:0:100"));
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("orca worker ctx_abc estimate-extended: alive with progress --est=1800000");
+      expect(r.stdout).toContain("--respawns=1");
+      expect(o.calls()).not.toContain("worker-stop");
+    });
+
+    test("due and moving (a new commit read from terminal.worktreePath), though the terminal is quiet", async () => {
+      const { wt, head } = worktree();
+      const o = stoppable(live(wt, QUIET), dead);
+      const r = await run(o.bin, args(`deadbeef:${QUIET}:${QUIET + 60_000}`));
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain(`--est-seen=${head}:${QUIET}:`);
+    });
+
+    test("due and not moving: the worker is stopped, and once confirmed gone it is handed back as stalled with the count", async () => {
+      const { wt, head } = worktree();
+      const o = stoppable(live(wt, QUIET), dead);
+      const r = await run(o.bin, args(`${head}:${QUIET}:${QUIET + 60_000}`));
+      expect(o.calls()).toContain("worker-stop --dispatch ctx_abc");
+      expect(r.code).toBe(0);
+      const lines = r.stdout.trim().split("\n");
+      expect(lines[0]).toStartWith("orca worker ctx_abc stalled: alive but no new commit or output");
+      expect(lines[1]).toBe("orca worker ctx_abc respawns 1 of 2");
+    });
+
+    test("due and not moving, still running after the stop: exit 1 with no stalled line, so no successor", async () => {
+      const { wt, head } = worktree();
+      const o = stoppable(live(wt, QUIET), live(wt, QUIET));
+      const r = await run(o.bin, args(`${head}:${QUIET}:${QUIET + 60_000}`));
+      expect(o.calls()).toContain("worker-stop");
+      expect(r.code).toBe(1);
+      expect(r.stdout).not.toContain("stalled:");
+      expect(r.stdout).not.toContain("respawns");
+    });
+
+    test("due and not moving, unknown after the stop: exit 1 with no stalled line", async () => {
+      const { wt, head } = worktree();
+      const o = stoppable(live(wt, QUIET), { ok: false, error: { code: "runtime_unavailable" } });
+      const r = await run(o.bin, args(`${head}:${QUIET}:${QUIET + 60_000}`));
+      expect(r.code).toBe(1);
+      expect(r.stdout).not.toContain("stalled:");
+    });
+
+    test("finished between the look and the stop: handed back as finished, never stalled", async () => {
+      const { wt, head } = worktree();
+      const o = stoppable(live(wt, QUIET), done);
+      const r = await run(o.bin, args(`${head}:${QUIET}:${QUIET + 60_000}`));
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("orca worker ctx_abc finished: outcome succeeded");
+      expect(r.stdout).not.toContain("stalled");
+    });
+
+    test("a worker that died on its own past the estimate carries the count and is never stopped", async () => {
+      const o = stoppable(dead, dead);
+      const r = await run(o.bin, args("-:0:0"));
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("orca worker ctx_abc died:");
+      expect(r.stdout).toContain("orca worker ctx_abc respawns 1 of 2");
+      expect(o.calls()).not.toContain("worker-stop");
+    });
   });
 });
