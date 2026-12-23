@@ -10,18 +10,14 @@ const base = {
   OWNER_SLACK_ID: "U0OWNER0001",
 };
 
-describe("loadConfig: the merge gate's flow audit and app-only verdicts", () => {
-  test("both default off", () => {
-    const g = loadConfig(base).githubApp.mergeGate;
-    expect([g.flowAudit, g.appVerdicts]).toEqual([false, false]);
+describe("loadConfig: the merge gate's app-only verdicts", () => {
+  test("app verdicts default off", () => {
+    expect(loadConfig(base).githubApp.mergeGate.appVerdicts).toBe(false);
   });
   test("MERGE_GATE_ROLE_TICKETS is off by default and read when on", () => {
     expect(loadConfig(base).githubApp.mergeGate.roleTickets).toBe(false);
     expect(loadConfig({ ...base, MERGE_GATE_ROLE_TICKETS: "on" }).githubApp.mergeGate.roleTickets).toBe(true);
     expect(() => loadConfig({ ...base, MERGE_GATE_ROLE_TICKETS: "yes" })).toThrow("MERGE_GATE_ROLE_TICKETS");
-  });
-  test("MERGE_GATE_FLOW_AUDIT=on is read", () => {
-    expect(loadConfig({ ...base, MERGE_GATE_FLOW_AUDIT: "on" }).githubApp.mergeGate.flowAudit).toBe(true);
   });
   test("MERGE_GATE_APP_VERDICTS=on refuses to start without MERGE_GATE_ROLE_TICKETS=on", () => {
     expect(() => loadConfig({ ...base, MERGE_GATE_APP_VERDICTS: "on" })).toThrow("MERGE_GATE_ROLE_TICKETS");

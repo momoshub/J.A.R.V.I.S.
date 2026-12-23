@@ -555,7 +555,7 @@ export const roundGate = (h: RunHistory, extension = 0, cap = PROBE_ROUND_CAP): 
   return { ok: true, round: h.rounds.length + 1 };
 };
 
-/** The ledger block of a report: the machine line the flow audit reads, then one row per run and the sum. */
+/** The ledger block of a report: the machine line, then one row per run and the sum. */
 export const formatHistory = (file: string, head: string, key: string, h: RunHistory, extension = 0): string => {
   const lines = [
     `probe-ledger: file=${file} head=${head.slice(0, 12) || "none"} text=${key.split("|")[1] ?? ""} runs=${h.rounds.length} aggregate=${h.wins}/${h.losses}/${h.ties} verdict=${h.verdict}${extension > 0 ? ` extension=${extension}` : ""}`,

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run a gate script as it is on the base branch, against the PR worktree you are standing in.
 #
-#   judge-from-base.sh <risk-class|probe-harness|verify-brief|flow-audit-brief|reviewer-metrics> [args...]
+#   judge-from-base.sh <risk-class|probe-harness|verify-brief|reviewer-metrics> [args...]
 #
-# Why: the scripts that judge a PR (risk class, probe, verifier brief, flow audit, the replay cases
+# Why: the scripts that judge a PR (risk class, probe, verifier brief, the replay cases
 # the probe reads) live in the same tree the PR edits, so a PR that changes one would grade itself
 # with its own change, and the wrapper is one of them: run it as the base's copy,
 # `bash <(git show origin/main:bin/judge-from-base.sh) <name> <args>`. This unpacks bin/, src/ and docs/probe-cases/ of origin/main, fetched first, into a temp folder and runs the script from there, keeping the current folder
@@ -15,8 +15,8 @@ set -uo pipefail
 
 NAME=${1:-}
 case "$NAME" in
-  risk-class | probe-harness | verify-brief | flow-audit-brief | reviewer-metrics) ;;
-  *) echo "usage: judge-from-base.sh <risk-class|probe-harness|verify-brief|flow-audit-brief|reviewer-metrics> [args...]" >&2; exit 2 ;;
+  risk-class | probe-harness | verify-brief | reviewer-metrics) ;;
+  *) echo "usage: judge-from-base.sh <risk-class|probe-harness|verify-brief|reviewer-metrics> [args...]" >&2; exit 2 ;;
 esac
 shift
 

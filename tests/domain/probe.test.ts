@@ -348,7 +348,7 @@ describe("the run ledger", () => {
     expect(PROBE_ROUND_CAP).toBe(3);
   });
 
-  test("the report block has a machine line the flow audit reads back, a row per run and the sum", () => {
+  test("the report block has a machine line, a row per run and the sum", () => {
     const h = historyOf([done("1", 3, 4), done("2", 2, 5)], key);
     const block = formatHistory("guide.md", "abc123456789ffff", key, h, 1);
     expect(block).toContain("| all | | | 5 | 9 | 0 | |");

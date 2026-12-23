@@ -25,7 +25,7 @@
 # (the bot's MERGE_GATE is off). Only a ticket that names merge-gate may ask;
 # bin/merge-when-green.sh is its caller.
 #
-# comment with a ROLE ticket (reviewer, verifier or flow-auditor: comment-only, minted by the
+# comment with a ROLE ticket (reviewer or verifier: comment-only, minted by the
 # bot with `worker-ticket <owner/repo> <dispatch> role:<r>`) is how a verdict is posted as the
 # app: --sha, the full head sha the verdict judged, is required, and the bot itself appends a
 # hidden stamp (role, ticket id, dispatch id, that sha) as the last line of the comment and

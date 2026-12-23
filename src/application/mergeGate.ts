@@ -13,8 +13,6 @@ export type MergeGateConfig = {
   enabled: boolean;
   requiredChecks: readonly string[];
   attesters: readonly string[];
-  /** `MERGE_GATE_FLOW_AUDIT`: also require a clean `[flow-audit]` comment naming the head. Absent = off. */
-  flowAudit?: boolean;
   /** `MERGE_GATE_APP_VERDICTS`: verdicts count only as the app's role-stamped comments that the bot's own audit rows back. Absent = off. */
   appVerdicts?: boolean;
   /** The app's login, `<slug>[bot]`. */
@@ -97,7 +95,6 @@ export const runMergeGate = async (
     requiredChecks: config.requiredChecks,
     attesters: config.attesters,
     botLogin: config.botLogin,
-    ...(config.flowAudit ? { flowAudit: true } : {}),
     ...(config.appVerdicts
       ? {
           appVerdicts: true,

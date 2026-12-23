@@ -7,7 +7,6 @@ import {
   RESTART_HOLD_NOTICE,
   RESTART_TURN_BUDGET_MS,
   STANDALONE_REVIEW_RULE,
-  flowAuditRule,
   restartWhenIdle,
   selfPrAccountsRule,
   selfUpdateRules,
@@ -103,13 +102,12 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("the repo is public");
   });
 
-  test("the gate scripts run from the base, a probe is counted over all its runs, and the verifier and the audit stop after 3 rounds", () => {
+  test("the gate scripts run from the base, a probe is counted over all its runs, and the verifier stops after 3 rounds", () => {
     expect(rules).toContain("the wrapper itself read from origin/main, which then reads the scripts and the probe cases from origin/main");
     expect(rules).toContain("The output lists the judge files a PR edits");
     expect(rules).toContain("never rerun until a run wins");
     expect(rules).toContain("after 3 rounds that did not win it stops (exit 3)");
     expect(rules).toContain("At most 3 verify rounds: a third `[verify]` that is still not `VERDICT: verified` ends it");
-    expect(rules).toContain("At most 3 audit rounds: a third `[flow-audit]` that is still `VERDICT: bullshit found` ends it");
   });
 
   test("a verifier runs every PR but docs and the writer never calls its own PR verified", () => {
@@ -121,17 +119,14 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("only the reviewer runs on opus");
   });
 
-  test("a read-only opus flow audit sits after reviewer and verifier, before the merge, and bullshit found blocks it", () => {
-    expect(rules).toContain("flow audit (every PR, docs-only ones too; ONCE, on the final head, after the reviewer and verifier and before the merge - never after each fix round)");
-    expect(rules).toContain("read-only auditor checks the review FLOW, not the code");
-    expect(rules).toContain("on opus (`--agent claude --model opus`; role `reviewer`");
-    expect(rules).toContain("bun bin/flow-audit-brief.ts brief --pr <pr>");
-    expect(rules).toContain("run from a checkout of origin/main and never the PR branch");
-    expect(rules).toContain("`VERDICT: bullshit found` blocks the merge");
-    expect(rules).toContain("`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>`");
-    expect(rules).toContain("MERGE_GATE_FLOW_AUDIT=on");
-    expect(rules.indexOf("- verifier (runtime code only")).toBeLessThan(rules.indexOf("- flow audit"));
-    expect(rules.indexOf("- flow audit")).toBeLessThan(rules.indexOf("- a PR description and commits carry no attribution"));
+  test("there is no flow audit step: no rule, script, comment marker or gate flag is asked for", () => {
+    for (const text of [rules, agentRules]) {
+      expect(text).not.toMatch(/flow.audit/i);
+      expect(text).not.toContain("flow-auditor");
+      expect(text).not.toContain("bullshit found");
+      expect(text).not.toContain("MERGE_GATE_FLOW_AUDIT");
+    }
+    expect(rules.indexOf("- verifier (every class but")).toBeLessThan(rules.indexOf("- a PR description and commits carry no attribution"));
     expect(agentRules).toContain("a background Agent tool agent on opus");
     expect(agentRules).not.toContain("orca orchestration worker-start --run <runId> --spec-file <brief> --task-title <short> --worktree path:$BOT_WORKER_HOME-reviewer");
   });
@@ -219,7 +214,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
 describe("selfUpdateRules: verdict identity", () => {
   test("the Orca guide has the role-ticket rule once: mint per role, bind, post with --sha, the bot stamps, flags off keep the old flow", () => {
     expect(rules.split("verdict identity: when `worker-ticket").length).toBe(2);
-    for (const part of ["role:reviewer|verifier|flow-auditor", "`MERGE_GATE_ROLE_TICKETS=on`", "orca orchestration ask", "bin/github-app.sh comment <owner/repo> <pr> <file> --sha", "never as a PR review", "the bot appends a hidden stamp", "`MERGE_GATE_APP_VERDICTS=on`", "(the default)"]) {
+    for (const part of ["role:reviewer|verifier", "`MERGE_GATE_ROLE_TICKETS=on`", "orca orchestration ask", "bin/github-app.sh comment <owner/repo> <pr> <file> --sha", "never as a PR review", "the bot appends a hidden stamp", "`MERGE_GATE_APP_VERDICTS=on`", "(the default)"]) {
       expect(rules).toContain(part);
     }
     // the writer's merge-gate stays the writer's alone
@@ -548,17 +543,5 @@ describe("selfUpdateRules: the review flow converges", () => {
     expect(STANDALONE_REVIEW_RULE).toContain("A blocker that a clean round let through");
     expect(STANDALONE_REVIEW_RULE).toContain("`docs/reviewer-evals/`");
     expect(STANDALONE_REVIEW_RULE).toContain("never a real Slack id, private text or name, the repo is public");
-  });
-
-  test("the flow audit runs once, on the final head; wording never blocks, a real flow gap does", () => {
-    for (const orca of [true, false]) {
-      const rule = flowAuditRule(orca);
-      expect(rule).toContain("ONCE, on the final head");
-      expect(rule).toContain("never after each fix round");
-      expect(rule).toContain("blocks the merge, but only for a real flow gap (an unreviewed push, a missing re-review, a stale verify, CI not on the head, a false claim about what the code or a script does)");
-      expect(rule).toContain("`WORDING` rows: they never block the merge and never start a review round or a second audit");
-      expect(rule).toContain("ONE follow-up fix commit after the merge");
-    }
-    expect(rules).toContain("ONCE, on the final head");
   });
 });

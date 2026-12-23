@@ -37,9 +37,9 @@ describe("verdict stamp", () => {
   test("kinds follow the opening words; each belongs to one role", () => {
     expect(kindOf("[review round 3]\nx")).toBe("review");
     expect(kindOf("\n [verify] x")).toBe("verify");
-    expect(kindOf("[flow-audit]\nHEAD: x")).toBe("flow-audit");
+    expect(kindOf("[flow-audit]\nHEAD: x")).toBe("other");
     expect(kindOf("a question")).toBe("other");
-    expect(ROLE_OF_KIND).toEqual({ review: "reviewer", verify: "verifier", "flow-audit": "flow-auditor" });
+    expect(ROLE_OF_KIND).toEqual({ review: "reviewer", verify: "verifier" });
   });
 
   test("a marker matches only a row that agrees on role, ticket, dispatch and sha", () => {
