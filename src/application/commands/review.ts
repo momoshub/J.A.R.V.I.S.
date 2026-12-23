@@ -24,6 +24,7 @@ import { GITHUB_LINK_PREFIX, githubLinkKey } from "../../domain/reviewInbox.ts";
 import { postedBody } from "../../domain/ghCommand.ts";
 import { failedList } from "../../domain/ciGate.ts";
 import { approvalLine, approveGuarded } from "../approval.ts";
+import { tunedPolicy } from "../taskTuning.ts";
 import { authorReviewPolicyKey, reviewPolicyKey, SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
 import { isClaudeAuthError } from "../../domain/threadSession.ts";
 import { parsePrUrl, type ReviewIdentity } from "../../domain/reviewIdentity.ts";
@@ -169,7 +170,7 @@ export const runReview = async (ctx: ReviewCtx, opts: ReviewRunOptions = {}): Pr
     // requests changes on GitHub, clones, and spawns child agents) with a long
     // timeout, regardless of the caller's role.
     const full = deps.toolPolicy?.("owner") ?? { skipPermissions: true };
-    const policy = { ...full, timeoutMs: REVIEW_TIMEOUT_MS };
+    const policy = tunedPolicy(deps.settings, "quick-review", { ...full, timeoutMs: REVIEW_TIMEOUT_MS });
     const name = botNameOf(deps);
 
     // Who the comment is written as. In flight while we approve - the brain
@@ -485,7 +486,7 @@ export const REVIEW_COMMANDS: readonly CommandDef[] = [
     ownHelp: true,
     minRole: "pal",
     usage: "<pr-url> [pr-url...] [--policy first|after] [what to look at]",
-    summary: "quick review of a PR when asked (tag me `review <pr>` or type this; a review requested on GitHub starts the same review by itself): blockers first, then non-blocking findings, tracing all of the diff; a new push gets the next round by itself, in the same thread",
+    summary: "quick review of a PR when asked (tag me `review <pr>` or type this; a review requested on GitHub starts the same review by itself): blockers first, then non-blocking findings, tracing all of the diff; a new push gets the next round by itself, in the same thread; its model and effort are set on the dashboard Tasks page",
     run: (ctx) => runReview(ctx),
   },
   {

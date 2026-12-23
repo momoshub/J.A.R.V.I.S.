@@ -18,6 +18,7 @@
  */
 
 import { isAcceptedBot } from "./acceptedBots.ts";
+import { hasForward, type RawAttachment } from "./forwardedMessage.ts";
 import { hasAudio, type RawAudioFile } from "./voiceMessage.ts";
 
 /** The slice of a Slack message this decision needs. */
@@ -28,6 +29,8 @@ export type FollowCandidate = {
   readonly text?: string;
   /** A voice message has a clip and no text, and is still somebody talking. */
   readonly files?: readonly RawAudioFile[];
+  /** A forward with no typed line has empty text and the forward here. */
+  readonly attachments?: readonly RawAttachment[];
   readonly channel_type?: string;
   readonly ts: string;
   readonly thread_ts?: string;
@@ -74,7 +77,7 @@ export const followSkipReason = (
   // Edits, joins, deletions and other subtypes are not somebody talking.
   if (!isSpeech(m.subtype)) return `subtype:${m.subtype}`;
   if (m.bot_id && !isAcceptedBot(m, acceptedBotIds, botUserId)) return "bot";
-  if (!m.user || (!m.text?.trim() && !hasAudio(m.files))) return "empty";
+  if (!m.user || (!m.text?.trim() && !hasAudio(m.files) && !hasForward(m.attachments))) return "empty";
   // DMs already get answered; this is for channels.
   if (m.channel_type === "im") return "dm";
   // Only a REPLY, never the parent itself.

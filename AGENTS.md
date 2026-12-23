@@ -36,7 +36,7 @@ Verifying a PR (a separate verifier, never the writer; what to run and what evid
 
 - **TypeScript, functional style. No classes** - repos/adapters are factory functions returning a bag of functions. Do not introduce OOP.
 - **Never use `any`.** Use precise types; `unknown` + narrowing at boundaries.
-- **Big files carry `TODO(split)` markers** (`src/index.ts`, `src/infrastructure/slack/app.ts`): split the section you touch into the module its marker names, rather than refactoring the whole file at once.
+- **Big files carry `TODO(split)` markers** (`src/index.ts`): split the section you touch into the module its marker names, rather than refactoring the whole file at once.
 - Local imports use explicit `.ts` extensions (Bun style).
 - Use `bun:sqlite`; SQL is parameterized (named/positional binds), never string-concatenated.
 - Depend on ports (`LlmPort`, `SlackAdminPort`, injected clocks/deps), not concrete adapters, so use cases stay testable with fakes + `:memory:` sqlite.
@@ -50,12 +50,12 @@ Verifying a PR (a separate verifier, never the writer; what to run and what evid
 - Never edit the main checkout in place (other sessions share it): cut a worktree from `origin/main` (`git worktree add .claude/worktrees/<name> -b <branch> origin/main`), push the branch, open a PR.
 - Merge only through `bin/merge-when-green.sh <pr>` (the bot holds the merge credential); never a bare `gh pr merge`. Never merge on red CI; runtime and capability PRs also need a clean review and a verifier, and every PR a flow audit.
 - `bun run typecheck` and `bun test` green before every push. A PR carries no attribution: no "Generated with" line, no co-author trailer.
-- A steering file (`AGENTS.md`, `CLAUDE.md`, `docs/agents/**`, prompt guides, skills, settings, mcp config, hooks) is routed by its path, never by its lines: reviewer, verifier and the probe gate (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`) apply.
+- A steering file (`AGENTS.md`, `CLAUDE.md`, `docs/agents/**`, prompt guides, skills, settings, mcp config, hooks) is routed by its path, never by its lines: reviewer and verifier apply, plus the advisory probe report when the system prompt source, a prompt guide or an adapter skill changed (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`; the verifier's advisory probe item is `steering.2` for a guide or skill and `prompt.3` for the system prompt source; a loss never blocks the merge).
 - Leak guard: the repo is public. No real Slack ids, names, tokens, hosts or private text in code, docs, tests, probe cases or commits; use fakes (`U0OWNER0001`).
 - Identity is data, not code: nothing about the running instance is hardcoded.
 - Never restart while a turn is in flight and never restart "to see if it fixed it"; only the coordinator restarts, after a code change (docs-only: no restart).
 - Only the owner's turn is unsandboxed; a turn's environment holds no secret; MCP discovery is not exposure (a new tool is off until the owner approves).
-- Learnings and memory changes need the owner's approval; a prompt, guide or skill change is probed, not only read.
+- Learnings and memory changes need the owner's approval; a prompt, guide or skill change is probed (advisory, never a gate), not only read.
 - Commit or push only when asked. Do not commit secrets (`.env` is gitignored).
 
 - **Leak guard for the public repo.** `.gitleaks.toml` (default rules + real-looking Slack ids; the company name is allowed) is run by `bin/leak-scan.sh` from CI and from `.githooks/pre-push` (enable with `bun run hooks`; bypass `git push --no-verify`). The real people/brand names rule is NOT in git (it would publish them): it lives in `~/.jarvis/leak-names.toml` locally and the `LEAK_NAMES_TOML` Actions secret in CI. Use fake ids shaped like `U0OWNER0001` (a role word the allowlist knows - OWNER, PAL, TEST, USER... - plus a counter) in tests, never copy a real id or a real person's name into the repo; false positives are allowlisted by value in `.gitleaks.toml` (a new fake id word goes in the Slack id allowlist there).

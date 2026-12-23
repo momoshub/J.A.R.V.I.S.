@@ -9,11 +9,17 @@ const claim = (key: string): ClaimFacts => ({ id: 1, key, dispatchId: "ctx_w1", 
 const row = (key: string, released = false, releasedWhy = "") => ({ claim: claim(key), released, releasedWhy });
 const prs = (...s: [string, string][]) => JSON.stringify(s.map(([state, createdAt]) => ({ state, createdAt })));
 
-const mk = (rows: ReturnType<typeof row>[], gh: Record<string, { code: number; stdout: string }>, journeyPrs: readonly string[] = []) => {
+const mk = (
+  rows: ReturnType<typeof row>[],
+  gh: Record<string, { code: number; stdout: string }>,
+  journeyPrs: readonly string[] = [],
+  more: Partial<Parameters<typeof createJobFacts>[0]> = {},
+) => {
   const asked: string[][] = [];
   const facts = createJobFacts({
     claims: { ofDispatch: () => rows },
     journeyPrs: () => journeyPrs,
+    ...more,
     gh: async (cmd) => {
       asked.push([...cmd]);
       return { ...(gh[cmd.slice(0, 3).join(" ")] ?? { code: 1, stdout: "" }), stderr: "" };
@@ -23,6 +29,42 @@ const mk = (rows: ReturnType<typeof row>[], gh: Record<string, { code: number; s
 };
 
 describe("createJobFacts", () => {
+  test("a claimed journey that is done or dropped is a finished job, an open one is not", async () => {
+    for (const status of ["dropped", "done"] as const) {
+      expect(await mk([row("journey:208")], {}, [], { journeyStatus: () => status }).facts("ctx_w1")).toEqual({ journeyEnded: true });
+    }
+    for (const status of ["planned", "doing", "blocked", undefined] as const) {
+      expect(await mk([row("journey:208")], {}, [], { journeyStatus: () => status }).facts("ctx_w1")).toEqual({});
+    }
+    // asked of the claim's own journey id, and a bug or branch claim never reads one
+    const ids: number[] = [];
+    await mk([row("journey:208"), row("bug:73")], {}, [], { journeyStatus: (id) => (ids.push(id), "doing") }).facts("ctx_w1");
+    expect(ids).toEqual([208]);
+  });
+  test("a branch claim whose lease ran out still sees the PR closed in another repo of the owner", async () => {
+    const cmds = { "gh search prs": { code: 0, stdout: prs(["CLOSED", AFTER]) } };
+    const { facts, asked } = mk([row("branch:hotfix-x", true, RELEASE_WHY.boundRanOut)], { ...cmds, "gh pr list": { code: 0, stdout: "[]" } }, [], { owners: ["acme"] });
+    expect(await facts("ctx_w1")).toEqual({ prs: ["closed"] });
+    const search = asked.find((c) => c[1] === "search");
+    expect(search).toEqual(["gh", "search", "prs", "--owner", "acme", "--head", "hotfix-x", "--json", "state,createdAt", "--limit", "30"]);
+  });
+  test("an open PR in the other repo keeps a merged one here from reading as done; a failed search leaves the states unknown", async () => {
+    const own = { code: 0, stdout: prs(["MERGED", AFTER]) };
+    const open = mk([row("branch:fix/x")], { "gh pr list": own, "gh search prs": { code: 0, stdout: prs(["OPEN", AFTER]) } }, [], { owners: ["acme"] });
+    expect(await open.facts("ctx_w1")).toEqual({ prs: ["merged", "open"] });
+    const down = mk([row("branch:fix/x")], { "gh pr list": own, "gh search prs": { code: 1, stdout: "" } }, [], { owners: ["acme"] });
+    expect(await down.facts("ctx_w1")).toEqual({});
+  });
+  test("no owners configured: only the bot's own repo is asked, as before", async () => {
+    const { facts, asked } = mk([row("branch:fix/x")], { "gh pr list": { code: 0, stdout: prs(["OPEN", AFTER]) } });
+    await facts("ctx_w1");
+    expect(asked.map((c) => c[1])).toEqual(["pr"]);
+  });
+  test("a repeated or empty owner is asked once, or not at all", async () => {
+    const { facts, asked } = mk([row("branch:fix/x")], { "gh pr list": { code: 0, stdout: "[]" }, "gh search prs": { code: 0, stdout: "[]" } }, [], { owners: ["acme", "acme", ""] });
+    await facts("ctx_w1");
+    expect(asked.map((c) => c[1])).toEqual(["pr", "search"]);
+  });
   test("a branch claim asks for the PR by its head branch; merged and a release by the worker's end both show", async () => {
     const { facts, asked } = mk([row("branch:fix/x", true, "its worker ended")], { "gh pr list": { code: 0, stdout: prs(["MERGED", AFTER]) } });
     expect(await facts("ctx_w1")).toEqual({ prs: ["merged"], claimReleased: true });

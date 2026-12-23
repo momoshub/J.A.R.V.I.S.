@@ -40,10 +40,14 @@ const CLASSIFIED: Record<string, { kind: Kind; starts: number; why: string }> = 
   "application/innerChild.ts": { kind: "background", starts: 1, why: "the bot's own issue queue, not a person's thread" },
   "application/learningHarvest.ts": { kind: "background", starts: 1, why: "the learning harvest over finished turns, no thread" },
   "application/playgroundGuard.ts": { kind: "wiring", starts: 4, why: "the guard itself: wraps the policy builder and the LLM port" },
-  "index.ts": { kind: "wiring", starts: 2, why: "builds the policy builder (toolPolicyFor) handed to the layers above, and starts ONE model itself: the stale-promise classifier, a no-tools pal call on the sandbox cwd (the turn it then nudges goes through runTurn)" },
-  "infrastructure/slack/app.ts": { kind: "wiring", starts: 1, why: "streams handleMessage's turns and builds the follow gate's model" },
+  "index.ts": { kind: "wiring", starts: 1, why: "builds the policy builder (toolPolicyFor) handed to the layers above" },
+  "application/timers.ts": { kind: "wiring", starts: 1, why: "starts ONE model itself: the stale-promise classifier, a no-tools pal call on the sandbox cwd (the turn it then nudges goes through runTurn)" },
+  "infrastructure/slack/handler.ts": { kind: "wiring", starts: 1, why: "streams handleMessage's turns (the follow gate's model is built in app.ts and is not counted as a start)" },
+  "infrastructure/slack/appShared.ts": { kind: "types", starts: 0, why: "the adapter's Deps type, which names ToolPolicy" },
   "application/ports.ts": { kind: "types", starts: 0, why: "the LlmPort type" },
   "application/commands/shared.ts": { kind: "types", starts: 0, why: "CommandDeps types" },
+  "application/taskTuning.ts": { kind: "types", starts: 0, why: "lays a task's model and effort over a policy; starts nothing" },
+  "domain/taskTuning.ts": { kind: "types", starts: 0, why: "the task table and the ToolPolicy type it tunes" },
   "domain/toolPolicy.ts": { kind: "types", starts: 0, why: "the ToolPolicy type and builders" },
 };
 
@@ -119,7 +123,7 @@ describe("every place a model starts is classified for the owner's playground", 
   test("the bridge's own actor is contained, so a contained turn cannot start what the owner could not", () => {
     const guard = read("application/playgroundGuard.ts");
     expect(guard).toContain("isPlaygroundActor(deps.ownerSlackId, actor.slackId)");
-    expect(read("index.ts")).toContain("bridgeUser(stored, ctx)");
+    expect(read("application/dashboardWiring.ts")).toContain("bridgeUser(stored, ctx)");
     // fail closed: the bridged actor runs an allowlist, checked in dispatchCommand before any grant
     const cmds = read("application/commands.ts");
     expect(cmds).toContain("playgroundBridgeRefusal(command.name)");

@@ -258,7 +258,7 @@ export const LAYERS: { name: string; rule: string; examples: string }[] = [
   { name: "domain", rule: "Pure rules. No I/O, no frameworks, unit tested without mocks.", examples: "access, toolPolicy, threadSession, adapter, watch" },
   { name: "application", rule: "Use cases over ports. Tested with in-memory SQLite and a fake LLM.", examples: "respond, handleMessage, commands, threadQueue, timers" },
   { name: "infrastructure", rule: "Adapters for Slack, the CLI, SQLite, GitHub, the host.", examples: "gateway, inboxReceiver, claudeCli, db repos, dashboard" },
-  { name: "composition roots", rule: "Wire everything. Only these import every layer.", examples: "src/index.ts, src/gateway.ts" },
+  { name: "composition roots", rule: "Wire everything. Only these (and the wiring modules they call, such as application/timers and dashboardWiring) import every layer.", examples: "src/index.ts, src/gateway.ts" },
 ];
 
 type Pt = { x: number; y: number };

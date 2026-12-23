@@ -88,6 +88,7 @@ const schema = z
 
     // claude-cli provider
     CLAUDE_BIN: z.string().default("claude"),
+    // The default; a task can pin its own model and `--effort` on the dashboard Tasks page (`domain/taskTuning.ts`).
     CLAUDE_MODEL: z.string().default("opus"),
     // Ordinary chat for the lowest role does not need the expensive model.
     CLAUDE_MODEL_PAL: z.string().default("haiku"),

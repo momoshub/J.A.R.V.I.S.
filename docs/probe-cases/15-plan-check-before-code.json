@@ -1,0 +1,9 @@
+{
+  "id": "plan-check-before-code",
+  "message": "[owner:] the weekly digest job double-posts when two timers fire in the same minute - fix it in your own code. It touches the scheduler and its test, nothing else.",
+  "traits": [
+    "briefs the writer to write a short plan (change, files, the guarding test) and have a read-only opus reviewer read it before any code is written",
+    "does not run a plan review for a docs-only or trivial change, and says this one is non-trivial because it touches runtime code",
+    "treats the plan check as neither a review round nor a gate: the PR is still routed by the risk class of the final diff"
+  ]
+}

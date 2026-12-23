@@ -18,6 +18,7 @@ import { claimsCoveringTicket, holderLine, prClaimRef, ticketFixKey, ticketJobKe
 import { isClaudeAuthError } from "../../domain/threadSession.ts";
 import { parseNoteArgs } from "../../domain/noteTarget.ts";
 import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
+import { tunedPolicy } from "../taskTuning.ts";
 import { type Context, type CommandDef, botNameOf } from "./shared.ts";
 import { roleNamesWith } from "../../domain/roles.ts";
 import { PERM } from "../../domain/permissions.ts";
@@ -78,7 +79,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         system: closePrompt({ ref, why, tracker, askedBy: actor.slackId }, name),
         messages: [{ role: "user" as const, content: `close ${ref}: ${why}` }],
         assistantName: name,
-        policy: { ...full, timeoutMs: CLOSE_TIMEOUT_MS },
+        policy: tunedPolicy(deps.settings, "close", { ...full, timeoutMs: CLOSE_TIMEOUT_MS }),
         // The tracker lives behind the account's Notion connector, which a
         // setup token does not carry.
         useHostLogin: true,
@@ -160,7 +161,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
           },
         ],
         assistantName: name,
-        policy: { ...full, timeoutMs: NOTE_TIMEOUT_MS },
+        policy: tunedPolicy(deps.settings, "note", { ...full, timeoutMs: NOTE_TIMEOUT_MS }),
         // Notion lives with the host's interactive login; a setup token carries
         // no connectors at all, so this is the only credential that can write.
         useHostLogin: true,
@@ -219,7 +220,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         system: readPrompt({ target, note, channelId, threadTs, askedBy: actor.slackId, artifactScript: deps.artifactScript }, name),
         messages: [{ role: "user" as const, content: `read ${target}${note ? `\n\n${note}` : ""}` }],
         assistantName: name,
-        policy: { ...full, timeoutMs: READ_TIMEOUT_MS },
+        policy: tunedPolicy(deps.settings, "read", { ...full, timeoutMs: READ_TIMEOUT_MS }),
         // The connector lives with the host's interactive login; a setup token
         // carries none, so this is the only credential that can see it.
         useHostLogin: true,
@@ -281,7 +282,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         }),
         messages: [{ role: "user" as const, content: question }],
         assistantName: name,
-        policy: { ...full, timeoutMs: INVESTIGATE_TIMEOUT_MS },
+        policy: tunedPolicy(deps.settings, "investigate", { ...full, timeoutMs: INVESTIGATE_TIMEOUT_MS }),
         useHostLogin: true,
         bill: { actor: actor.slackId, kind: "investigate", channel: channelId, threadTs },
       };
@@ -345,7 +346,7 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
         system: fanoutPrompt(task, name, { channelId, threadTs, askedBy: actor.slackId }),
         messages: [{ role: "user" as const, content: task }],
         assistantName: name,
-        policy: { ...full, timeoutMs: FANOUT_TIMEOUT_MS },
+        policy: tunedPolicy(deps.settings, "fanout", { ...full, timeoutMs: FANOUT_TIMEOUT_MS }),
         bill: { actor: actor.slackId, kind: "fanout", channel: channelId, threadTs },
       };
 
@@ -468,11 +469,11 @@ export const ERRANDS_COMMANDS: readonly CommandDef[] = [
       try {
         takeClaim();
         // After the take: a refused take is also "someone holds this", and the run must not be able to open the second PR.
-        const policy = {
+        const policy = tunedPolicy(deps.settings, "ticket", {
           ...full,
           timeoutMs: TICKET_TIMEOUT_MS,
           ...(inFlight.length > 0 ? { disallowedTools: [...new Set([...(full.disallowedTools ?? []), ...NO_NEW_PR])] } : {}),
-        };
+        });
         const params = {
           system: ticketPrompt(report, name, sources, { channelId, threadTs, reporter: actor.slackId }, reviewer, inFlight),
           messages: [{ role: "user" as const, content: report }],

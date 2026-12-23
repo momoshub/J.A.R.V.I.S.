@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   RESTART_DELAY_MS,
   RESTART_MAX_WAIT_MS,
@@ -48,13 +50,40 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(agentRules).not.toContain("claim bind");
   });
 
+  test("a non-trivial plan is read by a read-only opus reviewer before the code, a trivial or docs-only one skips it", () => {
+    expect(rules).toContain("plan check (before any code, a non-trivial change only");
+    expect(rules).toContain("a trivial fix or a docs-only one skips it");
+    expect(rules).toContain("role `reviewer`, opus, read-only");
+    expect(rules).toContain("It is not a review round and not a gate");
+    expect(rules).toContain("still `bun bin/risk-class.ts` on the final diff");
+    expect(rules.indexOf("plan check (before any code")).toBeLessThan(rules.indexOf("- docs and tests move with the code"));
+    // below owner there is no Orca worker to start
+    expect(agentRules).toContain("a background Agent tool agent on opus, read-only");
+    expect(agentRules).not.toContain("an Orca worker (role `reviewer`, opus");
+  });
+
+  test("the PR body follows the template: a guard line and a test plan", () => {
+    expect(rules).toContain("`.github/pull_request_template.md`");
+    expect(rules).toContain("a `guard:` line naming what now stops the regression");
+    const tpl = readFileSync(resolve(import.meta.dir, "..", "..", ".github", "pull_request_template.md"), "utf8");
+    expect(tpl).toContain("## guard:");
+    expect(tpl).toContain("## Test plan");
+  });
+
+  test("dependabot covers the root, the dashboard and the workflows", () => {
+    const cfg = readFileSync(resolve(import.meta.dir, "..", "..", ".github", "dependabot.yml"), "utf8");
+    expect(cfg).toContain("package-ecosystem: bun");
+    expect(cfg).toContain("directory: /web");
+    expect(cfg).toContain("package-ecosystem: github-actions");
+  });
+
   test("below owner the writer is never an Orca worker", () => {
     expect(agentRules).toContain("never `orca`");
     expect(agentRules).not.toContain("worker-ticket");
     expect(agentRules).not.toContain("worker-start --run <runId> --spec-file <brief> --task-title <short> --worktree path:$BOT_WORKER_HOME-writer --agent claude --model \"$BOT_WORKER_MODEL\"");
   });
 
-  test("docs and tests move with the code, and prompt text goes through the probe gate", () => {
+  test("docs and tests move with the code, the probe report is advisory and a behaviour change adds one probe case", () => {
     expect(rules).toContain("docs and tests move with the code, in the same branch and PR, never as a follow-up");
     expect(rules).toContain("`CLAUDE.md`");
     // the area's entry lives in its guide, never in the size-capped index
@@ -63,9 +92,24 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("`ARCHITECTURE.md`");
     expect(rules).toContain("`.env.example`");
     expect(rules).toContain("no doc change: internal only");
-    expect(rules).toContain("bun bin/probe-harness.ts --path <file> --base-ref origin/main");
+    expect(rules).toContain("bin/judge-from-base.sh) probe-harness --path <file> --base-ref origin/main");
     expect(rules).toContain("docs/probe-cases/");
+    expect(rules).toContain("probe report (advisory, never a gate");
+    expect(rules).toContain("A loss does not block the merge and needs no ask to the owner");
+    expect(rules).toContain("adds ONE case in `docs/probe-cases/`");
+    expect(rules).toContain("--case <id>");
+    expect(rules).not.toContain("is rethought before the merge");
+    expect(rules).not.toContain("probe gate");
     expect(rules).toContain("the repo is public");
+  });
+
+  test("the gate scripts run from the base, a probe is counted over all its runs, and the verifier and the audit stop after 3 rounds", () => {
+    expect(rules).toContain("the wrapper itself read from origin/main, which then reads the scripts and the probe cases from origin/main");
+    expect(rules).toContain("The output lists the judge files a PR edits");
+    expect(rules).toContain("never rerun until a run wins");
+    expect(rules).toContain("after 3 rounds that did not win it stops (exit 3)");
+    expect(rules).toContain("At most 3 verify rounds: a third `[verify]` that is still not `VERDICT: verified` ends it");
+    expect(rules).toContain("At most 3 audit rounds: a third `[flow-audit]` that is still `VERDICT: bullshit found` ends it");
   });
 
   test("a verifier runs every PR but docs and the writer never calls its own PR verified", () => {
@@ -93,7 +137,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
   });
 
   test("the verifier brief is built by a script from sources the writer did not write, on another model family when there is one", () => {
-    expect(rules).toContain("bun bin/verify-brief.ts brief --pr <pr>");
+    expect(rules).toContain("bin/judge-from-base.sh) verify-brief brief --pr <pr>");
     expect(rules).toContain("never from the PR description");
     expect(rules).toContain("at least one adversarial or escalation case per boundary");
     expect(rules).toContain("`Exercised: <ids>`");
@@ -103,7 +147,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain('--agent "$VERIFIER_AGENT" ${VERIFIER_MODEL:+--model "$VERIFIER_MODEL"}');
     expect(rules).toContain("stop if `$VERIFIER_AGENT` is empty");
     // an Agent tool verifier has no Orca agent to pick, but still gets the brief
-    expect(agentRules).toContain("bun bin/verify-brief.ts brief --pr <pr>");
+    expect(agentRules).toContain("bin/judge-from-base.sh) verify-brief brief --pr <pr>");
     expect(agentRules).not.toContain("VERIFIER_AGENT");
   });
 
@@ -137,15 +181,15 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
 
   test("review by behaviour: the risk classifier routes, docs need no reviewer, everything else does", () => {
     for (const text of [rules, STANDALONE_REVIEW_RULE]) {
-      expect(text).toContain("`bun bin/risk-class.ts --base origin/main`");
+      expect(text).toContain("bin/judge-from-base.sh) risk-class --base origin/main`");
       expect(text).toContain("not the folder");
       expect(text).toContain("`docs` (plain doc files outside the steering paths) gets no reviewer");
       expect(text).not.toContain("prose and comments only");
     }
-    // the path decides: a steering file and prompt text in code owe the probe gate on top of the reviewer and the verifier, whatever their lines say
+    // the path decides: a steering file owes the reviewer and the verifier whatever its lines say; only a prompt guide or an adapter skill also owes the advisory probe report
     expect(STANDALONE_REVIEW_RULE).toContain("route by its class (never your own reading of the diff)");
     expect(STANDALONE_REVIEW_RULE).toContain("`runtime` and `capability` get a standalone reviewer agent and a verifier before you merge");
-    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) also owes the probe gate, and so does prompt text in code");
+    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) is at least `runtime`, and the system prompt source (`personality.ts` and the rule modules it imports, `promptGuides.ts` among them), a prompt guide or an adapter skill also owes the advisory probe report (AGENTS.md, ARCHITECTURE.md and any other `.ts` file do not)");
     expect(STANDALONE_REVIEW_RULE).not.toContain("`prompt`");
     expect(STANDALONE_REVIEW_RULE).not.toContain("no verifier");
     expect(STANDALONE_REVIEW_RULE).toContain("A mixed PR counts as its highest class, a failed script as `runtime`");

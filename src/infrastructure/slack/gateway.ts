@@ -95,12 +95,31 @@ export type GatewayConfig = {
   readonly graceMs?: number;
   readonly beatMs?: number;
   readonly log?: (line: string) => void;
+  /** What giving up does. Defaults to `process.exit`; tests inject one so the runner survives. */
+  readonly exit?: (code: number) => void;
+  /** The socket client. Defaults to a real Socket Mode client; tests inject a fake. */
+  readonly client?: GatewaySocket;
 };
 
-/** Open the socket, beat, and exit if it goes deaf so launchd restarts us. */
+/** The slice of the Socket Mode client the gateway uses. */
+export type GatewaySocket = {
+  on: (event: string, listener: (envelope: SocketEnvelope) => void) => unknown;
+  start: () => Promise<unknown>;
+  disconnect: () => Promise<unknown>;
+};
+
+/**
+ * Open the socket, beat, and exit if it goes deaf so launchd restarts us.
+ *
+ * The watchdog is armed BEFORE `start()`: with the network or DNS down,
+ * `start()` never settles (the web client retries inside it), so a watchdog
+ * armed after it would never run, the process would never exit and the
+ * supervisor would never restart it.
+ */
 export const startGateway = async (config: GatewayConfig) => {
   const log = config.log ?? ((l: string) => console.log(`[gateway] ${l}`));
-  const client = new SocketModeClient({ appToken: config.appToken });
+  const exit = config.exit ?? ((code: number) => process.exit(code));
+  const client: GatewaySocket = config.client ?? new SocketModeClient({ appToken: config.appToken });
   const health: ConnectionHealth = { state: "unknown", since: Date.now() };
 
   const beat = () => {
@@ -129,17 +148,23 @@ export const startGateway = async (config: GatewayConfig) => {
     void handle(e).catch((err: unknown) => log(`envelope failed: ${err instanceof Error ? err.message : String(err)}`));
   });
 
-  await client.start();
-  if (health.state === "unknown") enter("connected");
-
   const graceMs = config.graceMs ?? CONNECTION_GRACE_MS;
   const timer = setInterval(() => {
     beat();
     if (shouldGiveUp(health, Date.now(), graceMs)) {
       log(`giving up: ${describeConnection(health, Date.now())}. Exiting so the supervisor restarts me.`);
-      process.exit(1);
+      clearInterval(timer);
+      exit(1);
     }
   }, config.beatMs ?? 5_000);
+
+  try {
+    await client.start();
+  } catch (err) {
+    clearInterval(timer);
+    throw err;
+  }
+  if (health.state === "unknown") enter("connected");
 
   log("listening via Socket Mode, writing to the inbox");
   return {

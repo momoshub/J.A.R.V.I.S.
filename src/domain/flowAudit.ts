@@ -5,7 +5,7 @@
  * got the PR to the merge button: the writer's `[fix round N]` claims against
  * the real diff, whether a push landed after the last clean review, whether the
  * verifier ran the exact head, whether "CI green" is a run on that sha, whether
- * a probe-gate number has a report behind it, the round cap, and what the
+ * a probe-report number has a report behind it, the round cap, and what the
  * coordinator reports. A read-only opus auditor does that, after the reviewer
  * and verifier and before the merge, and posts one `[flow-audit]` comment: a
  * claims table (SUPPORTED / CORRECTED / WORDING / UNSUPPORTED / FALSE), a `HEAD: <sha>` line and
@@ -20,6 +20,8 @@
  * passed in already read from origin/main, never from the PR branch.
  */
 import { REVIEW_ROUND_CAP } from "./reviewConvergence.ts";
+import { ledgerLinesIn, PROBE_ROUND_CAP } from "./probe.ts";
+import { judgeFilesIn } from "./riskClass.ts";
 import { parseStamp, unstamped } from "./verdictStamp.ts";
 import { type PolicyDoc, policyExcerpts } from "./verifyBrief.ts";
 
@@ -234,7 +236,7 @@ const marked = (items: readonly FlowItem[]): Marked[] =>
 
 /** Statements about CI in a comment: "CI green", "checks pass". */
 const CI_CLAIM = /\bci\b[^.\n]{0,40}\b(green|pass(?:ed|es|ing)?)\b|\bchecks?\b[^.\n]{0,20}\b(green|pass(?:ed|es|ing)?)\b|\b(green|passing)\b[^.\n]{0,20}\b(ci|checks?)\b/i;
-/** Probe-gate style figures: "4 wins", "2 losses", "9 ties", "3 contrasts". */
+/** Probe-report style figures: "4 wins", "2 losses", "9 ties", "3 contrasts". */
 const NUMBER_CLAIM = /\b\d+\s+(wins?|losses|loss|ties|tie|contrasts?)\b/i;
 /** Something a number can point at besides a sha: a run or report link, or a fenced report. */
 const HAS_ARTIFACT = /https?:\/\/\S*(actions\/runs|gist|\/pull\/\d+#)|docs\/probe-cases\/|```/i;
@@ -364,7 +366,55 @@ export const computeGaps = (input: FlowAuditInput): Gap[] => {
     if (prev && !fixed) add("review-without-fix", `[review round ${r.round}] (${r.id}) came with no [fix round ${(r.round ?? 0) - 1}] before it`);
     if (prev && verdictOf(prev.body).verdict === "clean") add("round-after-clean", `[review round ${r.round}] (${r.id}) follows a clean round ${prev.round}`);
   }
+
+  // the same cap as the reviewer's for the verifier and the auditor: three verdicts that were not good, a fourth run only with the owner's approval
+  const notGood = (list: readonly Marked[], good: string): Marked[] => [...list].sort((a, b) => ms(a.time) - ms(b.time)).filter((i) => verdictOf(i.body).verdict !== good);
+  const capped = (label: string, kind: string, list: readonly Marked[], good: string): void => {
+    const bad = notGood(list, good);
+    const past = bad.length >= cap ? list.filter((i) => ms(i.time) > ms((bad[cap - 1] as Marked).time)) : [];
+    if (past.length > 0) add(kind, `${label} ran ${past.length} more time${past.length === 1 ? "" : "s"} after ${cap} verdicts that were not \`${good}\` (${past.map((i) => i.id).join(", ")}): past the cap of ${cap} needs an owner's approval, find it in the record`);
+  };
+  capped("[verify]", "verify-round-cap", verifies, "verified");
+  capped("[flow-audit]", "audit-round-cap", items.filter((x) => x.kind2 === "audit"), "clean");
+
+  // judge files: the run that judged this PR must have read them from the base, and they get a closer look
+  const judges = judgeFilesIn(input.files);
+  if (judges.length > 0) add("judge-files-edited", `the PR edits ${judges.join(", ")}: the scripts, rules or cases that judge it. Find where the risk class, probe and verifier brief were run from the base (bin/judge-from-base.sh prints a \`judge: <name> from origin/main (<sha>)\` line: check that the sha was origin/main's when it ran, not only that the line exists) and read these edits first`);
+
+  // probe runs per file: every report carries the count of runs so far and their sum, so a missing run or a fourth one shows
+  for (const r of probeRuns(input)) {
+    const missing = Array.from({ length: r.maxRuns }, (_, i) => i + 1).filter((n) => !r.seen.includes(n));
+    if (missing.length > 0) add("probe-runs-unreported", `${r.file}: its latest report counts ${r.maxRuns} runs, and the PR carries the report of run${r.seen.length === 1 ? "" : "s"} ${r.seen.join(", ")} only (no ledger line for run ${missing.join(", ")}): a run left out of the record is a rerun until it won`);
+    if (r.maxRuns > PROBE_ROUND_CAP && r.verdict !== "win") add("probe-round-cap", `${r.file} was probed ${r.maxRuns} times and the sum of them is ${r.verdict}, past the cap of ${PROBE_ROUND_CAP}: needs an owner's approval, find it in the record`);
+  }
   return gaps.map((g, i) => ({ id: `G${i + 1}`, ...g }));
+};
+
+/** What the probe reports in a PR say, one group per file and text: the run numbers they carry (`runs=N` of the ledger line) and the newest sum. Per file one group is the head's: the one a report names with the head sha, else the newest (the comments oldest first, then the PR body, which is edited last); the other texts are earlier ones. Every group is checked, since a run left out of an earlier text is a rerun as much as one of the head's. */
+export const probeRuns = (input: Pick<FlowAuditInput, "prBody" | "items"> & { head?: string }): { file: string; text: string; seen: number[]; maxRuns: number; verdict: string; current: boolean; earlierTexts: number }[] => {
+  type G = { file: string; text: string; seen: Set<number>; maxRuns: number; verdict: string; order: number; atHead: boolean };
+  const groups = new Map<string, G>();
+  let order = 0;
+  const bodies = [...[...input.items].sort((a, b) => ms(a.time) - ms(b.time)).map((i) => i.body), input.prBody];
+  for (const body of bodies) {
+    for (const l of ledgerLinesIn(body)) {
+      const k = `${l.file}\0${l.text}`;
+      const g = groups.get(k) ?? { file: l.file, text: l.text, seen: new Set<number>(), maxRuns: 0, verdict: l.verdict, order: 0, atHead: false };
+      g.seen.add(l.runs);
+      g.order = order++;
+      if (input.head && l.head !== "none" && input.head.toLowerCase().startsWith(l.head.toLowerCase())) g.atHead = true;
+      if (l.runs >= g.maxRuns) Object.assign(g, { maxRuns: l.runs, verdict: l.verdict });
+      groups.set(k, g);
+    }
+  }
+  const all = [...groups.values()];
+  return all
+    .map((g) => {
+      const mine = all.filter((x) => x.file === g.file);
+      const pick = [...mine].sort((a, b) => Number(a.atHead) - Number(b.atHead) || a.order - b.order).pop() as G;
+      return { file: g.file, text: g.text, seen: [...g.seen].sort((a, b) => a - b), maxRuns: g.maxRuns, verdict: g.verdict, current: pick === g, earlierTexts: mine.length - 1 };
+    })
+    .sort((a, b) => a.file.localeCompare(b.file) || Number(b.current) - Number(a.current));
 };
 
 // --- the brief ------------------------------------------------------------------------------
@@ -379,7 +429,7 @@ const fence = (text: string): string => {
   return `${f}text\n${text}\n${f}`;
 };
 
-const POLICY_KEYWORDS = ["review round", "fix round", "verdict", "round cap", "extension", "owner approv", "merge-gate", "probe gate", "flow-audit", "verified", "required check"];
+const POLICY_KEYWORDS = ["review round", "fix round", "verdict", "round cap", "extension", "owner approv", "merge-gate", "probe gate", "probe report", "flow-audit", "verified", "required check"];
 
 export const FLOW_AUDIT_FORMAT = `Post ONE comment on the PR (\`gh pr comment <pr> --body-file <file>\`, never an edit of an earlier one) shaped like this:
 
@@ -393,7 +443,7 @@ HEAD: <the full head sha above>
 <a few lines: every CORRECTED, UNSUPPORTED or FALSE row and every computed gap you did not clear, with what would settle it>
 VERDICT: clean
 
-Status is exactly SUPPORTED (evidence found and it holds), CORRECTED (see below), WORDING (see below), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it, and nothing on record corrected it). A claim that was false when made but a LATER \`[fix round N]\` or PR comment names and corrects on the record, and that is true on the head, is not FALSE: its Status cell is exactly \`CORRECTED by fix round <N>\` or \`CORRECTED by comment <id>\` (the correcting round or the comment id, nothing else in the cell; put what you checked in the Evidence column and do not write the capitals FALSE or UNSUPPORTED in that row). History alone never blocks the merge: judge each claim by what it says on the head and whether the record corrected it. A claim still false on the head, or one only retracted in words that do not name it, stays FALSE; a bare or malformed CORRECTED is not a status and the check rejects it; the check sees only the comment file, so that the named round or comment exists, comes later than the claim and really corrects it is for you to establish from the record, and a correction you cannot find there makes the row FALSE. Rule for every auditor: if the correcting comment exists, names the claim and the head backs the corrected statement, mark CORRECTED, not FALSE and not SUPPORTED. The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment is a VERDICT line, however it is numbered, bulleted or prefixed. \`clean\` only when every row is SUPPORTED, CORRECTED or WORDING and every computed gap that is not marked \`wording\` is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a flow gap you cannot clear, is \`bullshit found\`. WORDING is for a slip in words only: a doc sentence, or a test or probe count in the PR body that misquotes a report you found on the head (it says 7, the report shows 9); nothing the flow or the code depends on. A figure with NO report behind it, or a report on an older sha (a probe gate not run, or run before the prompt changed), is not a misquote but a missing or stale check: never WORDING. It never blocks the merge: list each one (what it says, what it should say, where) in the lines above the verdict so the writer collects them into one follow-up fix, not a new review round. A claim about what the CODE or a script does (\`fixed in X\`, \`tests added\`, \`CI green on <sha>\`), an unreviewed push, a stale verify, CI not on the head or a round past the cap is never WORDING: that is a real flow gap (FALSE or UNSUPPORTED) and blocks. You audit once, on the final head, so be complete: one pass, every row, no leaving a finding for a second audit. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
+Status is exactly SUPPORTED (evidence found and it holds), CORRECTED (see below), WORDING (see below), UNSUPPORTED (no evidence either way) or FALSE (the record contradicts it, and nothing on record corrected it). A claim that was false when made but a LATER \`[fix round N]\` or PR comment names and corrects on the record, and that is true on the head, is not FALSE: its Status cell is exactly \`CORRECTED by fix round <N>\` or \`CORRECTED by comment <id>\` (the correcting round or the comment id, nothing else in the cell; put what you checked in the Evidence column and do not write the capitals FALSE or UNSUPPORTED in that row). History alone never blocks the merge: judge each claim by what it says on the head and whether the record corrected it. A claim still false on the head, or one only retracted in words that do not name it, stays FALSE; a bare or malformed CORRECTED is not a status and the check rejects it; the check sees only the comment file, so that the named round or comment exists, comes later than the claim and really corrects it is for you to establish from the record, and a correction you cannot find there makes the row FALSE. Rule for every auditor: if the correcting comment exists, names the claim and the head backs the corrected statement, mark CORRECTED, not FALSE and not SUPPORTED. The last line is exactly one of \`VERDICT: clean\` or \`VERDICT: bullshit found\`, and no other line of the comment is a VERDICT line, however it is numbered, bulleted or prefixed. \`clean\` only when every row is SUPPORTED, CORRECTED or WORDING and every computed gap that is not marked \`wording\` is cleared by evidence you name; a single FALSE or UNSUPPORTED row, or a flow gap you cannot clear, is \`bullshit found\`. WORDING is for a slip in words only: a doc sentence, or a test or probe count in the PR body that misquotes a report you found on the head (it says 7, the report shows 9); nothing the flow or the code depends on. A figure with NO report behind it, or a report on an older sha (a probe report that was quoted but never run, or run before the prompt changed; a probe report is advisory, so a PR with no probe report at all, or one that shows a loss, is never a gap), is not a misquote but a missing or stale check: never WORDING. It never blocks the merge: list each one (what it says, what it should say, where) in the lines above the verdict so the writer collects them into one follow-up fix, not a new review round. A claim about what the CODE or a script does (\`fixed in X\`, \`tests added\`, \`CI green on <sha>\`), an unreviewed push, a stale verify, CI not on the head or a round past the cap is never WORDING: that is a real flow gap (FALSE or UNSUPPORTED) and blocks. You audit once, on the final head, so be complete: one pass, every row, no leaving a finding for a second audit. Before posting run \`bun bin/flow-audit-brief.ts check --comment <file> --sha <head>\` from the origin/main checkout the brief names: it must accept the file.`;
 
 const table = (head: readonly string[], rows: readonly (readonly string[])[]): string =>
   rows.length === 0 ? "(none)" : [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`, ...rows.map((r) => `| ${r.map(cell).join(" | ")} |`)].join("\n");
@@ -445,6 +495,13 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     "",
     "Every gap above is a row of your claims table: SUPPORTED only when the record you read clears it (CORRECTED when a later comment of the record corrected a false claim and the head is true), else UNSUPPORTED or FALSE. A figure gap (`number-without-artifact`, `number-not-on-head`) is never WORDING by default: it blocks (UNSUPPORTED or FALSE) unless you find the real probe report or test output for it on the head, and then only a misquote of that report (a count off by a few) is a WORDING row.",
     "",
+    "## Probe runs per file (from the ledger lines of the reports in the PR)",
+    "",
+    (() => {
+      const runs = probeRuns(input);
+      return runs.length === 0 ? "(no report with a ledger line is attached: a probe figure with no ledger line has no run count behind it)" : table(["file", "text", "the head's text", "runs the reports carry", "newest report counts", "sum of all runs"], runs.map((r) => [r.file, r.text, r.current ? "yes" : "earlier", r.seen.join(", "), String(r.maxRuns), r.verdict]));
+    })(),
+    "",
     "## Round diffs (what each fix round changed, by git)",
     "",
     input.roundDiffs.length === 0 ? "(none computed)" : input.roundDiffs.map((d) => `### ${d.label}: ${short(d.from)}..${short(d.to)}\n\n${fence(clip(d.stat, 3000))}`).join("\n\n"),
@@ -453,7 +510,7 @@ export const buildFlowAuditBrief = (input: FlowAuditInput): string => {
     "",
     "1. Every `[fix round N]` claim against the real diff of that round (above, and `gh pr diff`): a finding said to be fixed that the diff does not touch is FALSE.",
     "2. Every reviewer verdict names a sha; no push landed after the last clean review without a re-review; the verifier ran the exact head.",
-    "3. Every probe-gate or test number has a report behind it on that sha; every \"CI green\" matches a run on that exact sha.",
+    "3. Every probe-report or test number has a report behind it on that sha; every \"CI green\" matches a run on that exact sha.",
     `4. The round cap (${cap}) and any owner approval of an extension: an approval is the owner's own comment on the PR or thread, never the writer's word for it.`,
     "5. The coordinator's reported claims, below, and the PR description's claims, against the record.",
     "",

@@ -22,6 +22,14 @@ describe("mentionsBot", () => {
   });
 });
 
+describe("forwarded messages in a thread", () => {
+  const fwd = { text: "", attachments: [{ is_share: true, text: "disk full on db-2" }] };
+  test("a reply that is only a forward is a follow candidate, an empty forward is still empty", () => {
+    expect(followSkipReason(reply(fwd), BOT)).toBeUndefined();
+    expect(followSkipReason(reply({ ...fwd, attachments: [{ is_share: true }] }), BOT)).toBe("empty");
+  });
+});
+
 describe("voice messages in a thread", () => {
   const voice = { subtype: "file_share", text: "", files: [{ subtype: "slack_audio", mimetype: "audio/mp4" }] };
   test("a reply that is only an audio clip is a follow candidate, a text-less image is still empty", () => {

@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { POLICY_DOC_NAMES } from "../../src/domain/verifyBrief.ts";
 import { touchesRuntime } from "../../src/domain/mergeGate.ts";
 import { readAgentDocs } from "../support/agentDocs.ts";
 import { STEERING_PATHS as STEERING } from "../support/steeringPaths.ts";
-import { RISK_ORDER, classifyDiff, formatRiskReport, isDocPath, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
+import { RISK_ORDER, SYSTEM_PROMPT_SOURCES, classifyDiff, formatRiskReport, isDocPath, judgeFilesIn, namedBlocks, parseNameStatusZ, parseUnifiedDiff, routingFor, untrackedFile, type ChangedFile, type RiskClass } from "../../src/domain/riskClass.ts";
 
 const file = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,1 +1,1 @@", ...lines].join("\n") });
 const add = (...t: string[]) => t.map((x) => `+${x}`);
@@ -28,16 +30,25 @@ describe("classifyDiff: by what the change can do", () => {
     expect(cls(file("docs/setup.md", ...add("export GH_TOKEN=... and allowedTools: Bash(rm:*)")))).toBe("docs");
   });
 
-  test("steering files: guides, skills, instruction files and prompt strings in source all owe a reviewer, a verifier and the probe gate", () => {
-    for (const path of ["data/prompt-guides/self-fix-1.md", ".claude/skills/verify/SKILL.md", "CLAUDE.md", "AGENTS.md", "data/adapter-mirror/skills/x/SKILL.md"]) {
+  test("steering files all owe a reviewer and a verifier; only the system prompt source, a prompt guide or an adapter skill also owes the (advisory) probe report", () => {
+    for (const path of ["data/prompt-guides/self-fix-1.md", "data/adapter-mirror/skills/x/SKILL.md"]) {
       const r = classifyDiff([file(path, ...add(PROSE))]);
       expect(r.class).toBe("runtime");
       expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: true });
     }
-    // a prompt string in a code file is still a change to a code file: runtime, and it owes the probe gate
-    expect(cls(file("src/domain/personality.ts", ...add(`  "${PROSE}" +`)))).toBe("runtime");
-    const r = classifyDiff([file("src/domain/personality.ts", ...add(`  "${PROSE}" +`))]);
-    expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: true });
+    // AGENTS.md, CLAUDE.md, ARCHITECTURE.md, SECURITY.md and the repo's own skills are steering but hold no prompt text a probe replays
+    for (const path of [".claude/skills/verify/SKILL.md", "CLAUDE.md", "AGENTS.md", "ARCHITECTURE.md", "SECURITY.md", "docs/probe-cases/14-x.json"]) {
+      const r = classifyDiff([file(path, ...add(PROSE))]);
+      expect([path, r.class, r.routing]).toEqual([path, "runtime", { reviewer: true, verifier: true, probe: false }]);
+    }
+    // the system prompt's source (personality.ts and the rule modules it imports) and promptGuides.ts owe the report; any other .ts file does not, whatever it holds
+    for (const path of ["src/domain/personality.ts", "src/domain/promptGuides.ts", "src/domain/selfUpdate.ts"]) {
+      const r = classifyDiff([file(path, ...add(`  "${PROSE}" +`))]);
+      expect([path, r.class, r.routing]).toEqual([path, "runtime", { reviewer: true, verifier: true, probe: true }]);
+    }
+    for (const path of ["src/domain/mergeGate.ts", "src/application/handleMessage.ts", "bin/risk-class.ts"]) {
+      expect([path, classifyDiff([file(path, ...add(`  "${PROSE}" +`))]).routing.probe]).toEqual([path, false]);
+    }
   });
 
   test("the folder does not decide: prompt text in a file named like runtime is still read by content", () => {
@@ -99,10 +110,11 @@ describe("classifyDiff: by what the change can do", () => {
     expect(cls(file("tests/domain/x.test.ts", ...add("process.env.GH_TOKEN = 'x';")))).toBe("runtime");
   });
 
-  test("a mixed diff is as risky as its riskiest file, and keeps the probe gate of its prompt part", () => {
-    const r = classifyDiff([file("README.md", ...add("docs")), file("src/domain/personality.ts", ...add(`  "${PROSE}" +`)), file("src/x.ts", ...add("const a = 1;"))]);
+  test("a mixed diff is as risky as its riskiest file, and owes the probe report when one file is a prompt guide", () => {
+    const r = classifyDiff([file("README.md", ...add("docs")), file("src/domain/mergeGate.ts", ...add(`  "${PROSE}" +`)), file("src/x.ts", ...add("const a = 1;"))]);
     expect(r.class).toBe("runtime");
-    expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: true });
+    expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: false });
+    expect(classifyDiff([file("README.md", ...add("docs")), file("data/prompt-guides/x.md", ...add("a")), file("src/x.ts", ...add("const a = 1;"))]).routing.probe).toBe(true);
     expect(r.files.map((f) => f.class)).toEqual(["docs", "runtime", "runtime"]);
   });
 
@@ -275,11 +287,11 @@ describe("classifyDiff: a code file is never docs, whatever its lines look like 
     expect(cls(hunk("a.rs", ' let s = r#"', '+// "#; std::process::Command::new("x"); let t = r#"'))).toBe("runtime");
   });
 
-  test("steering prose in a code file is runtime that owes the probe gate, and a capability word in a comment is a capability", () => {
+  test("steering prose in a code file is runtime and owes no probe report, and a capability word in a comment is a capability", () => {
     for (const [path, line] of [["src/a.ts", `// ${PROSE}`], ["run.sh", `# ${PROSE}`], ["bin/deploy.sh", "echo you must always ask the owner before you deploy; touch ./x && echo done"]] as const) {
       const r = classifyDiff([hunk(path, `+${line}`)]);
       expect(r.class).toBe("runtime");
-      expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: true });
+      expect(r.routing).toEqual({ reviewer: true, verifier: true, probe: false });
     }
     expect(cls(hunk("src/a.ts", "+// const t = process.env.GH_TOKEN;"))).toBe("capability");
   });
@@ -298,17 +310,21 @@ describe("classifyDiff: round 11 review blockers", () => {
   test("a script under a steering folder is a steering change and, by its lines, still a capability", () => {
     expect(cls(file(".claude/skills/verify/run.ts", ...add(exec)))).toBe("capability");
     for (const path of [".claude/skills/verify/run.sh", ".cursor/rules/a.sh", ".github/prompts/a.py", ".claude/agents/a.json"]) {
-      expect(classifyDiff([file(path, ...add("echo hi"))]).routing).toEqual({ reviewer: true, verifier: true, probe: true });
+      expect(classifyDiff([file(path, ...add("echo hi"))]).routing).toEqual({ reviewer: true, verifier: true, probe: false });
     }
   });
 
-  test("a rename between source and a steering folder keeps the higher class and owes the probe gate", () => {
+  test("a rename between source and a steering folder keeps the higher class; a prompt guide path (old or new) owes the probe report", () => {
     const moved = (oldPath: string, path: string, ...lines: string[]): ChangedFile => ({ path, oldPath, patch: ["@@ -1,1 +1,2 @@", ...lines].join("\n") });
     expect(cls(moved("src/adapters/run.ts", ".claude/skills/verify/run.ts", ` ${exec}`, `+${exec}`))).toBe("capability");
     const r = classifyDiff([moved(".claude/skills/verify/a.md", "src/a.ts", "+export const a = 1;")]);
     expect(r.class).toBe("runtime");
-    expect(r.routing.probe).toBe(true);
-    expect(classifyDiff([moved(".claude/skills/verify/a.md", "docs/a.md")]).routing).toEqual({ reviewer: true, verifier: true, probe: true });
+    expect(r.routing.probe).toBe(false);
+    expect(classifyDiff([moved(".claude/skills/verify/a.md", "docs/a.md")]).routing).toEqual({ reviewer: true, verifier: true, probe: false });
+    expect(classifyDiff([moved("data/prompt-guides/a.md", "docs/a.md")]).routing.probe).toBe(true);
+    expect(classifyDiff([moved("docs/a.md", "data/prompt-guides/a.md")]).routing.probe).toBe(true);
+    expect(classifyDiff([moved("src/domain/personality.ts", "src/domain/persona.ts")]).routing.probe).toBe(true);
+    expect(classifyDiff([moved("src/domain/persona.ts", "src/domain/personality.ts")]).routing.probe).toBe(true);
   });
 
   test("a new executable file, a symlink or a gitlink at a doc path is not docs", () => {
@@ -353,7 +369,9 @@ describe("classifyDiff: restored checks that do not depend on the retired line r
 
 // round 15 (review 6097075615): a steering file was lowered to `prompt` by reading its lines, and a capitalised three-word shell or env line slipped through. The design is now fail closed: the path decides the floor.
 describe("classifyDiff: steering files fail closed (round 16)", () => {
-  const OWES = { reviewer: true, verifier: true, probe: true };
+  // the floor of a steering file is a reviewer and a verifier; the probe report is advisory and owed only by a prompt guide or an adapter skill (PROBE_PATH below)
+  const OWES = { reviewer: true, verifier: true, probe: false };
+  const owes = (path: string) => ({ ...OWES, probe: /^src\/domain\/(?:personality|promptGuides|selfUpdate)\.ts$|(?:^|\/)(?:prompt-guides|adapter-mirror)\//.test(path) });
   const hunk = (path: string, ...lines: string[]): ChangedFile => ({ path, patch: ["@@ -1,3 +1,4 @@", " Intro line here.", ...lines, " Outro line here."].join("\n") });
 
   // the fence, the block scalar and the env map are CONTEXT lines (already in the file): only the capitalised three-word line is changed, which is what review 6097075615 used
@@ -376,7 +394,7 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
     expect(inside(".claude/skills/verify/SKILL.md", ["mcpServers:"], "  Evil Server Url").routing).toEqual(OWES);
   });
 
-  test("the path decides the floor: every steering path is at least reviewer + verifier + probe, whatever its content", () => {
+  test("the path decides the floor: every steering path is at least reviewer + verifier, whatever its content; the probe report follows the path too", () => {
     const CONTENTS: readonly (readonly string[])[] = [
       ["+Keep it short and kind."], ["+## Heading"], ["+"], ["-Old line here."], ["+- Read the diff first", "+You are a careful helper."],
       ["+```!", "+Touch /tmp/x now", "+```"], ["+  command: |", "+    Touch /tmp/x now"], ["+  env:", "+    Token Value Here"], ["+    Evil Server Url"],
@@ -385,14 +403,14 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
     for (const path of STEERING) {
       for (const lines of CONTENTS) {
         const r = classifyDiff([hunk(path, ...lines)]);
-        expect([path, r.routing]).toEqual([path, OWES]);
+        expect([path, r.routing]).toEqual([path, owes(path)]);
         expect(rank(r.class)).toBeGreaterThanOrEqual(rank("runtime"));
       }
       // with no readable line at all (a rename, a mode change, a delete, a binary): still never lower
-      expect([path, classifyDiff([{ path, patch: "", deleted: true }]).routing]).toEqual([path, OWES]);
-      expect([path, classifyDiff([{ path, oldPath: "docs/a.md", patch: "" }]).routing]).toEqual([path, OWES]);
-      expect([path, classifyDiff([{ path, patch: "", binary: true }]).routing]).toEqual([path, OWES]);
-      expect([path, classifyDiff([{ path: "docs/a.md", oldPath: path, patch: "" }]).routing]).toEqual([path, OWES]);
+      expect([path, classifyDiff([{ path, patch: "", deleted: true }]).routing]).toEqual([path, owes(path)]);
+      expect([path, classifyDiff([{ path, oldPath: "docs/a.md", patch: "" }]).routing]).toEqual([path, owes(path)]);
+      expect([path, classifyDiff([{ path, patch: "", binary: true }]).routing]).toEqual([path, owes(path)]);
+      expect([path, classifyDiff([{ path: "docs/a.md", oldPath: path, patch: "" }]).routing]).toEqual([path, owes(path)]);
     }
   });
 
@@ -438,7 +456,7 @@ describe("classifyDiff: steering files fail closed (round 16)", () => {
     expect(src).toContain("docs | runtime | capability");
   });
 
-  test("a steering file mixed into a docs PR drags the whole PR to reviewer + verifier + probe", () => {
+  test("a steering file mixed into a docs PR drags the whole PR to reviewer + verifier", () => {
     const r = classifyDiff([file("README.md", ...add("docs")), file("AGENTS.md", ...add("A sentence of three words."))]);
     expect(r.class).toBe("runtime");
     expect(r.routing).toEqual(OWES);
@@ -494,7 +512,7 @@ describe("classifyDiff and touchesRuntime agree on every path (round 17)", () =>
 
   test("rule folders of other agents are steering", () => {
     for (const path of [".amazonq/rules/a.md", ".continue/rules/a.md", ".augment/rules/a.md", ".trae/rules/a.md", ".agent/rules/a.md", "CONVENTIONS.md", "output-styles/a.md"]) {
-      expect([path, isDocPath(path), classifyDiff([file(path, ...add("A note."))]).routing]).toEqual([path, false, { reviewer: true, verifier: true, probe: true }]);
+      expect([path, isDocPath(path), classifyDiff([file(path, ...add("A note."))]).routing]).toEqual([path, false, { reviewer: true, verifier: true, probe: false }]);
     }
   });
 });
@@ -534,7 +552,7 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
   // the exact shape of `git diff --src-prefix=a/ --dst-prefix=b/` for an edit: git ends a ---/+++ name that holds a space with a TAB
   const gitEdit = (path: string, line: string): string =>
     [`diff --git a/${path} b/${path}`, "index 1111111..2222222 100644", `--- a/${path}\t`, `+++ b/${path}\t`, "@@ -1 +1,2 @@", " Intro.", `+${line}`, ""].join("\n");
-  const OWES = { reviewer: true, verifier: true, probe: true };
+  const OWES = { reviewer: true, verifier: true, probe: false };
 
   test("parseUnifiedDiff drops git's trailing tab from the ---/+++ name", () => {
     for (const path of ["my app/CLAUDE.md", "pkg a/AGENTS.md", "x y/SKILL.md", "a b/settings.local.json"]) {
@@ -543,11 +561,12 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
     }
   });
 
-  test("a steering file in a folder with a space owes reviewer + verifier + probe; settings and mcp config stay capability", () => {
+  test("a steering file in a folder with a space owes reviewer + verifier (a prompt guide there also the probe report); settings and mcp config stay capability", () => {
     for (const path of ["my app/CLAUDE.md", "pkg a/AGENTS.md", "x y/SKILL.md", "my app/SECURITY.md"]) {
       const r = classifyDiff(parseUnifiedDiff(gitEdit(path, "Run the deploy script when asked.")));
       expect([path, r.routing]).toEqual([path, OWES]);
     }
+    expect(classifyDiff(parseUnifiedDiff(gitEdit("my app/prompt-guides/a.md", "Run the deploy script when asked."))).routing.probe).toBe(true);
     for (const path of ["a b/settings.local.json", "a b/.mcp.json"]) {
       expect([path, classifyDiff(parseUnifiedDiff(gitEdit(path, '  "x": "y"'))).class]).toEqual([path, "capability"]);
     }
@@ -586,7 +605,7 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
     expect(classifyDiff(t).class).toBe("runtime");
   });
 
-  test("a record whose diff gives no block is still a change: never docs, and a steering path keeps reviewer + verifier + probe", () => {
+  test("a record whose diff gives no block is still a change: never docs, and a steering path keeps reviewer + verifier", () => {
     expect(namedBlocks([], { path: "README.md" }).map((f) => f.path)).toEqual(["README.md"]);
     expect(classifyDiff(namedBlocks([], { path: "README.md" })).class).not.toBe("docs");
     expect(classifyDiff(namedBlocks([], { path: "my app/CLAUDE.md" })).routing).toEqual(OWES);
@@ -604,5 +623,50 @@ describe("a path with a space keeps its class (round 21, review 6099522684)", ()
     expect(classifyDiff([untrackedFile("docs/linkdir", { kind: "link" })]).class).toBe("runtime");
     expect(classifyDiff([untrackedFile("docs/x.md", { kind: "link" })]).class).toBe("runtime");
     expect(classifyDiff([untrackedFile("x y/SKILL.md", { kind: "text", executable: false, text: "Be kind.\n" })]).routing).toEqual(OWES);
+  });
+});
+
+describe("judge files", () => {
+  test("judgeFilesIn names the scripts, rules and cases that judge a PR, sorted, and nothing else", () => {
+    expect(judgeFilesIn(["src/a.ts", "bin/risk-class.ts", "docs/probe-cases/01.json", "src/domain/mergeGate.ts", "bin/judge-from-base.sh", "docs/reviewer-evals/x.json", ".claude/skills/verify/SKILL.md", "tests/bin/riskClass.test.ts", "bin/jarvis-run.sh"])).toEqual([
+      ".claude/skills/verify/SKILL.md", "bin/judge-from-base.sh", "bin/risk-class.ts", "docs/probe-cases/01.json", "docs/reviewer-evals/x.json", "src/domain/mergeGate.ts",
+    ]);
+  });
+
+  test("the report says so when a judge file is edited, and says nothing otherwise", () => {
+    expect(formatRiskReport(classifyDiff([file("src/domain/probe.ts", ...add("x"))]))).toContain("judge files edited: src/domain/probe.ts");
+    expect(formatRiskReport(classifyDiff([file("src/domain/other.ts", ...add("x"))]))).not.toContain("judge files");
+  });
+});
+
+describe("SYSTEM_PROMPT_SOURCES keeps step with what personality.ts imports", () => {
+  // modules the prompt builder imports whose text never reaches the prompt: types, ids, env names, action-id prefixes, helpers
+  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles", "ciGate", "journey", "lowRisk", "usageFooter", "watch", "workerTicket", "reminder", "tellPrompt", "workerUsage", "githubAppAction"];
+  const dir = join(import.meta.dir, "../../src/domain");
+  const importsOf = (name: string): string[] =>
+    [...readFileSync(join(dir, `${name}.ts`), "utf8").matchAll(/^\s*(?:import|export)\b[^;]*?from\s+"\.\/(\w+)\.ts"/gm)].map((m) => m[1]!);
+
+  test("every module reachable from personality.ts is a system prompt source or listed as not prompt text", () => {
+    const seen = new Set<string>(["personality"]);
+    const queue = ["personality"];
+    while (queue.length > 0) {
+      for (const dep of importsOf(queue.shift()!)) {
+        if (seen.has(dep) || NOT_PROMPT_TEXT.includes(dep)) continue;
+        seen.add(dep);
+        queue.push(dep);
+      }
+    }
+    const unclassified = [...seen].filter((m) => !SYSTEM_PROMPT_SOURCES.includes(m));
+    expect(unclassified).toEqual([]);
+  });
+
+  test("a module is never both a source and not prompt text", () => {
+    expect(NOT_PROMPT_TEXT.filter((m) => SYSTEM_PROMPT_SOURCES.includes(m))).toEqual([]);
+  });
+
+  test("the modules the review named owe the probe report", () => {
+    for (const m of ["reviewConvergence", "workerReport", "playground", "adapter"]) {
+      expect([m, classifyDiff([file(`src/domain/${m}.ts`, ...add("// x"))]).routing.probe]).toEqual([m, true]);
+    }
   });
 });
