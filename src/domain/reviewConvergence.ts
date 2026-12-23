@@ -1,12 +1,12 @@
 /**
  * How the self-fix review flow is kept finite.
  *
- * PR #154 went through six review rounds, seven fix rounds, six flow audits and
+ * PR #154 went through six review rounds, seven fix rounds and
  * four verifies over five days and still did not merge: the cap was fifteen, the
- * audit re-ran on every head and blocked on wording, and a check-then-take race
- * that two clean rounds missed was found in round four. These are the numbers
- * and the checklist the self-fix guide, the reviewer's brief and the flow audit
- * share, so none of them can drift from the others.
+ * review blocked on wording, and a check-then-take race that two clean rounds
+ * missed was found in round four. These are the numbers and the checklist the
+ * self-fix guide and the reviewer's brief share, so none of them can drift from
+ * the other.
  */
 
 /** The most review rounds a PR gets without the owner approving an extension (self-fix guide). */

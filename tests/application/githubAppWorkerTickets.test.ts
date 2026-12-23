@@ -74,7 +74,7 @@ const setup = (role: UserRole = "admin", roles?: import("../../src/domain/roles.
     if (over.bind !== false) tickets.bind(id, "U0ADMIN0001", "ctx_w1");
     return { token, id };
   };
-  const mintRole = (role: "reviewer" | "verifier" | "flow-auditor", dispatch = `ctx_${role}`) => {
+  const mintRole = (role: "reviewer" | "verifier", dispatch = `ctx_${role}`) => {
     const { token, id } = rig.mint({ actor: "U0ADMIN0001", channel: "C1", repo: "o/r", actions: ["comment", `role:${role}`] as never, ttlMs: TTL });
     tickets.bind(id, "U0ADMIN0001", dispatch);
     return { token, id, dispatch };
@@ -439,7 +439,7 @@ describe("role tickets: the bot stamps the verdict", () => {
 
   test("a role ticket can do nothing but comment: no PR, no review, no merge-gate, no git token", async () => {
     const { actions, mintRole, hits } = setup("admin", undefined, { gate: true });
-    const { token } = mintRole("flow-auditor");
+    const { token } = mintRole("verifier");
     for (const req of [create, { action: "review", repo: "o/r", number: 3, event: "APPROVE" }, { action: "merge-gate", repo: "o/r", number: 3, sha: SHA }, { action: "git-auth", repo: "o/r" }, { action: "pr-merge", repo: "o/r", number: 3 }]) {
       await expect(actions.run({ ticket: token, ...req })).rejects.toThrow("a role ticket may only post comments");
     }

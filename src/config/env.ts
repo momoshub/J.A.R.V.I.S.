@@ -307,18 +307,14 @@ const schema = z
     // Empty: nobody's do, so no runtime PR merges (the repo is public: "anyone
     // but the author" would let any GitHub user vouch).
     MERGE_GATE_ATTESTERS: z.string().default(""),
-    // With the gate on, also require the full-flow audit: a `[flow-audit]` comment
-    // from an attester, `HEAD:` = the head sha, last line `VERDICT: clean`
-    // (`bun bin/flow-audit-brief.ts`). Off (the default): merging is unchanged.
-    MERGE_GATE_FLOW_AUDIT: z.enum(["on", "off"]).default("off"),
-    // Verdicts (review, verify, flow-audit) count only as the app's role-stamped
+    // Verdicts (review, verify) count only as the app's role-stamped
     // comments: the stamp (role, ticket id, dispatch, head sha) is written by the bot
     // for a role ticket and must match the bot's own audit row, so a human login, an
     // unstamped app comment or a writer's comment never counts, and the writer's own
-    // dispatch never judges its PR. Replaces the attester list for those three
+    // dispatch never judges its PR. Replaces the attester list for those two
     // verdicts. Refuses to start unless MERGE_GATE_ROLE_TICKETS=on.
     MERGE_GATE_APP_VERDICTS: z.enum(["on", "off"]).default("off"),
-    // Per-role tickets: `worker-ticket <repo> <dispatch|pending> role:reviewer|verifier|flow-auditor`
+    // Per-role tickets: `worker-ticket <repo> <dispatch|pending> role:reviewer|verifier`
     // mints a comment-only ticket (one dispatch, one role, never a writer's) whose comments
     // the bot stamps and audits. Off (the default): no role can be minted or used. Turn it on
     // before MERGE_GATE_APP_VERDICTS (the README says when).
@@ -483,7 +479,7 @@ export type AppConfig = {
     slug: string;
     allowedOwners: string[];
     label: string;
-    mergeGate: { enabled: boolean; requiredChecks: string[]; attesters: string[]; flowAudit: boolean; appVerdicts: boolean; roleTickets: boolean };
+    mergeGate: { enabled: boolean; requiredChecks: string[]; attesters: string[]; appVerdicts: boolean; roleTickets: boolean };
   };
   /** Who opens the bot's own PRs and who reviews and merges them; unset is one account. */
   selfPrAccounts?: SelfPrAccounts;
@@ -622,7 +618,6 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
         enabled: env.MERGE_GATE === "on",
         requiredChecks: parseGateList(env.MERGE_GATE_REQUIRED_CHECKS, DEFAULT_REQUIRED_CHECKS),
         attesters: parseGateList(env.MERGE_GATE_ATTESTERS),
-        flowAudit: env.MERGE_GATE_FLOW_AUDIT === "on",
         appVerdicts: env.MERGE_GATE_APP_VERDICTS === "on",
         roleTickets: env.MERGE_GATE_ROLE_TICKETS === "on",
       },

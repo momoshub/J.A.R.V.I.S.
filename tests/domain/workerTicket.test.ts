@@ -146,7 +146,7 @@ describe("role tickets", () => {
   test("roleOf / roleGrantProblem read a stored grant list", () => {
     expect(roleOf(["comment", "role:verifier"])).toBe("verifier");
     expect(roleOf(["pr-create", "comment"])).toBeUndefined();
-    expect(roleGrantProblem(["comment", "role:flow-auditor"])).toBeUndefined();
+    expect(roleGrantProblem(["comment", "role:verifier"])).toBeUndefined();
     expect(roleGrantProblem(["pr-create", "comment"])).toBeUndefined();
     expect(roleGrantProblem(["comment", "role:reviewer", "merge-gate"])).toContain("comment-only");
     expect(roleGrantProblem(["comment", "role:reviewer", "git-commit"])).toContain("comment-only");

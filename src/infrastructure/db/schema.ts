@@ -1827,7 +1827,7 @@ const migrateWatchCritical = (db: Database): void => {
 /**
  * Migration v59: the audit row of every role-stamped verdict.
  *
- * A role ticket (reviewer, verifier, flow-auditor) comments through the bot, which appends a hidden marker to the body and writes
+ * A role ticket (reviewer, verifier) comments through the bot, which appends a hidden marker to the body and writes
  * one row here for the comment GitHub gave back. The merge gate counts a stamped verdict only when its marker matches the row of
  * that comment id (`domain/verdictStamp.ts`), so a marker typed by a writer finds no row.
  */

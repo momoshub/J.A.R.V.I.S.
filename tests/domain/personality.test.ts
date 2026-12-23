@@ -879,9 +879,9 @@ describe("framework habits live in the static prompt, not in memory", () => {
   test("the parallel guide has the role-ticket rule: each verdict worker mints and uses its own, the writer's ticket never carries a role", () => {
     const parts = buildSystemPromptParts({ learnings: [], canWatch: true, orca: true, guideDir: "/g", runTicket: "t", runScript: "/r", runUrl: "http://r" });
     const parallel = parts.guides.find((g) => g.slug === "parallel")?.body ?? "";
-    expect(parallel).toContain("verdict identity: when `worker-ticket <owner/repo> pending role:reviewer|verifier|flow-auditor` is accepted");
+    expect(parallel).toContain("verdict identity: when `worker-ticket <owner/repo> pending role:reviewer|verifier` is accepted");
     expect(parallel).toContain("--sha <the full 40-hex head sha it judged>");
-    expect(parallel).toContain("flow auditor's ticket never names it");
+    expect(parallel).toContain("verifier's ticket never names it");
     expect(parallel).toContain("One dispatch holds one role");
   });
 

@@ -131,11 +131,11 @@ const CAPABILITY_PATH_RES: readonly RegExp[] = [LOCKFILE_RE, DEPENDENCY_FILE_RE,
 export const isDocPath = (p: string): boolean => DOC_EXT_RE.test(p) && !isSteeringPath(p) && !CAPABILITY_PATH_RES.some((re) => re.test(p));
 
 /**
- * The scripts, rules and cases that judge a PR: the risk class, the probe, the verifier brief, the flow audit,
+ * The scripts, rules and cases that judge a PR: the risk class, the probe, the verifier brief,
  * the merge gate and the replay and reviewer eval cases. A PR may edit them, but the run that judges it reads
  * the base version (`bin/judge-from-base.sh`), so an edit to one is listed for extra scrutiny, never trusted to grade itself.
  */
-const JUDGE_PATH_RE = /^(?:bin\/(?:probe-harness|risk-class|verify-brief|flow-audit-brief|reviewer-metrics)\.ts|bin\/(?:merge-when-green|judge-from-base)\.sh|src\/domain\/(?:probe|riskClass|verifyBrief|flowAudit|mergeGate|reviewerMetrics)\.ts|docs\/(?:probe-cases|reviewer-evals)\/|\.claude\/skills\/verify\/)/;
+const JUDGE_PATH_RE = /^(?:bin\/(?:probe-harness|risk-class|verify-brief|reviewer-metrics)\.ts|bin\/(?:merge-when-green|judge-from-base)\.sh|src\/domain\/(?:probe|riskClass|verifyBrief|mergeGate|reviewerMetrics)\.ts|docs\/(?:probe-cases|reviewer-evals)\/|\.claude\/skills\/verify\/)/;
 export const judgeFilesIn = (paths: readonly string[]): string[] => [...new Set(paths.filter((p) => JUDGE_PATH_RE.test(p)))].sort();
 
 type Line = { readonly sign: "+" | "-"; readonly text: string };

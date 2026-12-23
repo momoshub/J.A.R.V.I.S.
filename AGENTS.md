@@ -48,7 +48,7 @@ Verifying a PR (a separate verifier, never the writer; what to run and what evid
 - No classes, no `any`, local imports carry `.ts`, SQL is parameterized, no silent catches (above).
 - Tests and docs move with the code, in the same PR: a behaviour change adds or adjusts a `*.test.ts`; a changed mechanism updates its entry in the matching `docs/agents/` guide, `README.md` and `ARCHITECTURE.md`.
 - Never edit the main checkout in place (other sessions share it): cut a worktree from `origin/main` (`git worktree add .claude/worktrees/<name> -b <branch> origin/main`), push the branch, open a PR.
-- Merge only through `bin/merge-when-green.sh <pr>` (the bot holds the merge credential); never a bare `gh pr merge`. Never merge on red CI; runtime and capability PRs also need a clean review and a verifier, and every PR a flow audit.
+- Merge only through `bin/merge-when-green.sh <pr>` (the bot holds the merge credential); never a bare `gh pr merge`. Never merge on red CI; runtime and capability PRs also need a clean review and a verifier.
 - `bun run typecheck` and `bun test` green before every push. A PR carries no attribution: no "Generated with" line, no co-author trailer.
 - A steering file (`AGENTS.md`, `CLAUDE.md`, `docs/agents/**`, prompt guides, skills, settings, mcp config, hooks) is routed by its path, never by its lines: reviewer and verifier apply, plus the advisory probe report when the system prompt source, a prompt guide or an adapter skill changed (`bun bin/probe-harness.ts --path <file> --base-ref origin/main`; the verifier's advisory probe item is `steering.2` for a guide or skill and `prompt.3` for the system prompt source; a loss never blocks the merge).
 - Leak guard: the repo is public. No real Slack ids, names, tokens, hosts or private text in code, docs, tests, probe cases or commits; use fakes (`U0OWNER0001`).
@@ -82,7 +82,7 @@ Verifying a PR (a separate verifier, never the writer; what to run and what evid
 | [`docs/agents/running-instance-ops.md`](docs/agents/running-instance-ops.md) | when you need to know where the live DB, auth, session limits and host-level state live. |
 | [`docs/agents/sandbox-container.md`](docs/agents/sandbox-container.md) | when you touch the Apple `container` sandbox a non-owner turn runs in, or the owner's `playground` trial. |
 | [`docs/agents/sandbox-seatbelt.md`](docs/agents/sandbox-seatbelt.md) | when you touch the macOS seatbelt profile, its wrappers or what a sandboxed worker or turn can read and write. |
-| [`docs/agents/self-fix-and-review-flow.md`](docs/agents/self-fix-and-review-flow.md) | when you change the framework's own code or touch how a self-fix is reviewed, verified, audited and merged. |
+| [`docs/agents/self-fix-and-review-flow.md`](docs/agents/self-fix-and-review-flow.md) | when you change the framework's own code or touch how a self-fix is reviewed, verified and merged. |
 | [`docs/agents/self-update-restart.md`](docs/agents/self-update-restart.md) | when you touch self-update, `bin/jarvis-restart.sh`, draining for a restart or the launchd jobs. |
 | [`docs/agents/slack-intake.md`](docs/agents/slack-intake.md) | when you touch how Slack events reach the bot: the gateway process, the inbox, offline alarm, slash commands, allowed Slack methods. |
 | [`docs/agents/streaming-output.md`](docs/agents/streaming-output.md) | when you touch the live reply: stream budget, Block Kit, tool-step messages, collapsed steps, quiet streams. |

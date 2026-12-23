@@ -352,7 +352,7 @@ describe("renewal", () => {
 });
 
 describe("role tickets", () => {
-  const role = (r: "reviewer" | "verifier" | "flow-auditor") => ({ ...grant, actions: ["comment", `role:${r}`] as never, });
+  const role = (r: "reviewer" | "verifier") => ({ ...grant, actions: ["comment", `role:${r}`] as never, });
 
   test("a role ticket redeems for comment only, names its role, and nothing else on the repo", () => {
     const { rig, tickets } = setup();
@@ -384,7 +384,7 @@ describe("role tickets", () => {
     expect(tickets.bind(writer.id, "U0ADMIN0001", "ctx_r1")).toMatchObject({ ok: false, error: expect.stringContaining("holds a verdict role ticket") });
     // and the other way round: a role never joins a writer's dispatch
     expect(tickets.bind(writer.id, "U0ADMIN0001", "ctx_w9")).toEqual({ ok: true });
-    const c = rig.mint(role("flow-auditor"));
+    const c = rig.mint(role("verifier"));
     expect(tickets.bind(c.id, "U0ADMIN0001", "ctx_w9")).toMatchObject({ ok: false });
     // a role ticket on a dispatch of its own is fine, and the refused ones stay unusable
     expect(tickets.redeem(b.token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: false, reason: "pending" });
