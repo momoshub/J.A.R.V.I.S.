@@ -718,7 +718,7 @@ describe("ORCA_BATCH_CHECK", () => {
   const run = (json: string): { code: number; out: string } => {
     const cmd = ORCA_BATCH_CHECK.replace("orca orchestration task-list --run <runId> --json", "cat");
     const proc = Bun.spawnSync(["sh", "-c", cmd], { stdin: new TextEncoder().encode(json) });
-    return { code: proc.exitCode, out: proc.stdout.toString().trim() };
+    return { code: proc.exitCode ?? 1, out: proc.stdout.toString().trim() };
   };
   const tasks = (...statuses: string[]): string =>
     JSON.stringify({ ok: true, result: { tasks: statuses.map((status, i) => ({ id: `task_${i}`, status, title: "t" })) } });
