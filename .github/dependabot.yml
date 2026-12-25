@@ -9,6 +9,10 @@ updates:
     open-pull-requests-limit: 3
     groups:
       bun-root: { patterns: ['*'] }
+    # socket-mode 3 calls undici.ping, which Bun's built-in undici lacks: the Slack socket drops ~1.7s after every connect. bolt 5 needs socket-mode 3.
+    ignore:
+      - { dependency-name: '@slack/socket-mode', update-types: ['version-update:semver-major'] }
+      - { dependency-name: '@slack/bolt', update-types: ['version-update:semver-major'] }
   - package-ecosystem: bun
     directory: /web
     schedule: { interval: weekly }
