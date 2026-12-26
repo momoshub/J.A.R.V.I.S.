@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,9 @@ import { isClaudeAuthError } from "../../src/domain/threadSession.ts";
 import { NO_NEW_PR } from "../../src/domain/workerRoles.ts";
 import type { PromptMessage } from "../../src/domain/types.ts";
 import type { BillingContext, LlmStreamEvent, ToolTrace, ToolTraceSink } from "../../src/application/ports.ts";
+
+// every test spawns a fake CLI process: under host load bun's 5s default flakes
+setDefaultTimeout(30_000);
 
 describe("renderPrompt", () => {
   test("a named speaker is tagged <@id:Name>, an unnamed one stays the bare tag", () => {
