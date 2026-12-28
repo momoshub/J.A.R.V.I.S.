@@ -634,7 +634,7 @@ describe("judge files", () => {
 
 describe("SYSTEM_PROMPT_SOURCES keeps step with what personality.ts imports", () => {
   // modules the prompt builder imports whose text never reaches the prompt: types, ids, env names, action-id prefixes, helpers
-  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles", "ciGate", "journey", "lowRisk", "usageFooter", "watch", "workerTicket", "reminder", "tellPrompt", "workerUsage", "githubAppAction"];
+  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles", "ciGate", "journey", "lowRisk", "usageFooter", "watch", "workerTicket", "reminder", "tellPrompt", "workerUsage", "githubAppAction", "richTextFix"];
   const dir = join(import.meta.dir, "../../src/domain");
   const importsOf = (name: string): string[] =>
     [...readFileSync(join(dir, `${name}.ts`), "utf8").matchAll(/^\s*(?:import|export)\b[^;]*?from\s+"\.\/(\w+)\.ts"/gm)].map((m) => m[1]!);
