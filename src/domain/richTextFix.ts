@@ -19,7 +19,8 @@ type El = { type: string } & Record<string, unknown>;
 
 /**
  * One markup token. Groups: 1 user, 2 channel, 3 broadcast, 4 user group, 5 url,
- * 6 link label, 7 emoji, 8 code, 9 bold, 10 italic, 11 strike. The emphasis
+ * 6 link label, 7 emoji, 8 code, 9 bold, 10 italic, 11 strike, 12 a bare url (held
+ * out whole, so `https://h/_x_/y` is never read as emphasis inside the address). The emphasis
  * rules are the ones of `slackFormat.ts` (an opener never touches a word
  * character, a closer never follows a space), so `2*3*4`, `snake_case_name` and
  * `a * b` stay text.
@@ -36,6 +37,7 @@ const TOKEN = new RegExp(
     String.raw`(?<![*\\\p{L}\p{N}])\*(?![\s*])([^*\n]*?[^\s*])\*(?![*\p{L}\p{N}])`,
     String.raw`(?<![_\\\p{L}\p{N}])_(?![\s_])([^_\n]*?[^\s_])_(?![_\p{L}\p{N}])`,
     String.raw`(?<![~\\\p{L}\p{N}])~(?![\s~])([^~\n]*?[^\s~])~(?![~\p{L}\p{N}])`,
+    String.raw`((?:https?:\/\/|mailto:)[^\s<>]+)`,
   ].join("|"),
   "gu",
 );
@@ -49,7 +51,8 @@ const parse = (text: string, style: Style): El[] => {
     if (s) out.push(withStyle({ type: "text", text: s }, style));
   };
   for (const m of text.matchAll(TOKEN)) {
-    const [whole, user, channel, broadcast, group, url, label, emoji, code, bold, italic, strike] = m;
+    const [whole, user, channel, broadcast, group, url, label, emoji, code, bold, italic, strike, bare] = m;
+    if (bare !== undefined) continue; // stays text, untouched
     // :10:30: reads as an emoji named "10" - a bare number is a time, not an emoji
     if (emoji !== undefined && /^\d+$/.test(emoji)) continue;
     plain(text.slice(at, m.index));

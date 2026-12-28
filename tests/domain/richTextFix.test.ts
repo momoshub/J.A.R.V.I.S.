@@ -75,11 +75,15 @@ describe("raw mrkdwn in a rich_text text element is rewritten into elements", ()
 
 describe("what stays text", () => {
   test("plain prose, arithmetic, snake_case, times, bullets and a lone asterisk", () => {
-    for (const t of ["plain text", "2*3*4", "a * b", "snake_case_name", "at 10:30:45 sharp", "not closed *bold", "ratio 3:4:5", "https://example.com/a_b_c"]) {
+    for (const t of ["plain text", "2*3*4", "a * b", "snake_case_name", "at 10:30:45 sharp", "not closed *bold", "ratio 3:4:5", "https://example.com/a_b_c", "https://example.com/_next_/x", "see https://host/a/*b*/c", "http://h/:id:/x", "mailto:a_b_@example.com"]) {
       const block = section(text(t));
       expect(fixRichTextBlocks([block])[0]).toEqual(block);
       expect(hasRawMrkdwn(t)).toBe(false);
     }
+  });
+
+  test("a bare url is kept whole while the markup around it still converts", () => {
+    expect(sectionOf(fixRichTextBlocks([section(text("*see* https://example.com/_next_/x"))]))).toEqual([text("see", { bold: true }), text(" https://example.com/_next_/x")]);
   });
 
   test("a code-styled text element and a rich_text_preformatted block are literal", () => {
