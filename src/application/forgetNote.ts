@@ -10,9 +10,7 @@ import {
   adapterStatus,
   factPaths,
   forgetFactEverywhere,
-  listedFacts,
   MIN_FRAGMENT,
-  rememberShown,
   resolveFact,
   shownTo,
 } from "./adapterMemory.ts";
@@ -24,16 +22,15 @@ export const FORGET_ARG = "<nN from learnings, or a few words of the fact>";
  * Forget the one fact `typed` names (see `resolveFact`), or say why not. The reply always quotes
  * the line it removed, so a wrong delete is seen at once and can be taught again.
  */
-export const forgetByQuery = (a: AdapterDeps, typed: string, actor: string, prefix: string): string => {
+export const forgetByQuery = (
+  a: AdapterDeps,
+  typed: string,
+  actor: string,
+  prefix: string,
+  command: "adapter forget" | "unlearn" = "adapter forget",
+): string => {
   const match = resolveFact(a, typed, shownTo(a, actor));
   const relist = `\`${prefix} learnings\``;
-  const numbered = (facts: readonly string[]): string[] => {
-    const listed = listedFacts(a);
-    return facts.map((f) => {
-      const at = listed.indexOf(f);
-      return at === -1 ? `- ${f} _(a channel note: forget it by its words)_` : `- n${at + 1} ${f}`;
-    });
-  };
   switch (match.kind) {
     case "unlisted":
       return `Numbers point at the list I last showed you, and I have not shown you one since I started. Run ${relist} first, or give a few words of the fact.`;
@@ -46,12 +43,18 @@ export const forgetByQuery = (a: AdapterDeps, typed: string, actor: string, pref
     case "none":
       return `No note matches that. See ${relist}. Nothing forgotten.`;
     case "many": {
-      // Remember the list these numbers came from, so the one picked next resolves against it.
-      rememberShown(a, actor, listedFacts(a));
+      // No numbers here, and no list recorded: a number printed next to a subset would
+      // mean another line than the same number on the full list the person may still be
+      // reading. Numbers come only from `learnings`.
       const why = match.short
         ? `Too short to be sure (${MIN_FRAGMENT} characters at least). It matches:`
         : `That matches ${match.facts.length} notes, so I forgot none of them:`;
-      return [why, ...numbered(match.facts), "", `Nothing forgotten. Pick one: \`${prefix} adapter forget nN\`, or more words.`].join("\n");
+      return [
+        why,
+        ...match.facts.map((f) => `- ${f}`),
+        "",
+        `Nothing forgotten. Give more words, or pick its number from ${relist}: \`${prefix} ${command} nN\`.`,
+      ].join("\n");
     }
     case "one": {
       const paths = factPaths(a, match.fact);

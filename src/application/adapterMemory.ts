@@ -258,6 +258,7 @@ const reachableFacts = (deps: AdapterDeps): string[] => [
  */
 const shownLists = new WeakMap<AdapterStore, Map<string, readonly string[]>>();
 
+/** Record the list `learnings` just showed `viewer`. Nothing else records one: numbers come only from that list. */
 export const rememberShown = (deps: AdapterDeps, viewer: string, facts: readonly string[]): void => {
   const lists = shownLists.get(deps.store) ?? new Map<string, readonly string[]>();
   lists.set(viewer, [...facts]);
@@ -289,8 +290,8 @@ const sameList = (a: readonly string[], b: readonly string[]): boolean =>
 /**
  * Which fact a typed `forget` means.
  *
- * - `nN` (or `[N]`): the Nth fact of the list this person was shown, only while
- *   the notes still read that way.
+ * - `nN` (or `[N]`): the Nth fact of the list `learnings` last showed this person,
+ *   only while the notes still read that way.
  * - a bare `N` or `#N` is refused: learning rows are `#N` in `learn pending`, the
  *   approval notices and the audit DM, so a habit from there must not delete an
  *   unrelated note. A quoted `"2024"` is a fragment.

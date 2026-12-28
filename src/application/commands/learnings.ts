@@ -116,15 +116,21 @@ export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
     minRole: "executer",
     usage: "",
     summary: "list what I have learned",
-    run: ({ deps, actor, prefix }) => {
+    run: ({ deps, actor, prefix, fromBrainRun, can }) => {
       // Only the owner can decide them, so only the owner is told.
       const waiting = actor.role === "owner" ? (deps.learningApproval?.learnings.pending().length ?? 0) : 0;
       const nudge = waiting > 0 ? `\n\n_${waiting} waiting for your approval: \`${prefix} learn pending\`_` : "";
       const a = adapterDepsOf(deps);
       if (a) {
         const adapter = a.store.load();
-        // The numbers just shown are the ones a later `forget nN` resolves against.
-        rememberShown(a, actor.slackId, listedFacts(a));
+        // The numbers just shown are the ones a later `forget nN` resolves against. A brain run is
+        // not shown to the person (a hidden run posts nothing), so it must never refresh their list:
+        // a stale number would then resolve against a list nobody saw.
+        if (!fromBrainRun) rememberShown(a, actor.slackId, listedFacts(a));
+        // Only point at a door this person can open: `unlearn` needs the adapter grant too.
+        const footer = can(commandPerm("adapter"))
+          ? `_\`${prefix} adapter forget <number or words>\` drops a note (\`n2\`, or a few words of it); \`${prefix} adapter\` for the sizes_`
+          : "_Forgetting a note needs the `adapter` command, which your role does not have._";
         const blocks = [
           isBlank(adapter.policy) ? "" : `*Policy*\n${adapter.policy}`,
           isBlank(adapter.notes) ? "" : `*Notes*\n${numberedNotes(adapter.notes)}`,
@@ -137,7 +143,7 @@ export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
         ].filter(Boolean);
         return blocks.length === 0
           ? `I have not learned anything yet.${nudge}`
-          : `${blocks.join("\n\n")}\n\n_\`${prefix} adapter forget <number or words>\` drops a note (\`n2\`, or a few words of it); \`${prefix} adapter\` for the sizes_${nudge}`;
+          : `${blocks.join("\n\n")}\n\n${footer}${nudge}`;
       }
       if (!deps.learnings) return "Learnings are not available.";
       const list = deps.learnings.list();
@@ -189,7 +195,7 @@ export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
         if (!ctx.can(commandPerm("adapter"))) return `Forgetting a note from my memory needs the \`adapter\` command, which your role does not have.`;
         const typed = ctx.rest.trim();
         if (!typed) return `Which one? \`${prefix} unlearn ${FORGET_ARG}\` (see \`${prefix} learnings\`)`;
-        return forgetByQuery(a, typed, ctx.actor.slackId, prefix);
+        return forgetByQuery(a, typed, ctx.actor.slackId, prefix, "unlearn");
       }
       if (!deps.learnings) return "Learnings are not available.";
       const id = Number(args[0]);

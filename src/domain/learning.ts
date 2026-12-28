@@ -253,13 +253,16 @@ export const agentSettledText = (kind: "approved" | "rejected", id: number, cont
  * list, `adapter forget "<its text>"` once it was filed into the adapter: the fact's own words, never `#id`, which there
  * would read as a note number and is refused).
  */
+/** A backtick in the fact would end the code span early, so such a line goes out as plain text. */
+const takeBackLine = (line: string): string => (line.includes("`") ? `To take it back: ${line}` : `To take it back: \`${line}\`.`);
+
 export const agentApprovalAudit = (a: { id: number; content: string; scope: LearningScope; link?: string; inAdapter: boolean; prefix: string }): string =>
   [
     `:warning: I approved learning #${a.id} myself, in a turn your own message started${a.link ? ` (<${a.link}|that thread>)` : ""}.`,
     approvalCore(a.content),
     `Applies: ${scopeLabel(a.scope)}`,
     a.inAdapter
-      ? `To take it back: \`${a.prefix} adapter forget "${escapeForSlack(oneLine(a.content))}"\`.`
+      ? takeBackLine(`${a.prefix} adapter forget "${escapeForSlack(oneLine(a.content))}"`)
       : `To take it back: press Reject on the learning's notice, or \`${a.prefix} unlearn ${a.id}\`.`,
   ].join("\n");
 

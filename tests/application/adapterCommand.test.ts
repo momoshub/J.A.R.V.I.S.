@@ -258,6 +258,55 @@ describe("the adapter command", () => {
     expect(await run(d, "adapter forget n7")).toContain("only 3");
   });
 
+  test("a hidden brain-run learnings never refreshes the list a number resolves against", async () => {
+    const d = deps();
+    await run(d, "learn lunch is at noon");
+    await run(d, "learn the team ships on Fridays");
+    await run(d, "learn deploys are on Tuesdays");
+    expect(await run(d, "learnings")).toContain("- n2 the team ships on Fridays");
+    await run(d, "learn coffee is free");
+    // the brain lists them for itself: nothing reaches the person
+    await dispatchCommand(d, actor, "C1", "learnings", { prefix: "X/jv", fromBrainRun: true });
+    expect(await run(d, "adapter forget n2")).toContain("changed since I showed you");
+    const notes = d.adapterStore?.load().notes ?? "";
+    for (const fact of ["lunch is at noon", "the team ships on Fridays", "deploys are on Tuesdays", "coffee is free"]) expect(notes).toContain(fact);
+  });
+
+  test("a many reply prints no numbers and leaves the list a number resolves against alone", async () => {
+    const d = deps();
+    await run(d, "learn standup is at ten");
+    await run(d, "learn the prod deploy needs two approvals");
+    await run(d, "learn lunch is at noon");
+    // n1 lunch, n2 prod deploy, n3 standup
+    expect(await run(d, "learnings")).toContain("- n3 standup is at ten");
+    await run(d, "learn the staging deploy needs the VPN");
+    const many = await run(d, "adapter forget deploy");
+    expect(many).toContain("- the staging deploy needs the VPN");
+    expect(many).toContain("- the prod deploy needs two approvals");
+    expect(many).not.toMatch(/\bn\d+ the/);
+    // still reading the old list, n3 meant standup: refused, nothing guessed
+    expect(await run(d, "adapter forget n3")).toContain("changed since I showed you");
+    const notes = d.adapterStore?.load().notes ?? "";
+    for (const fact of ["standup is at ten", "the prod deploy needs two approvals", "the staging deploy needs the VPN"]) expect(notes).toContain(fact);
+  });
+
+  test("a many reply reached through unlearn names unlearn", async () => {
+    const d = deps();
+    await run(d, "learn the staging deploy needs the VPN");
+    await run(d, "learn the prod deploy needs two approvals");
+    expect(await run(d, "unlearn deploy")).toContain("`X/jv unlearn nN`");
+  });
+
+  test("learnings points at forget only for a role that can run it", async () => {
+    const d = deps();
+    await run(d, "learn lunch is at noon");
+    const executer: AllowedUser = { ...actor, slackId: "U0USER0001", role: "executer" };
+    const out = await dispatchCommand(d, executer, "C1", "learnings", { prefix: "X/jv" });
+    expect(out).toContain("- n1 lunch is at noon");
+    expect(out).not.toContain("adapter forget");
+    expect(out).toContain("needs the `adapter` command");
+  });
+
   test("a learning id is never read as a note number", async () => {
     const d = deps();
     await run(d, "learn standup is at ten");
@@ -293,10 +342,9 @@ describe("the adapter command", () => {
     const revisions = d.adapterRevisions?.list().length;
     const out = await run(d, "adapter forget deploy");
     expect(out).toContain("Nothing forgotten");
-    expect(out).toContain("n2 the prod deploy needs two approvals");
-    expect(out).toContain("n3 the staging deploy needs the VPN");
+    expect(out).toContain("- the prod deploy needs two approvals");
+    expect(out).toContain("- the staging deploy needs the VPN");
     expect(out).not.toContain("lunch");
-    // the numbers it listed are good for the next line
     expect(await run(d, "adapter forget lu")).toContain("Too short");
     const notes = d.adapterStore?.load().notes ?? "";
     expect(notes).toContain("staging deploy");

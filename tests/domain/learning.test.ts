@@ -68,6 +68,9 @@ describe("approval wording", () => {
     expect(audit).toContain('`X/jv adapter forget "deploys need the &lt;!channel&gt; VPN"`');
     expect(audit).not.toContain("forget 42");
     expect(agentApprovalAudit({ id: 42, content: "x", scope: [], inAdapter: false, prefix: "X/jv" })).toContain("unlearn 42");
+    // a backtick in the fact would end the code span early: the line goes out as plain text
+    const ticked = agentApprovalAudit({ id: 7, content: "run `make` first", scope: [], inAdapter: true, prefix: "X/jv" });
+    expect(ticked).toContain('To take it back: X/jv adapter forget "run `make` first"');
   });
 
   test("the fact is escaped so it cannot render a mention or a link", () => {
