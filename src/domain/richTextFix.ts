@@ -74,13 +74,16 @@ const parse = (text: string, style: Style): El[] => {
 
 const isEl = (v: unknown): v is El => typeof v === "object" && v !== null && !Array.isArray(v) && typeof (v as { type?: unknown }).type === "string";
 
+/** Did the parse find no markup? A lone text element with the very same text: a lone `*bold*` is one element too, but its text is `bold`. */
+const isUnchanged = (parsed: readonly El[], text: string): boolean => parsed.length === 1 && parsed[0]!.type === "text" && parsed[0]!.text === text;
+
 /** The elements of a rich_text container, a `text` element holding markup replaced by the elements it spells. */
 const fixElements = (elements: readonly unknown[]): unknown[] =>
   elements.flatMap((e): unknown[] => {
     if (!isEl(e)) return [e];
     if (e.type === "text" && typeof e.text === "string" && !(e.style as Style | undefined)?.code) {
       const parsed = parse(e.text, { ...(e.style as Style | undefined) });
-      return parsed.length === 1 && parsed[0]!.type === "text" ? [e] : parsed;
+      return isUnchanged(parsed, e.text) ? [e] : parsed;
     }
     return [fixContainer(e)];
   });
@@ -93,8 +96,7 @@ const fixContainer = (e: El): El => {
 
 /** Does this text hold markup a `rich_text` text element would show raw? */
 export const hasRawMrkdwn = (text: string): boolean => {
-  const parsed = parse(text, {});
-  return !(parsed.length === 1 && parsed[0]!.type === "text");
+  return !isUnchanged(parse(text, {}), text);
 };
 
 /** Rewrite the raw mrkdwn inside the `rich_text` blocks of a block list; other blocks pass through untouched. */

@@ -21,6 +21,15 @@ describe("raw mrkdwn in a rich_text text element is rewritten into elements", ()
     expect(sectionOf(fixRichTextBlocks([section(text("Done: *3 PRs* merged"))]))).toEqual([text("Done: "), text("3 PRs", { bold: true }), text(" merged")]);
   });
 
+  test("a text element that is only one token converts too", () => {
+    expect(sectionOf(fixRichTextBlocks([section(text("*bold*"))]))).toEqual([text("bold", { bold: true })]);
+    expect(sectionOf(fixRichTextBlocks([section(text("_it_"))]))).toEqual([text("it", { italic: true })]);
+    expect(sectionOf(fixRichTextBlocks([section(text("`code`"))]))).toEqual([text("code", { code: true })]);
+    expect(sectionOf(fixRichTextBlocks([section(text("*https://example.com/a?b=1*"))]))).toEqual([text("https://example.com/a?b=1", { bold: true })]);
+    expect(rawTextElements(fixRichTextBlocks([section(text("*Shipped*"))]))).toEqual([]);
+    expect(hasRawMrkdwn("*bold*")).toBe(true);
+  });
+
   test("_italic_, ~strike~ and `code`", () => {
     expect(sectionOf(fixRichTextBlocks([section(text("_a_ ~b~ `c`"))]))).toEqual([
       text("a", { italic: true }),
