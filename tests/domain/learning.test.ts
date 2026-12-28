@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   AGENT_SOURCE,
+  agentApprovalAudit,
   LEARNING_ACTION_PREFIX,
   LEARNING_APPROVE_ACTION,
   LEARNING_REJECT_ACTION,
@@ -62,6 +63,13 @@ describe("parseLearnArgs", () => {
 });
 
 describe("approval wording", () => {
+  test("the audit DM's take-back names the fact's own words in adapter mode, never the learning id", () => {
+    const audit = agentApprovalAudit({ id: 42, content: "deploys need\n the <!channel> VPN", scope: [], inAdapter: true, prefix: "X/jv" });
+    expect(audit).toContain('`X/jv adapter forget "deploys need the &lt;!channel&gt; VPN"`');
+    expect(audit).not.toContain("forget 42");
+    expect(agentApprovalAudit({ id: 42, content: "x", scope: [], inAdapter: false, prefix: "X/jv" })).toContain("unlearn 42");
+  });
+
   test("the fact is escaped so it cannot render a mention or a link", () => {
     const core = approvalCore("ping <!channel> and <https://evil.example|docs> & more");
     expect(core).toBe("> ping &lt;!channel&gt; and &lt;https://evil.example|docs&gt; &amp; more");

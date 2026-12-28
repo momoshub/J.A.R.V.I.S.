@@ -3,7 +3,7 @@
  *
  * `learn` had no gate at all: whatever was handed to it became a fact the bot
  * carried into every conversation forever, and the only way back was a human
- * noticing and typing `unlearn`. Nobody ever did. That is how one list ended up
+ * noticing and typing `unlearn` (now `adapter forget`). Nobody ever did. That is how one list ended up
  * holding a claim and its own correction at the same time.
  *
  * So an update is a proposal, and a proposal is checked. Most of what is

@@ -15,8 +15,10 @@ import {
   forgetFact,
   hasFact,
   INBOX_HEADING,
+  listedFacts,
   migrateLearnings,
   rememberFact,
+  resolveFact,
   revertAdapter,
 } from "../../src/application/adapterMemory.ts";
 
@@ -72,6 +74,80 @@ const setup = (files: Record<string, string> = {}, budget?: number): AdapterDeps
     budget,
   };
 };
+
+describe("listedFacts and resolveFact", () => {
+  const notes = "# Notes\nsome prose, not a fact\n- the team ships on Fridays\r\n## Recently taught\n- lunch is at noon\n- lunch on Fridays is pizza\n";
+  const channel = "# Channel\n- billing deploys go through the pod\n";
+
+  test("numbers the bullet lines of the notes, in file order, from 1", () => {
+    const deps = setup({ "memory/NOTES.md": notes });
+    expect(listedFacts(deps)).toEqual(["the team ships on Fridays", "lunch is at noon", "lunch on Fridays is pizza"]);
+  });
+
+  test("nN is the Nth line of the list this person was shown", () => {
+    const deps = setup({ "memory/NOTES.md": notes });
+    const shown = listedFacts(deps);
+    expect(resolveFact(deps, "n2", shown)).toEqual({ kind: "one", fact: "lunch is at noon" });
+    expect(resolveFact(deps, "[3]", shown)).toEqual({ kind: "one", fact: "lunch on Fridays is pizza" });
+    expect(resolveFact(deps, "n4", shown)).toEqual({ kind: "out-of-range", count: 3 });
+    expect(resolveFact(deps, "n0", shown)).toEqual({ kind: "out-of-range", count: 3 });
+  });
+
+  test("a number is refused when no list was shown, or the notes changed since", () => {
+    const deps = setup({ "memory/NOTES.md": notes });
+    const shown = listedFacts(deps);
+    expect(resolveFact(deps, "n1")).toEqual({ kind: "unlisted" });
+    rememberFact(deps, "a newer fact", { kind: "global" }, "U1");
+    // the newest fact went in first, so n2 would now be a different line
+    expect(listedFacts(deps)[1]).not.toBe(shown[1]);
+    expect(resolveFact(deps, "n2", shown)).toEqual({ kind: "stale" });
+  });
+
+  test("a bare N or #N reads as a learning id, never a note number; quoted it is text", () => {
+    const deps = setup({ "memory/NOTES.md": "# Notes\n- the budget for 2024 is set\n- lunch is at noon\n" });
+    const shown = listedFacts(deps);
+    expect(resolveFact(deps, "2", shown)).toEqual({ kind: "id", id: 2 });
+    expect(resolveFact(deps, "#2", shown)).toEqual({ kind: "id", id: 2 });
+    expect(resolveFact(deps, '"2024"', shown)).toEqual({ kind: "one", fact: "the budget for 2024 is set" });
+  });
+
+  test("a fragment under three characters never resolves to one fact", () => {
+    const deps = setup({ "memory/NOTES.md": "# Notes\n- lunch is at noon\n" });
+    expect(resolveFact(deps, "lu")).toEqual({ kind: "many", facts: ["lunch is at noon"], short: true });
+  });
+
+  test("a fragment that matches one line, in any case, is that line, channel notes included", () => {
+    const deps = setup({ "memory/NOTES.md": notes, "memory/channels/C0TEAM00001.md": channel });
+    expect(resolveFact(deps, "SHIPS on")).toEqual({ kind: "one", fact: "the team ships on Fridays" });
+    expect(resolveFact(deps, "through the pod")).toEqual({ kind: "one", fact: "billing deploys go through the pod" });
+  });
+
+  test("a fragment that matches several lines lists them all", () => {
+    const deps = setup({ "memory/NOTES.md": notes });
+    expect(resolveFact(deps, "fridays")).toEqual({ kind: "many", facts: ["the team ships on Fridays", "lunch on Fridays is pizza"] });
+  });
+
+  test("a whole line wins over the longer lines it is part of", () => {
+    const deps = setup({ "memory/NOTES.md": "# Notes\n- lunch\n- lunch is at noon\n" });
+    expect(resolveFact(deps, "lunch")).toEqual({ kind: "one", fact: "lunch" });
+  });
+
+  test("the same line in the notes and a channel note is one match", () => {
+    const deps = setup({ "memory/NOTES.md": "# Notes\n- billing deploys go through the pod\n", "memory/channels/C0TEAM00001.md": channel });
+    expect(resolveFact(deps, "pod")).toEqual({ kind: "one", fact: "billing deploys go through the pod" });
+  });
+
+  test("a fragment typed through Slack matches the raw line", () => {
+    const deps = setup({ "memory/NOTES.md": "# Notes\n- docs: https://x.y/a?b=1&c=2\n" });
+    expect(resolveFact(deps, "<https://x.y/a?b=1&amp;c=2>")).toEqual({ kind: "one", fact: "docs: https://x.y/a?b=1&c=2" });
+  });
+
+  test("no match, and nothing asked, are none", () => {
+    const deps = setup({ "memory/NOTES.md": notes });
+    expect(resolveFact(deps, "dinner")).toEqual({ kind: "none" });
+    expect(resolveFact(deps, "  ")).toEqual({ kind: "none" });
+  });
+});
 
 describe("forgetFact", () => {
   test("drops the line rememberFact wrote, as a new revision, and keeps the rest", () => {

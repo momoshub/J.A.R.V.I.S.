@@ -146,7 +146,7 @@ describe("the adapter command", () => {
     expect(after?.channels.get("C0TEAM00001") ?? "").not.toContain("billing deploys");
     expect(after?.channels.get("C0OTHER0001") ?? "").not.toContain("billing deploys");
     expect(after?.notes).toContain("staging deploy needs the VPN");
-    expect(await run(d, "adapter forget billing deploys go through the pod")).toContain("no note that says exactly that");
+    expect(await run(d, "adapter forget billing deploys go through the pod")).toContain("No note matches");
   });
 
   test("with an adapter, a multi-channel approval is all or nothing: a refused channel leaves no note changed and the learning pending", async () => {
@@ -216,12 +216,92 @@ describe("the adapter command", () => {
     expect(d.adapterRevisions?.list().length).toBe(3);
   });
 
-  test("forget says so when no note matches exactly, and needs a fact", async () => {
+  test("forget says so when no note matches, and needs a fact", async () => {
     const d = deps();
     await run(d, "learn lunch is at noon");
-    expect(await run(d, "adapter forget lunch")).toContain("no note that says exactly that");
+    expect(await run(d, "adapter forget dinner")).toContain("No note matches");
     expect(await run(d, "adapter forget")).toContain("Which fact?");
     expect(d.adapterStore?.load().notes).toContain("lunch is at noon");
+    expect(d.adapterRevisions?.list().length).toBe(1);
+  });
+
+  test("forget takes the number learnings shows, and quotes the line it removed", async () => {
+    const d = deps();
+    await run(d, "learn standup is at ten");
+    await run(d, "learn lunch is at noon");
+    await run(d, "learn the staging deploy needs the VPN");
+    // newest first
+    const list = await run(d, "learnings");
+    expect(list).toContain("- n1 the staging deploy needs the VPN");
+    expect(list).toContain("- n2 lunch is at noon");
+    const out = await run(d, "adapter forget n2");
+    expect(out).toContain("Forgotten: lunch is at noon");
+    expect(out).toContain("from the notes, revision #");
+    const notes = d.adapterStore?.load().notes ?? "";
+    expect(notes).not.toContain("lunch is at noon");
+    expect(notes).toContain("staging deploy needs the VPN");
+    expect(notes).toContain("standup is at ten");
+  });
+
+  test("a number after the notes changed is refused, not resolved against a list nobody saw", async () => {
+    const d = deps();
+    await run(d, "learn standup is at ten");
+    await run(d, "learn lunch is at noon");
+    expect(await run(d, "adapter forget n1")).toContain("have not shown you one");
+    expect(await run(d, "learnings")).toContain("- n2 standup is at ten");
+    await run(d, "learn the staging deploy needs the VPN");
+    expect(await run(d, "adapter forget n2")).toContain("changed since I showed you");
+    const notes = d.adapterStore?.load().notes ?? "";
+    expect(notes).toContain("lunch is at noon");
+    expect(notes).toContain("standup is at ten");
+    await run(d, "learnings");
+    expect(await run(d, "adapter forget n7")).toContain("only 3");
+  });
+
+  test("a learning id is never read as a note number", async () => {
+    const d = deps();
+    await run(d, "learn standup is at ten");
+    await run(d, "learn lunch is at noon");
+    const r = await proposeLearning(d.learningApproval!, "billing deploys go through the pod", "agent", undefined, []);
+    const id = r.ok ? r.learning.id : -1;
+    expect(await run(d, `learn approve ${id} global`)).toContain("Approved");
+    await run(d, "learnings");
+    for (const line of [`unlearn ${id}`, `unlearn #${id}`, `adapter forget ${id}`, "adapter forget #2"]) {
+      expect(await run(d, line)).toContain("reads as a learning id");
+    }
+    const notes = d.adapterStore?.load().notes ?? "";
+    for (const fact of ["standup is at ten", "lunch is at noon", "billing deploys go through the pod"]) expect(notes).toContain(fact);
+    // the audit DM's take-back line quotes the fact, and that line works
+    expect(await run(d, 'adapter forget "billing deploys go through the pod"')).toContain("Forgotten: billing deploys");
+  });
+
+  test("forget takes a fragment that matches one line", async () => {
+    const d = deps();
+    await run(d, "learn the staging deploy needs the VPN");
+    await run(d, "learn lunch is at noon");
+    expect(await run(d, "adapter forget Staging deploy")).toContain("Forgotten: the staging deploy needs the VPN");
+    const notes = d.adapterStore?.load().notes ?? "";
+    expect(notes).not.toContain("staging deploy");
+    expect(notes).toContain("lunch is at noon");
+  });
+
+  test("a fragment that matches several lines lists them and deletes nothing", async () => {
+    const d = deps();
+    await run(d, "learn the staging deploy needs the VPN");
+    await run(d, "learn the prod deploy needs two approvals");
+    await run(d, "learn lunch is at noon");
+    const revisions = d.adapterRevisions?.list().length;
+    const out = await run(d, "adapter forget deploy");
+    expect(out).toContain("Nothing forgotten");
+    expect(out).toContain("n2 the prod deploy needs two approvals");
+    expect(out).toContain("n3 the staging deploy needs the VPN");
+    expect(out).not.toContain("lunch");
+    // the numbers it listed are good for the next line
+    expect(await run(d, "adapter forget lu")).toContain("Too short");
+    const notes = d.adapterStore?.load().notes ?? "";
+    expect(notes).toContain("staging deploy");
+    expect(notes).toContain("prod deploy");
+    expect(d.adapterRevisions?.list().length).toBe(revisions);
   });
 
   test("forget finds a fact stored as Slack sent it or raw, however it is typed", async () => {
@@ -301,11 +381,44 @@ describe("learn, with an adapter", () => {
     expect(out).toContain("be clear");
   });
 
-  test("relearn and unlearn point at refine instead of pretending to work", async () => {
-    // the numbered ids they edit do not exist any more
+  test("learnings numbers the notes' facts and names how to forget one", async () => {
+    const d = deps();
+    await run(d, "learn first fact");
+    await run(d, "learn second fact");
+    const out = await run(d, "learnings");
+    expect(out).toContain("- n1 second fact");
+    expect(out).toContain("- n2 first fact");
+    // the policy is rules, not facts: shown, never numbered
+    expect(out).toContain("*Policy*\n- be clear");
+    expect(out).toContain("adapter forget <number or words>");
+  });
+
+  test("relearn points at forget and refine instead of pretending to work", async () => {
     const d = deps();
     expect(await run(d, "relearn 1 something")).toContain("adapter refine");
-    expect(await run(d, "unlearn 1")).toContain("adapter refine");
+  });
+
+  test("unlearn forgets by number or fragment through the same path", async () => {
+    const d = deps();
+    await run(d, "learn standup is at ten");
+    await run(d, "learn lunch is at noon");
+    await run(d, "learn the staging deploy needs the VPN");
+    await run(d, "learnings");
+    expect(await run(d, "unlearn n2")).toContain("Forgotten: lunch is at noon");
+    expect(await run(d, "unlearn standup")).toContain("Forgotten: standup is at ten");
+    expect(await run(d, "unlearn dinner")).toContain("No note matches");
+    expect(await run(d, "unlearn")).toContain("Which one?");
+    expect(d.adapterStore?.load().notes).toContain("staging deploy needs the VPN");
+  });
+
+  test("unlearn is no lower door than adapter forget", async () => {
+    const d = deps();
+    await run(d, "learn lunch is at noon");
+    const executer: AllowedUser = { ...actor, slackId: "U0USER0001", role: "executer" };
+    expect(await dispatchCommand(d, executer, "C1", "unlearn lunch", { prefix: "X/jv" })).toContain("needs the `adapter` command");
+    const fromTurn = await dispatchCommand(d, actor, "C1", "unlearn lunch", { prefix: "X/jv", fromBrainRun: true });
+    expect(fromTurn).toContain("not something a turn runs for itself");
+    expect(d.adapterStore?.load().notes).toContain("lunch is at noon");
   });
 
   test("without an adapter the old table still works", async () => {

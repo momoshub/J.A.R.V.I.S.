@@ -1,10 +1,27 @@
 /** Learned facts: learn, learnings, relearn, unlearn. */
 
 import { isBlank } from "../../domain/adapter.ts";
+import { commandPerm } from "../../domain/permissions.ts";
+import { factOfLine, listedFacts, rememberShown } from "../adapterMemory.ts";
+import { FORGET_ARG, forgetByQuery } from "../forgetNote.ts";
 import { SIGNATURES } from "../../domain/messageFooter.ts";
 import { AGENT_SOURCE, agentApprovalAudit, parseLearnArgs, pendingReply, refusalText, scopeLabel } from "../../domain/learning.ts";
 import { decideLearning, proposeLearning, rewordLearning, saveActive } from "../learningApproval.ts";
 import { type CommandDef, adapterDepsOf } from "./shared.ts";
+
+/** The notes as `learnings` shows them: each fact a forget can drop carries its `nN`, from the same parser as `listedFacts`. */
+const numberedNotes = (notes: string): string => {
+  let n = 0;
+  return notes
+    .split("\n")
+    .map((line) => {
+      const fact = factOfLine(line);
+      if (fact === undefined) return line;
+      n += 1;
+      return `- n${n} ${fact}`;
+    })
+    .join("\n");
+};
 
 export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
   {
@@ -106,9 +123,11 @@ export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
       const a = adapterDepsOf(deps);
       if (a) {
         const adapter = a.store.load();
+        // The numbers just shown are the ones a later `forget nN` resolves against.
+        rememberShown(a, actor.slackId, listedFacts(a));
         const blocks = [
           isBlank(adapter.policy) ? "" : `*Policy*\n${adapter.policy}`,
-          isBlank(adapter.notes) ? "" : `*Notes*\n${adapter.notes}`,
+          isBlank(adapter.notes) ? "" : `*Notes*\n${numberedNotes(adapter.notes)}`,
           adapter.skills.length === 0
             ? ""
             : `*In depth*\n${adapter.skills.map((sk) => `- ${sk.name}: ${sk.description}`).join("\n")}`,
@@ -118,7 +137,7 @@ export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
         ].filter(Boolean);
         return blocks.length === 0
           ? `I have not learned anything yet.${nudge}`
-          : `${blocks.join("\n\n")}\n\n_\`${prefix} adapter\` for the numbers_${nudge}`;
+          : `${blocks.join("\n\n")}\n\n_\`${prefix} adapter forget <number or words>\` drops a note (\`n2\`, or a few words of it); \`${prefix} adapter\` for the sizes_${nudge}`;
       }
       if (!deps.learnings) return "Learnings are not available.";
       const list = deps.learnings.list();
@@ -134,7 +153,7 @@ export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
     summary: "reword something I have learned",
     run: async ({ deps, actor, args, rest, prefix, fromBrainRun }) => {
       if (adapterDepsOf(deps)) {
-        return `My memory is an adapter now, so there are no numbered learnings to edit. Use \`${prefix} adapter forget <fact>\` to drop one, \`${prefix} adapter refine\` to curate it, or \`${prefix} adapter revert <id>\` to roll back to a revision (everything after it is undone).`;
+        return `My memory is an adapter now, so there are no learning ids to reword. Teach the new wording with \`${prefix} learn <fact>\`, drop the old one with \`${prefix} adapter forget ${FORGET_ARG}\`, or curate everything with \`${prefix} adapter refine\`.`;
       }
       if (!deps.learnings || !deps.learningApproval) return "Learnings are not available.";
       const id = Number(args[0]);
@@ -158,11 +177,19 @@ export const LEARNINGS_COMMANDS: readonly CommandDef[] = [
   {
     name: "unlearn",
     minRole: "executer",
-    usage: "<id>",
-    summary: "make me forget a learning",
-    run: ({ deps, args, prefix }) => {
-      if (adapterDepsOf(deps)) {
-        return `My memory is an adapter now, so there are no numbered learnings to edit. Use \`${prefix} adapter forget <fact>\` to drop one, \`${prefix} adapter refine\` to curate it, or \`${prefix} adapter revert <id>\` to roll back to a revision (everything after it is undone).`;
+    usage: "<id> (with a memory adapter: <nN|words>)",
+    summary: "make me forget a learning (with a memory adapter, the same as `adapter forget`)",
+    run: (ctx) => {
+      const { deps, args, prefix } = ctx;
+      const a = adapterDepsOf(deps);
+      if (a) {
+        // The same door as `adapter forget`, never a lower one: a typed line only,
+        // and only for a role that may run `adapter` too.
+        if (ctx.fromBrainRun) return "Forgetting a fact is a typed line, not something a turn runs for itself.";
+        if (!ctx.can(commandPerm("adapter"))) return `Forgetting a note from my memory needs the \`adapter\` command, which your role does not have.`;
+        const typed = ctx.rest.trim();
+        if (!typed) return `Which one? \`${prefix} unlearn ${FORGET_ARG}\` (see \`${prefix} learnings\`)`;
+        return forgetByQuery(a, typed, ctx.actor.slackId, prefix);
       }
       if (!deps.learnings) return "Learnings are not available.";
       const id = Number(args[0]);
