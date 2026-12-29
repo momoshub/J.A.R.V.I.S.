@@ -37,15 +37,16 @@ export const backgroundLostNotice = (tasks: readonly string[], handedBack: boole
 /**
  * The turn the thread is handed back. It says the work is NOT done and why it
  * died, so it neither claims it nor starts a second copy of what is half-made,
- * and it must not repeat the mistake: an in-process background agent dies ten
- * minutes after the turn's answer.
+ * and it must not repeat the mistake: an in-process background agent dies with
+ * the run, which the bot stops `CLAUDE_RESULT_GRACE_MS` (a minute by default)
+ * after the turn's answer.
  */
 export const backgroundHandBack = (tasks: readonly string[], how: "cut" | "lost"): string =>
   [
     `[background work died] ${what(tasks)} killed before it reported: ${names(tasks)}.`,
     how === "lost"
       ? "The bot process restarted while it ran."
-      : "The run that started it ended, and the CLI kills background agents ten minutes after a run's answer.",
+      : "The run that started it ended: the bot stops a run's CLI shortly after its answer (a minute by default), and its background agents die with it.",
     "It is NOT done, never assume anything it was working on finished. First look at what it left behind (files, branches, PRs, what the thread already shows), then finish the job yourself now - the person asked for it before, so this is finishing, not proposing.",
     "Do not start another in-process background agent for it: it would be cut the same way. Do it in this turn, or start an Orca worker and set `watch worker <dispatchId>`.",
     "Say in the thread, in a line, what is left and what you are doing.",
