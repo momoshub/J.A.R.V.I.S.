@@ -1353,12 +1353,12 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     if (exitCode !== 0 && !answer) {
       throw new Error(`claude CLI exited with code ${exitCode}: ${(await stderr).trim() || "no output"}`);
     }
-    // Background work still listed when the CLI exited died with it. The CLI
-    // gives it a grace period after the answer (about ten minutes), then kills
-    // it - and nothing said so, so a long job just stopped and somebody had to
-    // ask "???" to find out. Say it in the reply itself: streamed if the
-    // message is still open, and in the returned text for a caller that posts
-    // or rewrites it.
+    // Background work still listed when the CLI exited died with it. The run
+    // settles `resultGraceMs` after the answer and stops the CLI (the CLI's own
+    // cap, about ten minutes, is only the upper bound) - and nothing said so,
+    // so a long job just stopped and somebody had to ask "???" to find out.
+    // Say it in the reply itself: streamed if the message is still open, and
+    // in the returned text for a caller that posts or rewrites it.
     const notice = backgroundTasks.length > 0 && !tellsCutOff ? backgroundCutOffNotice(backgroundTasks) : "";
     if (notice) emit({ type: "text", delta: `\n\n${notice}` });
     const finished = notice ? `${answer}\n\n${notice}` : answer;

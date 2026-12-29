@@ -1012,8 +1012,9 @@ const main = async () => {
       }),
     },
   );
-  // Background work a turn started dies with the CLI (ten minutes after the
-  // answer) or with this process (restart, crash). Either way the thread is
+  // Background work a turn started dies with the CLI (stopped
+  // CLAUDE_RESULT_GRACE_MS after the answer, a minute by default) or with this
+  // process (restart, crash). Either way the thread is
   // told at once and handed a turn; the rows kept here are how a process that
   // died with the work gets told on its next boot. Created BEFORE the inbox
   // starts: it takes the rows left by the previous process right here, ahead of

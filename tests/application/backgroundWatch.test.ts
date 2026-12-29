@@ -43,6 +43,9 @@ describe("background watch", () => {
     expect(turns[0]).toMatchObject({ slackUserId: "U1", keepSession: true, unprompted: true });
     expect(turns[0]?.text).toContain("NOT done");
     expect(turns[0]?.text).toContain("Orca worker");
+    // The run settles a minute after its answer (CLAUDE_RESULT_GRACE_MS), not the CLI's own ten minutes.
+    expect(turns[0]?.text).toContain("a minute by default");
+    expect(turns[0]?.text).not.toContain("ten minutes");
     expect(jobs.list()).toEqual([]);
   });
 
