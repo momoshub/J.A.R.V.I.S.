@@ -344,12 +344,20 @@ describe("a fired watch's turn", () => {
     expect(turns[0]?.text).toContain(TS);
   });
 
-  test("any other watch fires exactly as before: no grant, no extra text", async () => {
-    for (const over of [{}, { createdBy: OWNER, writeTargets: [] }, { writeTargets: [{ channel: "C0TEAM00001" }] }]) {
+  test("a watch with no creator fires exactly as before: no grant, no extra text", async () => {
+    for (const over of [{}, { writeTargets: [{ channel: "C0TEAM00001" }] }]) {
       const turns = await fire(over);
       expect(turns[0]?.watchGrant).toBeUndefined();
       expect(turns[0]?.text).not.toContain("write access");
+      expect(turns[0]?.text).not.toContain("write-target");
     }
+  });
+
+  test("an owner's watch with no targets carries an empty grant (it opens nothing) only so its turn can ask for one place", async () => {
+    const turns = await fire({ createdBy: OWNER, writeTargets: [] });
+    expect(turns[0]?.watchGrant).toEqual({ watchId: 1, createdBy: OWNER, targets: [] });
+    expect(turns[0]?.text).not.toContain("write access");
+    expect(turns[0]?.text).toContain("write-target");
   });
 });
 
@@ -558,5 +566,33 @@ describe("review-ping default channels", () => {
     expect((await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEST00001", text: "can you review?" } })).status).toBe(403);
     expect((await proxy.call({ ticket, method: "reactions.add", params: { channel: "C0TEST00001", timestamp: TS, name: "eyes" } })).status).toBe(403);
     expect(sent).toEqual(["https://slack.com/api/chat.postMessage", "https://slack.com/api/chat.postMessage"]);
+  });
+});
+
+describe("the hand-back of an owner's watch offers one extra place (write-target)", () => {
+  const fire = async (line: string, opts: Parameters<typeof dispatchCommand>[4]) => {
+    const watches = createWatchRepo(openDatabase(":memory:"));
+    await dispatchCommand({ ...build(), watches }, actor(), "C1", line, opts);
+    const turns: { watchGrant?: WatchGrant; text: string }[] = [];
+    let at = Date.now();
+    const watcher = createWatcher({ watches, clock: () => at, check: async () => ({ code: 0, output: "" }), runTurn: async (r) => void turns.push({ watchGrant: r.watchGrant, text: r.text }) });
+    at += 31 * 60_000;
+    await watcher.tick();
+    return turns;
+  };
+
+  test("an owner watch with no targets still hands its creator (empty targets) and the write-target line, but no grant note", async () => {
+    const [turn] = await fire("watch --until 30m ask for a review", asOwnerTurn());
+    expect(turn?.watchGrant).toEqual({ watchId: 1, createdBy: OWNER, targets: [] });
+    expect(turn?.text).toContain("write-target");
+    expect(turn?.text).not.toContain("was set in the owner's turn with write access");
+    // An empty grant opens nothing in the Slack proxy.
+    expect(slackTicketContext({ actor: OWNER, kind: "chat", channel: "C1", threadTs: "9.9", watchGrant: turn?.watchGrant }, "run-1", OWNER)?.grant).toBeUndefined();
+  });
+
+  test("a watch nobody owner-started hands no grant and no write-target line", async () => {
+    const [turn] = await fire("watch --until 30m ask for a review", { threadTs: "9.9" });
+    expect(turn?.watchGrant).toBeUndefined();
+    expect(turn?.text).not.toContain("write-target");
   });
 });

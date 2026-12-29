@@ -92,6 +92,9 @@ export type Words = {
   readonly unblockAsk: (user: string, need: string, plan: string, link: string) => string;
   readonly unblockHint: string;
   readonly unblockSettled: (id: number, kind: string, user: string, text: string, verdict: "approved" | "rejected", by: string) => string;
+  /** A watch-fired turn asks to post once somewhere its watch was not set to write (`write-target`): the exact text and what a press does. */
+  readonly writeTargetAsk: (ask: string, post: string) => string;
+  readonly writeTargetHint: string;
   readonly closedAsked: (id: number, kind: string, text: string, why: string) => string;
   readonly askedAgain: (id: number) => string;
   readonly selfFixDm: (key: string, line: string) => string;
@@ -138,6 +141,8 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     unblockHint: "_Approve = unblock them, I continue in their thread; Reject = I tell them no._",
     unblockSettled: (id, kind, user, text, verdict, by) =>
       `*${name}* - blocker #${id} (${kind}): <@${user}> is stuck: ${text}\n_${verdict === "approved" ? "Approved" : "Rejected"} by <@${by}>${verdict === "approved" ? ": unblocking them, I continue in their thread" : ": I tell them no"}._`,
+    writeTargetAsk: (ask, post) => `${ask}\nThe message, exactly:\n${quoted(post)}`,
+    writeTargetHint: "_Approve = I post exactly this message there, once; Reject = I tell the watch's thread no. I ask this once._",
     closedAsked: (id, kind, text, why) => `*${name}* - blocker #${id} (${kind}): ${text}\n_${why}._`,
     askedAgain: (id) => `*${name}* - blocker #${id} asked again below.`,
     selfFixDm: (key, line) => `*${name}* - fixed a prod item myself (urgent and low-risk, inside your role): ${line} (\`${key}\`)`,
@@ -169,6 +174,8 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     unblockHint: "_Duyệt = em gỡ vướng cho họ, em làm tiếp trong thread của họ; Từ chối = em báo họ là không._",
     unblockSettled: (id, kind, user, text, verdict, by) =>
       `*${name}* - việc vướng #${id} (${kind}): <@${user}> đang bị vướng: ${text}\n_${verdict === "approved" ? "Đã duyệt" : "Đã từ chối"} bởi <@${by}>${verdict === "approved" ? ": gỡ vướng cho họ, em làm tiếp trong thread của họ" : ": em báo họ là không"}._`,
+    writeTargetAsk: (ask, post) => `${ask}\nNguyên văn tin nhắn:\n${quoted(post)}`,
+    writeTargetHint: "_Duyệt = em đăng đúng tin nhắn này ở đó, một lần; Từ chối = em báo thread của watch là không. Em chỉ hỏi một lần._",
     closedAsked: (id, kind, text, why) => `*${name}* - việc vướng #${id} (${kind}): ${text}\n_${why}._`,
     askedAgain: (id) => `*${name}* - việc vướng #${id} đã hỏi lại ở tin dưới.`,
     selfFixDm: (key, line) => `*${name}* - em vừa tự sửa một việc prod (gấp và rủi ro thấp, trong quyền của anh): ${line} (\`${key}\`)`,
@@ -185,6 +192,13 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     chatFailed: `*${name}* - em chưa trả lời được lúc này. Anh nhắn lại giúp em sau ít phút nhé.`,
   }),
 };
+
+/** Every line of `text` as a Slack quote. */
+const quoted = (text: string): string =>
+  text
+    .split("\n")
+    .map((l) => `> ${l}`)
+    .join("\n");
 
 export const wordsOf = (name: string, lang: CoordinatorLang = DEFAULT_LANG): Words => WORDS[lang](name);
 
@@ -465,7 +479,7 @@ export const parseOwnPrs = (stdout: string, authors: readonly string[]): OwnPr[]
 // ---------------------------------------------------------------- blockers
 
 /** What kind of wall the coordinator hit. `unblock` is a person other than the owner stuck on something only the owner can give (it always has a subject). */
-export const BLOCKER_KINDS = ["permission", "prod-write", "decision", "repeat-failure", "other", "unblock"] as const;
+export const BLOCKER_KINDS = ["permission", "prod-write", "decision", "repeat-failure", "other", "unblock", "write-target"] as const;
 export type BlockerKind = (typeof BLOCKER_KINDS)[number];
 export const isBlockerKind = (v: string): v is BlockerKind => (BLOCKER_KINDS as readonly string[]).includes(v);
 
@@ -672,7 +686,8 @@ export const parseBlockerArgs = (
       (facts as Record<string, unknown>)[flag] = true;
     } else if (name === "kind") {
       const v = (tokens[++i] ?? "").toLowerCase();
-      if (!isBlockerKind(v)) return { ok: false, error: `\`--kind\` is one of ${BLOCKER_KINDS.join(", ")}` };
+      // `write-target` rows are opened only by the `write-target` command, with the target and the exact text stored beside them.
+      if (!isBlockerKind(v) || v === "write-target") return { ok: false, error: `\`--kind\` is one of ${BLOCKER_KINDS.filter((k) => k !== "write-target").join(", ")}` };
       kind = v;
     } else if (name === "for") {
       forUser = tokens[++i] ?? "";
@@ -742,6 +757,8 @@ export type BlockerView = {
   forUser?: string;
   permalink?: string;
   plan?: string;
+  /** Kind `write-target`: the exact message the owner's Approve posts. */
+  postText?: string;
 };
 
 /** A blocker that is a person other than the owner being stuck (its approval continues in their thread). */
@@ -750,7 +767,11 @@ export const hasSubject = (b: { forUser?: string; channelId?: string; threadTs?:
 
 export const blockerText = (name: string, b: BlockerView, repeat: number, lang: CoordinatorLang = DEFAULT_LANG): string => {
   const w = wordsOf(name, lang);
-  const body = b.forUser ? [w.unblockAsk(b.forUser, b.text, b.plan ?? "", b.permalink ?? ""), w.unblockHint] : [b.text, b.prod ? w.blockerProdHint : w.blockerHint];
+  const body = b.forUser
+    ? [w.unblockAsk(b.forUser, b.text, b.plan ?? "", b.permalink ?? ""), w.unblockHint]
+    : b.kind === "write-target" && b.postText
+      ? [w.writeTargetAsk(b.text, b.postText), w.writeTargetHint]
+      : [b.text, b.prod ? w.blockerProdHint : w.blockerHint];
   return [w.blockerHead(b.prod, b.id, b.kind, repeat), ...body].join("\n");
 };
 

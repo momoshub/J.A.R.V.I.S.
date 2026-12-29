@@ -286,6 +286,11 @@ export type Context = {
    * `watch` re-arms from it: the new watch inherits the creator and a SUBSET of these targets, nothing the turn's text names, never more.
    */
   watchGrant?: WatchGrant;
+  /**
+   * Present only with `watchGrant`: the turn's run ticket the bridge redeemed, which the Slack ticket of every process of that turn
+   * carries as `turn`. `write-target` keys the turn's one extra post by it, so the grant reaches that turn's Slack calls only.
+   */
+  turnKey?: string;
   /** Names of the trivial commands. Handed in so a group never imports the registry back. */
   trivialCommands: readonly string[];
   /** The stored roles (or the seeded defaults) this command is judged against. */

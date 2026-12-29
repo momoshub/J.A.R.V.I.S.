@@ -47,6 +47,7 @@ import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import { languageNote, threadLanguage } from "../domain/threadLanguage.ts";
 import { grantNote, type WatchGrant } from "../domain/writeTargets.ts";
+import { extraTargetNote } from "../domain/extraWriteTarget.ts";
 import type { Clock } from "./ports.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 
@@ -220,9 +221,10 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
         .catch(logAndIgnore("watch resume-failed notice"))
         .finally(() => onEnd?.({ failed: msg || "turn failed" }));
     };
-    // Only a watch the owner created in their own turn, and only when it named somewhere to write.
-    const grant: WatchGrant | undefined =
-      w.createdBy && w.writeTargets.length > 0 ? { watchId: w.id, createdBy: w.createdBy, targets: w.writeTargets } : undefined;
+    // Only a watch the owner created in their own turn. With no targets it opens nothing in the Slack proxy (`slackTicketContext`
+    // needs one) and a re-arm from it is a plain watch; it lets the turn ask for one extra place (`write-target`, bug #100).
+    const grant: WatchGrant | undefined = w.createdBy ? { watchId: w.id, createdBy: w.createdBy, targets: w.writeTargets } : undefined;
+    const handNote = grant ? `${grant.targets.length > 0 ? `\n\n${grantNote(w.id, grant.targets)}` : ""}\n\n${extraTargetNote(w.id)}` : "";
     const start = (note: string): void => {
       try {
         void deps
@@ -230,7 +232,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
             channelId: w.channelId,
             threadTs: w.threadTs,
             slackUserId: w.slackUserId,
-            text: `${grant ? `${text}\n\n${grantNote(w.id, grant.targets)}` : text}${onEnd ? `\n\n${criticalNote(w.id)}` : ""}\n\n${note}`,
+            text: `${text}${handNote}${onEnd ? `\n\n${criticalNote(w.id)}` : ""}\n\n${note}`,
             ...(grant ? { watchGrant: grant } : {}),
             // The session that set the watch holds the job; a restart in between
             // (shipping a feature, say) must not hand it to a cold turn.

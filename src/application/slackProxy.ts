@@ -21,6 +21,7 @@ import { fixGroupMentionsInCall } from "../domain/slackFormat.ts";
 import { RELAY_TTL_MS, postedNote, uploadedNote } from "../domain/threadBrief.ts";
 import type { ThreadBriefRepo } from "../infrastructure/db/threadBriefRepo.ts";
 import type { SelfPosts } from "./selfPosts.ts";
+import type { ExtraWriteGrants } from "./extraWriteGrants.ts";
 import type { SlackTickets, SlackTicketRefusal } from "./slackTickets.ts";
 
 const SLACK_API = "https://slack.com/api/";
@@ -39,6 +40,8 @@ export type SlackProxyDeps = {
   isNotice?: IsNotice;
   /** The bot's own Slack user id; without it no message can be shown to be the bot's, so no cross-channel edit is allowed. */
   botUserId?: () => Promise<string | undefined>;
+  /** The one extra post a watch-fired turn was approved by the coordinator, keyed by the turn's run ticket. Absent: none ever. */
+  extraGrants?: ExtraWriteGrants;
   /** Where a turn's successful posts into its own thread are noted, so the turn's closing reply can be dropped. */
   selfPosts?: SelfPosts;
   /** The methods the owner added beyond the built-in lists (`slack-methods`), read per call so a change applies at once. */
@@ -161,6 +164,16 @@ export const landedWrite = (method: string, params: Record<string, string>, answ
   return undefined;
 };
 
+/** Slack answered `ok: false`: nothing was posted. Anything unreadable is treated as possibly posted. */
+const notPosted = (body: string): boolean => {
+  try {
+    const parsed = JSON.parse(body) as { ok?: unknown };
+    return parsed?.ok === false;
+  } catch {
+    return false;
+  }
+};
+
 export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
   const doFetch = deps.fetchFn ?? fetch;
   const log = deps.log ?? (() => {});
@@ -249,10 +262,12 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
         method === "reactions.add" && grant && !resolved.ctx.owner && reactedChannel && reactedChannel !== resolved.ctx.channel && reactedTs && needsThreadLookup(grant.targets, method, reactedChannel, { timestamp: reactedTs })
           ? await threadOf(reactedChannel, reactedTs)
           : undefined;
+      const turn = resolved.ctx.turn;
+      const extraGrant = !resolved.ctx.owner && turn ? deps.extraGrants?.peek(turn) : undefined;
       const checked = checkSlackCall(
         method,
         params,
-        { channel: resolved.ctx.channel, threadTs: resolved.ctx.threadTs, owner: resolved.ctx.owner, grant: resolved.ctx.grant, reactedThreadTs },
+        { channel: resolved.ctx.channel, threadTs: resolved.ctx.threadTs, owner: resolved.ctx.owner, grant: resolved.ctx.grant, reactedThreadTs, ...(extraGrant ? { extra: extraGrant } : {}) },
         deps.isNotice,
         extra,
       );
@@ -260,8 +275,14 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
         log(`slack proxy refused ${String(method)}: ${checked.error}`);
         return failure(checked.status, checked.error);
       }
-      // a user group written as <@S…> (or carrying the inbound :handle) is fixed here too: a turn's own posts never pass the formatter
-      const sendParams = fixGroupMentionsInCall(checked.method, checked.params);
+      // One use: taken before the call, so a parallel second post finds it gone.
+      if (checked.viaExtra !== undefined && !(turn && deps.extraGrants?.take(turn))) {
+        log(`slack proxy refused ${checked.method}: the approved extra post of watch #${checked.viaExtra} is already used or expired`);
+        return failure(403, "channel_not_allowed: the one post the coordinator approved for this turn is already used or has expired");
+      }
+      // a user group written as <@S…> (or carrying the inbound :handle) is fixed here too: a turn's own posts never pass the formatter.
+      // Not the approved extra post: the bytes the coordinator read are the bytes that go out.
+      const sendParams = checked.viaExtra !== undefined ? { ...checked.params } : fixGroupMentionsInCall(checked.method, checked.params);
       if (checked.ownMessageIn) {
         const { channel, ts } = checked.ownMessageIn;
         if (!(await botWrote(channel, ts))) {
@@ -273,7 +294,14 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
         // method and channel only, never the content
         const param = channelParamOf(checked.method, extra);
         const where = (param && sendParams[param]) || sendParams.channel || sendParams.channel_id || "-";
-        const why = checked.viaWatch !== undefined ? ` (watch #${checked.viaWatch}'s grant, outside the turn's channel)` : checked.crossChannel ? " (owner's turn, outside the turn's channel)" : "";
+        const why =
+          checked.viaExtra !== undefined
+            ? ` (watch #${checked.viaExtra}'s one extra post the coordinator approved, outside the turn's channel)`
+            : checked.viaWatch !== undefined
+              ? ` (watch #${checked.viaWatch}'s grant, outside the turn's channel)`
+              : checked.crossChannel
+                ? " (owner's turn, outside the turn's channel)"
+                : "";
         log(`slack proxy ${checked.method} channel=${where}${why}`);
       }
       try {
@@ -287,6 +315,8 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
           signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
         });
         const text = await res.text();
+        // Given back only when Slack clearly posted nothing; a timeout or a throw keeps it used, since the post may have landed.
+        if (checked.viaExtra !== undefined && turn && (res.status === 429 || notPosted(text))) deps.extraGrants?.release(turn);
         if (res.status === 429) {
           // Slack's retry hint is a header; the helpers only see the body.
           const retryAfter = Number(res.headers.get("retry-after"));
