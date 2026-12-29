@@ -10,6 +10,7 @@ import {
   MIN_EVERY_MS,
   parseDuration,
   parseWatchArgs,
+  workerClock,
   criticalAlertText,
   criticalRearmEveryMs,
   criticalTimeoutEveryMs,
@@ -486,6 +487,84 @@ describe("orcaWorkerEvent", () => {
   });
 });
 
+describe("a structured-session worker idle at its prompt (watch #4711)", () => {
+  const NOW = 1_800_000_000_000;
+  // The shape Orca hands back for a structured worker: no terminal at all, the clock is the activity and when it last changed.
+  const structured = (stage: Record<string, unknown>, lastObservedAt: number | null, extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({
+      ok: true,
+      result: {
+        dispatch: { runId: "run_1" },
+        projection: {
+          stage: { worker: "ready", dispatch: "dispatched", detail: "input_accepted", ...stage },
+          outcome: "in_progress",
+          liveness: { verdict: "live", observedAt: NOW, source: "execution_host" },
+          evidence: { durable: true, liveStatus: "fresh", lastObservedAt },
+          attention: { categories: [], requiresAction: false },
+          ...extra,
+        },
+        terminal: null,
+        observation: { status: "live", exactWorker: true, addressable: true },
+      },
+    });
+
+  test("a worker that ended its turn 3h ago without reporting is idle (it read as running until the watch expired)", () => {
+    const ev = orcaWorkerEvent(structured({ activity: "done" }, NOW - 3 * 3_600_000), NOW);
+    expect(ev).toEqual({ kind: "waiting", detail: "idle at its prompt for 3h00m with no report, run run_1" });
+  });
+
+  test("the threshold is the same as for a terminal worker", () => {
+    expect(orcaWorkerEvent(structured({ activity: "done" }, NOW - WORKER_IDLE_MS + 1), NOW).kind).toBe("running");
+    expect(orcaWorkerEvent(structured({ activity: "done" }, NOW - WORKER_IDLE_MS), NOW).kind).toBe("waiting");
+  });
+
+  test("a running turn is never idle, however long ago it started", () => {
+    expect(orcaWorkerEvent(structured({ activity: "working" }, NOW - 5 * 3_600_000), NOW).kind).toBe("running");
+  });
+
+  test("a turn that ended on a background shell reads `working` with backgroundWait: deferred, but only for SHELL_IDLE_MS", () => {
+    const shell = { activity: "working", backgroundWait: { since: NOW - SHELL_IDLE_MS - 60_000, commands: ["until ...; do sleep 30; done"] } };
+    expect(orcaWorkerEvent(structured(shell, NOW - WORKER_IDLE_MS * 2), NOW).kind).toBe("running");
+    expect(orcaWorkerEvent(structured(shell, NOW - SHELL_IDLE_MS + 1), NOW).kind).toBe("running");
+    expect(orcaWorkerEvent(structured(shell, NOW - SHELL_IDLE_MS - 60_000), NOW)).toEqual({
+      kind: "waiting",
+      detail: "idle at its prompt for 1h01m with no report, run run_1",
+    });
+    // No activity clock: the shell's own start stands in.
+    expect(orcaWorkerEvent(structured(shell, null), NOW).kind).toBe("waiting");
+  });
+
+  test("no activity clock, or an activity Orca cannot tell, never reads as idle", () => {
+    expect(orcaWorkerEvent(structured({ activity: "done" }, null), NOW).kind).toBe("running");
+    expect(orcaWorkerEvent(structured({ activity: "unknown" }, NOW - 3 * 3_600_000), NOW).kind).toBe("running");
+  });
+
+  test("--past-wait reads the same clock: only an activity change after the arm time, then silence, fires", () => {
+    const ARMED = NOW - 2 * 3_600_000;
+    expect(orcaWorkerEvent(structured({ activity: "done" }, ARMED - 60_000), NOW, ARMED).kind).toBe("running");
+    expect(orcaWorkerEvent(structured({ activity: "done" }, NOW - 20 * 60_000), NOW, ARMED).kind).toBe("waiting");
+    expect(orcaWorkerEvent(structured({ activity: "working" }, NOW - 20 * 60_000), NOW, ARMED).kind).toBe("running");
+  });
+
+  test("finished and dead still win", () => {
+    const old = NOW - 3 * 3_600_000;
+    expect(orcaWorkerEvent(structured({ activity: "done" }, old, { outcome: "succeeded", liveness: { verdict: "exited" } }), NOW).kind).toBe("finished");
+    expect(orcaWorkerEvent(structured({ activity: "done" }, old, { liveness: { verdict: "exited" } }), NOW).kind).toBe("died");
+  });
+});
+
+describe("workerClock", () => {
+  test("a terminal's output time wins, and its footer says whether a shell runs", () => {
+    expect(workerClock({ terminal: { lastOutputAt: 5, preview: "· 1 shell ·" }, projection: { stage: { activity: "working" } } })).toEqual({ at: 5, shell: true, working: false });
+  });
+  test("without a terminal, a background wait is read before the activity", () => {
+    expect(workerClock({ projection: { stage: { activity: "working", backgroundWait: { since: 3 } }, evidence: { lastObservedAt: 7 } } })).toEqual({ at: 7, shell: true, working: false });
+    expect(workerClock({ projection: { stage: { activity: "working" }, evidence: { lastObservedAt: 7 } } })).toEqual({ at: 7, shell: false, working: true });
+    expect(workerClock({ projection: { stage: { activity: "done" }, evidence: { lastObservedAt: 7 } } })).toEqual({ at: 7, shell: false, working: false });
+    expect(workerClock({})).toEqual({ shell: false, working: false });
+  });
+});
+
 describe("an idle worker that never reported", () => {
   const NOW = 1_800_000_000_000;
   const idle = (
@@ -829,5 +908,46 @@ describe("critical watches", () => {
     const text = criticalAlertText({ id: 7, note: "watch   the\nqueue" }, "no-successor", true);
     expect(text).toContain("#7");
     expect(text).toContain("watch the queue");
+  });
+});
+
+describe("watch review <pr-url> (bug #103)", () => {
+  const URL = "https://github.com/o/r/pull/7";
+  const WAIT = ["/bun", "/repo/bin/pr-review-wait.ts"];
+
+  test("a named kind with its target, and `approval` reads the same", () => {
+    expect(parseWatchArgs(`review ${URL} ping the reviewer again`)).toMatchObject({ ok: true, kind: "review", target: URL, note: "ping the reviewer again" });
+    expect(parseWatchArgs(`approval <${URL}> merge it`)).toMatchObject({ ok: true, kind: "review", target: URL });
+  });
+
+  test("--since and --seen carry the last fire forward; anything else after them is refused", () => {
+    const sha = "b".repeat(40);
+    expect(parseWatchArgs(`review ${URL} --since 1800000000000 --seen ${sha} carry on`)).toMatchObject({ ok: true, since: 1_800_000_000_000, seen: sha, note: "carry on" });
+    expect(parseWatchArgs(`review ${URL} --since yesterday carry on`)).toMatchObject({ ok: false });
+    expect(parseWatchArgs(`review ${URL} --seen main carry on`)).toMatchObject({ ok: false });
+    // on another kind the words are just the note
+    expect(parseWatchArgs(`pr ${URL} --since 1800000000000 carry on`)).toMatchObject({ ok: true, note: "--since 1800000000000 carry on" });
+  });
+
+  test("the check runs the helper from the arm time, or from --since, with --seen", () => {
+    expect(builtinCheck("review", URL, { prReviewWait: WAIT, armedAt: 1_800_000_000_123.7 })).toEqual({
+      check: `'/bun' '/repo/bin/pr-review-wait.ts' '${URL}' '--since=1800000000123'`,
+    });
+    expect(builtinCheck("review", URL, { prReviewWait: WAIT, armedAt: 9, since: 1_700_000_000_000, seen: "abc1234" })).toEqual({
+      check: `'/bun' '/repo/bin/pr-review-wait.ts' '${URL}' '--since=1700000000000' '--seen=abc1234'`,
+    });
+  });
+
+  test("a url that is not a PR, or no helper, is refused", () => {
+    expect(builtinCheck("review", "https://github.com/o/r/issues/7", { prReviewWait: WAIT })).toHaveProperty("error");
+    expect(builtinCheck("review", `${URL}; rm -rf /`, { prReviewWait: WAIT })).toHaveProperty("error");
+    expect(builtinCheck("review", URL, {})).toHaveProperty("error");
+  });
+
+  test("the hand-back tells the turn how to keep waiting without losing what came after the fire", () => {
+    const out = `pr review ${URL} changed: approved by @alice\npr review since=1800000000000 seen=${"b".repeat(40)}`;
+    const msg = readyMessage("ping the owner", 60_000, out);
+    expect(msg).toContain(`watch review <pr-url> --since 1800000000000 --seen ${"b".repeat(40)}`);
+    expect(msg).toContain("approved by @alice");
   });
 });

@@ -114,7 +114,7 @@ let respawnsLineOut = "";
 // once Orca confirms it gone is it reported, so a successor never starts beside a live writer.
 const est = parseEstimateArgs(process.argv.slice(3));
 if (est && ev.kind === "running" && Date.now() >= est.dueAt) {
-  const look = lookOf(out);
+  const look = lookOf(out, Date.now());
   let sha = "";
   if (look.worktree) {
     try {

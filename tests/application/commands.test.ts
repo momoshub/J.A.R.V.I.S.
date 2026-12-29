@@ -539,6 +539,19 @@ describe("dispatchCommand", () => {
     expect(past).not.toContain("stop for input");
   });
 
+  test("watch review waits on a PR's review on GitHub, from the arm time, and is held to the shell-check bar", async () => {
+    const deps = { ...build(), watches: createWatchRepo(db), prReviewWait: ["/b/bun", "/x/pr-review-wait.ts"] };
+    const url = "https://github.com/o/r/pull/7";
+    const out = await dispatchCommand(deps, actor(), "C1", `watch review ${url} ping the reviewer in this thread`, { threadTs: "5.5" });
+    expect(out).toContain(`waiting for the review on ${url} to move`);
+    const w = deps.watches.waiting().at(-1);
+    expect(w?.check).toBe(`'/b/bun' '/x/pr-review-wait.ts' '${url}' '--since=${deps.clock()}'`);
+    // it asks reviewers again with the bot's gh login: a pal may not arm one
+    const pal = await dispatchCommand(deps, actor({ slackId: "U3", role: "pal" }), "C1", `watch review ${url} tell me`, { threadTs: "4.4" });
+    expect(pal).toContain("needs the");
+    expect(deps.watches.waiting().filter((x) => x.threadTs === "4.4")).toEqual([]);
+  });
+
   test("watch worker --est outlives its look and a successor inherits the respawn count without --respawns", async () => {
     const deps = { ...build(), watches: createWatchRepo(db), orcaWorkerWait: ["/b/bun", "/x/orca-worker-wait.ts"] };
     const now = deps.clock();

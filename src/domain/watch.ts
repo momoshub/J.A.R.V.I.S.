@@ -21,6 +21,7 @@ import { NO_REPLY } from "./tellPrompt.ts";
 import { parseWorkerReportLine, REPORT_LINE_PREFIX, reportSummary } from "./workerReport.ts";
 import { estimateArgs, estimateDeadlineMs, initialEstimate, parseEstimate, respawnsOf, successorDirective } from "./estimateWatch.ts";
 import { parseWorkerUsageLine, usageSummary } from "./workerUsage.ts";
+import { firedReviewSince } from "./reviewWatch.ts";
 
 /** How often a watch may poll at the fastest. Anything tighter is a spin. */
 export const MIN_EVERY_MS = 15_000;
@@ -92,11 +93,13 @@ export const humanDuration = (ms: number): string => {
  * that is a person, another agent, or a build bot posting back. `url` covers
  * a deployment, once there is something to curl. `worker` covers an Orca
  * worker the turn started: it comes back when the worker finishes, dies or
- * stands waiting for input, whichever is first.
+ * stands waiting for input, whichever is first. `review` covers a PR's review
+ * on GitHub itself: a decision, comments, a dismissal, a new head, a merge
+ * (src/domain/reviewWatch.ts) - none of which a Slack `reply` watch ever sees.
  */
-export type BuiltinKind = "pr" | "checks" | "reply" | "url" | "worker";
+export type BuiltinKind = "pr" | "checks" | "reply" | "url" | "worker" | "review";
 
-export const BUILTIN_KINDS: readonly BuiltinKind[] = ["pr", "checks", "reply", "url", "worker"];
+export const BUILTIN_KINDS: readonly BuiltinKind[] = ["pr", "checks", "reply", "url", "worker", "review"];
 
 export const asBuiltinKind = (word: string): BuiltinKind | undefined => {
   const w = word.toLowerCase();
@@ -105,6 +108,7 @@ export const asBuiltinKind = (word: string): BuiltinKind | undefined => {
   if (w === "reply" || w === "answer" || w === "thread") return "reply";
   if (w === "url" || w === "http" || w === "deploy") return "url";
   if (w === "worker" || w === "dispatch") return "worker";
+  if (w === "review" || w === "approval") return "review";
   return undefined;
 };
 
@@ -129,6 +133,12 @@ export type BuiltinOptions = {
   readonly estimateMs?: number;
   /** `worker` with `estimateMs`: successors already started for this job. */
   readonly respawns?: number;
+  /** `review` only: the command that runs `bin/pr-review-wait.ts` (bun + script path). */
+  readonly prReviewWait?: readonly string[];
+  /** `review` only: epoch ms after which a change counts (`--since`, else the arm time). */
+  readonly since?: number;
+  /** `review` only: the head the last fire already handled (`--seen`). */
+  readonly seen?: string;
 };
 
 /** An Orca dispatch id as `worker-start` prints it. */
@@ -205,6 +215,13 @@ export const builtinCheck = (
     if (!opts.orcaWorkerWait?.length) return { error: "I have no way to watch an Orca worker here" };
     const estimate = opts.estimateMs !== undefined ? estimateArgs(initialEstimate(opts.estimateMs, opts.armedAt ?? Date.now(), opts.respawns ?? 0)) : [];
     const args = [...opts.orcaWorkerWait, target, ...(opts.pastWait ? [opts.armedAt !== undefined ? `--past-wait=${Math.floor(opts.armedAt)}` : "--past-wait"] : []), ...estimate];
+    return { check: args.map(shellQuote).join(" ") };
+  }
+  if (kind === "review") {
+    if (!/^https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\/?$/.test(target)) return { error: "`watch review` needs a GitHub pull request url" };
+    if (!opts.prReviewWait?.length) return { error: "I have no way to watch a PR's review here" };
+    const since = Math.floor(opts.since ?? opts.armedAt ?? Date.now());
+    const args = [...opts.prReviewWait, target, `--since=${since}`, ...(opts.seen ? [`--seen=${opts.seen}`] : [])];
     return { check: args.map(shellQuote).join(" ") };
   }
   if (kind === "url") {
@@ -292,6 +309,10 @@ export type WatchArgs =
       readonly estimateMs?: number;
       /** `worker` with `--est`: `--respawns <n>`, successors this job already had (a successor's watch carries it on). */
       readonly respawns?: number;
+      /** `review` only: `--since <ms>`, the newest event the last fire acted on; only later changes count. */
+      readonly since?: number;
+      /** `review` only: `--seen <sha>`, the head the last fire handled (no second re-request on it). */
+      readonly seen?: string;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
       readonly to?: readonly string[];
       /** `--journey <id>`: the journey this watch belongs to, so it carries on in that journey's linked thread. */
@@ -342,6 +363,8 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let of: number | undefined;
   let estimateMs: number | undefined;
   let respawns: number | undefined;
+  let since: number | undefined;
+  let seen: string | undefined;
   for (let i = 0; i < words.length; i++) {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
@@ -379,6 +402,18 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     if (kind === "reply" && from === undefined && kept.length === 0 && w === "from" && mention) {
       from = mention[1];
       i++;
+      continue;
+    }
+    if (kind === "review" && w === "--since") {
+      const ms = /^(\d{12,14})$/.exec(words[++i] ?? "")?.[1];
+      if (!ms) return { ok: false, error: "`--since` needs the epoch ms a fired review watch printed (`pr review since=...`)" };
+      since = Number(ms);
+      continue;
+    }
+    if (kind === "review" && w === "--seen") {
+      const sha = /^([0-9a-f]{7,40})$/.exec(words[++i] ?? "")?.[1];
+      if (!sha) return { ok: false, error: "`--seen` needs the head sha a fired review watch printed (`seen=...`)" };
+      seen = sha;
       continue;
     }
     if (kind === "reply" && w === "--after") {
@@ -459,6 +494,8 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(target ? { target } : {}),
     ...(from ? { from } : {}),
     ...(after ? { after } : {}),
+    ...(since !== undefined ? { since } : {}),
+    ...(seen ? { seen } : {}),
     ...(pastWait ? { pastWait } : {}),
     ...(estimateMs !== undefined ? { estimateMs, ...(respawns !== undefined ? { respawns } : {}) } : {}),
     ...(to.length ? { to } : {}),
@@ -600,7 +637,7 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
   // Orca's own requires-action set: a worker parked on input, an approval or a
   // request for guidance is waiting on someone either way.
   if (attention.some((a) => /input|approval|guidance/i.test(a)) || (wait !== undefined && wait !== null)) {
-    if (pastWaitAt !== undefined) return idleSincePastWait(isObj(r.terminal) ? r.terminal : {}, now, inRun, pastWaitAt) ?? { kind: "running" };
+    if (pastWaitAt !== undefined) return idleSincePastWait(workerClock(r), now, inRun, pastWaitAt) ?? { kind: "running" };
     const why = isObj(wait) ? (str(wait.prompt) ?? str(wait.evidence) ?? str(wait.kind)) : undefined;
     return { kind: "waiting", detail: `${why ? why.slice(0, 200) : `attention ${attention.join(", ") || "agent wait"}`}${inRun}` };
   }
@@ -617,10 +654,47 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
     return { kind: "died", detail: `liveness ${liveness}, no outcome${state ? `, state ${state}` : ""}${inRun}` };
   }
 
-  // Last: still `live` with no report, but nothing is being painted.
-  const terminal = isObj(r.terminal) ? r.terminal : {};
-  if (pastWaitAt !== undefined) return idleSincePastWait(terminal, now, inRun, pastWaitAt) ?? { kind: "running" };
-  return idleEvent(terminal, attention, now, inRun) ?? { kind: "running" };
+  // Last: still `live` with no report, but nothing is being painted (or, for a structured worker, its turn ended).
+  const clock = workerClock(r);
+  if (pastWaitAt !== undefined) return idleSincePastWait(clock, now, inRun, pastWaitAt) ?? { kind: "running" };
+  return idleEvent(clock, attention, now, inRun) ?? { kind: "running" };
+};
+
+/**
+ * When a worker last did something, and what excuses its silence, from either record shape Orca hands back.
+ *
+ * A TUI worker has a `terminal` with `lastOutputAt` (a working Claude TUI repaints its spinner, so the time stays fresh)
+ * and a footer `preview` that shows a background shell. A structured-session worker - Orca's default now - has
+ * `terminal: null`: watch #4711 waited 3h on one that ended its turn and sat at its prompt, and with no `lastOutputAt`
+ * there was no clock to compare, so it read as running until the watch expired. Its clock is
+ * `projection.stage.activity` (`working` while a turn runs, `done` once it ended), `projection.stage.backgroundWait`
+ * while a background shell runs, and `projection.evidence.lastObservedAt`: when that activity last changed, not a poll
+ * heartbeat. The background wait is read FIRST: Orca reports `working` with `backgroundWait` for a turn that ended on a shell.
+ *
+ * - `at`: epoch ms of the last output or activity change; undefined when there is none to read.
+ * - `shell`: a background shell runs, so silence is excused up to `SHELL_IDLE_MS`.
+ * - `working`: a structured turn is running right now (no background wait): never idle, and progress for an estimate look.
+ */
+export type WorkerClock = { readonly at?: number; readonly shell: boolean; readonly working: boolean };
+
+/** {@link WorkerClock} of a `worker-show --json --full` result (the `result` object). */
+export const workerClock = (record: Record<string, unknown>): WorkerClock => {
+  const terminal = isObj(record.terminal) ? record.terminal : {};
+  if (typeof terminal.lastOutputAt === "number") {
+    const preview = typeof terminal.preview === "string" ? terminal.preview : "";
+    return { at: terminal.lastOutputAt, shell: BACKGROUND_SHELL.test(preview), working: false };
+  }
+  const projection = isObj(record.projection) ? record.projection : {};
+  const stage = isObj(projection.stage) ? projection.stage : {};
+  const evidence = isObj(projection.evidence) ? projection.evidence : {};
+  const observed = typeof evidence.lastObservedAt === "number" ? evidence.lastObservedAt : undefined;
+  if (isObj(stage.backgroundWait)) {
+    const at = observed ?? (typeof stage.backgroundWait.since === "number" ? stage.backgroundWait.since : undefined);
+    return { ...(at !== undefined ? { at } : {}), shell: true, working: false };
+  }
+  if (stage.activity === "working") return { ...(observed !== undefined ? { at: observed } : {}), shell: false, working: true };
+  if (stage.activity === "done" && observed !== undefined) return { at: observed, shell: false, working: false };
+  return { shell: false, working: false };
 };
 
 /**
@@ -628,29 +702,15 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
  * wait (or the earlier idle hand-back) was answered; the stale mark and the old
  * silence belong to it, so only fresh silence after that output counts.
  */
-const idleSincePastWait = (
-  terminal: Record<string, unknown>,
-  now: number | undefined,
-  inRun: string,
-  pastWaitAt: number,
-): WorkerEvent | undefined => {
-  const at = typeof terminal.lastOutputAt === "number" ? terminal.lastOutputAt : undefined;
-  return at !== undefined && at > pastWaitAt ? idleEvent(terminal, [], now, inRun) : undefined;
-};
+const idleSincePastWait = (clock: WorkerClock, now: number | undefined, inRun: string, pastWaitAt: number): WorkerEvent | undefined =>
+  clock.at !== undefined && clock.at > pastWaitAt ? idleEvent(clock, [], now, inRun) : undefined;
 
-/** The idle `waiting`, or undefined while the terminal is fresh or a shell still excuses its silence. */
-const idleEvent = (
-  terminal: Record<string, unknown>,
-  attention: readonly string[],
-  now: number | undefined,
-  inRun: string,
-): WorkerEvent | undefined => {
-  const preview = typeof terminal.preview === "string" ? terminal.preview : "";
-  const lastOutputAt = typeof terminal.lastOutputAt === "number" ? terminal.lastOutputAt : undefined;
-  const silent = now !== undefined && lastOutputAt !== undefined ? now - lastOutputAt : undefined;
-  const limit = BACKGROUND_SHELL.test(preview) ? SHELL_IDLE_MS : WORKER_IDLE_MS;
+/** The idle `waiting`, or undefined while the worker works, its output is fresh or a shell still excuses its silence. */
+const idleEvent = (clock: WorkerClock, attention: readonly string[], now: number | undefined, inRun: string): WorkerEvent | undefined => {
+  const silent = now !== undefined && clock.at !== undefined ? now - clock.at : undefined;
+  const limit = clock.shell ? SHELL_IDLE_MS : WORKER_IDLE_MS;
   const stale = attention.some((a) => /stale/i.test(a));
-  if (!stale && (silent === undefined || silent < limit)) return undefined;
+  if (!stale && (clock.working || silent === undefined || silent < limit)) return undefined;
   const for_ = silent !== undefined ? ` for ${humanDuration(Math.max(silent, 0))}` : "";
   return { kind: "waiting", detail: `${IDLE_DETAIL_PREFIX}${for_} with no report${inRun}` };
 };
@@ -745,6 +805,7 @@ export const readyMessage = (note: string, waited: number, output?: string): str
     .filter((l) => !(usage && USAGE_PREFIX.test(l)) && !(report && REPORT_LINE_PREFIX.test(l)));
   const tail = lines.slice(-3).join("\n").slice(0, 400);
   const worker = workerLead(output ?? "", waited);
+  const reviewSince = firedReviewSince(output ?? "");
   const blocked = worker ? [] : blockedTasks(output ?? "");
   return [
     blocked.length ? blockedLead(blocked) : "",
@@ -766,6 +827,9 @@ export const readyMessage = (note: string, waited: number, output?: string): str
       : "",
     firedReplyTs(output ?? "")
       ? `\nIf you wait for the next reply in this thread, set \`watch reply <link> --after ${firedReplyTs(output ?? "")} ...\`, so nothing said after this message is missed.`
+      : "",
+    reviewSince
+      ? `\nIf you keep waiting on this PR's review, set \`watch review <pr-url> --since ${reviewSince.since}${reviewSince.seen ? ` --seen ${reviewSince.seen}` : ""} ...\`, so nothing that happens on the PR after this fire is missed and nobody is asked twice for the same head.`
       : "",
     tail ? `\nWhat the check last printed:\n${tail}` : "",
   ]

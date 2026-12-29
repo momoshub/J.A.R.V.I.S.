@@ -93,6 +93,18 @@ describe("what a look reads from worker-show", () => {
     expect(lookOf(shown)).toEqual({ outputAt: 1, worktree: "" });
   });
   test("garbage reads as nothing", () => expect(lookOf("nope")).toEqual({ outputAt: 0, worktree: "" }));
+  test("a structured worker with a turn running counts as output now, so a busy worker past its estimate is renewed, not stopped", () => {
+    const shown = JSON.stringify({ ok: true, result: { terminal: null, projection: { stage: { activity: "working" }, evidence: { lastObservedAt: 10 } } } });
+    const look = lookOf(shown, 9_000);
+    expect(look).toEqual({ outputAt: 9_000, worktree: "" });
+    const prev = { ...initialEstimate(30 * MIN, 0), lookedAt: 5_000 };
+    expect(madeProgress(prev, { sha: "", outputAt: look.outputAt })).toBe(true);
+  });
+  test("a structured worker whose turn ended reads its activity clock, so one that has done nothing since the last look is not progress", () => {
+    const shown = JSON.stringify({ ok: true, result: { terminal: null, projection: { stage: { activity: "done" }, evidence: { lastObservedAt: 4_000 } } } });
+    expect(lookOf(shown, 9_000)).toEqual({ outputAt: 4_000, worktree: "" });
+    expect(madeProgress({ ...initialEstimate(30 * MIN, 0), lookedAt: 5_000 }, { sha: "", outputAt: 4_000 })).toBe(false);
+  });
 });
 
 describe("watch worker --est", () => {
