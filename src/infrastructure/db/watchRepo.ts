@@ -267,8 +267,8 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
           // Targets only mean something with a creator: the grant is the owner's turn's, never anyone else's.
           $createdBy: w.createdBy ?? "",
           $writeTargets: w.createdBy ? serializeTargets((w.writeTargets ?? []).slice(0, MAX_WRITE_TARGETS)) : "",
-          // Only a watch that holds a grant has a parent worth naming.
-          $parentWatchId: w.createdBy && w.writeTargets?.length ? (w.parentWatchId ?? 0) : 0,
+          // Only an owner-created watch has a parent worth naming (with or without targets: the chain caps count it).
+          $parentWatchId: w.createdBy ? (w.parentWatchId ?? 0) : 0,
           $critical: w.critical ? 1 : 0,
           $alert: w.alerted ? "sent" : "",
           $successorOf: w.critical ? (w.successorOf ?? 0) : 0,

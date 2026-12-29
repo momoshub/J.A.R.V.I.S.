@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   MAX_WRITE_TARGETS,
+  missingPostTargetWarning,
+  postsNamedIn,
   grantAllows,
   grantNote,
   isReviewPing,
@@ -199,5 +201,37 @@ describe("review-ping default targets", () => {
     expect(note).toContain("<#C0TEST00001>");
     expect(note).toContain("never ask the owner to post it");
     expect(grantNote(7, [{ channel: "C0TEAM00002" }])).not.toContain("Review pings");
+  });
+});
+
+describe("postsNamedIn / missingPostTargetWarning: a job that posts somewhere the watch cannot reach (bug #103)", () => {
+  test("a #name beside a posting verb is read, a PR number and a url anchor are not", () => {
+    expect(postsNamedIn("CI result. if green: post one line 'review <pr>' in #Reviews (also #4158), mute it")).toEqual({ names: ["reviews"], channelWord: false });
+    expect(postsNamedIn("tell the owner the result, see https://example.com/doc#section and #4159").names).toEqual([]);
+    expect(postsNamedIn("read #reviews and summarise").names).toEqual([]);
+    expect(postsNamedIn("ping the reviewer in the review channel").channelWord).toBe(true);
+  });
+
+  test("a name the targets cover, or the watch's own channel, is fine; one they do not (or that cannot be looked up) is named", () => {
+    const posts = postsNamedIn("post the result in #reviews and #ops");
+    const resolved = new Map([["reviews", "C0TEAM00001"], ["ops", "C0TEAM00002"]]);
+    expect(missingPostTargetWarning(posts, [{ channel: "C0TEAM00001" }, { channel: "C0TEAM00002", threadTs: "1.2" }], resolved, 9, "C1")).toBe("");
+    expect(missingPostTargetWarning(posts, [{ channel: "C0TEAM00001" }], new Map([["reviews", "C0TEAM00001"], ["ops", "C1"]]), 9, "C1")).toBe("");
+    const warn = missingPostTargetWarning(posts, [{ channel: "C0TEAM00001" }], new Map([["reviews", "C0TEAM00001"]]), 9, "C1");
+    expect(warn).toContain("#ops");
+    expect(warn).not.toContain("#reviews");
+    expect(warn).toContain("watch cancel 9");
+  });
+
+  test("a review-ping default covers its channel: the one-line review ping is what that grant is for", () => {
+    const posts = postsNamedIn("if green: post one line 'review <pr>' in #reviews");
+    expect(missingPostTargetWarning(posts, [{ channel: "C0TEAM00001", ping: true }], new Map([["reviews", "C0TEAM00001"]]), 3, "C1")).toBe("");
+  });
+
+  test("'a channel' with no name warns only when the watch names no place at all", () => {
+    const posts = postsNamedIn("ping the reviewer in the review channel");
+    expect(missingPostTargetWarning(posts, [], new Map(), 4, "C1")).toContain("another channel");
+    expect(missingPostTargetWarning(posts, [{ channel: "C0TEAM00001" }], new Map(), 4, "C1")).toBe("");
+    expect(missingPostTargetWarning(postsNamedIn("tell the owner in this thread"), [], new Map(), 4, "C1")).toBe("");
   });
 });

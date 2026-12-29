@@ -58,7 +58,7 @@ import { createClaudeJsonReader, unknownMcpServers, unlistedLocalMcpServers } fr
 import { createTurnRunner } from "./application/turnRunner.ts";
 import type { LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
-import { createCheckValidator, createShellCheck } from "./infrastructure/system/shellCheck.ts";
+import { createCheckValidator, createShellCheck, DRY_RUN_ENV } from "./infrastructure/system/shellCheck.ts";
 import { createOrcaCli, createOrcaTerminal, orcaTurnEnv } from "./infrastructure/system/orcaTerminal.ts";
 import { createOrcaProbe } from "./infrastructure/system/orcaProbe.ts";
 import { measureWorker, runDispatches } from "./infrastructure/system/workerTranscript.ts";
@@ -355,6 +355,8 @@ const main = async () => {
   // How `watch worker` asks whether an Orca worker finished, died or waits for
   // input. Run with this process's own bun: launchd's PATH may not have one.
   const orcaWorkerWait = [process.execPath, join(import.meta.dir, "..", "bin", "orca-worker-wait.ts")];
+  // How `watch review` asks whether a PR's review moved (a decision, comments, a dismissal, a new head, a merge).
+  const prReviewWait = [process.execPath, join(import.meta.dir, "..", "bin", "pr-review-wait.ts")];
   // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
   // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
   // Slack ticket for the length of the check.
@@ -369,7 +371,16 @@ const main = async () => {
     };
   };
   const watchCheck = createShellCheck(fullCwd, readOnlySlackEnv);
-  const validateWatchCheck = createCheckValidator(watchCheck, CHECK_TIMEOUT_MS, fullCwd);
+  // The arm-time dry run says it is one (`DRY_RUN_ENV`), so a check with a side effect (`watch review` asks reviewers again)
+  // only reads: the real first poll must still see, report and act on what the dry run saw.
+  const validateWatchCheck = createCheckValidator(
+    createShellCheck(fullCwd, () => {
+      const e = readOnlySlackEnv();
+      return { env: { ...e.env, [DRY_RUN_ENV]: "1" }, done: e.done };
+    }),
+    CHECK_TIMEOUT_MS,
+    fullCwd,
+  );
   // Drives any Mac app through the Accessibility API - no Automation needed.
   const macUiScript = join(import.meta.dir, "..", "bin", "mac-ui.js");
   // The second driver, for every app but Arc. launchd's PATH has no Homebrew,
@@ -760,6 +771,7 @@ const main = async () => {
       return ids.length ? ids.join(",") : undefined;
     },
     orcaWorkerWait,
+    prReviewWait,
     validateCheck: validateWatchCheck,
     workerTickets,
     roleTickets: config.githubApp?.mergeGate.roleTickets === true,

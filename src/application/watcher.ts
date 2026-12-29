@@ -222,7 +222,8 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
         .finally(() => onEnd?.({ failed: msg || "turn failed" }));
     };
     // Only a watch the owner created in their own turn. With no targets it opens nothing in the Slack proxy (`slackTicketContext`
-    // needs one) and a re-arm from it is a plain watch; it lets the turn ask for one extra place (`write-target`, bug #100).
+    // needs one); it lets the turn ask for one extra place (`write-target`, bug #100), and a re-arm from it keeps the creator
+    // with no targets, so the next turn can still ask (bug #103).
     const grant: WatchGrant | undefined = w.createdBy ? { watchId: w.id, createdBy: w.createdBy, targets: w.writeTargets } : undefined;
     const handNote = grant ? `${grant.targets.length > 0 ? `\n\n${grantNote(w.id, grant.targets)}` : ""}\n\n${extraTargetNote(w.id)}` : "";
     const start = (note: string): void => {

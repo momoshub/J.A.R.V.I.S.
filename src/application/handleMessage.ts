@@ -247,6 +247,8 @@ export type HandleMessageDeps = {
   validateCheck?: (cmd: string) => Promise<string | undefined>;
   /** The command that runs `bin/orca-worker-wait.ts` (bun + script), for `watch worker`. */
   orcaWorkerWait?: readonly string[];
+  /** The command that runs `bin/pr-review-wait.ts` (bun + script), for `watch review`. */
+  prReviewWait?: readonly string[];
   /** Scoped GitHub App tickets for Orca workers, for `worker-ticket`. */
   workerTickets?: WorkerTickets;
   /** `MERGE_GATE_ROLE_TICKETS`: `worker-ticket` may mint a verdict role. Absent = off. */

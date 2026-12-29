@@ -10,7 +10,7 @@
  * - alive without progress: stopped (and its death confirmed), then a successor as for dead.
  * At most {@link MAX_RESPAWNS} successors per job; beyond that the job goes to `coordinator blocker`.
  */
-import { humanDuration, parseDuration } from "./watch.ts";
+import { humanDuration, parseDuration, workerClock } from "./watch.ts";
 
 /** The buffer on top of an estimate before the first real look. */
 export const ESTIMATE_BUFFER = 0.2;
@@ -173,16 +173,22 @@ export const checkpointInstruction = (): string =>
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * What a `worker-show --json --full` says of the worker for a look: when its terminal last printed, and where its worktree is
- * (`terminal.worktreePath`, as {@link workerPlace} reads it), so the helper can read the head commit there.
+ * What a `worker-show --json --full` says of the worker for a look: when it last printed or changed activity, and where its
+ * worktree is (`terminal.worktreePath`, as {@link workerPlace} reads it), so the helper can read the head commit there.
+ *
+ * The time is the one `workerClock` reads for idle, so both judge a record the same way. A structured-session worker has no
+ * terminal: a turn running right now counts as output at `now` (its activity clock only moves when the turn starts or ends,
+ * so a worker busy for an hour would otherwise read as no progress and be stopped), and it has no worktree path to read a
+ * commit from (its Orca workspace is the role's worker home, not the git worktree it writes in).
  */
-export const lookOf = (shown: string): { readonly outputAt: number; readonly worktree: string } => {
+export const lookOf = (shown: string, now = 0): { readonly outputAt: number; readonly worktree: string } => {
   try {
     const parsed: unknown = JSON.parse(shown);
     const r = isObj(parsed) && isObj(parsed.result) ? parsed.result : {};
     const terminal = isObj(r.terminal) ? r.terminal : {};
     const path = terminal.worktreePath;
-    return { outputAt: typeof terminal.lastOutputAt === "number" ? terminal.lastOutputAt : 0, worktree: typeof path === "string" ? path : "" };
+    const clock = workerClock(r);
+    return { outputAt: clock.working ? now : (clock.at ?? 0), worktree: typeof path === "string" ? path : "" };
   } catch {
     return { outputAt: 0, worktree: "" };
   }

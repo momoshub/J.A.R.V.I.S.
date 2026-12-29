@@ -173,6 +173,9 @@ describe("rearmPlan", () => {
     const root = NOW - CHAIN_MAX_MS + 3 * HOUR_MS;
     expect(rearmPlan(grant, NOW, root, 0)).toEqual({ grant: true, deadlineAt: root + CHAIN_MAX_MS });
   });
+  test("an owner watch with no targets keeps its creator too, so a re-armed worker watch can still ask for one place (bug #103)", () => {
+    expect(rearmPlan({ createdBy: "U1", writeTargets: [] }, NOW, NOW - DAY_MS, 0)).toEqual({ grant: true, deadlineAt: NOW + REARM_DEADLINE_MS });
+  });
   test("past the 30 days counted from the FIRST watch, or with the children cap reached, the grant is dropped", () => {
     expect(rearmPlan(grant, NOW, NOW - CHAIN_MAX_MS, 0)).toEqual({ grant: false, deadlineAt: NOW + REARM_DEADLINE_MS });
     expect(rearmPlan(grant, NOW, NOW - CHAIN_MAX_MS + 30_000, 0).grant).toBe(false);

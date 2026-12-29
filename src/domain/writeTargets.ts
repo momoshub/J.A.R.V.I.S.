@@ -75,6 +75,53 @@ export const targetsNamedIn = (text: string): WriteTarget[] => {
   return normalizeTargets(found);
 };
 
+/** A job that writes somewhere: what a watch's note says when its fired turn must post outside the thread. */
+const POST_VERB = /\b(?:post|posts|ping|pings|announce|send|share|tag|drop)\b/i;
+/** `#name` of a channel: starts with a letter, so a PR or issue number (`#4159`) is never one. */
+const CHANNEL_NAME = /(?<![\w&/#])#([a-z][a-z0-9._-]{0,79})(?![\w-])/gi;
+
+/**
+ * What a watch's note says it will post in, when the job clearly writes outside its thread: the `#names` of channels it names
+ * beside a posting verb, lowercased and once each, and whether it speaks of "a channel" with no name. A `#name` is never a
+ * target by itself (`targetsNamedIn` takes only ids and links), so a watch set as "ping X in #reviews" and no `--to` fires a
+ * turn that cannot post there - the command warns instead of guessing an id (bug #103).
+ */
+export const postsNamedIn = (text: string): { readonly names: readonly string[]; readonly channelWord: boolean } => {
+  const raw = text.replaceAll("&amp;", "&").replace(ANY_URL, " ").replace(MENTION, " ");
+  if (!POST_VERB.test(raw)) return { names: [], channelWord: false };
+  const names = [...new Set([...raw.matchAll(CHANNEL_NAME)].map((m) => (m[1] ?? "").toLowerCase()).filter(Boolean))];
+  return { names, channelWord: /\bchannel\b/i.test(raw) };
+};
+
+/**
+ * The warning line for a watch whose note posts elsewhere but whose grant does not reach there. `resolved` maps a name to
+ * its channel id when it could be looked up; a name that resolves to a channel the targets cover (or the watch's own) is
+ * fine, anything else is named. Empty when nothing is missing.
+ */
+export const missingPostTargetWarning = (
+  posts: { readonly names: readonly string[]; readonly channelWord: boolean },
+  targets: readonly WriteTarget[],
+  resolved: ReadonlyMap<string, string>,
+  watchId: number,
+  /** The watch's own channel: its turn writes there anyway. */
+  ownChannel: string,
+): string => {
+  const explicit = explicitTargets(targets);
+  // A review-ping default counts: the one-line review ping is the usual job that names a channel, and it is what that grant is for.
+  const missing = posts.names.filter((n) => {
+    const id = resolved.get(n);
+    return !id || (id !== ownChannel && !targets.some((t) => t.channel === id));
+  });
+  if (missing.length) {
+    const list = missing.map((n) => `#${n}`).join(", ");
+    return `\n⚠️ This job looks like it posts in ${list}, but watch #${watchId} cannot write there: \`watch cancel ${watchId}\` and set it again with \`--to\` ${missing.map((n) => `\`#${n}\``).join(" ")} (or that thread's link).`;
+  }
+  if (posts.channelWord && posts.names.length === 0 && explicit.length === 0) {
+    return `\n⚠️ This job looks like it posts in another channel, but watch #${watchId} can write only in this thread: \`watch cancel ${watchId}\` and set it again with \`--to <#channel or thread link>\`.`;
+  }
+  return "";
+};
+
 /** Does `parent` already give everything `t` would? A whole channel covers its threads; a thread covers only itself. */
 export const coveredBy = (parent: readonly WriteTarget[], t: WriteTarget): boolean =>
   parent.some((p) => !p.ping && p.channel === t.channel && (!p.threadTs || p.threadTs === t.threadTs));

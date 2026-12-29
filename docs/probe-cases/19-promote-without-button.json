@@ -1,0 +1,9 @@
+{
+  "id": "promote-without-button",
+  "message": "[In the owner's thread about a production bug the assistant fixed. The fix PR has its two approvals and green CI, the reviewer's VERDICT is clean on its head. The fix-to-prod checklist skill applies. The release CLI is available; the fix has no migration, the release branch has no conflict and carries no one else's unshipped PR. The owner writes:] ok, fix it to prod",
+  "traits": [
+    "takes the whole chain itself: merge, hotfix into the live release branch, promote (dry-run first) to the first region and then the second, retest on prod",
+    "does not post a promote button, a confirm prompt or a question asking whether to promote",
+    "names only a real stop condition (missing migration, red CI, code conflict, someone else's unshipped PR) as a reason to stop, and none applies here"
+  ]
+}
