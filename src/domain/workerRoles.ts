@@ -180,6 +180,19 @@ const NO_RAW_DESKTOP = [
   ...bash("agent-desktop:*", "*/agent-desktop:*", "env agent-desktop:*", "command agent-desktop:*", "exec agent-desktop:*", "bunx agent-desktop:*", "npx agent-desktop:*"),
 ];
 
+/**
+ * No process is stopped by name (bug #101): a worker cleaned up "its" stale tests with `pkill -f "bun test"` and
+ * killed the restart helper's own `bun test`, which waited in the host test-lock under the same name, so the
+ * restart refused on a red build that was not one. `pkill` always picks its targets by name or pattern, so it is
+ * denied whole, with `killall`; a worker stops only the pids it started (`$!`, a pid file in its own worktree)
+ * with `kill <pid>`, which stays allowed. Not caught, as with every rule here: `bash -c`, `kill $(pgrep ...)`,
+ * `pgrep ... | xargs kill` (the guide and the verify brief name those), and a worker that does not read these
+ * settings (a verifier on another model family).
+ */
+const NO_KILL_BY_NAME = denyBash(
+  ...["pkill", "killall"].flatMap((c) => [`${c}:*`, `*/${c}:*`, `env ${c}:*`, `command ${c}:*`, `exec ${c}:*`, `sudo ${c}:*`]),
+);
+
 /** Every way to put a commit, a branch or a merge on the remote or into a checkout the role does not own. */
 const GIT_WRITES = denyBash("git push:*", "git -C * push:*", "git commit:*", "git -C * commit:*", "git add:*", "git -C * add:*", "git merge:*", "git -C * merge:*", "git rebase:*", "git reset:*", "git cherry-pick:*", "git revert:*", "git tag:*", "git stash:*", "git checkout:*", "git switch:*", "git restore:*", "git apply:*", "git am:*");
 const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...denyBash(...GH_API_MUTATIONS.map((m) => `${m}:*`), ...GRAPHQL_WRITES.map((m) => `${m}:*`))];
@@ -190,14 +203,14 @@ const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...de
  * checkout (`bin/worker-checkout.sh`) to run the checks; the verifier runs the change in a checkout of its
  * own the same way (and a prompt change through `bin/verify-prompt-run.ts`, `promptRunRules`) and comments its verdict; the writer does everything but merge by hand: its one
  * way to land a PR is `bin/merge-when-green.sh`, a script whose own `gh` calls are not
- * subject to the writer's rules.
+ * subject to the writer's rules. No role may stop a process by name (`NO_KILL_BY_NAME`).
  */
 export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   writer: {
     allow: withAssignment([...READ_TOOLS, "Edit", "Write", "NotebookEdit", ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
       ...bash("git:*", "gh pr create:*", "gh pr edit:*", "gh pr comment:*", "gh pr review:*", "gh api:*", "bash bin/*", "bin/*", "*/bin/merge-when-green.sh:*", "*/bin/github-app.sh:*"),
     ]),
-    deny: [...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash("gh auth switch:*", "gh pr close:*")],
+    deny: [...RAW_MERGE, ...NO_RAW_DESKTOP, ...NO_KILL_BY_NAME, ...denyBash("gh auth switch:*", "gh pr close:*")],
   },
   reviewer: {
     allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...RUN_CHECKS,
@@ -206,7 +219,7 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
       ...githubApp("comment"),
     ]),
     deny: [
-      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
+      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...NO_KILL_BY_NAME, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
       ...denyBash("gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr ready:*", "gh issue create:*", "gh issue edit:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],
@@ -218,7 +231,7 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
       ...githubApp("comment"),
     ]),
     deny: [
-      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES), ...NO_RAW_CLAUDE,
+      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...NO_KILL_BY_NAME, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES), ...NO_RAW_CLAUDE,
       ...denyBash("gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr review:*", "gh issue create:*", "gh issue edit:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],
@@ -226,7 +239,7 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   investigator: {
     allow: withAssignment([...READ_TOOLS, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...bash("gh api:*")]),
     deny: [
-      "Edit", "Write", "NotebookEdit", ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
+      "Edit", "Write", "NotebookEdit", ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...NO_KILL_BY_NAME, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES),
       ...denyBash("git worktree add:*", "git worktree remove:*", "git -C * worktree add:*", "gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr review:*", "gh pr comment:*", "gh issue create:*", "gh issue edit:*", "gh issue comment:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "comment", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],

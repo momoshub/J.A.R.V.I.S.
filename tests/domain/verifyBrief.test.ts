@@ -316,3 +316,12 @@ describe("a steering, settings or mcp change is never docs-only for the verifier
     }
   });
 });
+
+describe("the verifier runs the full suite without killing anyone else's (bug #101)", () => {
+  test("the brief tells it never to stop a test run by name and to kill only its own pids", () => {
+    const b = buildBrief({ base: "b".repeat(40), head: "a".repeat(40), paths: ["src/domain/x.ts"], history: [], known: [], docs: [], blockers: [] });
+    expect(b).toContain("Never stop a test run, or any process, by its name");
+    for (const c of ["`pkill`", "`pkill -f`", "`killall`", "`kill $(pgrep ...)`"]) expect(b).toContain(c);
+    expect(b).toContain("stop only pids you started yourself (`$!`)");
+  });
+});
