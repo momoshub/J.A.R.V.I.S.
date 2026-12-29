@@ -138,6 +138,19 @@ describe("raw osascript", () => {
   });
 });
 
+describe("kill by name (bug #101)", () => {
+  test("every role is denied pkill and killall in each spelling, also behind an assignment; kill <pid> stays allowed", () => {
+    for (const r of WORKER_ROLES) {
+      const deny = ROLE_PROFILES[r].deny;
+      for (const c of ["pkill", "killall"]) {
+        for (const p of [`${c}:*`, `*/${c}*`, `env ${c}:*`, `command ${c}:*`, `exec ${c}:*`, `sudo ${c}:*`, `*=* ${c}*`]) expect(deny).toContain(`Bash(${p})`);
+      }
+      expect(deny.some((d) => /^Bash\((\*=\* )?kill[ :*)]/.test(d))).toBe(false);
+      expect(ROLE_PROFILES[r].allow.some((a) => /pkill|killall/.test(a))).toBe(false);
+    }
+  });
+});
+
 describe("checkout helper", () => {
   test("a reviewer and a verifier may run bin/worker-checkout.sh add and remove, the others not", () => {
     for (const r of ["reviewer", "verifier"] as const) {

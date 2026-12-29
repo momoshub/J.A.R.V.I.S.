@@ -1941,7 +1941,7 @@ In a self-fix, run the gate scripts as `bash <(git show origin/main:bin/judge-fr
 | `--cases <dir>` | `docs/probe-cases` | one JSON file per case: `{"id", "message", "traits": [...]}` |
 | `--runs <n>` | 2 (max 5) | runs per case and version |
 | `--case <id>` | - | use only the case with this id (repeatable); `--max-cases` is then ignored |
-| `--max-cases <n>` | 5 (max 24) | cases used, in file-name order |
+| `--max-cases <n>` | 5 (max 16) | cases used, in file-name order |
 | `--model` / `--judge-model` | `sonnet` / `opus` | answers / comparison |
 | `--out <file>` | `probe-<stamp>.md` in the system temp folder | the markdown report |
 | `--dry-run` | off | print the plan and estimate, call nothing |
