@@ -424,7 +424,7 @@ export const buildBrief = (input: BriefInput): string => {
     }`,
   );
   out.push(
-    `## Contracts to read and run\n\n${contracts.length ? contracts.map((c) => `- \`${c.path}\` - ${c.why}`).join("\n") : "- (none found)"}\n\nRun them scoped first (\`bun test <path>\`), then the full \`bun test\`. \`<cmd> help\`, \`.env.example\` and the system-model tests are part of the contract: a change they do not reflect is a finding.`,
+    `## Contracts to read and run\n\n${contracts.length ? contracts.map((c) => `- \`${c.path}\` - ${c.why}`).join("\n") : "- (none found)"}\n\nRun them scoped first (\`bun test <path>\`), then the full \`bun test\`. Never stop a test run, or any process, by its name (\`pkill\`, \`pkill -f\`, \`killall\`, \`kill $(pgrep ...)\`): other sessions' runs and the restart helper's wait in the host test-lock under the same name; stop only pids you started yourself (\`$!\`). \`<cmd> help\`, \`.env.example\` and the system-model tests are part of the contract: a change they do not reflect is a finding.`,
   );
   out.push(
     [

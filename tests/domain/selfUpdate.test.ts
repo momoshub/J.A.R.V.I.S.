@@ -239,6 +239,13 @@ describe("selfUpdateRules, the restart and the checks", () => {
     expect(rules).toContain("every fifteen seconds until a human walked to the machine");
   });
 
+  test("never stop a test run by name: only pids it started itself (bug #101)", () => {
+    expect(rules).toContain("Never stop a test, or any process, by its name");
+    for (const c of ["`pkill`", "`pkill -f`", "`killall`", "`kill $(pgrep ...)`", "`pgrep ... | xargs kill`"]) expect(rules).toContain(c);
+    expect(rules).toContain("waits in the host test-lock under the same name");
+    expect(rules).toContain("Stop only pids you started yourself (`$!`, a pid file in your worktree) with `kill <pid>`");
+  });
+
   test("the restart is deferred, and it is told why that matters", () => {
     expect(rules).toContain("waits a few seconds so your reply lands first");
     expect(rules).toContain("holds until no turn is running in any thread");

@@ -41,6 +41,20 @@ if [ "$1" = "-e" ]; then echo '{"reason":"x"}'; exit 0; fi
 echo "bun $* @$(basename "$PWD")" >> "${log}"
 [ -n "\${JARVIS_RESTART_LOCK:-}" ] && echo "LEAKED JARVIS_RESTART_LOCK" >> "${log}"
 [ -n "\${FAIL_ON:-}" ] && [ "$*" = "$FAIL_ON" ] && exit 1
+# TEST_PLAN: what each \`bun test\` call in turn does (comma separated): pass, fail (a summary with a failure),
+# crash (exit 1, no summary), lock (the test-lock give-up), term (killed by a real SIGTERM, no summary)
+if [ "$1" = "test" ] && [ -n "\${TEST_PLAN:-}" ]; then
+  n=$(( $(cat "${dir}/test.calls" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "${dir}/test.calls"
+  step=$(printf '%s' "$TEST_PLAN" | cut -d, -f"$n")
+  case "$step" in
+    fail) echo "(fail) a test"; echo " 9 pass"; echo " 1 fail"; echo "Ran 10 tests across 2 files. [1.00ms]"; exit 1 ;;
+    crash) echo "error: something blew up"; exit 1 ;;
+    lock) echo "[test-lock] gave up after 1800s: another full \"bun test\" still holds /tmp/x (pid 1)" >&2; exit 1 ;;
+    term) echo "(pass) a test"; kill -TERM $$; sleep 5; exit 0 ;;
+    *) echo " 10 pass"; echo " 0 fail"; echo "Ran 10 tests across 2 files. [1.00ms]"; exit 0 ;;
+  esac
+fi
 exit 0
 `,
   );
@@ -164,6 +178,66 @@ describe("bin/jarvis-restart.sh", () => {
     expect(res.exitCode).toBe(1);
     expect(res.stderr.toString()).toContain("the restart request failed");
     expect(calls().filter((c) => c === "curl")).toHaveLength(1);
+  });
+
+  describe("a test run killed by a signal is not a test failure (bug #101)", () => {
+    const testCalls = () => calls().filter((c) => c === "bun test @repo").length;
+
+    test("killed once (SIGTERM): logged as killed, retried once, and the restart goes on", () => {
+      const res = run([], "", { TEST_PLAN: "term,pass" });
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr.toString()).toContain("test run was killed (signal 15), not a test failure");
+      expect(res.stderr.toString()).not.toContain("REFUSING");
+      expect(testCalls()).toBe(2);
+      expect(calls()).toContain("curl");
+    });
+
+    test("killed twice: refused, as killed and not as failed, after exactly one retry", () => {
+      const res = run([], "", { TEST_PLAN: "term,term,pass" });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain("REFUSING TO RESTART: the test run was killed twice (signal 15), no test failed");
+      expect(res.stderr.toString()).not.toContain("tests failed");
+      expect(testCalls()).toBe(2);
+      expect(calls()).not.toContain("curl");
+    });
+
+    test("killed, then the retry has a real failure: refused as tests failed", () => {
+      const res = run([], "", { TEST_PLAN: "term,fail" });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain("REFUSING TO RESTART: tests failed");
+      expect(testCalls()).toBe(2);
+    });
+
+    test("a real failure is refused at once, never retried and never called killed", () => {
+      const res = run([], "", { TEST_PLAN: "fail,pass" });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain("REFUSING TO RESTART: tests failed");
+      expect(res.stderr.toString()).not.toContain("killed");
+      expect(testCalls()).toBe(1);
+      expect(calls()).not.toContain("curl");
+    });
+
+    test("an exit below 128 with no summary (a crash) is a failure too: refused at once, not retried", () => {
+      const res = run([], "", { TEST_PLAN: "crash,pass" });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain("test run ended without a test summary (exit 1)");
+      expect(res.stderr.toString()).toContain("REFUSING TO RESTART: tests failed");
+      expect(res.stderr.toString()).not.toContain("killed");
+      expect(testCalls()).toBe(1);
+    });
+
+    test("the test-lock give-up is refused as no result, not retried (a retry would wait the whole timeout again)", () => {
+      const res = run([], "", { TEST_PLAN: "lock,pass" });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr.toString()).toContain("could not get the test lock");
+      expect(testCalls()).toBe(1);
+    });
+
+    test("the test output still reaches the log", () => {
+      const res = run([], "", { TEST_PLAN: "pass" });
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout.toString()).toContain("Ran 10 tests across 2 files.");
+    });
   });
 
   test("a failed dashboard build refuses the restart", () => {
