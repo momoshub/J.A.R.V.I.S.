@@ -2,7 +2,9 @@
  * Tells a thread the moment background work its turn started has died.
  *
  * A turn can start an agent with `run_in_background` and end its answer; the
- * CLI then keeps the work alive for ten minutes and kills it. The thread used
+ * bot stops the CLI `CLAUDE_RESULT_GRACE_MS` (a minute by default) after the
+ * answer and the work dies with it (the CLI's own cap, about ten minutes, only
+ * matters for a run with no stream or a grace set higher). The thread used
  * to learn that only when somebody asked "???" hours later - the notice that
  * was meant to say it went into the reply's Slack stream, which had been
  * closed by then (`message_not_in_streaming_state`).

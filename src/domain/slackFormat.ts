@@ -10,8 +10,8 @@
  * Shared by every prompt that produces Slack text, so there is one definition
  * of the format rather than a slightly different one in each.
  */
-
 import { normalizeFences } from "./fences.ts";
+import { fixRichTextParam } from "./richTextFix.ts";
 
 export const SLACK_FORMAT = `Writing for Slack (it is mrkdwn, NOT Markdown - these are different):
 - bold is *one asterisk*, never **two**. Italic is _underscores_. Strikethrough is ~tildes~
@@ -133,6 +133,7 @@ export const fixGroupMentionsInCall = (method: string, params: Readonly<Record<s
         : v;
   const out: Record<string, string> = { ...params };
   for (const k of ["text", "markdown_text"]) if (typeof out[k] === "string") out[k] = fixGroupMentionsInText(out[k]!);
+  if (typeof out.blocks === "string") out.blocks = fixRichTextParam(out.blocks);
   if (typeof out.blocks === "string" && (out.blocks.includes("<@") || out.blocks.includes("<!subteam^"))) {
     try {
       out.blocks = JSON.stringify(walk(JSON.parse(out.blocks)));
