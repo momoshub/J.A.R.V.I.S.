@@ -67,6 +67,8 @@ export const decideCoordinatorPress = async (
   if (b.state !== "pending") return { kind: "decided", id: b.id, state: b.state };
   const verdict = pressed === "approve" ? "approved" : "rejected";
   if (!deps.repo.decide(b.id, verdict, deps.clock())) return { kind: "decided", id: b.id, state: b.state };
+  // Handled in the same synchronous step as the decision, before any await: it is acted on at this press and never by a tick.
+  if (b.kind === "write-target") deps.repo.markHandled(b.id, deps.clock());
   await deps.slack
     ?.settleInteractive(b.noticeChannel, b.noticeTs, settledBlockerText(deps.name, b, verdict, press.slackUserId, deps.lang), deps.name)
     .catch(logAndIgnore("coordinator blocker settle"));
@@ -80,8 +82,7 @@ export const decideCoordinatorPress = async (
   }
   const target = b.kind === "write-target" ? storedExtraTarget(b.targetChannel, b.targetThread) : undefined;
   if (b.kind === "write-target") {
-    // Acted on here, never handed to a tick turn: the owner approved these exact bytes into this exact place, nothing more.
-    deps.repo.markHandled(b.id, deps.clock());
+    // Acted on here (marked handled above): the owner approved these exact bytes into this exact place, nothing more.
     if (!target || !b.postText || !b.channelId || !b.threadTs) return { kind: verdict, id: b.id };
     const where = describeExtraTarget(target);
     const late = deps.clock() - b.createdAt > EXTRA_REQUEST_MAX_AGE_MS;

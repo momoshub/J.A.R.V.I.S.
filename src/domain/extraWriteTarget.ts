@@ -83,7 +83,12 @@ export const isPublicChannel = (c: ChannelFacts | undefined): boolean =>
   !!c && c.kind === "channel" && !c.shared && !c.archived && c.member === true;
 
 // Name words that mark a channel where a stray message costs more than it saves.
-const PROD_WORDS = new Set(["prod", "production", "prd", "incident", "incidents", "inc", "alert", "alerts", "alarm", "alarms", "oncall", "pager", "sev", "sev1", "sev2", "hotfix", "release", "releases", "sec", "security", "ops", "status", "announce", "announcements", "general"]);
+const PROD_WORDS = new Set([
+  "prod", "production", "prd", "live", "deploy", "deploys", "deployment", "deployments", "incident", "incidents", "inc", "alert", "alerts",
+  "alarm", "alarms", "oncall", "pager", "sev", "sev1", "sev2", "hotfix", "release", "releases", "sec", "secops", "security", "ops",
+  "devops", "sre", "infra", "escalation", "escalations", "customer", "customers", "support", "billing", "payments", "legal", "hr",
+  "finance", "status", "announce", "announcements", "general", "exec", "execs", "leadership",
+]);
 
 /** Does the channel's name read as prod, alerts, security, ops or an announcement channel? Only ever pushes to the owner. */
 export const isProdChannelName = (name: string | undefined): boolean =>
@@ -95,6 +100,8 @@ const GROUP_MENTION = /<@S[A-Z0-9]+(?:\|[^>]*)?>/;
 const USER_MENTION = /<@[UW][A-Z0-9]+(?:\|[^>]*)?>/g;
 const ANY_MENTION = /<@([A-Z0-9]+)(?:\|[^>]*)?>/g;
 const ARCHIVE_LINK = /https?:\/\/[^\s<>|]+\/archives\/[A-Za-z0-9]+\/p\d{7,}[^\s<>|]*/g;
+// Any link into Slack: one that is not an archive permalink (`app.slack.com/client/...`, a file, a canvas) cannot be checked here.
+const SLACK_URL = /https?:\/\/(?:[\w-]+\.)*slack\.com\/[^\s<>|]*/gi;
 // A message the owner would want to see first: credentials, prod and data changes. Narrower than `lowRisk.ts` on purpose,
 // whose "approve" / "release" words appear in nearly every review request and would send all of them to the owner.
 const SENSITIVE_TEXT =
@@ -117,6 +124,7 @@ export const notOrdinaryPost = (text: string, purpose: WriteTargetPurpose): stri
   if (t.length > MAX_EXTRA_TEXT) return "the text is long";
   if (t.split("\n").length > MAX_EXTRA_LINES) return "the text is many lines";
   if (redactSecrets(t) !== t) return "the text holds something credential-shaped";
+  if ((t.replaceAll("&amp;", "&").match(SLACK_URL) ?? []).some((u) => !/\/archives\/[A-Za-z0-9]+\/p\d{7,}/.test(u))) return "the text links Slack in a form I cannot check";
   if (BROADCAST.test(t)) return "the text pings a whole channel or group";
   if (GROUP_MENTION.test(t)) return "the text pings a user group";
   for (const m of t.matchAll(ANY_MENTION)) if (!/^[UW]/.test(m[1] ?? "")) return "the text mentions something that is not a person";

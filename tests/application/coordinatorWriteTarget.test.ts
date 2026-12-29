@@ -36,6 +36,7 @@ const setup = (over: Partial<CoordinatorDeps> = {}) => {
   const asked: { text: string; ids: string[] }[] = [];
   let n = 0;
   const lookups: string[] = [];
+  const turns: string[] = [];
   const coordinator = createCoordinator({
     name: "Aide",
     lang: "en",
@@ -49,13 +50,14 @@ const setup = (over: Partial<CoordinatorDeps> = {}) => {
       postDmInteractive: async (_u, text, actions) => (asked.push({ text, ids: actions.map((a) => a.actionId) }), { channel: "D1", ts: `b${++n}` }),
       settleInteractive: async () => {},
       post: async () => {},
+      openDm: async () => "D1",
     },
     tickets: { bound: () => [], renew: () => ({ ok: false, error: "none" }) },
     watches: { waiting: () => [], lapsedSince: () => [] },
     scan: async () => NO_STUCK_WORK,
     ownPrs: async () => ({ prs: [] }),
     unanswered: () => [],
-    runTurn: async () => undefined,
+    runTurn: async (req) => void turns.push(req.text),
     offsetMinutes: () => 420,
     quiet: { startHour: 22, endHour: 5 },
     prefix: "//bot",
@@ -63,7 +65,7 @@ const setup = (over: Partial<CoordinatorDeps> = {}) => {
     extraGrants,
     ...over,
   });
-  return { coordinator, repo, clock, extraGrants, posts, asked, lookups };
+  return { coordinator, repo, clock, extraGrants, posts, asked, lookups, turns };
 };
 
 const ask = (over: Partial<WriteTargetInput> = {}): WriteTargetInput => ({
@@ -204,6 +206,43 @@ describe("write-target: put to the owner", () => {
     // Handled at the press: no tick hands it to a turn, and a second press changes nothing.
     expect(s.repo.approvedUnhandled()).toHaveLength(0);
     expect((await press(s, id, COORDINATOR_APPROVE_ACTION)).kind).toBe("decided");
+  });
+
+  test("an approved write-target row is never handed to the tick's turn, even before the press marked it handled", async () => {
+    const s = setup();
+    await s.coordinator.writeTarget(ask({ target: { channel: "G0TEAM00001" } }));
+    const id = s.repo.pending()[0]?.id ?? 0;
+    // The window between the decision and the press's own handling (or a restart in it): approved, not yet handled.
+    s.repo.decide(id, "approved", s.clock.t);
+    expect(s.repo.approvedUnhandled().map((b) => b.id)).toEqual([id]);
+    // A pending owner thread makes sure the tick does start a turn, so the check below is not vacuous.
+    s.repo.openBlocker({ key: "other-wall", kind: "other", prod: false, text: "something else" }, s.clock.t);
+    s.repo.decide(s.repo.blockerByKey("other-wall")?.id ?? 0, "approved", s.clock.t);
+    await s.coordinator.tick();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.turns).toHaveLength(1);
+    expect(s.turns[0]).toContain("something else");
+    expect(s.turns[0]).not.toContain(`blocker #${id} `);
+  });
+
+  test("the press marks the row handled in the same step as the decision", async () => {
+    const s = setup();
+    await s.coordinator.writeTarget(ask({ target: { channel: "G0TEAM00001" } }));
+    const id = s.repo.pending()[0]?.id ?? 0;
+    const b = s.repo.blocker(id);
+    let handledWhenSettling: number | undefined;
+    await decideCoordinatorPress(
+      {
+        repo: s.repo,
+        clock: () => s.clock.t,
+        ownerSlackId: OWNER,
+        name: "Aide",
+        lang: "en",
+        slack: { settleInteractive: async () => void (handledWhenSettling = s.repo.blocker(id)?.handledAt) },
+      },
+      { slackUserId: OWNER, actionId: COORDINATOR_APPROVE_ACTION, value: String(id), channel: b?.noticeChannel, messageTs: b?.noticeTs },
+    );
+    expect(handledWhenSettling).toBeGreaterThan(0);
   });
 
   test("Reject posts nothing there and tells the watch's thread no", async () => {

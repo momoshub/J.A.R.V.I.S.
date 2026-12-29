@@ -89,7 +89,7 @@ describe("routing an extra post", () => {
   });
 
   test("prod channel names", () => {
-    for (const n of ["prod", "alerts-web", "team-oncall", "on-call", "sec-reviews", "general", "release-train"]) expect(isProdChannelName(n)).toBe(true);
+    for (const n of ["prod", "alerts-web", "team-oncall", "on-call", "sec-reviews", "general", "release-train", "deploy-live", "customer-escalations", "secops", "web-production", "oncall-web"]) expect(isProdChannelName(n)).toBe(true);
     for (const n of ["team-web", "design-review", "product", "producthunt", undefined]) expect(isProdChannelName(n)).toBe(false);
   });
 });
@@ -113,6 +113,12 @@ describe("an ordinary post", () => {
     expect(notOrdinaryPost(`${PR} needs a prod deploy after`, "review")).toBe("the text names credentials, prod or a data change");
     expect(notOrdinaryPost(`${PR} ${"x".repeat(900)}`, "review")).toBe("the text is long");
     expect(notOrdinaryPost(`${PR}\n1\n2\n3\n4\n5\n6\n7\n8`, "review")).toBe("the text is many lines");
+  });
+
+  test("a Slack link that is not an archive permalink cannot be checked, so it goes to the owner", () => {
+    expect(notOrdinaryPost(`${PR} see https://app.slack.com/client/TACME/G0TEAM00001/thread/G0TEAM00001-1787122692.303399`, "review")).toBe("the text links Slack in a form I cannot check");
+    expect(notOrdinaryPost(`${PR} see <https://acme.slack.com/files/U0TEST00001/FNOTES/notes.txt|notes>`, "review")).toBe("the text links Slack in a form I cannot check");
+    expect(notOrdinaryPost(`${PR} see https://acme.slack.com/archives/C0TEST00011/p1787122692303399`, "review")).toBeUndefined();
   });
 
   test("approve and release words alone do not send a review request to the owner", () => {

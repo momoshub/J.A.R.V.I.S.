@@ -779,7 +779,8 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     const approved = deps.repo.approvedUnhandled();
     for (const b of approved) {
       // An approved unblock was acted on at the press, in the stuck person's thread (and marked handled): never go ahead "as the owner" on it here.
-      if (hasSubject(b)) continue;
+      // Nor a watch's extra post: the press posts exactly the stored text; a turn told to "go ahead as them" would post it again, with the owner's reach.
+      if (hasSubject(b) || b.kind === "write-target") continue;
       picture.approvedBlockers.push({ ref: `blocker #${b.id} (${b.kind})`, line: `${b.text} - the owner approved: go ahead as them` });
     }
 
