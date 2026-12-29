@@ -139,6 +139,12 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
     is_mpim?: boolean;
     is_private?: boolean;
     user?: string;
+    is_shared?: boolean;
+    is_ext_shared?: boolean;
+    is_org_shared?: boolean;
+    is_pending_ext_shared?: boolean;
+    is_archived?: boolean;
+    is_member?: boolean;
   };
 
   const conversationName = async (c: RawConversation): Promise<SlackConversation> => {
@@ -520,7 +526,15 @@ export const createSlackAdmin = (client: WebClient): SlackAdminPort => {
         const c = res.channel;
         if (!c) return undefined;
         const kind = c.is_im ? "im" : c.is_mpim ? "mpim" : c.is_private ? "group" : "channel";
-        return { kind, ...(c.name ? { name: c.name } : {}), ...(c.user ? { userId: c.user } : {}) };
+        const shared = !!(c.is_shared || c.is_ext_shared || c.is_org_shared || c.is_pending_ext_shared);
+        return {
+          kind,
+          ...(c.name ? { name: c.name } : {}),
+          ...(c.user ? { userId: c.user } : {}),
+          ...(shared ? { shared } : {}),
+          ...(c.is_archived ? { archived: true } : {}),
+          ...(c.is_member !== undefined ? { member: c.is_member === true } : {}),
+        };
       } catch {
         return undefined;
       }

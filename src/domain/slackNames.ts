@@ -14,6 +14,11 @@ export type ConversationInfo = {
   readonly name?: string;
   /** The other person, for a DM. */
   readonly userId?: string;
+  /** Shared with another workspace or org, or pending to be (Slack Connect). */
+  readonly shared?: boolean;
+  readonly archived?: boolean;
+  /** The bot is a member. */
+  readonly member?: boolean;
 };
 
 const named = (name: string | undefined, id: string): string | undefined => {

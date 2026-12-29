@@ -29,6 +29,25 @@ export type CoordinatorBlocker = {
   readonly threadTs: string;
   readonly permalink: string;
   readonly plan: string;
+  /**
+   * Kind `write-target` (migration v63): the watch whose fired turn asked, the one place it asked to post into and the exact
+   * text the owner's Approve posts there. Its `channelId` / `threadTs` are then the watch's own thread, where the outcome is told.
+   */
+  readonly watchId: number;
+  readonly targetChannel: string;
+  readonly targetThread: string;
+  readonly postText: string;
+};
+
+/** What a `write-target` blocker stores beside its row (see `CoordinatorBlocker`). */
+export type WriteTargetAsk = {
+  readonly watchId: number;
+  readonly targetChannel: string;
+  readonly targetThread: string;
+  readonly postText: string;
+  /** The watch's own thread. */
+  readonly channelId: string;
+  readonly threadTs: string;
 };
 
 export type CoordinatorLine = { readonly at: number; readonly text: string };
@@ -52,6 +71,10 @@ type BlockerRow = {
   thread_ts: string;
   permalink: string;
   plan: string;
+  watch_id: number;
+  target_channel: string;
+  target_thread: string;
+  post_text: string;
 };
 
 const NUM_FIELDS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd", "durationMs"] as const;
@@ -96,6 +119,10 @@ const toBlocker = (r: BlockerRow): CoordinatorBlocker => ({
   threadTs: r.thread_ts,
   permalink: r.permalink,
   plan: r.plan,
+  watchId: r.watch_id ?? 0,
+  targetChannel: r.target_channel ?? "",
+  targetThread: r.target_thread ?? "",
+  postText: r.post_text ?? "",
 });
 
 export type CoordinatorRepo = {
@@ -121,11 +148,13 @@ export type CoordinatorRepo = {
    * once-only rule. A key the coordinator fixed itself opens again from nothing.
    */
   openBlocker: (
-    b: { key: string; kind: BlockerKind; prod: boolean; text: string; subject?: BlockerSubject },
+    b: { key: string; kind: BlockerKind; prod: boolean; text: string; subject?: BlockerSubject; writeTarget?: WriteTargetAsk },
     at: number,
   ) => CoordinatorBlocker;
   /** How many unblock asks were opened since `at` (the daily cap). */
   unblocksSince: (at: number) => number;
+  /** How many blockers of this kind were opened since `at` (a daily cap). */
+  openedSince: (kind: BlockerKind, at: number) => number;
   setNotice: (id: number, channel: string, ts: string) => void;
   /** Record that it was put to the owner (again). */
   raised: (id: number, at: number) => void;
@@ -170,8 +199,8 @@ export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
   const byKeyStmt = db.query<BlockerRow, [string]>("SELECT * FROM coordinator_blockers WHERE key = ?");
   const byIdStmt = db.query<BlockerRow, [number]>("SELECT * FROM coordinator_blockers WHERE id = ?");
   const openStmt = db.query(
-    `INSERT INTO coordinator_blockers (key, kind, prod, text, created_at, for_user, channel_id, thread_ts, permalink, plan)
-     VALUES ($key, $kind, $prod, $text, $at, $forUser, $channelId, $threadTs, $permalink, $plan)
+    `INSERT INTO coordinator_blockers (key, kind, prod, text, created_at, for_user, channel_id, thread_ts, permalink, plan, watch_id, target_channel, target_thread, post_text)
+     VALUES ($key, $kind, $prod, $text, $at, $forUser, $channelId, $threadTs, $permalink, $plan, $watchId, $targetChannel, $targetThread, $postText)
      ON CONFLICT(key) DO UPDATE SET
        prod = MAX(coordinator_blockers.prod, excluded.prod),
        kind = CASE WHEN coordinator_blockers.state = 'fixed' THEN excluded.kind ELSE coordinator_blockers.kind END,
@@ -192,6 +221,7 @@ export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
   const unblocksStmt = db.query<{ n: number }, [number]>(
     "SELECT COUNT(*) AS n FROM coordinator_blockers WHERE kind = 'unblock' AND created_at >= ?",
   );
+  const openedSinceStmt = db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM coordinator_blockers WHERE kind = ? AND created_at >= ?");
   const noticeStmt = db.query("UPDATE coordinator_blockers SET notice_channel = $channel, notice_ts = $ts WHERE id = $id");
   const raisedStmt = db.query(
     "UPDATE coordinator_blockers SET raised_count = raised_count + 1, last_raised_at = $at WHERE id = $id",
@@ -241,14 +271,19 @@ export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
         $text: b.text,
         $at: at,
         $forUser: b.subject?.forUser ?? "",
-        $channelId: b.subject?.channelId ?? "",
-        $threadTs: b.subject?.threadTs ?? "",
+        $channelId: b.subject?.channelId ?? b.writeTarget?.channelId ?? "",
+        $threadTs: b.subject?.threadTs ?? b.writeTarget?.threadTs ?? "",
         $permalink: b.subject?.permalink ?? "",
         $plan: b.subject?.plan ?? "",
+        $watchId: b.writeTarget?.watchId ?? 0,
+        $targetChannel: b.writeTarget?.targetChannel ?? "",
+        $targetThread: b.writeTarget?.targetThread ?? "",
+        $postText: b.writeTarget?.postText ?? "",
       });
       return toBlocker(byKeyStmt.get(b.key) as BlockerRow);
     },
     unblocksSince: (at) => unblocksStmt.get(at)?.n ?? 0,
+    openedSince: (kind, at) => openedSinceStmt.get(kind, at)?.n ?? 0,
     setNotice: (id, channel, ts) => void noticeStmt.run({ $id: id, $channel: channel, $ts: ts }),
     raised: (id, at) => void raisedStmt.run({ $id: id, $at: at }),
     close: (id, at) => Number(closeStmt.run({ $id: id, $at: at }).changes) > 0,

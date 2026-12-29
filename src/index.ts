@@ -110,6 +110,7 @@ import { createNoticeLookup } from "./infrastructure/db/noticeLookup.ts";
 import { createSlackProxy } from "./application/slackProxy.ts";
 import { parseExtraMethods } from "./domain/slackProxy.ts";
 import { createSelfPosts } from "./application/selfPosts.ts";
+import { createExtraWriteGrants } from "./application/extraWriteGrants.ts";
 import { scrubSecretEnv } from "./domain/turnEnv.ts";
 import { createWorkerTickets } from "./application/workerTickets.ts";
 import { createJobFacts } from "./application/jobFacts.ts";
@@ -268,10 +269,13 @@ const main = async () => {
   // Host connector access: a turn the owner's own message started holds one, and nobody else's does.
   const ownerTickets = createOwnerTickets(() => Date.now());
   const selfPosts = createSelfPosts();
+  // The one extra post the coordinator approved for a watch-fired turn (`write-target`), held per turn for the proxy.
+  const extraGrants = createExtraWriteGrants(() => Date.now());
   const isNotice = createNoticeLookup(db);
   const slackProxy = createSlackProxy({
     tickets: slackTickets,
     selfPosts,
+    extraGrants,
     briefs,
     ownerSlackId: config.ownerSlackId,
     botToken: config.slackBotToken,
@@ -685,6 +689,9 @@ const main = async () => {
     prefix: config.commandPrefix,
     scheduled: config.coordinator.intervalMs > 0,
     selfFix: config.selfFixEnabled,
+    // `write-target`: what Slack shows of a channel, and where an approved extra post is held for the proxy.
+    channelFacts: async (id) => (await slackAdmin.conversationInfo?.(id)) ?? undefined,
+    extraGrants,
     log: (msg) => console.error(`[coordinator] ${msg}`),
   });
   const deps: RespondDeps = {

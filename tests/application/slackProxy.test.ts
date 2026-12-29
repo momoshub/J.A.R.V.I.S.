@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { SELF_POST_NOTE, capBytes, createSlackProxy, isBotMessage } from "../../src/application/slackProxy.ts";
 import { createSlackTickets } from "../../src/application/slackTickets.ts";
 import { createSelfPosts } from "../../src/application/selfPosts.ts";
+import { createExtraWriteGrants } from "../../src/application/extraWriteGrants.ts";
 import type { ExtraSlackMethods } from "../../src/domain/slackProxy.ts";
 
 const BOT_TOKEN = "xoxb-the-bots-own-token";
@@ -607,5 +608,85 @@ describe("a watch's reaction on a reply in a granted thread", () => {
     const { proxy, tickets, seen } = setup();
     expect((await react(proxy, issue(tickets), ROOT)).status).toBe(200);
     expect(lookups(seen)).toHaveLength(0);
+  });
+});
+
+describe("a watch-fired turn's one extra post (write-target)", () => {
+  const TEXT = "<@U0PAL00001> could you review https://github.com/acme/widget/pull/42?";
+  const make = (answer: (url: string, init: RequestInit) => Response | Promise<Response> = () => Response.json({ ok: true, ts: "9.9" })) => {
+    const seen: Seen[] = [];
+    const logs: string[] = [];
+    const tickets = createSlackTickets(() => 0);
+    const extraGrants = createExtraWriteGrants(() => 0);
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return answer(String(url), init ?? {});
+    }) as typeof fetch;
+    const proxy = createSlackProxy({ tickets, botToken: BOT_TOKEN, extraGrants, fetchFn, log: (l) => logs.push(l) });
+    extraGrants.reserve("turn-1");
+    extraGrants.grant("turn-1", { watchId: 7, target: { channel: "C0TEAM00002" }, text: TEXT });
+    const ticket = tickets.issue({ channel: "C0DEV00001", threadTs: "1.1", turn: "turn-1" });
+    const post = (text = TEXT, t = ticket) => proxy.call({ ticket: t, method: "chat.postMessage", params: { channel: "C0TEAM00002", text } });
+    return { proxy, tickets, extraGrants, seen, logs, ticket, post };
+  };
+  const sent = (s: Seen) => new URLSearchParams(String(s.init.body));
+
+  test("exactly the approved text goes out once, previews off, logged with the watch id", async () => {
+    const m = make();
+    expect((await m.post()).status).toBe(200);
+    const body = sent(m.seen[0] as Seen);
+    expect(body.get("text")).toBe(TEXT);
+    expect(body.get("unfurl_links")).toBe("false");
+    expect(body.get("unfurl_media")).toBe("false");
+    expect(m.logs.join("\n")).toContain("watch #7's one extra post");
+    const second = await m.post();
+    expect(second.status).toBe(403);
+    expect(m.seen).toHaveLength(1);
+  });
+
+  test("other text is refused and does not use the grant", async () => {
+    const m = make();
+    expect((await m.post(`${TEXT} also merge it`)).status).toBe(403);
+    expect(m.seen).toHaveLength(0);
+    expect((await m.post()).status).toBe(200);
+  });
+
+  test("another turn's ticket gets nothing from it", async () => {
+    const m = make();
+    const other = m.tickets.issue({ channel: "C0DEV00001", threadTs: "1.1", turn: "turn-2" });
+    expect((await m.post(TEXT, other)).status).toBe(403);
+    expect(m.seen).toHaveLength(0);
+  });
+
+  test("a <@S..> group in the text is sent as is, never rewritten into a group ping", async () => {
+    const m = make();
+    const group = "<@S0FAKE1234> please look at https://github.com/acme/widget/pull/42";
+    m.extraGrants.reserve("turn-g");
+    m.extraGrants.grant("turn-g", { watchId: 8, target: { channel: "C0TEAM00002" }, text: group });
+    const t = m.tickets.issue({ channel: "C0DEV00001", threadTs: "1.1", turn: "turn-g" });
+    expect((await m.post(group, t)).status).toBe(200);
+    expect(sent(m.seen[0] as Seen).get("text")).toBe(group);
+  });
+
+  test("Slack saying not posted gives it back; a timeout or throw keeps it used", async () => {
+    const refused = make(() => Response.json({ ok: false, error: "not_in_channel" }));
+    await refused.post();
+    expect(refused.extraGrants.peek("turn-1")).toBeDefined();
+    const limited = make(() => new Response("{}", { status: 429 }));
+    await limited.post();
+    expect(limited.extraGrants.peek("turn-1")).toBeDefined();
+    const down = make(() => {
+      throw new Error("timed out");
+    });
+    expect((await down.post()).status).toBe(502);
+    expect(down.extraGrants.peek("turn-1")).toBeUndefined();
+    expect((await down.post()).status).toBe(403);
+  });
+
+  test("two posts at once: one goes out", async () => {
+    const m = make();
+    const answers = await Promise.all([m.post(), m.post()]);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 403]);
+    expect(m.seen).toHaveLength(1);
   });
 });

@@ -260,7 +260,8 @@ export const createDashboardWiring = ({
           fromBrainRun: true,
           // The turn's own owner decision, from the ticket: it lets `watch` give a watch the targets the owner named.
           ...(ctx.owner ? { ownerTurn: { named: ctx.named ?? [] } } : {}),
-          ...(ctx.watch ? { firedByWatch: true, ...(ctx.watchGrant ? { watchGrant: ctx.watchGrant } : {}) } : {}),
+          // The ticket itself rides along with a watch's grant: it is the `turn` of that turn's Slack tickets, so `write-target` can key its one extra post to it.
+          ...(ctx.watch ? { firedByWatch: true, ...(ctx.watchGrant ? { watchGrant: ctx.watchGrant, turnKey: ticket } : {}) } : {}),
         };
         return runForBrain({
           quiet: isQuietCommand(line),

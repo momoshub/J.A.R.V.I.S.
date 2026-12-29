@@ -168,6 +168,26 @@ export const createKitListeners = (
           .postMessage({ channel: channelId, thread_ts: threadTs, text })
           .catch(logAndIgnore("coordinator unblock reject post"));
       }
+      // A watch-fired turn's extra post the owner decided: the exact stored text into the stored place (previews off, so a
+      // private permalink in it does not unfold there), then one line in the watch's thread. Plain code, no turn.
+      const wt = outcome.kind === "approved" || outcome.kind === "rejected" ? outcome.writeTarget : undefined;
+      if (wt) {
+        let posted = true;
+        if (wt.post) {
+          const { target, text } = wt.post;
+          posted = await (client as KitClient).chat
+            .postMessage({ channel: target.channel, ...(target.threadTs ? { thread_ts: target.threadTs } : {}), text, unfurl_links: false, unfurl_media: false })
+            .then(() => true)
+            .catch((e: unknown) => {
+              log(`coordinator write-target post failed: ${e instanceof Error ? e.message : String(e)}`);
+              return false;
+            });
+        }
+        const { channelId, threadTs, text } = wt.notice;
+        await (client as KitClient).chat
+          .postMessage({ channel: channelId, thread_ts: threadTs, text: posted ? text : "The owner approved it, but Slack refused the post, so nothing was posted there." })
+          .catch(logAndIgnore("coordinator write-target notice"));
+      }
     } catch (err) {
       log(`coordinator press failed: ${err instanceof Error ? err.message : String(err)}`);
     }
