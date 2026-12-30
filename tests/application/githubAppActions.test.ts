@@ -125,6 +125,39 @@ describe("github app actions: auth gate", () => {
     expect(calls).toEqual([]);
   });
 
+  test("a refused turn ticket leaves an audit row without the ticket, and tells a worker to use its own ticket file (bug #107)", async () => {
+    const { actions, audit, calls } = setup("owner");
+    const err = await actions.run({ ticket: "stale-turn-ticket-value", ...create, number: 12 }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("that ticket is not valid any more");
+    expect((err as Error).message).toContain("export JARVIS_RUN_TICKET_FILE=<the path in its brief>");
+    expect(calls).toEqual([]);
+    expect(audit).toHaveLength(1);
+    const row = audit[0]?.entry;
+    expect(row).toMatchObject({ command: "github-app", slackUserId: "turn-ticket", ok: false, args: "pr-create o/r 12 turn-ticket=refused" });
+    expect(row?.result).toContain("not valid any more");
+    expect(JSON.stringify(row)).not.toContain("stale");
+  });
+
+  test("a failing audit write does not change a turn ticket's refusal", async () => {
+    const actions = createGithubActions({
+      clock: () => 42,
+      resolve: () => {
+        throw new Error("that ticket is not valid any more");
+      },
+      users: { get: () => undefined },
+      github: {} as GithubActionDeps["github"],
+      audit: {
+        add: () => {
+          throw new Error("disk full");
+        },
+      },
+      allowedOwners: ["o"],
+      slug: "jarvis-at-acme",
+    });
+    await expect(actions.run({ ticket: "forged", ...create })).rejects.toThrow("that ticket is not valid any more");
+  });
+
   test("the role is the ticket's actor's, never anything in the request", async () => {
     const { actions, calls } = setup("pal");
     await expect(actions.run({ ticket: "good", ...create, actor: "OWNER", role: "owner" } as never)).rejects.toThrow("may not act on GitHub as the app");
