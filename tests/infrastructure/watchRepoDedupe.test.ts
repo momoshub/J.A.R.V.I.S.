@@ -111,6 +111,17 @@ describe("WatchRepo.arm: one job in one thread waits once", () => {
     expect(w.waiting()).toHaveLength(1);
   });
 
+  test("an alerted re-arm marks the twin's owner DM as sent, and never drops one still owed", () => {
+    const w = repo();
+    const plain = w.arm(base, T0).watch;
+    w.arm({ ...base, alerted: true }, T0 + 1);
+    expect(w.get(plain.id)?.alert).toBe("sent");
+    const other = w.arm({ ...base, note: "another job" }, T0).watch;
+    w.setAlert(other.id, "held:turn-failed");
+    w.arm({ ...base, note: "another job", alerted: true }, T0 + 1);
+    expect(w.get(other.id)?.alert).toBe("held:turn-failed");
+  });
+
   test("a critical successor is never lost to a plain duplicate, and the newer --of wins", () => {
     const w = repo();
     const crit = w.arm({ ...base, createdBy: OWNER, critical: true, successorOf: 41 }, T0);

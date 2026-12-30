@@ -135,7 +135,7 @@ export type WatchRepo = {
    * creator and the same note, whose check is the same job (`watchJobKey`), takes the new arm in place instead of a second row:
    * the newer check (merged by `mergeJobCheck`, so respawns, seen and after-ts never step back), the later deadline, the sooner
    * next check, the union of the write targets (both were granted to that creator for that thread), critical if either was and
-   * the newer `--of`; its id, chain parent, counters and owner-DM state stay. Anything else is a new row: a different note or
+   * the newer `--of`; its id, chain parent and counters stay, and so does its owner-DM state, except that an `alerted` arm marks a twin that owed nothing as `sent`. Anything else is a new row: a different note or
    * creator is a different job. Read and write are one IMMEDIATE transaction, so two arms racing cannot both insert.
    */
   arm: (w: NewWatch, at: number) => Armed;
@@ -252,7 +252,7 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   );
   const foldStmt = db.query(
     `UPDATE watches SET check_cmd = $check, every_ms = $everyMs, deadline_at = $deadlineAt, next_at = $nextAt, write_targets = $writeTargets,
-       critical = $critical, successor_of = $successorOf, reply_after = $replyAfter, updated_at = $at
+       critical = $critical, successor_of = $successorOf, reply_after = $replyAfter, alert = $alert, updated_at = $at
      WHERE id = $id AND state = 'waiting'`,
   );
   const successorStmt = db.query<{ n: number }, [number]>(
@@ -316,6 +316,8 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
       // The newer `--of` is the fired watch whose guard is asking right now; without one the waiting copy's stays.
       $successorOf: critical ? (w.critical && w.successorOf ? w.successorOf : twin.successorOf) : 0,
       $replyAfter: Number(newer || 0) > Number(twin.replyAfter || 0) ? newer : twin.replyAfter,
+      // A re-arm whose owner DM is already accounted for (`alerted`) marks the twin so; one still owed (`held:`) is never dropped.
+      $alert: w.alerted && twin.alert === "" ? "sent" : twin.alert,
       $at: at,
     });
     return { watch: toWatch(getStmt.get(twin.id) as Row), merged: true };

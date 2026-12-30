@@ -872,19 +872,22 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     const day = today();
     const where = deps.repo.digest(day);
     if (where?.channel === channelId) return where.ts;
-    // One post however many watches ask at once: they all wait on the same one.
-    anchoring ??= (async () => {
-      try {
+    // One post however many watches ask at once: they all wait on the same one. Cleared once settled, and only if it is still
+    // this one, so a throw before its first await cannot leave a rejected promise behind for every later ask.
+    if (!anchoring) {
+      const run = (async () => {
         const text = renderDigest(deps.name, day, [], deps.offsetMinutes(), deps.repo.pending().length, deps.lang);
         const posted = await deps.slack.postDm(deps.ownerSlackId, text, deps.name);
         if (!posted) return undefined;
         deps.repo.setDigest(day, posted.channel, posted.ts);
         deps.repo.addPost(posted.channel, posted.ts, "digest", deps.clock());
         return posted.ts;
-      } finally {
-        anchoring = undefined;
-      }
-    })();
+      })();
+      anchoring = run;
+      void run.catch(() => undefined).finally(() => {
+        if (anchoring === run) anchoring = undefined;
+      });
+    }
     return anchoring.catch((e: unknown) => {
       log(`no home for a day-thread watch: ${e instanceof Error ? e.message : String(e)}`);
       return undefined;

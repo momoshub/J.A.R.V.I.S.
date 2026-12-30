@@ -1408,6 +1408,26 @@ describe("dayHome: the real thread for a watch set in the made-up day thread (bu
     expect(s.updates[0]).toMatchObject({ channel: "D1", ts: "p1" });
   });
 
+  test("a post that throws at once leaves no stuck anchor: the next ask posts", async () => {
+    let calls = 0;
+    const s = setup(NOON, {
+      slack: {
+        // Not async: the first call throws before any await, the way a broken adapter would.
+        postDm: (_u: string, _text: string) => {
+          if (calls++ === 0) throw new Error("slack down");
+          return Promise.resolve({ channel: "D1", ts: "p9" });
+        },
+        update: async () => {},
+        postDmInteractive: async () => ({ channel: "D1", ts: "b1" }),
+        settleInteractive: async () => {},
+        openDm: async () => "D1",
+        post: async () => {},
+      },
+    });
+    expect(await s.coordinator.dayHome("D1", dayThreadTs(DAY))).toBeUndefined();
+    expect(await s.coordinator.dayHome("D1", dayThreadTs(DAY))).toBe("p9");
+  });
+
   test("a real thread, or a channel that is not the owner's DM, has no day home", async () => {
     const s = setup();
     expect(await s.coordinator.dayHome("D1", "1797601019.000200")).toBeUndefined();
