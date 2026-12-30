@@ -250,6 +250,89 @@ export const withAfterTs = (check: string, afterTs: string): string => {
   return `${check.slice(0, third.index)}${shellQuote(afterTs)}${check.slice(third.index + third[0].length)}`;
 };
 
+/**
+ * One job, whatever a re-arm moved on (bug #105): the check with its volatile arguments taken out, so two arms of the same job in
+ * one thread can be told to be one. Only the helpers this file builds have volatile arguments, and only a check that STARTS with
+ * one of them is normalised: `watch worker` (`--est*`, `--past-wait`, `--respawns`), `watch review` (`--since`, `--seen`) and
+ * `watch reply` (its after-ts; the thread and `--from` stay). Any other check, a raw `-- <shell>` one included, is its own key
+ * verbatim, so a hand-written `--since` is never stripped. A plain timer (no check) has no key: two reminders are two jobs. A
+ * duplicate written differently (other quoting, a trailing `/`) is not caught; that only keeps the old behaviour.
+ */
+export const watchJobKey = (check: string): string => {
+  const h = helperOf(check);
+  if (!h) return check;
+  if (h.kind === "reply") return replaceQuoted(check, 2, "''");
+  return h.tokens.filter((t) => !VOLATILE[h.kind].test(t)).join(" ");
+};
+
+const QUOTED = /'(?:[^']|'\\'')*'/g;
+const VOLATILE = {
+  worker: /^'--(?:est(?:-[\w]+)?|past-wait|respawns)(?:=[^']*)?'$/,
+  review: /^'--(?:since|seen)(?:=[^']*)?'$/,
+} as const;
+type Helper = { readonly kind: "worker" | "review"; readonly tokens: readonly string[] } | { readonly kind: "reply" };
+
+/** Which of this file's helpers a check runs, read off how {@link builtinCheck} writes them; undefined for anything else. */
+const helperOf = (check: string): Helper | undefined => {
+  const tokens = check.split(" ");
+  // `[bun, script, ...]` fully quoted, as `args.map(shellQuote).join(" ")` writes it: every word must be one quoted token.
+  if (tokens.length >= 2 && tokens.every((t) => /^'(?:[^']|'\\'')*'$/.test(t))) {
+    const script = tokens[1]!.slice(1, -1);
+    const name = script.split("/").at(-1);
+    if (name === "orca-worker-wait.ts") return { kind: "worker", tokens };
+    if (name === "pr-review-wait.ts") return { kind: "review", tokens };
+  }
+  // `<script> 'channel' 'thread' 'after' ['from' ['bot']]`: the script path bare, then quoted words only.
+  const [script, ...rest] = tokens;
+  if (script?.split("/").at(-1) === "slack-wait.sh" && rest.length >= 3 && rest.every((t) => /^'(?:[^']|'\\'')*'$/.test(t))) return { kind: "reply" };
+  return undefined;
+};
+
+const replaceQuoted = (check: string, index: number, value: string): string => {
+  const quoted = [...check.matchAll(QUOTED)];
+  const hit = quoted[index];
+  if (hit?.index === undefined) return check;
+  return `${check.slice(0, hit.index)}${value}${check.slice(hit.index + hit[0].length)}`;
+};
+
+const flagOf = (tokens: readonly string[], name: string): string | undefined =>
+  tokens.find((t) => t.startsWith(`'--${name}=`))?.slice(name.length + 4, -1);
+const setFlag = (tokens: readonly string[], name: string, value: string): string[] => {
+  const next = tokens.filter((t) => !t.startsWith(`'--${name}=`));
+  return [...next, shellQuote(`--${name}=${value}`)];
+};
+const maxNum = (a: string | undefined, b: string | undefined): string | undefined => {
+  const nums = [a, b].filter((v): v is string => v !== undefined && /^\d+(\.\d+)?$/.test(v));
+  return nums.length ? nums.reduce((x, y) => (Number(y) > Number(x) ? y : x)) : undefined;
+};
+
+/**
+ * The check a merged duplicate keeps (bug #105): the newer arm's, which carries the freshest estimate state, but never a step back
+ * from what the waiting copy already knew - the higher `--respawns` (the job's respawn cap is not reset by a re-arm), the later
+ * `--since`, the `--seen` head when the newer arm names none, and the later after-ts of a reply watch. Anything that is not one of
+ * the helpers is returned as the newer arm wrote it (the two are equal: they share a key).
+ */
+export const mergeJobCheck = (waiting: string, next: string): string => {
+  const h = helperOf(next);
+  if (!h || helperOf(waiting)?.kind !== h.kind) return next;
+  if (h.kind === "reply") {
+    const after = maxNum([...waiting.matchAll(QUOTED)][2]?.[0].slice(1, -1), [...next.matchAll(QUOTED)][2]?.[0].slice(1, -1));
+    return after === undefined ? next : replaceQuoted(next, 2, shellQuote(after));
+  }
+  const old = waiting.split(" ");
+  let tokens = [...h.tokens];
+  if (h.kind === "worker") {
+    const respawns = maxNum(flagOf(old, "respawns"), flagOf(tokens, "respawns"));
+    if (respawns !== undefined && flagOf(tokens, "respawns") !== respawns) tokens = setFlag(tokens, "respawns", respawns);
+  } else {
+    const since = maxNum(flagOf(old, "since"), flagOf(tokens, "since"));
+    if (since !== undefined && flagOf(tokens, "since") !== since) tokens = setFlag(tokens, "since", since);
+    const seen = flagOf(old, "seen");
+    if (seen && !flagOf(tokens, "seen")) tokens = setFlag(tokens, "seen", seen);
+  }
+  return tokens.join(" ");
+};
+
 /** What Slack's `message` event carries that decides a reply watch. */
 export type ReplyEvent = {
   readonly user?: string;

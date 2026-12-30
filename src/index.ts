@@ -1098,6 +1098,7 @@ const main = async () => {
     backgroundWatch,
     loopApproval,
     deps,
+    ...(config.coordinator.enabled ? { dayHome: coordinator.dayHome } : {}),
     onDbError,
     tickFailed,
     late,

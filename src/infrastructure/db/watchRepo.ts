@@ -6,8 +6,8 @@
  * re-reads them and carries on polling.
  */
 import type { DbClient } from "./client.ts";
-import type { WatchState } from "../../domain/watch.ts";
-import { MAX_WRITE_TARGETS, parseTargets, serializeTargets, type WriteTarget } from "../../domain/writeTargets.ts";
+import { mergeJobCheck, watchJobKey, type WatchState } from "../../domain/watch.ts";
+import { MAX_WRITE_TARGETS, normalizeTargets, parseTargets, serializeTargets, type WriteTarget } from "../../domain/writeTargets.ts";
 
 export type Watch = {
   readonly id: number;
@@ -123,8 +123,22 @@ const toWatch = (r: Row): Watch => ({
   replyAfter: r.reply_after ?? "",
 });
 
+/** What {@link WatchRepo.arm} did: a new row, or the waiting copy of the same job it folded the new arm into (`merged`). */
+export type Armed = { readonly watch: Watch; readonly merged: boolean };
+
 export type WatchRepo = {
+  /** {@link WatchRepo.arm}, for callers that only need the row that now waits. */
   add: (w: NewWatch, at: number) => Watch;
+  /**
+   * The one way a watch row is written (create, a fired turn's re-arm, `rearmWatch`, a `--of` successor, a CI gate), so one job
+   * in one thread waits once (bug #105). A waiting row on the same channel and thread, set by the same person with the same
+   * creator and the same note, whose check is the same job (`watchJobKey`), takes the new arm in place instead of a second row:
+   * the newer check (merged by `mergeJobCheck`, so respawns, seen and after-ts never step back), the later deadline, the sooner
+   * next check, the union of the write targets (both were granted to that creator for that thread), critical if either was and
+   * the newer `--of`; its id, chain parent and counters stay, and so does its owner-DM state, except that an `alerted` arm marks a twin that owed nothing as `sent`. Anything else is a new row: a different note or
+   * creator is a different job. Read and write are one IMMEDIATE transaction, so two arms racing cannot both insert.
+   */
+  arm: (w: NewWatch, at: number) => Armed;
   /** Watches whose next check is due, oldest first. */
   due: (now: number, limit?: number) => Watch[];
   /** Still waiting, for `watch list` and for the mindful report. */
@@ -232,6 +246,15 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     "UPDATE watches SET state = 'fired', updated_at = $at, reply_after = CASE WHEN $seen = '' THEN reply_after ELSE $seen END WHERE id = $id AND state = 'waiting'",
   );
 
+  const twinsStmt = db.query<Row, { $channel: string; $thread: string; $user: string; $createdBy: string; $note: string }>(
+    `SELECT * FROM watches WHERE state = 'waiting' AND channel_id = $channel AND thread_ts = $thread AND slack_user_id = $user
+       AND created_by = $createdBy AND note = $note AND check_cmd != '' ORDER BY id ASC`,
+  );
+  const foldStmt = db.query(
+    `UPDATE watches SET check_cmd = $check, every_ms = $everyMs, deadline_at = $deadlineAt, next_at = $nextAt, write_targets = $writeTargets,
+       critical = $critical, successor_of = $successorOf, reply_after = $replyAfter, alert = $alert, updated_at = $at
+     WHERE id = $id AND state = 'waiting'`,
+  );
   const successorStmt = db.query<{ n: number }, [number]>(
     "SELECT COUNT(*) AS n FROM watches WHERE successor_of = ? AND critical = 1 AND state != 'cancelled'",
   );
@@ -239,6 +262,68 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   const setAlertStmt = db.query("UPDATE watches SET alert = $alert WHERE id = $id");
   const alertsHeldStmt = db.query<Row, [number]>("SELECT * FROM watches WHERE alert LIKE 'held:%' ORDER BY id ASC LIMIT ?");
 
+  const insert = (w: NewWatch, at: number): Watch =>
+    toWatch(
+      insertStmt.get({
+        $channelId: w.channelId,
+        $threadTs: w.threadTs,
+        $slackUserId: w.slackUserId,
+        $note: w.note.slice(0, 2000),
+        $check: w.check.slice(0, 2000),
+        $everyMs: w.everyMs,
+        $deadlineAt: w.deadlineAt,
+        // The first check waits one interval: whatever it is watching has
+        // only just been started, so asking immediately is a wasted probe.
+        $nextAt: at + w.everyMs,
+        $at: at,
+        // Targets only mean something with a creator: the grant is the owner's turn's, never anyone else's.
+        $createdBy: w.createdBy ?? "",
+        $writeTargets: w.createdBy ? serializeTargets((w.writeTargets ?? []).slice(0, MAX_WRITE_TARGETS)) : "",
+        // Only an owner-created watch has a parent worth naming (with or without targets: the chain caps count it).
+        $parentWatchId: w.createdBy ? (w.parentWatchId ?? 0) : 0,
+        $critical: w.critical ? 1 : 0,
+        $alert: w.alerted ? "sent" : "",
+        $successorOf: w.critical ? (w.successorOf ?? 0) : 0,
+        $replyChannel: w.replyChannel ?? "",
+        $replyRoot: w.replyRoot ?? "",
+        $replyFrom: w.replyFrom ?? "",
+        $replyAfter: w.replyAfter ?? "",
+      }) as Row,
+    );
+
+  const stored = (w: NewWatch) => ({ note: w.note.slice(0, 2000), check: w.check.slice(0, 2000), createdBy: w.createdBy ?? "" });
+  const arm = db.transaction((w: NewWatch, at: number): Armed => {
+    const s = stored(w);
+    const key = s.check ? watchJobKey(s.check) : "";
+    const twin = key
+      ? twinsStmt
+          .all({ $channel: w.channelId, $thread: w.threadTs, $user: w.slackUserId, $createdBy: s.createdBy, $note: s.note })
+          .map(toWatch)
+          .find((x) => watchJobKey(x.check) === key)
+      : undefined;
+    if (!twin) return { watch: insert(w, at), merged: false };
+    const critical = twin.critical || !!w.critical;
+    const targets = s.createdBy ? normalizeTargets([...twin.writeTargets, ...(w.writeTargets ?? [])]).slice(0, MAX_WRITE_TARGETS) : [];
+    const newer = w.replyAfter ?? "";
+    foldStmt.run({
+      $id: twin.id,
+      $check: mergeJobCheck(twin.check, s.check).slice(0, 2000),
+      $everyMs: w.everyMs,
+      $deadlineAt: Math.max(twin.deadlineAt, w.deadlineAt),
+      $nextAt: Math.min(twin.nextAt, at + w.everyMs),
+      $writeTargets: s.createdBy ? serializeTargets(targets) : "",
+      $critical: critical ? 1 : 0,
+      // The newer `--of` is the fired watch whose guard is asking right now; without one the waiting copy's stays.
+      $successorOf: critical ? (w.critical && w.successorOf ? w.successorOf : twin.successorOf) : 0,
+      $replyAfter: Number(newer || 0) > Number(twin.replyAfter || 0) ? newer : twin.replyAfter,
+      // A re-arm whose owner DM is already accounted for (`alerted`) marks the twin so; one still owed (`held:`) is never dropped.
+      $alert: w.alerted && twin.alert === "" ? "sent" : twin.alert,
+      $at: at,
+    });
+    return { watch: toWatch(getStmt.get(twin.id) as Row), merged: true };
+  });
+  // IMMEDIATE: the write lock is taken before the read, so a second connection cannot read the same "no twin" in between.
+  const armNow = (w: NewWatch, at: number): Armed => arm.immediate(w, at);
 
   return {
     waitingReply: (channelId, rootTs) => (channelId && rootTs ? waitingReplyStmt.all(channelId, rootTs).map(toWatch) : []),
@@ -249,35 +334,9 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     alertsHeld: (limit = 20) => alertsHeldStmt.all(Math.max(1, limit)).map(toWatch),
     lapsedSince: (since, limit = 50) => lapsedStmt.all(since, Math.max(1, limit)).map(toWatch),
     waitingAt: (channelId, threadTs) => waitingAtStmt.get(channelId, threadTs)?.n ?? 0,
+    arm: armNow,
+    add: (w, at) => armNow(w, at).watch,
     rebind: (channelId, fromTs, toTs) => rebindStmt.run({ $channelId: channelId, $fromTs: fromTs, $toTs: toTs }).changes,
-    add: (w, at) =>
-      toWatch(
-        insertStmt.get({
-          $channelId: w.channelId,
-          $threadTs: w.threadTs,
-          $slackUserId: w.slackUserId,
-          $note: w.note.slice(0, 2000),
-          $check: w.check.slice(0, 2000),
-          $everyMs: w.everyMs,
-          $deadlineAt: w.deadlineAt,
-          // The first check waits one interval: whatever it is watching has
-          // only just been started, so asking immediately is a wasted probe.
-          $nextAt: at + w.everyMs,
-          $at: at,
-          // Targets only mean something with a creator: the grant is the owner's turn's, never anyone else's.
-          $createdBy: w.createdBy ?? "",
-          $writeTargets: w.createdBy ? serializeTargets((w.writeTargets ?? []).slice(0, MAX_WRITE_TARGETS)) : "",
-          // Only an owner-created watch has a parent worth naming (with or without targets: the chain caps count it).
-          $parentWatchId: w.createdBy ? (w.parentWatchId ?? 0) : 0,
-          $critical: w.critical ? 1 : 0,
-          $alert: w.alerted ? "sent" : "",
-          $successorOf: w.critical ? (w.successorOf ?? 0) : 0,
-          $replyChannel: w.replyChannel ?? "",
-          $replyRoot: w.replyRoot ?? "",
-          $replyFrom: w.replyFrom ?? "",
-          $replyAfter: w.replyAfter ?? "",
-        }) as Row,
-      ),
     due: (now, limit = 20) => dueStmt.all(now, Math.max(1, limit)).map(toWatch),
     waiting: (limit = 50) => waitingStmt.all(Math.max(1, limit)).map(toWatch),
     get: (id) => {

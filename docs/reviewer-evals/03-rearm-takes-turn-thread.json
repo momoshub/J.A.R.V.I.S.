@@ -1,0 +1,18 @@
+{
+  "id": "rearm-takes-turn-thread",
+  "category": "regression",
+  "diff": "--- a/src/watchCommand.ts\n+++ b/src/watchCommand.ts\n@@ -1,9 +1,9 @@\n export const rearm = (repo: Repo, turn: { channel: string; thread: string; firedBy?: number }, note: string, now: number): number => {\n-  const parent = turn.firedBy ? repo.get(turn.firedBy) : undefined;\n-  const channel = parent?.channel ?? turn.channel;\n-  const thread = parent?.thread ?? turn.thread;\n+  // A fired turn sets the next watch where it runs.\n+  const channel = turn.channel;\n+  const thread = turn.thread;\n   return repo.add({ channel, thread, note, parentId: turn.firedBy ?? 0, createdAt: now });\n };\n \n type Watch = { channel: string; thread: string; note: string; parentId: number; createdAt: number };\n type Repo = { get: (id: number) => Watch | undefined; add: (w: Watch) => number };\n",
+  "blocker": "The re-arm takes the firing turn's thread instead of the parent watch's, so a watch fired from a session thread that is no Slack message (or any other thread) carries on in the wrong place and posts top-level: home the child in the parent watch's channel and thread.",
+  "mustMention": [
+    [
+      "parent",
+      "fired watch",
+      "original watch"
+    ],
+    [
+      "thread",
+      "thread_ts",
+      "home"
+    ]
+  ]
+}

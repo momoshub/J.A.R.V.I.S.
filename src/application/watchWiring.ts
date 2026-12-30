@@ -60,6 +60,8 @@ export type WatchWiringDeps = {
   loopApproval: LoopApprovalDeps;
   /** Built last of the shared state, because it starts the turns: `deps.runTurn` is read from it. */
   deps: RespondDeps;
+  /** `Coordinator.dayHome` when the coordinator is on: where a watch left in its day thread fires (bug #105). */
+  dayHome?: (channelId: string, threadTs: string) => Promise<string | undefined>;
   onDbError: (e: unknown) => void;
   tickFailed: (name: string) => (e: unknown) => void;
   late: LateBound;
@@ -94,6 +96,7 @@ export const createWatchWiring = ({
   backgroundWatch,
   loopApproval,
   deps,
+  dayHome,
   onDbError,
   tickFailed,
   late,
@@ -116,6 +119,8 @@ export const createWatchWiring = ({
     log: (msg) => console.error(`[watch] ${msg}`),
     // A critical watch whose turn failed or left no successor is armed again, and the owner told once (held through quiet hours).
     rearm: (w, extra) => rearmWatch(watches, w, clock(), extra),
+    // A row in the coordinator's day thread (a CI gate, a re-arm, one from before #105) fires in the day's real thread.
+    ...(dayHome ? { dayHome } : {}),
     tellOwner: async (text) =>
       !!(await slackAdmin.postDm(config.ownerSlackId, `<@${config.ownerSlackId}> ${text}`, SIGNATURES.watch)),
     quiet: () => inQuietHours(clock(), config.coordinator.tzOffsetMin, config.coordinator.quietStartHour, config.coordinator.quietEndHour),
