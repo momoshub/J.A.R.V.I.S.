@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WORKER_BLANKED_ENV } from "../../src/domain/workerRoles.ts";
 
 const SCRIPT = join(import.meta.dir, "..", "..", "bin", "worker-mcp-trim.ts");
+
+/** What every worker folder's settings `env` holds after a trim: each turn ticket and the owner's id blanked (bug #108). */
+const BLANK = Object.fromEntries(WORKER_BLANKED_ENV.map((name) => [name, ""]));
 
 let root = "";
 beforeEach(() => {
@@ -59,18 +63,18 @@ describe("bin/worker-mcp-trim.ts", () => {
     const r = await run([dir], "pg-prod, ch-ro");
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("2 MCP servers excluded");
-    expect(settingsOf(dir)).toEqual({ deniedMcpServers: [{ serverName: "pg-prod" }, { serverName: "ch-ro" }] });
+    expect(settingsOf(dir)).toEqual({ deniedMcpServers: [{ serverName: "pg-prod" }, { serverName: "ch-ro" }], env: BLANK });
   });
 
-  test("with nothing excluded it does nothing and writes no file", async () => {
+  test("with nothing excluded it still blanks the turn tickets a worker would inherit (bug #108)", async () => {
     const dir = join(root, "plain");
     mkdirSync(dir);
     for (const deny of [undefined, "", " , "]) {
       const r = await run([dir], deny);
       expect(r.code).toBe(0);
-      expect(r.stdout).toContain("nothing to trim");
+      expect(r.stdout).toContain("start the worker now");
     }
-    expect(existsSync(join(dir, ".claude"))).toBe(false);
+    expect(settingsOf(dir)).toEqual({ deniedMcpServers: [], env: BLANK });
   });
 
   test("keeps the rest of an existing settings file and is safe to repeat", async () => {
@@ -83,7 +87,7 @@ describe("bin/worker-mcp-trim.ts", () => {
     expect(again.code).toBe(0);
     expect(again.stdout).toContain("already excludes all 1");
     expect(readFileSync(join(dir, ".claude", "settings.local.json"), "utf8")).toBe(once);
-    expect(settingsOf(dir)).toEqual({ permissions: { allow: ["Bash(ls:*)"] }, deniedMcpServers: [{ serverName: "pg-prod" }] });
+    expect(settingsOf(dir)).toEqual({ permissions: { allow: ["Bash(ls:*)"] }, deniedMcpServers: [{ serverName: "pg-prod" }], env: BLANK });
   });
 
   test("a settings file it cannot read is left exactly as it was", async () => {
@@ -162,7 +166,7 @@ esac
       const orca = fakeOrca([person]);
       const r = await run([], "pg-prod", { BOT_WORKER_HOME: home, PATH: orca.path });
       expect(r.code).toBe(0);
-      expect(settingsOf(home)).toEqual({ deniedMcpServers: [{ serverName: "pg-prod" }] });
+      expect(settingsOf(home)).toEqual({ deniedMcpServers: [{ serverName: "pg-prod" }], env: BLANK });
       expect(orca.calls()).toEqual(["repo list --json", `repo add --path ${home} --kind folder --json`]);
       expect(r.stdout).toContain("start the worker now");
       // the folder a person works in, even though Orca knows it, is never written
@@ -181,13 +185,13 @@ esac
       expect(orca.calls().filter((c) => c.startsWith("repo add"))).toEqual([]);
     });
 
-    test("with nothing excluded the home is still created and registered, and no settings file is written", async () => {
+    test("with nothing excluded the home is still created, registered and gets the ticket blanks (bug #108)", async () => {
       const home = join(root, "worker-home");
       const orca = fakeOrca([]);
       const r = await run([], undefined, { BOT_WORKER_HOME: home, PATH: orca.path });
       expect(r.code).toBe(0);
       expect(r.stdout).toContain(`--worktree path:${home}`);
-      expect(existsSync(join(home, ".claude"))).toBe(false);
+      expect(settingsOf(home)).toEqual({ deniedMcpServers: [], env: BLANK });
       expect(orca.calls()).toContain(`repo add --path ${home} --kind folder --json`);
     });
 
@@ -199,7 +203,7 @@ esac
       const r = await run([], "pg-prod", { BOT_WORKER_HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}` });
       expect(r.code).toBe(1);
       expect(r.stderr).toContain("orca repo list failed");
-      expect(settingsOf(home)).toEqual({ deniedMcpServers: [{ serverName: "pg-prod" }] });
+      expect(settingsOf(home)).toEqual({ deniedMcpServers: [{ serverName: "pg-prod" }], env: BLANK });
     });
 
     test("without BOT_WORKER_HOME it is a usage error", async () => {
