@@ -7,6 +7,7 @@ import {
   ROLE_PROFILES,
   roleHomeDir,
   roleMcpDeny,
+  WORKER_BLANKED_ENV,
   WORKER_ROLES,
 } from "../../src/domain/workerRoles.ts";
 
@@ -257,6 +258,18 @@ describe("applyRoleProfile", () => {
     expect(applyRoleProfile("{nope", "writer").ok).toBe(false);
     expect(applyRoleProfile("[]", "writer").ok).toBe(false);
     expect(applyRoleProfile('{"permissions":[]}', "writer").ok).toBe(false);
+    expect(applyRoleProfile('{"env":[]}', "writer").ok).toBe(false);
+  });
+
+  test("every role home blanks the coordinator's turn ticket and keeps the file's other env (bug #106)", () => {
+    expect(WORKER_BLANKED_ENV).toContain("JARVIS_RUN_TICKET");
+    for (const role of WORKER_ROLES) {
+      const r = applyRoleProfile(JSON.stringify({ env: { KEEP: "1", JARVIS_RUN_TICKET: "stale" } }), role);
+      if (!r.ok) throw new Error(r.error);
+      expect(JSON.parse(r.text).env).toEqual({ KEEP: "1", JARVIS_RUN_TICKET: "" });
+    }
+    const fresh = applyRoleProfile(undefined, "writer");
+    expect(fresh.ok && JSON.parse(fresh.text).env).toEqual({ JARVIS_RUN_TICKET: "" });
   });
 });
 

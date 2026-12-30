@@ -67,15 +67,23 @@ describe("gh shim", () => {
     expect(seen[0]?.body).toEqual({ tool: "gh", bearer: "jvsb_session", argv: ["pr", "view", "12", "--json", "title"], repoHint: "momoshub/J.A.R.V.I.S." });
   });
 
-  test("a ticket beats the session: the turn's, else the worker's file", async () => {
+  test("a ticket beats the session: the worker's file first, else the turn's (bug #106)", async () => {
     answer = () => ({ ok: true, code: 0, stdout: "", stderr: "" });
     const dir = tmp();
     const file = join(dir, "ticket");
     writeFileSync(file, "jvwk_fromfile\nhttp://127.0.0.1:1\n");
     await run("gh", ["pr", "list", "-R", "o/r"], { JARVIS_PROXY_SESSION: "jvsb_s", JARVIS_RUN_TICKET_FILE: file });
     expect(seen[0]?.body.bearer).toBe("jvwk_fromfile");
+    seen = [];
     await run("gh", ["pr", "list", "-R", "o/r"], { JARVIS_PROXY_SESSION: "jvsb_s", JARVIS_RUN_TICKET_FILE: file, JARVIS_RUN_TICKET: "turnticket" });
+    expect(seen[0]?.body.bearer).toBe("jvwk_fromfile");
+    seen = [];
+    await run("gh", ["pr", "list", "-R", "o/r"], { JARVIS_PROXY_SESSION: "jvsb_s", JARVIS_RUN_TICKET: "turnticket" });
     expect(seen[0]?.body.bearer).toBe("turnticket");
+    seen = [];
+    // A named file it cannot read leaves the session, never the inherited turn ticket.
+    await run("gh", ["pr", "list", "-R", "o/r"], { JARVIS_PROXY_SESSION: "jvsb_s", JARVIS_RUN_TICKET_FILE: join(dir, "missing"), JARVIS_RUN_TICKET: "turnticket" });
+    expect(seen[0]?.body.bearer).toBe("jvsb_s");
   });
 
   test("a body file is read here and sent as stdin: the proxy never gets a path", async () => {
@@ -174,6 +182,19 @@ describe("git credential helper", () => {
     expect((seen[0]?.body as { repo: string }).repo).toBe("momoshub/x");
     seen = [];
     expect((await ask("protocol=https\nhost=github.com\npath=o/r\n\n", {})).stdout).toBe("");
+    expect(seen).toEqual([]);
+  });
+
+  test("the worker's ticket file wins over JARVIS_RUN_TICKET, and a named file it cannot read is no credential (bug #106)", async () => {
+    answer = () => ({ ok: true, github: { token: "ghs_scoped", name: "n", email: "e" } });
+    const dir = tmp();
+    const file = join(dir, "ticket");
+    writeFileSync(file, "jvwk_fromfile\n");
+    const input = "protocol=https\nhost=github.com\npath=o/r\n\n";
+    await ask(input, { JARVIS_RUN_TICKET: "turnticket", JARVIS_RUN_TICKET_FILE: file });
+    expect((seen[0]?.body as { ticket: string }).ticket).toBe("jvwk_fromfile");
+    seen = [];
+    expect((await ask(input, { JARVIS_RUN_TICKET: "turnticket", JARVIS_RUN_TICKET_FILE: join(dir, "missing") })).stdout).toBe("");
     expect(seen).toEqual([]);
   });
 

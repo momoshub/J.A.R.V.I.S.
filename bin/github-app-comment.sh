@@ -3,8 +3,10 @@
 #
 #   github-app-comment.sh <owner/repo> <issue-or-pr-number> <body-file>
 #
-# Like jarvis-run.sh, the ticket comes from JARVIS_RUN_TICKET in this process's
-# environment, never from an argument. The bot resolves it to the Slack thread
+# The ticket comes from the file JARVIS_RUN_TICKET_FILE names (an Orca worker's
+# own) when that is set, else from JARVIS_RUN_TICKET in this process's
+# environment (a chat turn's), never from an argument: the same order and the
+# same exit 3 on an unreadable file as github-app.sh. The bot resolves it to the Slack thread
 # this turn runs in, and only posts if that thread was opened for exactly this
 # issue/PR - so a turn can answer the call it came from and nothing else. The
 # app's private key never reaches the turn; the bot holds it.
@@ -21,11 +23,16 @@ if [ "$#" -ne 3 ]; then
   exit 2
 fi
 
-ticket=${JARVIS_RUN_TICKET:-}
+ticket=
 ticket_base=
 # A worker's ticket file: line 1 the token, line 2 (optional) where the bot listens.
-if [ -z "$ticket" ] && [ -n "${JARVIS_RUN_TICKET_FILE:-}" ]; then
+# It wins over JARVIS_RUN_TICKET, which in a worker is its coordinator's turn ticket.
+if [ -n "${JARVIS_RUN_TICKET_FILE:-}" ]; then
   ticket=$(sed -n 1p "$JARVIS_RUN_TICKET_FILE" 2>/dev/null | tr -d '[:space:]')
+  if [ -z "$ticket" ]; then
+    echo "JARVIS_RUN_TICKET_FILE is set but holds no readable ticket ($JARVIS_RUN_TICKET_FILE) - I cannot post to GitHub here (unset it to use this turn's JARVIS_RUN_TICKET)" >&2
+    exit 3
+  fi
   ticket_base=$(sed -n 2p "$JARVIS_RUN_TICKET_FILE" 2>/dev/null | tr -d '[:space:]')
   # Digits only after the colon: a glob like [0-9]* would let
   # http://127.0.0.1:1@evil.example through (curl reads 127.0.0.1:1 as userinfo).
@@ -34,6 +41,8 @@ if [ -z "$ticket" ] && [ -n "${JARVIS_RUN_TICKET_FILE:-}" ]; then
     http://127.0.0.1:*) ;;
     *) ticket_base= ;;
   esac
+else
+  ticket=${JARVIS_RUN_TICKET:-}
 fi
 if [ -z "$ticket" ]; then
   echo "no ticket in this turn's environment - I cannot post to GitHub here" >&2

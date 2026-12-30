@@ -370,6 +370,32 @@ describe("merge-when-green.sh with a ticket (the bot decides)", () => {
     expect(r.merged).toBeNull();
   });
 
+  test("a worker's ticket file alone sends the merge to the bot, and the real github-app.sh sends that ticket, not the inherited turn one (bug #106)", async () => {
+    const tickets: string[] = [];
+    const bot = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const body = (await req.json()) as { ticket?: string };
+        tickets.push(body.ticket ?? "");
+        return new Response(JSON.stringify({ ok: true, github: { decision: "merged", sha: FULL_SHA, mergedSha: "feed" } }));
+      },
+    });
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "merge-file-"));
+      dirs.push(dir);
+      const file = join(dir, "ticket");
+      writeFileSync(file, "jvwk_worker\n");
+      const env = { MERGE_REPO: "o/r", MERGE_HEAD_SHA: FULL_SHA, GITHUB_APP_ACTION_URL: `http://127.0.0.1:${bot.port}/a`, JARVIS_RUN_TICKET_FILE: file };
+      const fileOnly = await run(dir, ["42"], env);
+      expect(fileOnly.code).toBe(0);
+      const withDeadTurn = await run(dir, ["42"], { ...env, JARVIS_RUN_TICKET: "dead_turn_ticket" });
+      expect(withDeadTurn.code).toBe(0);
+      expect(tickets).toEqual(["jvwk_worker", "jvwk_worker"]);
+    } finally {
+      bot.stop(true);
+    }
+  });
+
   test("a short sha is refused before asking the bot", async () => {
     const dir = fakeBot([reply({ decision: "merged", sha: SHA })]);
     const r = await run(dir, ["42"], { ...gateEnv(dir), MERGE_HEAD_SHA: SHA });

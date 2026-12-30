@@ -422,7 +422,10 @@ the same time, so each role has a folder of its own, `$BOT_WORKER_HOME-<role>`
 (next to `WORKER_HOME_DIR`). `bin/worker-mcp-trim.ts --role <role>` creates it,
 registers it with Orca and writes into it the host's MCP exclusions
 (`WORKER_MCP_DENY`, plus `WORKER_ROLE_MCP_DENY` for that role) and the role's
-`permissions.allow` / `permissions.deny`. The prompts that start a worker say to
+`permissions.allow` / `permissions.deny`, plus `env` with `JARVIS_RUN_TICKET`
+set to empty: Orca starts a worker with the environment of the shell that ran
+`worker-start`, so without it a worker would inherit its coordinator's turn ticket,
+which dies with that turn. The prompts that start a worker say to
 run it with the role first and to start the worker in that folder.
 
 | Role | Cannot | Can |
@@ -1417,7 +1420,9 @@ is written once to a mode-0600 file in a 0700 folder
 (`~/.config/jarvis/worker-tickets/<id>`) and the worker brief carries only the
 path, to `export` before `bin/github-app.sh` (the helper reads the first line of
 that file; the brain never reads, prints or posts it, and the file is deleted
-when the ticket ends). The ticket works for that one repo and those actions only
+when the ticket ends). Whenever `JARVIS_RUN_TICKET_FILE` is set the helpers use
+that file and ignore `JARVIS_RUN_TICKET` (in a worker, its coordinator's turn
+ticket); a set file they cannot read is exit 3, not a fall back to the variable. The ticket works for that one repo and those actions only
 (always `pr-create`, `comment`, `pr-edit` and the app's commit identity, and any opt-in named on the mint - `push`, `labels-add`, `reviewers-request`, `merge-gate` - is added on top, never in place of them; never review, raw merge or close; `merge-gate` only when named on the mint, see [Who merges](#who-merges-one-principal-per-job)), cannot
 run any command, is checked against the minting person's role on every call,
 expires in 3 hours (max 6) and ends when the worker finishes or dies (the turn's
@@ -1474,7 +1479,7 @@ process of that user, or a turn that reaches a shell, can read it for as long as
 the ticket lives.
 
 It only acts on owners in `GITHUB_APP_ALLOWED_OWNERS`. It posts to `/api/github-app/action` with the turn's ticket (from
-`JARVIS_RUN_TICKET`, never an argument); the bot resolves it to the person the
+`JARVIS_RUN_TICKET`, or a worker's `JARVIS_RUN_TICKET_FILE`, which wins when set; never an argument); the bot resolves it to the person the
 turn runs as, refuses unless their role allows that action (admin/owner: all, executer: the list above), logs the call in the
 command log, and prints GitHub's JSON (url, number) or GitHub's own error (app
 not installed, permission missing).
