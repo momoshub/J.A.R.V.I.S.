@@ -968,8 +968,9 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(watches.get(1)?.alert).toBe("sent");
     });
     test("two critical watches fired in one thread: one's successor is not the other's", async () => {
+      // Two jobs: one job set twice would fold into one row (bug #105).
       add({ critical: true });
-      add({ critical: true });
+      add({ critical: true, note: "promote be EU" });
       told = [];
       rearmed = [];
       let n = 0;
@@ -1156,7 +1157,7 @@ describe("describeCheck: one debuggable line per check", () => {
 
     test("owed alerts share one budget per pass: the rest wait for the next tick", async () => {
       for (const n of [1, 2, 3]) {
-        add({ critical: true });
+        add({ critical: true, note: `job ${n}` });
         watches.setAlert(n, "held:turn-failed");
       }
       told = [];

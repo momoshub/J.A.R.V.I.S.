@@ -96,7 +96,8 @@ describe("the lookups the coordinator reads other tables with", () => {
     migrate(db);
     const w = createWatchRepo(db);
     const base = { channelId: "C1", threadTs: "1.1", slackUserId: "U1", note: "n", check: "c", everyMs: 1000, deadlineAt: 99, createdAt: 1 };
-    const [a, b, c, d] = [w.add(base, 1), w.add(base, 1), w.add(base, 1), w.add(base, 1)];
+    // Four jobs: one job set four times would fold into one row (bug #105).
+    const [a, b, c, d] = [1, 2, 3, 4].map((n) => w.add({ ...base, note: `n${n}` }, 1));
     w.settle(a!.id, "expired", 100);
     w.settle(b!.id, "failed", 200);
     w.settle(c!.id, "fired", 300);

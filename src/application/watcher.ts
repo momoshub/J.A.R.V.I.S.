@@ -48,6 +48,7 @@ import type { InternalKind } from "../domain/internalMessages.ts";
 import { languageNote, threadLanguage } from "../domain/threadLanguage.ts";
 import { grantNote, type WatchGrant } from "../domain/writeTargets.ts";
 import { extraTargetNote } from "../domain/extraWriteTarget.ts";
+import { isDayThread } from "../domain/journey.ts";
 import type { Clock } from "./ports.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 
@@ -123,6 +124,12 @@ export type WatcherDeps = {
    * owner is still told.
    */
   rearm?: (w: Watch, extra: { everyMs: number; critical: true; alerted: true }) => number;
+  /**
+   * The real thread for a row left in the coordinator's made-up day thread (bug #105): today's digest, posted early as an anchor
+   * when there is none yet (`coordinator.dayHome`). Such a row is moved there before it says anything or hands a turn back, so its
+   * turn is not posted top-level in the DM. Absent, or no answer: the row carries on where it is, as before.
+   */
+  dayHome?: (channelId: string, threadTs: string) => Promise<string | undefined>;
   /** DM the owner (tagged). False or a throw means it did not go, and it is tried again on a later tick. */
   tellOwner?: (text: string) => Promise<boolean>;
   /** Whether it is quiet hours for the owner now: the tag (the DM) is held until they end. Absent: never. */
@@ -207,7 +214,30 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
   // The row is settled before the turn starts, so the turn itself is never
   // awaited: a hand-back can run for half an hour, and a tick held on it left
   // every other due watch unchecked for just as long (#190 held #191 that way).
-  const handBack = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void): void => {
+  // A day thread is a session key, not a Slack message: a row still in one (set before #105, or by a path with no home then, such as
+  // a CI gate or a re-arm) is moved to the day's real thread first, with every other waiting row there. Never throws.
+  const homed = async (w: Watch): Promise<Watch> => {
+    if (!deps.dayHome || !isDayThread(w.threadTs)) return w;
+    try {
+      const ts = await deps.dayHome(w.channelId, w.threadTs);
+      if (!ts) {
+        log(`watch ${w.id} is in a day thread with no real thread to move to; it stays there`);
+        return w;
+      }
+      deps.watches.rebind(w.channelId, w.threadTs, ts);
+      log(`watch ${w.id}: moved out of the day thread into ${ts}`);
+      return { ...w, threadTs: ts };
+    } catch (e) {
+      log(`watch ${w.id}: could not find its day's thread: ${e instanceof Error ? e.message : String(e)}`);
+      return w;
+    }
+  };
+
+  const handBack = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void): void =>
+    // Only a day-thread row waits for its home; any other starts at once, as before.
+    deps.dayHome && isDayThread(w.threadTs) ? void homed(w).then((h) => handBackIn(h, text, onEnd)) : handBackIn(w, text, onEnd);
+
+  const handBackIn = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void): void => {
     // The turn is the point of the watch, so losing it is worth a word in
     // the thread rather than only a line in the log.
     const lost = (e: unknown): Promise<void> => {
@@ -374,7 +404,8 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     return true;
   };
 
-  const one = async (w: Watch): Promise<void> => {
+  const one = async (row: Watch): Promise<void> => {
+    const w = await homed(row);
     const now = deps.clock();
     const waited = now - w.createdAt;
 

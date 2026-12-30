@@ -303,6 +303,13 @@ export type Coordinator = {
    * DM. True when it took the message (a turn ran, or failed and said so); false when the message is for the normal bot.
    */
   chat: (m: OwnerMessage) => Promise<boolean>;
+  /**
+   * The real Slack thread for something set in the coordinator's made-up day thread (`dayThreadTs`), which is a session key and
+   * no message (bug #105): a watch homed there posted top-level in the owner's DM when it fired. The answer is today's digest
+   * message; when there is none yet (the first digest post waits out quiet hours) it is posted now, empty, and becomes the
+   * digest. Undefined for any other thread or channel, or when Slack refused the post.
+   */
+  dayHome: (channelId: string, threadTs: string) => Promise<string | undefined>;
 };
 
 const ref = (kind: string, id: string | number): string => `${kind}:${id}`;
@@ -332,7 +339,10 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   const rendered = new Map<string, string>();
 
   /** One digest message per day, edited in place; the first post waits out quiet hours. */
+  // The day's digest posted early as the home of a day-thread watch (`dayHome`); a refresh waits for it so the day gets one message.
+  let anchoring: Promise<string | undefined> | undefined;
   const refreshDigest = async (): Promise<void> => {
+    if (anchoring) await anchoring.catch(() => undefined);
     // Yesterday's too: a line held through the night is posted with its own day, not lost to the rollover.
     for (const day of [dayAt(deps.clock() - DAY_MS), today()]) {
       const lines = deps.repo.lines(day);
@@ -857,6 +867,30 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
    * do not hold it: the owner is awake if they are writing. Its closing reply is posted here, in the thread the owner wrote in,
    * signed with the name; the turn itself posts nothing.
    */
+  const dayHome = async (channelId: string, threadTs: string): Promise<string | undefined> => {
+    if (!isDayThread(threadTs) || channelId !== (await ownerDm())) return undefined;
+    const day = today();
+    const where = deps.repo.digest(day);
+    if (where?.channel === channelId) return where.ts;
+    // One post however many watches ask at once: they all wait on the same one.
+    anchoring ??= (async () => {
+      try {
+        const text = renderDigest(deps.name, day, [], deps.offsetMinutes(), deps.repo.pending().length, deps.lang);
+        const posted = await deps.slack.postDm(deps.ownerSlackId, text, deps.name);
+        if (!posted) return undefined;
+        deps.repo.setDigest(day, posted.channel, posted.ts);
+        deps.repo.addPost(posted.channel, posted.ts, "digest", deps.clock());
+        return posted.ts;
+      } finally {
+        anchoring = undefined;
+      }
+    })();
+    return anchoring.catch((e: unknown) => {
+      log(`no home for a day-thread watch: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    });
+  };
+
   const chat = async (m: OwnerMessage): Promise<boolean> => {
     if (m.userId !== deps.ownerSlackId || !m.text.trim()) return false;
     let under: CoordinatorPostKind | "name" | "called" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
@@ -941,6 +975,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     stopRearm: (dispatchId) => deps.repo.mark(STOP_REARM_MARK, dispatchId, deps.clock()),
     status,
     chat,
+    dayHome,
   };
 };
 

@@ -314,7 +314,8 @@ describe("the lapse path against the real repo", () => {
     const T0 = NOON;
     const base = { channelId: "C1", threadTs: "1.1", slackUserId: OWNER, note: "relay the PR link", check: "bun x/orca-worker-wait.ts 'ctx_w1'", everyMs: 30_000, deadlineAt: T0, createdAt: T0 };
     const a = repo.add(base, T0);
-    const b = repo.add(base, T0);
+    // Another job of the same worker: the same job twice would fold into one row (bug #105).
+    const b = repo.add({ ...base, note: "relay the usage" }, T0);
     repo.settle(a.id, "expired", T0);
     repo.settle(b.id, "expired", T0);
     const writes: string[] = [];
@@ -762,6 +763,8 @@ describe("rearmWatch: a lapsed worker watch armed again, the grant bounded by th
   test("a grant is carried inside the chain, with the lapsed watch as parent", () => {
     const { w, base } = mk();
     const old = w.add({ ...base, createdAt: T0, ...grant }, T0);
+    // Lapsed, as every watch handed to a re-arm is: one still waiting would take the re-arm in (bug #105).
+    w.settle(old.id, "expired", T0 + DAY_MS);
     const id = rearmWatch(w, old, T0 + DAY_MS);
     expect(w.get(id)).toMatchObject({ createdBy: OWNER, parentWatchId: old.id });
     expect(w.get(id)!.writeTargets).toEqual([{ channel: "C0TEAM00001" }]);
@@ -791,7 +794,9 @@ describe("rearmWatch: a lapsed worker watch armed again, the grant bounded by th
   test("a parent that already has the most grant-holding children waiting arms the new one plain", () => {
     const { w, base } = mk();
     const old = w.add({ ...base, createdAt: T0, ...grant }, T0);
-    for (let i = 0; i < 5; i++) w.add({ ...base, createdAt: T0, ...grant, parentWatchId: old.id }, T0);
+    // Five different jobs: copies of one job would fold into one child (bug #105).
+    for (let i = 0; i < 5; i++) w.add({ ...base, note: `job ${i}`, createdAt: T0, ...grant, parentWatchId: old.id }, T0);
+    w.settle(old.id, "expired", T0 + HOUR_MS);
     const id = rearmWatch(w, old, T0 + HOUR_MS);
     expect(w.get(id)).toMatchObject({ createdBy: "", writeTargets: [] });
   });
@@ -1364,5 +1369,49 @@ describe("the owner talks to the coordinator", () => {
     expect(s.repo.postKind("D1", "p1")).toBe("digest");
     expect(s.repo.postKind("D1", "b2")).toBe("blocker");
     expect(s.repo.postKind("D1", "zzz")).toBeUndefined();
+  });
+});
+
+describe("dayHome: the real thread for a watch set in the made-up day thread (bug #105)", () => {
+  const DAY = "2026-11-27";
+
+  test("the day's digest is the home when it exists, and nothing is posted", async () => {
+    const s = setup();
+    s.repo.setDigest(DAY, "D1", "d9");
+    expect(await s.coordinator.dayHome("D1", dayThreadTs(DAY))).toBe("d9");
+    expect(s.posts).toHaveLength(0);
+  });
+
+  test("no digest yet, even at night: one empty digest is posted now and becomes the day's digest", async () => {
+    const s = setup(NIGHT);
+    const home = await s.coordinator.dayHome("D1", dayThreadTs(DAY));
+    expect(home).toBe("p1");
+    expect(s.posts).toHaveLength(1);
+    expect(s.posts[0]).toMatchObject({ by: NAME });
+    expect(s.repo.digest(DAY)).toEqual({ channel: "D1", ts: "p1" });
+    expect(s.repo.postKind("D1", "p1")).toBe("digest");
+  });
+
+  test("watches asking at once share one post", async () => {
+    const s = setup();
+    const homes = await Promise.all([1, 2, 3].map(() => s.coordinator.dayHome("D1", dayThreadTs(DAY))));
+    expect(homes).toEqual(["p1", "p1", "p1"]);
+    expect(s.posts).toHaveLength(1);
+  });
+
+  test("the day's later digest lines edit the anchor instead of posting a second message", async () => {
+    const s = setup();
+    await s.coordinator.dayHome("D1", dayThreadTs(DAY));
+    journey(s, "a", 100, NOON);
+    await s.coordinator.tick();
+    expect(s.posts).toHaveLength(1);
+    expect(s.updates[0]).toMatchObject({ channel: "D1", ts: "p1" });
+  });
+
+  test("a real thread, or a channel that is not the owner's DM, has no day home", async () => {
+    const s = setup();
+    expect(await s.coordinator.dayHome("D1", "1797601019.000200")).toBeUndefined();
+    expect(await s.coordinator.dayHome("C1", dayThreadTs(DAY))).toBeUndefined();
+    expect(s.posts).toHaveLength(0);
   });
 });
