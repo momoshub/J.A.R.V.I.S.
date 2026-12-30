@@ -429,9 +429,9 @@ registers it with Orca and writes into it the host's MCP exclusions
 (every trim writes these, with a role or not): a worker inherits the environment
 Orca hands its terminal, so without it a worker would hold its coordinator's
 tickets, which die with that turn, and when the Orca app itself was started from a
-turn, that turn's owner and Slack tickets in every terminal. Start Orca from the
-Dock or Spotlight, never with a bare `open` from a turn
-(`docs/agents/orca-workers.md`). The worker's own `JARVIS_RUN_TICKET_FILE` is
+turn, that turn's owner and Slack tickets in every terminal. A person starts Orca
+from the Dock or Spotlight; a turn is refused a bare `open` on it and runs
+`"$BOT_ORCA_LAUNCH"` instead (`docs/agents/orca-workers.md`). The worker's own `JARVIS_RUN_TICKET_FILE` is
 never blanked. The prompts that start a worker say to
 run it with the role first and to start the worker in that folder.
 
@@ -1865,7 +1865,7 @@ As seeded: `owner` holds everything. `admin` is sandboxed like an `executer` (ne
 
 Only the owner runs the Claude CLI with `--dangerously-skip-permissions`. Every other role runs with `--permission-mode dontAsk` and an explicit `--allowedTools` allow-list; the code-tier list is edited on the Roles page; `SANDBOX_TOOLS` sets the default for the rest. `quick-review` is a preset that always runs full-access (and writes to the PR) for whoever may run it.
 
-**Orca is a grant, and the owner's as seeded.** An Orca worker runs with full permissions on the host Mac, so a role that could start one would step out of its own sandbox. `Bash(orca:*)` (and the installed paths, `ORCA_DENY` in `src/domain/toolPolicy.ts`) is in `--disallowedTools` for every role without `tools:orca`, because an allow-list never refuses - only a denial does. An `executer` still gets a code job done inside its own sandboxed process (clone, edit, commit, push a branch, open the PR) and fans out with the `Agent`/`Task` tool, which is in its tool list in code so the dashboard list cannot drop it. The prompt is role-aware: a role without `tools:orca` is told to use the Agent tool for background work, and to use an Agent for the self-fix reviewer. The denial matches the command as typed, so `bash -c "orca ..."` is not caught.
+**Orca is a grant, and the owner's as seeded.** An Orca worker runs with full permissions on the host Mac, so a role that could start one would step out of its own sandbox. `Bash(orca:*)` (and the installed paths, `ORCA_DENY` in `src/domain/toolPolicy.ts`) is in `--disallowedTools` for every role without `tools:orca`, because an allow-list never refuses - only a denial does. An `executer` still gets a code job done inside its own sandboxed process (clone, edit, commit, push a branch, open the PR) and fans out with the `Agent`/`Task` tool, which is in its tool list in code so the dashboard list cannot drop it. The prompt is role-aware: a role without `tools:orca` is told to use the Agent tool for background work, and to use an Agent for the self-fix reviewer. The denial matches the command as typed, so `bash -c "orca ..."` is not caught. Starting the Orca **app** is a different denial, held by every role including the owner (`ORCA_APP_LAUNCH_DENY`): every worker inherits the app's environment, so an app a turn opened would hand that turn's tickets to each worker. A turn that has to start it quits it and runs `"$BOT_ORCA_LAUNCH"` (`bin/orca-clean-launch.sh`), which starts it with no turn environment.
 
 **Extra denied tools**: each role can also carry CLI tool patterns (`Bash(rm:*)`) it is refused whatever it is granted (`role denytools`, or the Roles page). `owner` is never restricted.
 

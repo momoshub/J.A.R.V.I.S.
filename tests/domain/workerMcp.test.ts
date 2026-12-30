@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   mergeDeniedServers,
+  ORCA_LAUNCH_ENV,
+  ORCA_LAUNCH_RULE,
   orcaRepoPaths,
   parseDenyList,
   WORKER_CHECKOUT_TRIM_RULE,
@@ -115,5 +117,19 @@ describe("WORKER_CHECKOUT_TRIM_RULE", () => {
     expect(WORKER_CHECKOUT_TRIM_RULE).toContain("before the launch, never after");
     expect(WORKER_CHECKOUT_TRIM_RULE).toContain("`--worktree new-child`");
     expect(WORKER_CHECKOUT_TRIM_RULE).toContain("`worktree create --agent`");
+  });
+});
+
+describe("ORCA_LAUNCH_RULE", () => {
+  test("every worker-start prompt bans starting Orca from a turn and names the clean launcher (bug #108)", () => {
+    expect(ORCA_LAUNCH_RULE).toContain(`"$${ORCA_LAUNCH_ENV}"`);
+    expect(ORCA_LAUNCH_RULE).toContain("inside a script you run");
+    expect(ORCA_LAUNCH_RULE).toContain("quit it");
+    for (const rule of [WORKER_MCP_TRIM_RULE, WORKER_CHECKOUT_TRIM_RULE]) expect(rule).toContain(ORCA_LAUNCH_RULE);
+  });
+
+  test("the trim of a checkout says it blanks the turn tickets even with no exclusion", () => {
+    expect(WORKER_CHECKOUT_TRIM_RULE).toContain("still blanks the turn tickets");
+    expect(WORKER_CHECKOUT_TRIM_RULE).not.toContain("does nothing");
   });
 });

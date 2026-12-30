@@ -75,7 +75,7 @@ import { createMcpToolsPort } from "./infrastructure/mcp/approvals.ts";
 import { DEFAULT_MCP_SCHEMA_CACHE_DIR } from "./infrastructure/llm/mcpConfig.ts";
 import { modelKey, SETTING_KEYS } from "./infrastructure/db/settingsRepo.ts";
 import { agentModelEnv, agentModelsOf, builtinAgentOverrides } from "./domain/agentModels.ts";
-import { workerMcpEnv } from "./domain/workerMcp.ts";
+import { ORCA_LAUNCH_ENV, workerMcpEnv } from "./domain/workerMcp.ts";
 import { parseRoleMcpDeny } from "./domain/workerRoles.ts";
 import { loadBotProfile } from "./application/botProfile.ts";
 import { seedOwner } from "./infrastructure/db/seed.ts";
@@ -517,6 +517,8 @@ const main = async () => {
       JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
       // The servers kept out of Orca workers and the helper the worker-start prompts run first.
       ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
+      // The one way a turn starts the Orca app: with no turn environment, so no worker inherits this turn's tickets.
+      [ORCA_LAUNCH_ENV]: join(import.meta.dir, "..", "bin", "orca-clean-launch.sh"),
     };
   };
   // A turn's environment is the bot's without its secrets. Names only, never values.
