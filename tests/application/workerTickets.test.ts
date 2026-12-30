@@ -141,6 +141,34 @@ describe("revokeOnWorkerEnd (the watcher's onFired)", () => {
     expect(revokeOnWorkerEnd(tickets, "")(watch, "orca worker ctx_w1 finished: x")).toBe(0);
     expect(tickets.redeem(token, call).ok).toBe(true);
   });
+
+  test("several plain tickets on one dispatch: a later bind keeps the earlier ones, a wait for input keeps all, the end revokes all (bug #107)", () => {
+    const { t, tickets, token, id, mint } = setup();
+    expect(tickets.bind(id, "U0ADMIN0001", "ctx_w1")).toEqual({ ok: true });
+    t.now += 20 * 60_000;
+    const second = mint({ ...grant, repo: "o/other" });
+    const third = mint(grant);
+    expect(tickets.bind(second.id, "U0ADMIN0001", "ctx_w1")).toEqual({ ok: true });
+    expect(tickets.bind(third.id, "U0ADMIN0001", "ctx_w1")).toEqual({ ok: true });
+    expect(tickets.redeem(token, call).ok).toBe(true);
+    expect(tickets.redeem(second.token, { action: "pr-create", repo: "o/other" }).ok).toBe(true);
+    expect(tickets.redeem(third.token, call).ok).toBe(true);
+
+    // ask/reply: the watch fires `waiting` twice, the tickets live on
+    for (let i = 0; i < 2; i++) expect(revokeOnWorkerEnd(tickets, helper)(watch, "orca worker ctx_w1 waiting: input")).toBe(0);
+    expect(tickets.redeem(token, call).ok).toBe(true);
+    expect(tickets.redeem(third.token, call).ok).toBe(true);
+
+    expect(revokeOnWorkerEnd(tickets, helper)(watch, "orca worker ctx_w1 finished: outcome failed")).toBe(3);
+    for (const tk of [token, third.token]) expect(tickets.redeem(tk, call)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.redeem(second.token, { action: "pr-create", repo: "o/other" })).toMatchObject({ ok: false, reason: "revoked" });
+  });
+
+  test("a stalled worker (stopped by the estimation watch) loses its tickets too", () => {
+    const { tickets, token } = live();
+    expect(revokeOnWorkerEnd(tickets, helper)(watch, "orca worker ctx_w1 stalled: stopped")).toBe(1);
+    expect(tickets.redeem(token, call)).toMatchObject({ ok: false, reason: "revoked" });
+  });
 });
 
 describe("persistence and ending", () => {
