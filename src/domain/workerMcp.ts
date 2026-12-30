@@ -52,7 +52,7 @@ export const WORKER_MCP_TRIM_RULE = `Workers run in their own folder, never in \
  * Fanout gives each worker its own checkout of the repository instead, so the exclusion goes
  * into that checkout (excluded from git there) rather than into the worker home.
  */
-export const WORKER_CHECKOUT_TRIM_RULE = `Before the worker starts, run \`"$${WORKER_MCP_TRIM_ENV}" <worktree path>\`: it writes the host's MCP exclusions into that checkout's \`${WORKER_SETTINGS_PATH}\` (kept out of git), which a session reads only when it starts, so it must come before the launch, never after. It does nothing when the host excludes none. Never start a worker in a new worktree in one step (\`--worktree new-child\`, \`worktree create --agent\`): the agent would be running before the file exists`;
+export const WORKER_CHECKOUT_TRIM_RULE = `Before the worker starts, run \`"$${WORKER_MCP_TRIM_ENV}" <worktree path>\`: it writes the host's MCP exclusions into that checkout's \`${WORKER_SETTINGS_PATH}\` (kept out of git), which a session reads only when it starts, so it must come before the launch, never after. With no exclusion it still blanks the turn tickets the worker would inherit, so run it every time. Never start a worker in a new worktree in one step (\`--worktree new-child\`, \`worktree create --agent\`): the agent would be running before the file exists`;
 
 /** Server names from a comma list, trimmed, without blanks or repeats. */
 export const parseDenyList = (raw: string | undefined): string[] => [

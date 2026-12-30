@@ -23,13 +23,19 @@
  * takes away the capabilities a role never needs, it is not a sandbox (the
  * credentials a shell can read are a separate boundary).
  *
- * The same file also blanks the coordinator's turn ticket (`env`, `WORKER_BLANKED_ENV`):
- * Orca starts a worker with the environment of the shell that ran `worker-start`, so
- * without it every worker inherited a `JARVIS_RUN_TICKET` that dies with that turn, and
- * the GitHub App helpers used it instead of the worker's own `JARVIS_RUN_TICKET_FILE`
- * (bug #106). A settings `env` value overrides the inherited one for the session and its
- * shells (checked on Claude Code: an inherited value reads as empty under `""`).
+ * The same file also blanks every turn ticket and the owner's id (`env`, `WORKER_BLANKED_ENV`):
+ * a worker inherits the environment Orca hands its terminal, which holds a bot turn's tickets
+ * whenever they reached Orca (the coordinator's shell, or the Orca app itself when a turn
+ * relaunched it: then every terminal of that app carries that turn's tickets, bug #108).
+ * Without it every worker inherited a `JARVIS_RUN_TICKET` that dies with that turn, and the
+ * GitHub App helpers used it instead of the worker's own `JARVIS_RUN_TICKET_FILE` (bug #106),
+ * and the owner ticket and the Slack ticket (bug #108). A settings `env` value overrides the
+ * inherited one for the session and its shells (checked on Claude Code: an inherited value reads
+ * as empty under `""`); it does not change the environment of the terminal process that started
+ * the session, which only a launch outside any turn keeps clean (docs/agents/orca-workers.md).
  */
+
+import { OWNER_IDENTITY_ENV, TURN_TICKET_ENV } from "./turnEnv.ts";
 
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -40,11 +46,12 @@ export type WorkerRole = (typeof WORKER_ROLES)[number];
 export const isWorkerRole = (v: unknown): v is WorkerRole => typeof v === "string" && (WORKER_ROLES as readonly string[]).includes(v);
 
 /**
- * Variables a worker session must not inherit from the coordinator's shell, set to empty in
- * its role home's settings `env`: the turn ticket belongs to the coordinator's turn and ends with
- * it, and a worker acts as the GitHub App only with its own ticket file.
+ * Variables a worker session must not inherit, set to empty in its folder's settings `env`: the
+ * tickets belong to the turn that minted them and end with it, a worker acts as the GitHub App
+ * only with its own ticket file (`JARVIS_RUN_TICKET_FILE`, never blanked: the worker exports it
+ * from its brief), and it never needs the owner's id.
  */
-export const WORKER_BLANKED_ENV: readonly string[] = ["JARVIS_RUN_TICKET"];
+export const WORKER_BLANKED_ENV: readonly string[] = [...TURN_TICKET_ENV, ...OWNER_IDENTITY_ENV];
 
 /** Env var a turn carries with the per-role MCP exclusions (`reviewer=a,b;verifier=c`). */
 export const WORKER_ROLE_MCP_DENY_ENV = "BOT_WORKER_ROLE_MCP_DENY";
@@ -291,6 +298,37 @@ export const roleMcpDeny = (all: readonly string[], raw: string | undefined, rol
 
 export type ProfileResult = { ok: true; text: string; changed: boolean } | { ok: false; error: string };
 
+/** `env` (a settings file's, or nothing) with each `WORKER_BLANKED_ENV` name set to "" and its other entries kept. */
+const blankedEnv = (env: Record<string, unknown> | undefined): Record<string, unknown> => ({
+  ...env,
+  ...Object.fromEntries(WORKER_BLANKED_ENV.map((name) => [name, ""])),
+});
+
+/**
+ * `existing` (the text of any worker folder's settings file, or nothing) with each `WORKER_BLANKED_ENV`
+ * name set to "" in its `env`. The no-role trim (the shared worker home, a fanout checkout) writes this
+ * even when the host excludes no MCP server; a role home gets it through `applyRoleProfile`.
+ */
+export const applyWorkerEnv = (existing: string | undefined): ProfileResult => {
+  let settings: Record<string, unknown> = {};
+  if (existing !== undefined && existing.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(existing);
+    } catch {
+      return { ok: false, error: "the settings file is not valid JSON; fix or remove it by hand" };
+    }
+    const record = asRecord(parsed);
+    if (!record) return { ok: false, error: "the settings file is not a JSON object; fix or remove it by hand" };
+    settings = record;
+  }
+  if (settings.env !== undefined && !asRecord(settings.env)) {
+    return { ok: false, error: "`env` in the settings file is not an object; fix it by hand" };
+  }
+  const text = `${JSON.stringify({ ...settings, env: blankedEnv(asRecord(settings.env)) }, null, 2)}\n`;
+  return { ok: true, text, changed: text !== existing };
+};
+
 /**
  * `existing` (the text of a role home's settings file, or nothing) with the role's
  * `permissions.allow` and `permissions.deny` set. A role home belongs to the helper, so the two lists
@@ -321,10 +359,9 @@ export const applyRoleProfile = (existing: string | undefined, role: WorkerRole,
   }
   const profile = ROLE_PROFILES[role];
   const run = role === "verifier" && paths ? promptRunRules(paths) : { allow: [], deny: [] };
-  const blanked = Object.fromEntries(WORKER_BLANKED_ENV.map((name) => [name, ""]));
   const next = {
     ...settings,
-    env: { ...asRecord(env), ...blanked },
+    env: blankedEnv(asRecord(env)),
     permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] },
   };
   const text = `${JSON.stringify(next, null, 2)}\n`;

@@ -397,8 +397,9 @@ the stdio servers, the same file written after the session started changes
 nothing). So the bot's prompts for starting a worker (the owner's Orca rules,
 the reviewer worker) say to run `bin/worker-mcp-trim.ts` first, which
 merges the names into that file (other settings in it stay, a file it cannot
-parse is left alone, running it twice is the same as once). It does nothing to
-the file when the list is empty. The helper, the names and the folder reach a
+parse is left alone, running it twice is the same as once). With the list empty
+it excludes no server but still sets every turn ticket and the owner's id to
+empty in the file's `env` (see the next section). The helper, the names and the folder reach a
 turn as `BOT_WORKER_MCP_TRIM`, `BOT_WORKER_MCP_DENY` and `BOT_WORKER_HOME`.
 
 That file belongs to the folder, so workers do not start in a folder you work
@@ -422,10 +423,16 @@ the same time, so each role has a folder of its own, `$BOT_WORKER_HOME-<role>`
 (next to `WORKER_HOME_DIR`). `bin/worker-mcp-trim.ts --role <role>` creates it,
 registers it with Orca and writes into it the host's MCP exclusions
 (`WORKER_MCP_DENY`, plus `WORKER_ROLE_MCP_DENY` for that role) and the role's
-`permissions.allow` / `permissions.deny`, plus `env` with `JARVIS_RUN_TICKET`
-set to empty: Orca starts a worker with the environment of the shell that ran
-`worker-start`, so without it a worker would inherit its coordinator's turn ticket,
-which dies with that turn. The prompts that start a worker say to
+`permissions.allow` / `permissions.deny`, plus `env` with every turn ticket
+(`JARVIS_RUN_TICKET`, `JARVIS_SLACK_TICKET`, `JARVIS_SLACK_API_URL`,
+`JARVIS_OWNER_TICKET`, `JARVIS_OWNER_API_URL`) and `OWNER_SLACK_ID` set to empty
+(every trim writes these, with a role or not): a worker inherits the environment
+Orca hands its terminal, so without it a worker would hold its coordinator's
+tickets, which die with that turn, and when the Orca app itself was started from a
+turn, that turn's owner and Slack tickets in every terminal. Start Orca from the
+Dock or Spotlight, never with a bare `open` from a turn
+(`docs/agents/orca-workers.md`). The worker's own `JARVIS_RUN_TICKET_FILE` is
+never blanked. The prompts that start a worker say to
 run it with the role first and to start the worker in that folder.
 
 | Role | Cannot | Can |

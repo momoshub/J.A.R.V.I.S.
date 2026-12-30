@@ -33,7 +33,7 @@ import type { ToolPolicy } from "../../domain/toolPolicy.ts";
 import { claudeAuthError } from "../../domain/threadSession.ts";
 import { runsOrcaWorkerStart } from "../../domain/threadBackground.ts";
 import { isNoiseTool, redactPaths, redactSecrets } from "../../domain/toolVisibility.ts";
-import { scrubSecretEnv } from "../../domain/turnEnv.ts";
+import { clearedTicketEnv, scrubSecretEnv } from "../../domain/turnEnv.ts";
 import { containerRunArgs, containerTurnEnv, safeStateKey, turnMounts, turnSandboxFor } from "../../domain/turnSandbox.ts";
 import { TURN_NAME_PREFIX, worktreeOf, type ContainerRuntime } from "../system/containerRuntime.ts";
 import { PIPE_RELEASE_MS, releasable, stopProcess, trackGroup } from "./killTree.ts";
@@ -650,17 +650,18 @@ const spawnClaude = (
   // The environment the turn would have had: in the container only an allow-list of it crosses.
   const turnEnvFull: Record<string, string | undefined> = {
     ...hostLoginEnv(useHostLogin, config.envPassthrough, !!ownerTicket),
+    // A ticket is never borrowed from the parent (a turn, or a shell that inherited one): the spawn holds only what it is given below (bug #108).
+    ...clearedTicketEnv(),
     ...autocompactWindowEnv(config.autocompactTokens),
     ...extraEnv,
     // A turn's proxy standing is its ticket (and its role), never a bare session: the wrapper must not mint one.
     ...(config.seatbelt ? { JARVIS_CLAUDE_BIN: config.binPath ?? "claude", SEATBELT_NO_SESSION: "1" } : {}),
     // What the `mcp` code-mode CLI needs to hold a call to the turn's role (full access, disallowed servers).
     ...turnMcpEnv({ skipPermissions: skipsPermissions(config, policy), disallowedTools: turnPolicy?.disallowedTools }),
-    // undefined removes one inherited from a parent turn: an owner ticket is never borrowed
+    // undefined removes one a caller's env set: the owner and Slack tickets (and the owner URL) come only from this spawn
     JARVIS_OWNER_TICKET: ownerTicket?.token,
-    ...(ownerTicket && config.ownerApiUrl ? { JARVIS_OWNER_API_URL: config.ownerApiUrl } : {}),
+    JARVIS_OWNER_API_URL: ownerTicket ? config.ownerApiUrl : undefined,
     ...(runTicket ? { JARVIS_RUN_TICKET: runTicket } : {}),
-    // undefined removes one inherited from a parent turn: a ticket is never borrowed
     JARVIS_SLACK_TICKET: slackTicket?.token,
     BOT_SESSION_ID: session?.id,
   };

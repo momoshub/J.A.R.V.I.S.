@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyRoleProfile,
+  applyWorkerEnv,
   isWorkerRole,
   parseRoleMcpDeny,
   profileOf,
@@ -10,6 +11,7 @@ import {
   WORKER_BLANKED_ENV,
   WORKER_ROLES,
 } from "../../src/domain/workerRoles.ts";
+import { OWNER_IDENTITY_ENV, TURN_TICKET_ENV } from "../../src/domain/turnEnv.ts";
 
 describe("role profiles", () => {
   test("every role has one and the roles are the four the guides name", () => {
@@ -261,15 +263,45 @@ describe("applyRoleProfile", () => {
     expect(applyRoleProfile('{"env":[]}', "writer").ok).toBe(false);
   });
 
-  test("every role home blanks the coordinator's turn ticket and keeps the file's other env (bug #106)", () => {
-    expect(WORKER_BLANKED_ENV).toContain("JARVIS_RUN_TICKET");
+  // A worker's terminal may hold a bot turn's tickets (bug #106: the run ticket; bug #108: the owner and Slack tickets
+  // too, when the Orca app itself was started from a turn). Its own ticket file is the one it keeps.
+  const INHERITED = {
+    JARVIS_RUN_TICKET: "stale",
+    JARVIS_OWNER_TICKET: "jvow_stale",
+    JARVIS_OWNER_API_URL: "http://127.0.0.1:1/api/owner-ticket",
+    JARVIS_SLACK_TICKET: "jvsl_stale",
+    JARVIS_SLACK_API_URL: "http://127.0.0.1:1/api/slack",
+    OWNER_SLACK_ID: "U0OWNER0001",
+  };
+  const BLANK = Object.fromEntries(Object.keys(INHERITED).map((name) => [name, ""]));
+
+  test("the blank list covers every turn ticket and the owner's id, never the worker's own ticket file (bug #108)", () => {
+    expect([...WORKER_BLANKED_ENV].sort()).toEqual([...TURN_TICKET_ENV, ...OWNER_IDENTITY_ENV].sort());
+    for (const name of Object.keys(INHERITED)) expect(WORKER_BLANKED_ENV).toContain(name);
+    expect(WORKER_BLANKED_ENV).not.toContain("JARVIS_RUN_TICKET_FILE");
+  });
+
+  test("every role home blanks the inherited tickets and keeps the file's other env (bugs #106, #108)", () => {
     for (const role of WORKER_ROLES) {
-      const r = applyRoleProfile(JSON.stringify({ env: { KEEP: "1", JARVIS_RUN_TICKET: "stale" } }), role);
+      const r = applyRoleProfile(JSON.stringify({ env: { KEEP: "1", JARVIS_RUN_TICKET_FILE: "/own", ...INHERITED } }), role);
       if (!r.ok) throw new Error(r.error);
-      expect(JSON.parse(r.text).env).toEqual({ KEEP: "1", JARVIS_RUN_TICKET: "" });
+      expect(JSON.parse(r.text).env).toEqual({ KEEP: "1", JARVIS_RUN_TICKET_FILE: "/own", ...BLANK });
     }
     const fresh = applyRoleProfile(undefined, "writer");
-    expect(fresh.ok && JSON.parse(fresh.text).env).toEqual({ JARVIS_RUN_TICKET: "" });
+    expect(fresh.ok && JSON.parse(fresh.text).env).toEqual(BLANK);
+  });
+
+  test("a folder with no role (shared home, fanout checkout) gets the same blanks and keeps the rest (bug #108)", () => {
+    const r = applyWorkerEnv(JSON.stringify({ deniedMcpServers: [{ serverName: "x" }], env: { KEEP: "1", ...INHERITED } }));
+    if (!r.ok) throw new Error(r.error);
+    expect(JSON.parse(r.text)).toEqual({ deniedMcpServers: [{ serverName: "x" }], env: { KEEP: "1", ...BLANK } });
+    const again = applyWorkerEnv(r.text);
+    expect(again.ok && again.changed).toBe(false);
+    const fresh = applyWorkerEnv(undefined);
+    expect(fresh.ok && JSON.parse(fresh.text)).toEqual({ env: BLANK });
+    expect(applyWorkerEnv("{nope").ok).toBe(false);
+    expect(applyWorkerEnv("[]").ok).toBe(false);
+    expect(applyWorkerEnv('{"env":[]}').ok).toBe(false);
   });
 });
 
