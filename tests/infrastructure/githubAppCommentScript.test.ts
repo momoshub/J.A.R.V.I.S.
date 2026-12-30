@@ -12,10 +12,11 @@ const run = async (args: string[], env: Record<string, string>) => {
       cmd: ["bash", SCRIPT, ...args],
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, GITHUB_APP_COMMENT_URL: `http://127.0.0.1:${server.port}/c`, ...env },
+      // No ticket file from the shell running the tests (a worker exports one): it would win over JARVIS_RUN_TICKET.
+      env: { ...process.env, GITHUB_APP_COMMENT_URL: `http://127.0.0.1:${server.port}/c`, JARVIS_RUN_TICKET_FILE: "", ...env },
     });
-    const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    return { stdout, code };
+    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { stdout, stderr, code };
   } finally {
     server.stop(true);
   }
@@ -71,6 +72,21 @@ describe("github-app-comment.sh", () => {
     } finally {
       server.stop(true);
     }
+  });
+
+  test("the worker's ticket file wins over JARVIS_RUN_TICKET; a named file it cannot read is exit 3, no fall back (bug #106)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gh-comment-"));
+    const body = join(dir, "body.md");
+    writeFileSync(body, "hi");
+    const ticketFile = join(dir, "ticket");
+    writeFileSync(ticketFile, "jvwk_fromfile\n");
+    const both = await run(["acme/api", "7", body], { JARVIS_RUN_TICKET: "t".repeat(32), JARVIS_RUN_TICKET_FILE: ticketFile });
+    expect(both.code).toBe(0);
+    expect(JSON.parse(both.stdout)).toMatchObject({ ticket: "jvwk_fromfile" });
+    const unreadable = await run(["acme/api", "7", body], { JARVIS_RUN_TICKET: "t".repeat(32), JARVIS_RUN_TICKET_FILE: join(dir, "missing") });
+    expect(unreadable.code).toBe(3);
+    expect(unreadable.stdout).toBe("");
+    expect(unreadable.stderr).toContain("JARVIS_RUN_TICKET_FILE is set but holds no readable ticket");
   });
 
   test("refuses without a ticket", async () => {

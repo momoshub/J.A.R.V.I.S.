@@ -15,7 +15,8 @@ const run = async (args: string[], env: Record<string, string> = { JARVIS_RUN_TI
       cmd: ["bash", SCRIPT, ...args],
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, GITHUB_APP_ACTION_URL: `http://127.0.0.1:${server.port}/a`, ...env },
+      // No ticket file from the shell running the tests (a worker exports one): it would win over JARVIS_RUN_TICKET.
+      env: { ...process.env, GITHUB_APP_ACTION_URL: `http://127.0.0.1:${server.port}/a`, JARVIS_RUN_TICKET_FILE: "", ...env },
     });
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     return { stdout, stderr, code, json: () => JSON.parse(stdout) as Record<string, unknown> };
@@ -110,6 +111,25 @@ describe("github-app.sh", () => {
     expect(r.json()).toMatchObject({ ticket: "jvwk_fromfile", action: "comment" });
     const none = await run(["comment", "o/r", "5", file("hi")], { JARVIS_RUN_TICKET: "", JARVIS_RUN_TICKET_FILE: "/nonexistent/x" });
     expect(none.code).toBe(3);
+  }, SLOW);
+
+  test("the ticket file wins over JARVIS_RUN_TICKET: a worker inherits its coordinator's turn ticket, which dies with that turn (bug #106)", async () => {
+    const f = file("jvwk_fromfile\n");
+    const both = await run(["comment", "o/r", "5", file("hi")], { JARVIS_RUN_TICKET: TICKET, JARVIS_RUN_TICKET_FILE: f });
+    expect(both.json()).toMatchObject({ ticket: "jvwk_fromfile" });
+    // The turn's own ticket still works when no file is named.
+    const envOnly = await run(["comment", "o/r", "5", file("hi")], { JARVIS_RUN_TICKET: TICKET });
+    expect(envOnly.json()).toMatchObject({ ticket: TICKET });
+  }, SLOW);
+
+  test("a ticket file that is named but unreadable or empty is exit 3 that names it, never a fall back to JARVIS_RUN_TICKET", async () => {
+    for (const named of ["/nonexistent/x", file(""), file("\n")]) {
+      const r = await run(["comment", "o/r", "5", file("hi")], { JARVIS_RUN_TICKET: TICKET, JARVIS_RUN_TICKET_FILE: named });
+      expect(r.code).toBe(3);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toContain(`JARVIS_RUN_TICKET_FILE is set but holds no readable ticket (${named})`);
+      expect(r.stderr).not.toContain(TICKET);
+    }
   }, SLOW);
 
   test("comment --sha carries the head sha a role ticket's verdict judged; a missing body file or a bad flag is exit 2, no stack trace", async () => {

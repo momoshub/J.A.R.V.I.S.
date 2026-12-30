@@ -22,6 +22,13 @@
  * redirect (`> file`) or a GraphQL mutation read from a file is not caught: this
  * takes away the capabilities a role never needs, it is not a sandbox (the
  * credentials a shell can read are a separate boundary).
+ *
+ * The same file also blanks the coordinator's turn ticket (`env`, `WORKER_BLANKED_ENV`):
+ * Orca starts a worker with the environment of the shell that ran `worker-start`, so
+ * without it every worker inherited a `JARVIS_RUN_TICKET` that dies with that turn, and
+ * the GitHub App helpers used it instead of the worker's own `JARVIS_RUN_TICKET_FILE`
+ * (bug #106). A settings `env` value overrides the inherited one for the session and its
+ * shells (checked on Claude Code: an inherited value reads as empty under `""`).
  */
 
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
@@ -31,6 +38,13 @@ export const WORKER_ROLES = ["writer", "reviewer", "verifier", "investigator"] a
 export type WorkerRole = (typeof WORKER_ROLES)[number];
 
 export const isWorkerRole = (v: unknown): v is WorkerRole => typeof v === "string" && (WORKER_ROLES as readonly string[]).includes(v);
+
+/**
+ * Variables a worker session must not inherit from the coordinator's shell, set to empty in
+ * its role home's settings `env`: the turn ticket belongs to the coordinator's turn and ends with
+ * it, and a worker acts as the GitHub App only with its own ticket file.
+ */
+export const WORKER_BLANKED_ENV: readonly string[] = ["JARVIS_RUN_TICKET"];
 
 /** Env var a turn carries with the per-role MCP exclusions (`reviewer=a,b;verifier=c`). */
 export const WORKER_ROLE_MCP_DENY_ENV = "BOT_WORKER_ROLE_MCP_DENY";
@@ -281,6 +295,7 @@ export type ProfileResult = { ok: true; text: string; changed: boolean } | { ok:
  * `existing` (the text of a role home's settings file, or nothing) with the role's
  * `permissions.allow` and `permissions.deny` set. A role home belongs to the helper, so the two lists
  * are replaced, not merged: a profile that lost a rule loses it in the folder too.
+ * `env` keeps its other entries and gets each `WORKER_BLANKED_ENV` name set to "".
  * Everything else in the file stays; a file that is not a settings object is refused.
  */
 export const applyRoleProfile = (existing: string | undefined, role: WorkerRole, paths?: PromptRunPaths): ProfileResult => {
@@ -300,9 +315,18 @@ export const applyRoleProfile = (existing: string | undefined, role: WorkerRole,
   if (permissions !== undefined && !asRecord(permissions)) {
     return { ok: false, error: "`permissions` in the settings file is not an object; fix it by hand" };
   }
+  const env = settings.env;
+  if (env !== undefined && !asRecord(env)) {
+    return { ok: false, error: "`env` in the settings file is not an object; fix it by hand" };
+  }
   const profile = ROLE_PROFILES[role];
   const run = role === "verifier" && paths ? promptRunRules(paths) : { allow: [], deny: [] };
-  const next = { ...settings, permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] } };
+  const blanked = Object.fromEntries(WORKER_BLANKED_ENV.map((name) => [name, ""]));
+  const next = {
+    ...settings,
+    env: { ...asRecord(env), ...blanked },
+    permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] },
+  };
   const text = `${JSON.stringify(next, null, 2)}\n`;
   return { ok: true, text, changed: text !== existing };
 };
