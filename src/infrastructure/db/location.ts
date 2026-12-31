@@ -8,7 +8,7 @@
  *
  * Nothing here ever deletes or overwrites a database that holds tables.
  */
-import { Database } from "bun:sqlite";
+import { openSqlite } from "./connection.ts";
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -61,7 +61,8 @@ export const snapshotDatabase = (src: string, dest: string): void => {
 };
 
 const vacuumInto = (src: string, out: string, readonly: boolean): void => {
-  const db = readonly ? new Database(src, { readonly: true }) : new Database(src);
+  // The writable branch only ever opens a private scratch copy.
+  const db = openSqlite(src, { readonly, create: false });
   try {
     db.run(`VACUUM INTO '${out.replaceAll("'", "''")}'`);
   } finally {
@@ -89,7 +90,8 @@ const CHECKOUT_ROOT = resolve(import.meta.dir, "..", "..", "..");
 
 /** Does the database file hold at least one table? Throws if it is not a database at all. */
 const hasTables = (path: string): boolean => {
-  const db = new Database(path);
+  // No journal change: this runs on the adopt source, which is only ever read.
+  const db = openSqlite(path, { create: false, journal: false });
   try {
     const row = db.query<{ n: number }, []>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get();
     return (row?.n ?? 0) > 0;

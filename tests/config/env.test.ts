@@ -303,3 +303,20 @@ describe("loadConfig: the voice rules fixed in code (STYLE_FIX_RULES)", () => {
     expect(() => loadConfig({ ...base, STYLE_FIX_RULES: "capital,semicolon" })).toThrow("STYLE_FIX_RULES");
   });
 });
+
+describe("loadConfig: inbox upkeep", () => {
+  test("safe defaults: two days of finished rows, hourly, 2048 pages per pass, convert under 64 MB", () => {
+    expect(loadConfig(base).inboxUpkeep).toEqual({
+      keepFinishedMs: 48 * 60 * 60_000,
+      maintainEveryMs: 60 * 60_000,
+      vacuumPages: 2048,
+      vacuumConvertMaxBytes: 64 * 1024 * 1024,
+    });
+  });
+  test("can be set, and nonsense is refused", () => {
+    const c = loadConfig({ ...base, INBOX_KEEP_FINISHED_HOURS: "6", INBOX_MAINTAIN_EVERY_MIN: "15", INBOX_VACUUM_PAGES: "100", INBOX_VACUUM_CONVERT_MAX_MB: "0" });
+    expect(c.inboxUpkeep).toEqual({ keepFinishedMs: 6 * 60 * 60_000, maintainEveryMs: 15 * 60_000, vacuumPages: 100, vacuumConvertMaxBytes: 0 });
+    expect(() => loadConfig({ ...base, INBOX_KEEP_FINISHED_HOURS: "0" })).toThrow("INBOX_KEEP_FINISHED_HOURS");
+    expect(() => loadConfig({ ...base, INBOX_VACUUM_PAGES: "-1" })).toThrow("INBOX_VACUUM_PAGES");
+  });
+});

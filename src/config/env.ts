@@ -72,6 +72,16 @@ const schema = z
     // The gateway's queue. Its own file: two processes write it. Keep it OUTSIDE
     // the git checkout like the databases (`~/` works), e.g. ~/.jarvis/data/inbox.db.
     INBOX_DATABASE_PATH: z.string().default("data/inbox.db"),
+    // Inbox upkeep, run by the bot (never the gateway): finished rows are deleted
+    // this many hours after they finished (pending and running rows never are),
+    // then at most INBOX_VACUUM_PAGES free pages go back to the filesystem per
+    // pass, and the WAL gets a passive checkpoint. A file made before this switches
+    // to incremental vacuum with ONE full VACUUM, only once its live data is under
+    // INBOX_VACUUM_CONVERT_MAX_MB, so that VACUUM stays short.
+    INBOX_KEEP_FINISHED_HOURS: z.coerce.number().positive().default(48),
+    INBOX_MAINTAIN_EVERY_MIN: z.coerce.number().positive().default(60),
+    INBOX_VACUUM_PAGES: z.coerce.number().int().positive().max(1_000_000).default(2048),
+    INBOX_VACUUM_CONVERT_MAX_MB: z.coerce.number().int().min(0).max(4096).default(64),
 
     // Bot identity defaults. These only bootstrap a fresh database; once set, the
     // dashboard-managed DB settings take precedence, so the code stays generic.
@@ -418,6 +428,8 @@ export type AppConfig = {
   slackStreamUpdates: boolean;
   slackTransport: "socket" | "inbox";
   inboxDatabasePath: string;
+  /** Inbox upkeep (INBOX_KEEP_FINISHED_HOURS, INBOX_MAINTAIN_EVERY_MIN, INBOX_VACUUM_*). */
+  inboxUpkeep: { keepFinishedMs: number; maintainEveryMs: number; vacuumPages: number; vacuumConvertMaxBytes: number };
   botName: string;
   botThinkingLabels: readonly string[];
   commandPrefix: string;
@@ -540,6 +552,12 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     slackStreamUpdates: env.SLACK_STREAM_UPDATES,
     slackTransport: env.SLACK_TRANSPORT,
     inboxDatabasePath: env.INBOX_DATABASE_PATH,
+    inboxUpkeep: {
+      keepFinishedMs: env.INBOX_KEEP_FINISHED_HOURS * 60 * 60_000,
+      maintainEveryMs: env.INBOX_MAINTAIN_EVERY_MIN * 60_000,
+      vacuumPages: env.INBOX_VACUUM_PAGES,
+      vacuumConvertMaxBytes: env.INBOX_VACUUM_CONVERT_MAX_MB * 1024 * 1024,
+    },
     botName: env.BOT_NAME,
     botThinkingLabels: parseThinkingLabels(env.BOT_THINKING_LABEL, /\|/),
     commandPrefix: env.COMMAND_PREFIX,

@@ -6,10 +6,15 @@
  * main databases (`INBOX_DATABASE_PATH`, `~/` works). WAL lets the gateway write while the bot reads, and the
  * schema is created idempotently by whichever process opens it first - there
  * is no migration ladder, so keep this table boring and additive.
+ *
+ * Writers: the gateway (`enqueue`, `heartbeat`) and the bot (everything else,
+ * `maintain` included - the bot is the one maintainer). Connections come from
+ * `openSqlite` (busy timeout, WAL, incremental auto-vacuum on a new file).
  */
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { openSqlite } from "../db/connection.ts";
 import { resolveDbPath } from "../db/location.ts";
 import {
   dedupeKeyOf,
@@ -58,6 +63,35 @@ export type Interrupted = {
   readonly outcome: Recovery;
   /** Dropped because it was cut off on every attempt, not because it was old. */
   readonly retried: boolean;
+};
+
+/** How the inbox keeps itself small; every field has a safe default. */
+export type InboxOptions = {
+  /** Finished rows (done, failed, dropped) are deleted this long after they finished. */
+  readonly keepFinishedMs?: number;
+  /** Most pages one `maintain` hands back to the filesystem (`incremental_vacuum`). */
+  readonly vacuumPages?: number;
+  /**
+   * A file made before incremental auto-vacuum is converted by ONE full VACUUM,
+   * which holds the write lock while it copies the live data: it runs only once
+   * the live data is under this many bytes, so the lock stays short.
+   */
+  readonly vacuumConvertMaxBytes?: number;
+};
+
+export const INBOX_VACUUM_PAGES = 2048;
+export const INBOX_VACUUM_CONVERT_MAX_BYTES = 64 * 1024 * 1024;
+
+/** What one `maintain` pass did, for the log line. */
+export type Maintenance = {
+  readonly pruned: number;
+  /** Pages returned to the filesystem by the incremental vacuum. */
+  readonly freedPages: number;
+  /** The one-time switch to incremental auto-vacuum: ran, waits for a smaller file, or not needed. */
+  readonly convert: "done" | "deferred" | "not-needed";
+  /** Bytes of live data (pages in use) after the pass. */
+  readonly liveBytes: number;
+  readonly ms: number;
 };
 
 /** An ack the bot gave: absent while it has not answered yet. */
@@ -125,8 +159,14 @@ export type InboxRepo = {
    * here, and the next process redelivers it like any other cut row.
    */
   markCutRow: (id: number, at: number) => boolean;
-  /** Delete finished rows past their keep time. */
+  /** Delete finished rows past their keep time. Pending and running rows are never touched. */
   prune: (now: number) => number;
+  /**
+   * The scheduled upkeep (bot only): prune, hand back at most `vacuumPages`
+   * free pages (or the one-time convert to incremental auto-vacuum while the
+   * live data is small), then a passive WAL checkpoint, which never waits.
+   */
+  maintain: (now: number) => Maintenance;
   counts: () => Record<InboxState, number>;
   heartbeat: (s: GatewayState) => void;
   gateway: () => GatewayState | undefined;
@@ -134,12 +174,14 @@ export type InboxRepo = {
 };
 
 /** Open (and create) the queue at `path`; `~` and relative paths resolve like `DATABASE_PATH`. */
-export const openInbox = (configuredPath: string): InboxRepo => {
+export const openInbox = (configuredPath: string, opts: InboxOptions = {}): InboxRepo => {
+  const keepFinishedMs = opts.keepFinishedMs ?? KEEP_FINISHED_MS;
+  const vacuumPages = Math.max(1, Math.floor(opts.vacuumPages ?? INBOX_VACUUM_PAGES));
+  const convertMaxBytes = opts.vacuumConvertMaxBytes ?? INBOX_VACUUM_CONVERT_MAX_BYTES;
   const path = configuredPath === ":memory:" ? configuredPath : resolveDbPath(configuredPath);
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  const db = new Database(path, { create: true });
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA busy_timeout = 5000");
+  // Both processes may create the file, so both ask for incremental auto-vacuum.
+  const db: Database = openSqlite(path, { autoVacuum: "incremental" });
   db.exec(`
     CREATE TABLE IF NOT EXISTS inbox (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -189,12 +231,25 @@ export const openInbox = (configuredPath: string): InboxRepo => {
   );
   /** How far past `limit` a filtered claim looks, so skipped rows cannot starve the rest. */
   const SKIP_LOOKAHEAD = 200;
+  // IMMEDIATE: the write lock is taken before the read. A deferred transaction
+  // that reads and then writes is refused at once (no busy wait) when the
+  // gateway wrote in between - the `poll failed: database is locked` lines.
   const claimTx = db.transaction((limit: number, at: number, take?: (row: InboxRow) => boolean): InboxRow[] => {
     const seen = pending.all(at, take ? limit + SKIP_LOOKAHEAD : limit) as Row[];
     const rows = take ? seen.filter((r) => take(toRow(r))).slice(0, limit) : seen;
     for (const r of rows) markRunning.run(at, r.id);
     return rows.map((r) => ({ ...toRow(r), state: "running" as const, attempts: r.attempts + 1 }));
   });
+  const pruneStmt = db.prepare(`DELETE FROM inbox WHERE state IN ('done', 'failed', 'dropped') AND finished_at < ?`);
+  const prune = (now: number): number => pruneStmt.run(now - keepFinishedMs).changes;
+  const INCREMENTAL = 2;
+  const autoVacuum = (): number => (db.query(`PRAGMA auto_vacuum`).get() as { auto_vacuum: number }).auto_vacuum;
+  const pageStats = (): { count: number; free: number; live: number; size: number } => {
+    const count = (db.query(`PRAGMA page_count`).get() as { page_count: number }).page_count;
+    const free = (db.query(`PRAGMA freelist_count`).get() as { freelist_count: number }).freelist_count;
+    const size = (db.query(`PRAGMA page_size`).get() as { page_size: number }).page_size;
+    return { count, free, live: count - free, size };
+  };
   const settle = db.prepare(`UPDATE inbox SET state = ?, finished_at = ?, error = ? WHERE id = ?`);
 
   return {
@@ -209,7 +264,8 @@ export const openInbox = (configuredPath: string): InboxRepo => {
       );
       return res.changes > 0 ? Number(res.lastInsertRowid) : undefined;
     },
-    claim: (limit, at, take) => claimTx(limit, at, take),
+    // A plain read first, so an idle poll (every 100 ms) never takes the write lock.
+    claim: (limit, at, take) => ((pending.all(at, 1) as Row[]).length === 0 ? [] : claimTx.immediate(limit, at, take)),
     // Looks, never claims: the rows must stay pending for the next process.
     peek: (limit, at) => (pending.all(at, limit) as Row[]).map(toRow),
     recordAck: (id, payload, at) => {
@@ -276,10 +332,34 @@ export const openInbox = (configuredPath: string): InboxRepo => {
     markCut: (at) => db.prepare(`UPDATE inbox SET cut_at = ? WHERE state = 'running'`).run(at).changes,
     markCutRow: (id, at) =>
       db.prepare(`UPDATE inbox SET cut_at = ? WHERE id = ? AND state = 'running'`).run(at, id).changes > 0,
-    prune: (now) =>
-      db
-        .prepare(`DELETE FROM inbox WHERE state IN ('done', 'failed', 'dropped') AND finished_at < ?`)
-        .run(now - KEEP_FINISHED_MS).changes,
+    prune: (now) => prune(now),
+    maintain: (now) => {
+      const started = Date.now();
+      const pruned = prune(now);
+      const before = pageStats();
+      let convert: Maintenance["convert"] = "not-needed";
+      if (autoVacuum() !== INCREMENTAL) {
+        if (before.live * before.size <= convertMaxBytes) {
+          // One full VACUUM, while the live data is small enough for a short lock.
+          db.run("PRAGMA auto_vacuum = INCREMENTAL");
+          db.run("VACUUM");
+          convert = "done";
+        } else {
+          convert = "deferred";
+        }
+      } else if (before.free > 0) {
+        db.run(`PRAGMA incremental_vacuum(${vacuumPages})`);
+      }
+      const after = pageStats();
+      db.run("PRAGMA wal_checkpoint(PASSIVE)");
+      return {
+        pruned,
+        freedPages: Math.max(0, before.count - after.count),
+        convert,
+        liveBytes: after.live * after.size,
+        ms: Date.now() - started,
+      };
+    },
     counts: () => {
       const out: Record<InboxState, number> = { pending: 0, running: 0, done: 0, failed: 0, dropped: 0 };
       for (const r of db.prepare(`SELECT state, COUNT(*) AS n FROM inbox GROUP BY state`).all() as {
