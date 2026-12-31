@@ -634,6 +634,19 @@ describe("a script loop's grant: what else it never opens", () => {
     expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "on call: <@U0USER0001>" }, loop).ok).toBe(true);
   });
 
+  test("blocks are read parsed: a rich_text broadcast element, a JSON-escaped <!channel> and unparseable blocks are refused (review round 2)", () => {
+    const post = (blocks: string) => checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x", blocks }, loop).ok;
+    const richBroadcast = JSON.stringify([{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "broadcast", range: "channel" }] }] }]);
+    expect(post(richBroadcast)).toBe(false);
+    expect(post(richBroadcast.replace('"broadcast"', '"BROADCAST"'))).toBe(false);
+    expect(post('[{"type":"section","text":{"type":"mrkdwn","text":"\\u003c!channel> hi"}}]')).toBe(false);
+    expect(post('[{"type":"section","text":{"type":"mrkdwn","text":"\\u003c!here|here> hi"}}]')).toBe(false);
+    expect(post("[{not json")).toBe(false);
+    // A plain rich_text post with a user mention still goes through.
+    expect(post(JSON.stringify([{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "user", user_id: "U0USER0001" }, { type: "text", text: " is on call" }] }] }]))).toBe(true);
+    expect(post("")).toBe(true);
+  });
+
   test("a ticket WITH a channel ignores a loop grant: the grant is only for a turnless script run", () => {
     const call = checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x" }, { channel: "C0TEST00001", ...loop });
     expect(call.ok).toBe(false);

@@ -275,6 +275,32 @@ export const LOOP_POST_PARAMS: readonly string[] = ["channel", "text", "blocks",
 /** `@channel`, `@here`, `@everyone`: a script loop's post never pings a whole channel. */
 const BROADCAST_MENTION = /<!(?:channel|here|everyone)(?:[|>])/i;
 
+/**
+ * Does any string in this parsed JSON tree hold a broadcast mention, or any node have `type: "broadcast"` (a rich_text
+ * `@channel`/`@here` element)? Read from the PARSED blocks, so a JSON escape (`\u003c!channel>`) is seen as Slack will see it.
+ */
+const hasBroadcast = (node: unknown): boolean => {
+  if (typeof node === "string") return BROADCAST_MENTION.test(node);
+  if (Array.isArray(node)) return node.some(hasBroadcast);
+  if (node && typeof node === "object") {
+    const o = node as Record<string, unknown>;
+    if (typeof o.type === "string" && o.type.toLowerCase() === "broadcast") return true;
+    return Object.entries(o).some(([k, v]) => BROADCAST_MENTION.test(k) || hasBroadcast(v));
+  }
+  return false;
+};
+
+/** `blocks` as Slack will read it: refused (true) when it is not JSON, or when anything in it pings the whole channel. */
+const blocksBroadcast = (blocks: string | undefined): boolean => {
+  if (blocks === undefined || blocks.trim() === "") return false;
+  try {
+    return hasBroadcast(JSON.parse(blocks));
+  } catch {
+    // Not JSON: Slack would refuse it too, and an unread payload is never let through on a grant.
+    return true;
+  }
+};
+
 /** Posts one script-loop run may make through its grant: a notify script posts a handful, a runaway over a list must not flood a channel. */
 export const MAX_LOOP_POSTS_PER_RUN = 20;
 
@@ -289,6 +315,6 @@ export const loopGrantAllows = (targets: readonly WriteTarget[], method: string,
   const thread = params.thread_ts?.trim();
   if (thread && thread !== "none") return false;
   if (!Object.keys(params).every((k) => LOOP_POST_PARAMS.includes(k))) return false;
-  if (BROADCAST_MENTION.test(params.text ?? "") || BROADCAST_MENTION.test(params.blocks ?? "")) return false;
+  if (BROADCAST_MENTION.test(params.text ?? "") || blocksBroadcast(params.blocks)) return false;
   return grantAllows(loopTargets(targets), method, channel, params);
 };
