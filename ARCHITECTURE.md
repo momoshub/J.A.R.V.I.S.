@@ -402,6 +402,7 @@ No I/O, no frameworks. Just data shapes and functions of their inputs.
 - `systemStatus.ts`, `orcaStatus.ts`, `systemBlocks.ts` - `sys`: the host verdict and numbers, Orca's runtime/runs/tasks parsed from its CLI JSON and counted, and the Block Kit message (header, fields, trend, Orca table) with the plain report as its fallback
 - `harvest.ts` - the learning harvest's prompt, how its answer is read and every check on a proposal (person-typed turns only, quote grounded in a person's words, secrets and personal data, skill draft limits, the line diff, the owner's notice text)
 - `innerChild.ts`, `voiceDrift.ts` - the self-review triage, and the cheap voice-drift check, nudge and log lines
+- `styleFix.ts` - the opt-in fixer for the safe part of the mechanical voice rules (casing, dashes, arrows) on outgoing text, sharing `voiceDrift.ts`'s span patterns
 - `githubApp.ts` - webhook signature, owner allowlist, trigger detection and what the GitHub App says
 - `*Prompt.ts` - prompts for the preset tasks (quick-review, ticket, investigate, read, note, ...)
 - `blockKit.ts`, `kitEvents.ts`, `richTextFix.ts`, `slackFormat.ts`, `slackLinks.ts` - Slack formatting (`richTextFix.ts` rewrites raw mrkdwn in a `rich_text` text element into style/link/emoji/user elements), Block Kit (model fences are normalised against Slack's min-length rules and can be rendered as words when Slack refuses them) and links

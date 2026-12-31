@@ -294,3 +294,14 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...base, DASHBOARD_SECRET_PATH: "secret" })).toThrow("DASHBOARD_SECRET_PATH");
   });
 });
+
+describe("loadConfig: the voice rules fixed in code (STYLE_FIX_RULES)", () => {
+  test("off by default, a comma list turns rules on, an unknown name refuses to start", () => {
+    expect(loadConfig(base).styleFix.rules.size).toBe(0);
+    expect(loadConfig(base).styleFix.words).toEqual([]);
+    const on = loadConfig({ ...base, STYLE_FIX_RULES: "capital, arrow", STYLE_FIX_WORDS: "Okay,Sure" }).styleFix;
+    expect([...on.rules].sort()).toEqual(["arrow", "capital"]);
+    expect(on.words).toEqual(["Okay", "Sure"]);
+    expect(() => loadConfig({ ...base, STYLE_FIX_RULES: "capital,semicolon" })).toThrow("STYLE_FIX_RULES");
+  });
+});

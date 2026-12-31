@@ -100,6 +100,7 @@ Required / notable env (see `.env.example`):
 | `OFFLINE_ALARM_CHANNEL` | channel told when the host loses its connection, via a Slack scheduled message kept armed; a channel id, not a name (unset: no alarm) |
 | `COORDINATOR_NAME` | what the housekeeping coordinator signs its messages with and answers to; the owner's turns are told it is their coordinator and that a blocker for the owner goes through it (default `Coordinator`) |
 | `COORDINATOR`, `SELF_FIX` | `off` (any case) switches that part off, unset or anything else leaves it on. `COORDINATOR=off`: no coordinator tick, chat or auto-approval (a bug report goes to the owner's buttons), its commands say it is off. `SELF_FIX=off`: no fix turn starts on a bug-report approval (reports are still filed and DMed with a note, with only a Reject button), the coordinator's prod self-fix route is closed, and the inner child's autofix stays off |
+| `STYLE_FIX_RULES`, `STYLE_FIX_WORDS` | the persona's mechanical voice rules fixed in code before a reply is posted (unset: off, text goes out as written). A comma list of `capital` (a paragraph's first word lowercased, only if it is a common English function word or listed in `STYLE_FIX_WORDS`, so a name is never lowercased), `dash` (an em/en dash becomes `-`) and `arrow` (an arrow character becomes `->`, `<-`, `=>`...). Code, links, mentions, urls, quotes and Block Kit JSON are never touched. An unknown rule name refuses to start |
 | `COORDINATOR_INTERVAL_MS`, `COORDINATOR_STALE_JOURNEY_MS`, `COORDINATOR_PROD_REPING_MS`, `COORDINATOR_QUIET_START_HOUR`, `COORDINATOR_QUIET_END_HOUR`, `COORDINATOR_TZ_OFFSET_MIN`, `COORDINATOR_LANG` | The housekeeping coordinator that lives only in the owner's DM: tick every 30 min (0 = off), journeys stale after 3 days, an undecided prod blocker asked again every 30 min, quiet hours 22 -> 5 in UTC+7 (prod blockers excepted; the tagged DM of a critical watch that stopped waits them out too), digest and blockers in `vi` (or `en`) with the day's usage footer; the owner can reply under any of its messages, or open a DM with its name, and it answers itself; see "The coordinator sweeps" in CLAUDE.md |
 | `SLASH_MIRROR_CHANNEL` | channel for the owner's copy of other people's slash commands, one thread per run; a channel id (unset: the owner's DM) |
 | `GITHUB_APP_ID` | GitHub App id (unset: `app.json` beside the private key) - see [Calling it from GitHub](#calling-it-from-github) |
@@ -799,7 +800,9 @@ older than 6 hours jumps to now.
 - **Voice drift** - a final reply that starts a paragraph with a capital (`I`
   and acronyms excepted), uses an em/en dash, a semicolon, an arrow, a markdown
   heading or `**bold**`, or answers in a different language from the thread -
-  is never fixed in code and the reply is never edited. The session that wrote
+  is never edited once posted. (With `STYLE_FIX_RULES` set, the safe part of
+  the casing, dash and arrow rules is fixed before posting, so it never
+  drifts.) The session that wrote
   it gets a private nudge in its own thread to re-check that reply's content
   and correct anything wrong in a new reply; only that correction appears.
   Each event is a `drift_events` row, an activity log line, and a message in

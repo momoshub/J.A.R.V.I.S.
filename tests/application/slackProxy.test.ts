@@ -4,6 +4,7 @@ import { createSlackTickets } from "../../src/application/slackTickets.ts";
 import { createSelfPosts } from "../../src/application/selfPosts.ts";
 import { createExtraWriteGrants } from "../../src/application/extraWriteGrants.ts";
 import type { ExtraSlackMethods } from "../../src/domain/slackProxy.ts";
+import { styleFixer } from "../../src/domain/styleFix.ts";
 
 const BOT_TOKEN = "xoxb-the-bots-own-token";
 
@@ -785,5 +786,66 @@ describe("an owner-approved script loop's grant, end to end (bug #113)", () => {
     const blocks = JSON.stringify([{ type: "section", text: { type: "mrkdwn", text: "<!here> x" } }]);
     expect((await proxy.call({ ticket, ...post("C0TEAM00002", { blocks }) })).status).toBe(403);
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe("Slack proxy and the voice rules (STYLE_FIX_RULES)", () => {
+  const styleFix = styleFixer({ rules: new Set(["capital", "dash", "arrow"]) });
+  const RAW = "The end — now → next";
+  const bodyOf = (s: Seen) => new URLSearchParams(String(s.init.body));
+
+  test("a turn's own post and update are fixed, blocks are left as sent", async () => {
+    const seen: Seen[] = [];
+    const tickets = createSlackTickets(() => 0);
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+    const proxy = createSlackProxy({ tickets, botToken: BOT_TOKEN, fetchFn, styleFix, log: () => {} });
+    const ticket = tickets.issue({ channel: "C0TEST00001", threadTs: "1.1" });
+    const blocks = JSON.stringify([{ type: "section", text: { type: "mrkdwn", text: RAW } }]);
+    await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEST00001", text: RAW, blocks } });
+    await proxy.call({ ticket, method: "chat.update", params: { channel: "C0TEST00001", ts: "5.5", text: RAW } });
+    expect(bodyOf(seen[0]!).get("text")).toBe("the end - now -> next");
+    expect(bodyOf(seen[0]!).get("blocks")).toBe(blocks);
+    expect(bodyOf(seen[1]!).get("text")).toBe("the end - now -> next");
+  });
+
+  test("no styleFix dep sends the text as written", async () => {
+    const { proxy, tickets, seen } = setup();
+    const ticket = tickets.issue({ channel: "C0TEST00001", threadTs: "1.1" });
+    await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEST00001", text: RAW } });
+    expect(bodyOf(seen[0]!).get("text")).toBe(RAW);
+  });
+
+  test("an approved extra post goes out exactly as approved", async () => {
+    const seen: Seen[] = [];
+    const tickets = createSlackTickets(() => 0);
+    const extraGrants = createExtraWriteGrants(() => 0);
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return Response.json({ ok: true, ts: "9.9" });
+    }) as typeof fetch;
+    const proxy = createSlackProxy({ tickets, botToken: BOT_TOKEN, extraGrants, fetchFn, styleFix, log: () => {} });
+    extraGrants.reserve("turn-1");
+    extraGrants.grant("turn-1", { watchId: 7, target: { channel: "C0TEAM00002" }, text: RAW });
+    const ticket = tickets.issue({ channel: "C0DEV00001", threadTs: "1.1", turn: "turn-1" });
+    const answer = await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEAM00002", text: RAW } });
+    expect(answer.status).toBe(200);
+    expect(bodyOf(seen[0]!).get("text")).toBe(RAW);
+  });
+
+  test("a script loop's post goes out as the script wrote it", async () => {
+    const seen: Seen[] = [];
+    const tickets = createSlackTickets(() => 0);
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return Response.json({ ok: true, channel: "C0TEAM00002", ts: "9.9" });
+    }) as typeof fetch;
+    const proxy = createSlackProxy({ tickets, botToken: BOT_TOKEN, fetchFn, loopActive: () => true, styleFix, log: () => {} });
+    const ticket = tickets.issue({ loopGrant: { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00002" }] } });
+    const answer = await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEAM00002", text: RAW } });
+    expect(answer.status).toBe(200);
+    expect(bodyOf(seen[0]!).get("text")).toBe(RAW);
   });
 });

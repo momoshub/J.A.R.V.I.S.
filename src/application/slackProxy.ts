@@ -16,6 +16,7 @@
  * missing or anyone else's, it is refused.
  */
 import { MAX_LOOP_POSTS_PER_RUN, needsThreadLookup } from "../domain/writeTargets.ts";
+import { styleFixCall, type StyleFix } from "../domain/styleFix.ts";
 import { channelParamOf, checkSlackCall, isAuditedMethod, isSlackFileUrl, type ExtraSlackMethods, type IsNotice } from "../domain/slackProxy.ts";
 import { fixGroupMentionsInCall } from "../domain/slackFormat.ts";
 import { RELAY_TTL_MS, postedNote, uploadedNote } from "../domain/threadBrief.ts";
@@ -34,6 +35,8 @@ const MAX_REDIRECTS = 3;
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 export type SlackProxyDeps = {
+  /** The persona's voice rules (`STYLE_FIX_RULES`) on the words of a turn's own posts. Absent: posted as written. */
+  styleFix?: StyleFix;
   tickets: SlackTickets;
   /** The bot's token. Held here and nowhere a turn can read. */
   botToken: string;
@@ -310,7 +313,10 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
       }
       // a user group written as <@S…> (or carrying the inbound :handle) is fixed here too: a turn's own posts never pass the formatter.
       // Not the approved extra post: the bytes the coordinator read are the bytes that go out.
-      const sendParams = checked.viaExtra !== undefined ? { ...checked.params } : fixGroupMentionsInCall(checked.method, checked.params);
+      // The voice rules too, on the same posts, and not on a loop's script post either: a script's output is data, not the persona's words.
+      const fixedParams = checked.viaExtra !== undefined ? { ...checked.params } : fixGroupMentionsInCall(checked.method, checked.params);
+      const sendParams =
+        deps.styleFix && checked.viaExtra === undefined && checked.viaLoop === undefined ? styleFixCall(deps.styleFix, checked.method, fixedParams) : fixedParams;
       if (checked.ownMessageIn) {
         const { channel, ts } = checked.ownMessageIn;
         if (!(await botWrote(channel, ts))) {
