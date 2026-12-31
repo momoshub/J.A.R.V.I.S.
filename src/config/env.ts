@@ -368,10 +368,11 @@ const schema = z
     WORKER_MCP_DENY: z.string().optional(),
     // Servers kept out of one role's workers on top of WORKER_MCP_DENY, as
     // `reviewer=pg-prod,ch-ro;investigator=pg-prod` (roles: writer, reviewer,
-    // verifier, investigator). Each role starts in its own folder
+    // verifier, investigator, ui-tester). Each role starts in its own folder
     // ($BOT_WORKER_HOME-<role>) whose settings also carry the role's tool rules
     // (a reviewer or investigator cannot edit, push or merge, a writer cannot merge
-    // by hand), written by the same bin/worker-mcp-trim.ts --role <role>.
+    // by hand, a ui-tester is read-only and drives the screen only through
+    // bin/desktop.ts), written by the same bin/worker-mcp-trim.ts --role <role>.
     WORKER_ROLE_MCP_DENY: z.string().optional(),
     // The shared worker home. Each role's Orca workers start in <it>-<role>
     // (`--worktree path:<it>-<role>`), a folder next to it, so the exclusion above and

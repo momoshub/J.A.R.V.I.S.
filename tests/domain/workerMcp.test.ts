@@ -97,7 +97,7 @@ describe("WORKER_MCP_TRIM_RULE", () => {
   test("starts workers in the worker home, trimmed before the launch, never in a folder a person works in", () => {
     expect(WORKER_MCP_TRIM_RULE).toContain(`"$${WORKER_MCP_TRIM_ENV}" --role <role>\``);
     expect(WORKER_MCP_TRIM_RULE).toContain(`--worktree path:$${WORKER_HOME_ENV}-<role>`);
-    expect(WORKER_MCP_TRIM_RULE).toContain("`writer`, `reviewer`, `verifier` or `investigator`");
+    expect(WORKER_MCP_TRIM_RULE).toContain("`writer`, `reviewer`, `verifier`, `investigator` or `ui-tester`");
     expect(WORKER_MCP_TRIM_RULE).toContain("`worker-report` block");
     expect(WORKER_MCP_TRIM_RULE).toContain("`VERDICT:` line");
     expect(WORKER_MCP_TRIM_RULE).toContain("never in `~/Workspaces`");

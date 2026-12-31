@@ -17,7 +17,7 @@
 // Read-only commands (tree, snapshot, screenshot...) skip the lock. A refused
 // action exits 75 (EX_TEMPFAIL) with the holder on stderr.
 //
-// The holder is BOT_SESSION_ID. The lock file is JARVIS_DESKTOP_LOCK, default
+// The holder is BOT_SESSION_ID, or an Orca worker's own session (desktopHolder). The lock file is JARVIS_DESKTOP_LOCK, default
 // <tmpdir>/jarvis-desktop.lock.
 import { closeSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +25,7 @@ import { join } from "node:path";
 import {
   busyMessage,
   decideDesktopLock,
+  desktopHolder,
   isDesktopDriver,
   isDesktopFree,
   isReadOnly,
@@ -38,7 +39,7 @@ import { ignoreQuietly } from "../src/application/ignoredError.ts";
 const BUSY_EXIT = 75;
 const lockPath = process.env.JARVIS_DESKTOP_LOCK || join(tmpdir(), "jarvis-desktop.lock");
 const mutexPath = `${lockPath}.mutex`;
-const me = process.env.BOT_SESSION_ID || "anonymous";
+const me = desktopHolder(process.env);
 const self = import.meta.path;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

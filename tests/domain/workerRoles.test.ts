@@ -14,15 +14,15 @@ import {
 import { OWNER_IDENTITY_ENV, TURN_TICKET_ENV } from "../../src/domain/turnEnv.ts";
 
 describe("role profiles", () => {
-  test("every role has one and the roles are the four the guides name", () => {
-    expect([...WORKER_ROLES]).toEqual(["writer", "reviewer", "verifier", "investigator"]);
+  test("every role has one and the roles are the five the guides name", () => {
+    expect([...WORKER_ROLES]).toEqual(["writer", "reviewer", "verifier", "investigator", "ui-tester"]);
     for (const r of WORKER_ROLES) expect(ROLE_PROFILES[r].allow.length).toBeGreaterThan(0);
     expect(isWorkerRole("reviewer")).toBe(true);
     expect(isWorkerRole("owner")).toBe(false);
   });
 
   test("read-only roles cannot edit, push or merge, and the writer cannot merge by hand", () => {
-    for (const r of ["reviewer", "investigator"] as const) {
+    for (const r of ["reviewer", "investigator", "ui-tester"] as const) {
       const { deny, allow } = ROLE_PROFILES[r];
       expect(deny).toContain("Edit");
       expect(deny).toContain("Bash(git push:*)");
@@ -73,7 +73,7 @@ describe("rule syntax (checked against Claude Code 2.1.285)", () => {
   });
 
   test("global git options and GraphQL are shut for the read-only roles; the writer keeps GraphQL minus merge and push mutations", () => {
-    for (const r of ["reviewer", "verifier", "investigator"] as const) {
+    for (const r of ["reviewer", "verifier", "investigator", "ui-tester"] as const) {
       expect(ROLE_PROFILES[r].deny).toContain("Bash(git -*)");
       expect(ROLE_PROFILES[r].deny).toContain("Bash(*=* git -*)");
       expect(ROLE_PROFILES[r].deny).toContain("Bash(gh api graphql*)");
@@ -272,11 +272,12 @@ describe("applyRoleProfile", () => {
     JARVIS_SLACK_TICKET: "jvsl_stale",
     JARVIS_SLACK_API_URL: "http://127.0.0.1:1/api/slack",
     OWNER_SLACK_ID: "U0OWNER0001",
+    BOT_SESSION_ID: "turn-session",
   };
   const BLANK = Object.fromEntries(Object.keys(INHERITED).map((name) => [name, ""]));
 
-  test("the blank list covers every turn ticket and the owner's id, never the worker's own ticket file (bug #108)", () => {
-    expect([...WORKER_BLANKED_ENV].sort()).toEqual([...TURN_TICKET_ENV, ...OWNER_IDENTITY_ENV].sort());
+  test("the blank list covers every turn ticket, the owner's id and the turn's session id, never the worker's own ticket file (bugs #108, #115)", () => {
+    expect([...WORKER_BLANKED_ENV].sort()).toEqual([...TURN_TICKET_ENV, ...OWNER_IDENTITY_ENV, "BOT_SESSION_ID"].sort());
     for (const name of Object.keys(INHERITED)) expect(WORKER_BLANKED_ENV).toContain(name);
     expect(WORKER_BLANKED_ENV).not.toContain("JARVIS_RUN_TICKET_FILE");
   });
@@ -340,5 +341,93 @@ describe("prompt run helper", () => {
     expect(ROLE_PROFILES.verifier.deny).toContain("Bash(*=* claude*)");
     for (const d of ["Bash(*/bin/claude*)", "Bash(env claude:*)", "Bash(command claude:*)", "Bash(exec claude:*)", "Bash(bunx claude:*)"]) expect(ROLE_PROFILES.verifier.deny).toContain(d);
     expect(verifier().allow.some((a) => /^Bash\((\*=\* )?claude/.test(a))).toBe(false);
+  });
+});
+
+/**
+ * How the session reads a `Bash(...)` rule, close enough to pin which commands a list catches: `x:*` is the prefix
+ * `x`, anything else a glob where `*` matches any run of characters, spaces included, over the whole command.
+ */
+const matches = (rule: string, cmd: string): boolean => {
+  const m = /^Bash\((.*)\)$/.exec(rule);
+  if (!m) return false;
+  const body = m[1] ?? "";
+  if (body.endsWith(":*")) return cmd.startsWith(body.slice(0, -2));
+  const re = new RegExp(`^${body.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  return re.test(cmd);
+};
+const denied = (role: (typeof WORKER_ROLES)[number], cmd: string): boolean => ROLE_PROFILES[role].deny.some((d) => matches(d, cmd));
+const allowed = (role: (typeof WORKER_ROLES)[number], cmd: string): boolean => ROLE_PROFILES[role].allow.some((a) => matches(a, cmd));
+
+describe("ui-tester (bug #115)", () => {
+  const REPO = "/Users/someone/repo";
+  const WRAPPER = [
+    `bun ${REPO}/bin/desktop.ts agent-desktop snapshot --app "Brave Browser" -i --compact`,
+    `bun ${REPO}/bin/desktop.ts agent-desktop click @e12`,
+    `${REPO}/bin/desktop.ts mac-ui tree "Brave Browser" --depth 3`,
+    `bun ${REPO}/bin/desktop.ts release`,
+  ];
+  const UPLOAD = [`${REPO}/bin/slack-upload.sh C0TEST0001 1700000000.000100 /tmp/shot.png`, `bash ${REPO}/bin/slack-upload.sh C0TEST0001 1700000000.000100 /tmp/shot.png`];
+
+  test("may run the desktop wrapper and the Slack upload helper, and no deny rule catches them", () => {
+    for (const c of [...WRAPPER, ...UPLOAD]) {
+      expect(allowed("ui-tester", c)).toBe(true);
+      expect(denied("ui-tester", c)).toBe(false);
+    }
+  });
+
+  test("raw drivers stay denied: agent-desktop, osascript and bin/mac-ui.js run directly", () => {
+    for (const c of [
+      'agent-desktop press cmd+w --app "Brave Browser"',
+      "/opt/homebrew/bin/agent-desktop click @e1",
+      "osascript -l JavaScript /x/scripts/click.js 10 10",
+      `osascript -l JavaScript ${REPO}/bin/mac-ui.js click Brave OK`,
+      'bin/mac-ui.js key "Brave Browser" return',
+      "./bin/mac-ui.js apps",
+      `${REPO}/bin/mac-ui.js type Brave hello`,
+      `env ${REPO}/bin/mac-ui.js apps`,
+    ]) expect(denied("ui-tester", c)).toBe(true);
+  });
+
+  test("builds, pushes, merges and edits nothing", () => {
+    for (const c of ["git push origin x", "git commit -m x", "GH_TOKEN=$(gh auth token -u x) gh pr merge 1", "gh pr create --fill", "gh pr review 1 --approve", `${REPO}/bin/github-app.sh pr-merge momoshub/x 1`, `${REPO}/bin/github-app.sh git momoshub/x /w -- push`, "git worktree add /w -b b origin/main"]) {
+      expect(denied("ui-tester", c)).toBe(true);
+    }
+    const { allow, deny } = ROLE_PROFILES["ui-tester"];
+    for (const d of ["Edit", "NotebookEdit", "Edit(//Users/**)", "Bash(git push:*)", "Bash(gh pr merge:*)", "Bash(*github-app.sh pr-merge*)"]) expect(deny).toContain(d);
+    for (const a of ["Edit", "Write", "Bash(git:*)", "Bash(bun run:*)"]) expect(allow).not.toContain(a);
+    expect(allow).toContain("Edit(//tmp/**)");
+    expect(allow).toContain("Bash(*github-app.sh comment*)");
+  });
+
+  test("every other role still denies the raw drivers and is allowed no Slack upload", () => {
+    for (const r of WORKER_ROLES) {
+      for (const c of ["agent-desktop press cmd+w", "osascript -e x", "./bin/mac-ui.js apps", `${REPO}/bin/mac-ui.js apps`]) expect(denied(r, c)).toBe(true);
+      if (r === "ui-tester") continue;
+      expect(ROLE_PROFILES[r].allow.some((a) => a.includes("desktop.ts") || a.includes("slack-upload"))).toBe(false);
+    }
+  });
+
+  test("reading, diffing or committing a change to bin/mac-ui.js or bin/desktop.ts is not refused (plan check)", () => {
+    for (const r of WORKER_ROLES) {
+      for (const c of ["git diff -- bin/mac-ui.js", "git show HEAD -- bin/desktop.ts", "cat bin/mac-ui.js", "grep -n click bin/mac-ui.js", "rg release-keys bin/desktop.ts"]) {
+        expect(denied(r, c)).toBe(false);
+      }
+    }
+    expect(denied("writer", "git add bin/mac-ui.js bin/desktop.ts")).toBe(false);
+    expect(denied("writer", `${REPO}/bin/github-app.sh git momoshub/x /w -- commit -m "deny running bin/mac-ui.js"`)).toBe(false);
+  });
+
+  test("its home sits next to the shared one and takes the role's own MCP exclusions", () => {
+    expect(roleHomeDir("/h/worker-home", "ui-tester")).toBe("/h/worker-home-ui-tester");
+    expect(roleMcpDeny(["pg"], "ui-tester=ch;reviewer=x", "ui-tester")).toEqual(["pg", "ch"]);
+    expect(parseRoleMcpDeny("ui-tester=a").unknown).toEqual([]);
+  });
+
+  test("its settings file carries the profile and blanks the turn's session id", () => {
+    const r = applyRoleProfile(JSON.stringify({ env: { BOT_SESSION_ID: "turn-session" } }), "ui-tester");
+    if (!r.ok) throw new Error(r.error);
+    expect(profileOf(r.text)).toEqual({ allow: [...ROLE_PROFILES["ui-tester"].allow], deny: [...ROLE_PROFILES["ui-tester"].deny] });
+    expect(JSON.parse(r.text).env.BOT_SESSION_ID).toBe("");
   });
 });

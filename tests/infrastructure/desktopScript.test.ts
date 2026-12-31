@@ -15,12 +15,12 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const run = async (session: string, args: string[], path = `${dir}:${process.env.PATH ?? ""}`) => {
+const run = async (session: string, args: string[], path = `${dir}:${process.env.PATH ?? ""}`, extra: Record<string, string> = {}) => {
   const proc = Bun.spawn({
     cmd: [process.execPath, SCRIPT, ...args],
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, PATH: path, BOT_SESSION_ID: session, JARVIS_DESKTOP_LOCK: join(dir, "lock") },
+    env: { ...process.env, ORCA_AGENT_SESSION_ID: "", ORCA_TERMINAL_HANDLE: "", PATH: path, BOT_SESSION_ID: session, JARVIS_DESKTOP_LOCK: join(dir, "lock"), ...extra },
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -85,5 +85,17 @@ describe("bin/desktop.ts", () => {
     const r = await run("s1", ["sh", "-c", "echo pwned"]);
     expect(r.code).toBe(2);
     expect(r.stdout).not.toContain("pwned");
+  });
+
+  test("two Orca workers with the turn's session id blanked hold the screen apart, and neither walks through a turn's lock (bug #115)", async () => {
+    const worker = (id: string) => ({ ORCA_AGENT_SESSION_ID: id });
+    const path = `${dir}:${process.env.PATH ?? ""}`;
+    expect((await run("", ["agent-desktop", "click", "@e1"], path, worker("w1"))).code).toBe(0);
+    const second = await run("", ["agent-desktop", "click", "@e2"], path, worker("w2"));
+    expect(second.code).toBe(75);
+    expect(second.stderr).toContain("orca:w1");
+    expect((await run("", ["release"], path, worker("w1"))).code).toBe(0);
+    expect((await run("turn-1", ["agent-desktop", "click", "@e3"])).code).toBe(0);
+    expect((await run("", ["agent-desktop", "click", "@e4"], path, worker("w1"))).code).toBe(75);
   });
 });
