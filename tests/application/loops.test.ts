@@ -9,7 +9,7 @@ import type { CheckResult } from "../../src/application/watcher.ts";
 import { createCommandLogRepo } from "../../src/infrastructure/db/commandLogRepo.ts";
 import { decideLoop, expirePendingLoops, type LoopApprovalDeps } from "../../src/application/loopApproval.ts";
 import { migrate } from "../../src/infrastructure/db/schema.ts";
-import { approvalText, loopRef, LOOP_APPROVE_ACTION, LOOP_REJECT_ACTION, PENDING_TTL_MS } from "../../src/domain/loop.ts";
+import { approvalCore, approvalText, loopRef, LOOP_APPROVE_ACTION, LOOP_REJECT_ACTION, PENDING_TTL_MS } from "../../src/domain/loop.ts";
 import { actor, build, db as fixtureDb, OWNER, slackCalls } from "./commandsFixture.ts";
 
 let db: DbClient;
@@ -757,6 +757,31 @@ describe("loop command", () => {
       await runner({ repo: m.l }).tick();
       await flush();
       expect(ran).toEqual(["./sync.sh"]);
+    });
+
+    test("the settled DM still shows the schedule and the command after approve, reject or expiry (bug #112)", async () => {
+      const keeps = (row: { schedule: string; command: string }) => {
+        const text = slackCalls.settled.at(-1)?.text ?? "";
+        for (const line of approvalCore(row.schedule, row.command)) expect(text).toContain(line);
+      };
+      const a = mk();
+      const approved = await propose(a);
+      await press(a, approved.id, LOOP_APPROVE_ACTION);
+      expect(slackCalls.settled.at(-1)?.text).toContain("approved");
+      keeps(approved);
+
+      const r = mk();
+      const rejected = await propose(r);
+      await press(r, rejected.id, LOOP_REJECT_ACTION);
+      expect(slackCalls.settled.at(-1)?.text).toContain("rejected");
+      keeps(rejected);
+
+      const e = mk();
+      const expired = await propose(e);
+      e.clock.now = 42 + PENDING_TTL_MS;
+      await expirePendingLoops(e.loopApproval);
+      expect(slackCalls.settled.at(-1)?.text).toContain("expired");
+      keeps(expired);
     });
 
     describe("a named script loop's notices carry the name", () => {

@@ -105,18 +105,24 @@ export const approvalText = (
     `Approve starts it, Reject deletes it. No answer in ${Math.round(ttlMs / 3_600_000)}h also deletes it.`,
   ].join("\n");
 
+/**
+ * What the approval DM becomes once decided: the status line, then the same
+ * schedule line and command block the owner was asked about, so the DM keeps
+ * saying what was approved (or turned down) after its buttons are gone.
+ */
 export const settledLoopText = (
   kind: "approved" | "rejected" | "expired",
-  id: number,
+  loop: { readonly id: number; readonly schedule: string; readonly command: string; readonly name?: string },
   by?: string,
-  name: string = "",
 ): string => {
-  const ref = loopRef(id, name, "script loop");
-  return kind === "approved"
-    ? `✅ ${ref} approved${by ? ` by <@${by}>` : ""} - it runs on its schedule now`
-    : kind === "rejected"
-      ? `❌ ${ref} rejected${by ? ` by <@${by}>` : ""} - deleted`
-      : `⌛ ${ref} expired with no answer - deleted`;
+  const ref = loopRef(loop.id, loop.name ?? "", "script loop");
+  const status =
+    kind === "approved"
+      ? `✅ ${ref} approved${by ? ` by <@${by}>` : ""} - it runs on its schedule now`
+      : kind === "rejected"
+        ? `❌ ${ref} rejected${by ? ` by <@${by}>` : ""} - deleted`
+        : `⌛ ${ref} expired with no answer - deleted`;
+  return [status, ...(loop.command ? approvalCore(loop.schedule, loop.command) : [`schedule: ${loop.schedule}`])].join("\n");
 };
 
 export type Schedule =
