@@ -88,7 +88,8 @@ const schema = z
 
     // claude-cli provider
     CLAUDE_BIN: z.string().default("claude"),
-    // The default; a task can pin its own model and `--effort` on the dashboard Tasks page (`domain/taskTuning.ts`).
+    // The default main chat model. The dashboard's Model card overrides it live (setting `default_model`, no restart);
+    // a role, channel or task model still wins, and a task can pin its own model and `--effort` on the Tasks page (`domain/taskTuning.ts`).
     CLAUDE_MODEL: z.string().default("opus"),
     // Ordinary chat for the lowest role does not need the expensive model.
     CLAUDE_MODEL_PAL: z.string().default("haiku"),
@@ -515,10 +516,13 @@ export type AppConfig = {
   whisperTimeoutMs: number;
 };
 
-/** A short human label for the active model, shown on the dashboard. */
-export const modelLabel = (config: AppConfig): string =>
+/**
+ * A short human label for the active model, shown on the dashboard. `override` is the dashboard's default model
+ * (`default_model`), which replaces `CLAUDE_MODEL` for claude-cli; the API provider ignores it.
+ */
+export const modelLabel = (config: AppConfig, override?: string): string =>
   config.llmProvider === "claude-cli"
-    ? `claude-cli (${config.claudeModel})`
+    ? `claude-cli (${override || config.claudeModel})`
     : config.anthropicModel;
 
 /** Parse `source` (defaults to `process.env`) into a validated config. */

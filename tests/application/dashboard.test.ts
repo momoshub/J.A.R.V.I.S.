@@ -3,6 +3,7 @@ import { DEFAULT_THINKING_LABELS } from "../../src/domain/thinkingLabels.ts";
 import { createDashboardService, usageWindowMs, type DashboardPorts, type MemoryAdapterPort } from "../../src/application/dashboard.ts";
 import type { AllowedUser } from "../../src/domain/types.ts";
 import { SETTING_KEYS } from "../../src/infrastructure/db/settingsRepo.ts";
+import { MODEL_PATTERN } from "../../src/domain/taskTuning.ts";
 import { createNameResolver } from "../../src/application/nameResolver.ts";
 import { listCommandInfo } from "../../src/application/commands.ts";
 import { seedRoles } from "../../src/application/roles.ts";
@@ -214,6 +215,54 @@ describe("dashboard use cases", () => {
     expect(app.saveTask("quick-review", "", "").ok).toBe(true);
     expect(settings.has("task_model:quick-review")).toBe(false);
     expect(settings.has("task_effort:quick-review")).toBe(false);
+  });
+
+  test("the Model card: stored default, effective model, pins that win over it, and the newest main turn", () => {
+    const runs = [
+      { model: "claude-sonnet-5-5", kind: "chat", at: 10 },
+      { model: "claude-haiku-4-5-20251001", kind: "gate", at: 20 },
+    ];
+    const newest = (kind?: string) => [...runs].reverse().find((r) => kind === undefined || r.kind === kind);
+    const { app, settings } = ports({
+      model: { provider: "claude-cli", envDefault: "opus", rolePins: () => [{ role: "pal", model: "haiku" }] },
+      usage: { totals: () => ({}), byUser: () => [], byKind: () => [], newest },
+    });
+    const card = app.model();
+    expect(card).toMatchObject({ provider: "claude-cli", editable: true, default: "", envDefault: "opus", effective: "opus" });
+    expect(card.options.aliases).toContain("fable");
+    expect(card.options.ids).toContain("claude-fable-5-1");
+    expect(card.pins).toEqual({ chatTask: "", roles: [{ role: "pal", model: "haiku" }], channels: 0 });
+    expect(card.lastChat).toEqual({ model: "claude-sonnet-5-5", kind: "chat", at: 10 });
+    expect(card.lastRun).toEqual({ model: "claude-haiku-4-5-20251001", kind: "gate", at: 20 });
+
+    expect(app.saveModel(" claude-opus-5-6 ")).toEqual({ ok: true, value: null });
+    expect(settings.get(SETTING_KEYS.defaultModel)).toBe("claude-opus-5-6");
+    expect(app.model()).toMatchObject({ default: "claude-opus-5-6", effective: "claude-opus-5-6" });
+    // the chat task and a channel pin a model above the default: the card says so
+    settings.set("task_model:chat", "sonnet");
+    settings.set("model:channel:C1", "haiku");
+    expect(app.model().pins).toMatchObject({ chatTask: "sonnet", channels: 1 });
+
+    // flag-looking, spaced, or option-injecting values: refused, nothing changes
+    for (const bad of ["--model x", "a b", "-m", "opus;rm"]) expect([bad, app.saveModel(bad).ok]).toEqual([bad, false]);
+    expect(settings.get(SETTING_KEYS.defaultModel)).toBe("claude-opus-5-6");
+    expect(app.saveModel("").ok).toBe(true);
+    expect(settings.has(SETTING_KEYS.defaultModel)).toBe(false);
+    expect(app.model()).toMatchObject({ default: "", effective: "opus" });
+  });
+
+  test("the Model card is claude-cli only: the API provider refuses a save and stores nothing", () => {
+    const { app, settings } = ports({ model: { provider: "anthropic", envDefault: "claude-opus-5-5", rolePins: () => [] } });
+    expect(app.model()).toMatchObject({ provider: "anthropic", editable: false, effective: "claude-opus-5-5", lastChat: null });
+    const r = app.saveModel("sonnet");
+    expect(r.ok).toBe(false);
+    expect(settings.has(SETTING_KEYS.defaultModel)).toBe(false);
+  });
+
+  test("tasks serves the model options and the pattern the web validates with", () => {
+    const { app } = ports();
+    expect(app.tasks().models.pattern).toBe(MODEL_PATTERN.source);
+    expect(app.tasks().models.aliases).toEqual(["opus", "sonnet", "haiku", "fable"]);
   });
 
   test("toggleCommand keeps the disabled list as csv", () => {

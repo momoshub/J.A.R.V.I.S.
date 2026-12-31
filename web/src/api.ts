@@ -3,6 +3,7 @@
  * (`dashboardKey.ts`: `bin/dashboard-open.sh` hands it over in the URL fragment).
  */
 import { currentKey, forgetKeyIfSent, NOT_SIGNED_IN } from "./dashboardKey.ts";
+import type { ModelOptions } from "./modelChoice.ts";
 
 const headers = (key: string | undefined): HeadersInit => ({ "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) });
 
@@ -136,7 +137,22 @@ export type Identity = {
 };
 /** One task's pinned model and effort (`/api/tasks`); "" = not set. */
 export type TaskSetting = { id: string; summary: string; model: string; effort: string };
-export type Tasks = { efforts: string[]; tasks: TaskSetting[] };
+export type Tasks = { efforts: string[]; models: ModelOptions; tasks: TaskSetting[] };
+/** A recorded run (`llm_usage`): what it really ran on, its kind (`chat` is the main turn) and when (ms). */
+export type ModelRun = { model: string; kind: string; at: number };
+/** The overview's Model card (`/api/model`). `default` "" = `CLAUDE_MODEL`; `effective` is what an unpinned chat turn runs on. */
+export type ModelCard = {
+  provider: "claude-cli" | "anthropic";
+  editable: boolean;
+  default: string;
+  envDefault: string;
+  effective: string;
+  options: ModelOptions;
+  /** What pins a model above the default: each wins over it. */
+  pins: { chatTask: string; roles: { role: string; model: string }[]; channels: number };
+  lastChat: ModelRun | null;
+  lastRun: ModelRun | null;
+};
 /** What the bot's DB holds for a Slack channel (`/api/memory/channels`); a channel with no row has nothing stored. */
 export type MemoryChannel = { channelId: string; count: number; lastAt: number };
 /** The same per thread (`/api/memory/threads`), keyed by the thread root's ts. */

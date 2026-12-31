@@ -75,6 +75,7 @@ import { createMcpToolsPort } from "./infrastructure/mcp/approvals.ts";
 import { DEFAULT_MCP_SCHEMA_CACHE_DIR } from "./infrastructure/llm/mcpConfig.ts";
 import { modelKey, SETTING_KEYS } from "./infrastructure/db/settingsRepo.ts";
 import { agentModelEnv, agentModelsOf, builtinAgentOverrides } from "./domain/agentModels.ts";
+import { defaultModelOf } from "./application/taskTuning.ts";
 import { ORCA_LAUNCH_ENV, workerMcpEnv } from "./domain/workerMcp.ts";
 import { parseRoleMcpDeny } from "./domain/workerRoles.ts";
 import { loadBotProfile } from "./application/botProfile.ts";
@@ -553,8 +554,10 @@ const main = async () => {
       ownerApiUrl: `http://127.0.0.1:${config.dashboardPort}/api/owner-ticket`,
       ownerFallbackLog: (line) => activity.line(line),
     },
+    // The dashboard's Model card, read once per run so a save needs no restart.
+    () => defaultModelOf(settings),
   );
-  console.log(`[llm] ${profile().name}'s brain: ${modelLabel(config)}`);
+  console.log(`[llm] ${profile().name}'s brain: ${modelLabel(config, defaultModelOf(settings))}`);
 
   // Slack Web API + AI drafting, shared by the console and the power-tool commands.
   // retries: 0 so a rate-limited call fails fast instead of hanging.
@@ -721,7 +724,7 @@ const main = async () => {
     adapterStore,
     adapterRevisions,
     adapterBudget: () => config.adapterBudget,
-    botInfo: () => ({ botName: profile().name, model: modelLabel(config) }),
+    botInfo: () => ({ botName: profile().name, model: modelLabel(config, defaultModelOf(settings)) }),
     commandLog,
     usage,
     contextWarnTokens: config.contextWarnTokens,

@@ -1,18 +1,30 @@
-import { Link, useLoaderData, useRouteLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
-import { get, type Bootstrap, type Overview, type StatsView } from "../api.ts";
+import { Form, Link, useActionData, useLoaderData, useRouteLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { get, post, type Bootstrap, type ModelCard as ModelCardData, type ModelRun, type Overview, type StatsView } from "../api.ts";
+import { guard } from "../routes/guard.ts";
 import { DayChart, RankBars } from "../ui/charts.tsx";
+import { Banner } from "../ui/feedback.tsx";
+import { ModelSelect } from "../ui/modelSelect.tsx";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const days = new URL(request.url).searchParams.get("days") ?? "30";
-  const [overview, stats] = await Promise.all([
+  const [overview, stats, model] = await Promise.all([
     get<Overview>("overview"),
+    // Like the charts: a failed read hides the Model card, never the page.
+    get<ModelCardData>("model").catch((): ModelCardData | null => null),
     // The charts are extra: a failed stats query must not take the counts and tiles down with it.
     get<StatsView>(`stats?days=${encodeURIComponent(days)}`).catch(
       (e: unknown): StatsView => ({ recording: false, error: e instanceof Error ? e.message : String(e) }),
     ),
   ]);
-  return { overview, stats };
+  return { overview, stats, model };
 };
+
+/** The Model card's save; the root loader runs again after it, so the header's model label follows. */
+export const action = guard(async ({ request }) => {
+  const fd = await request.formData();
+  await post("model", { model: fd.get("model") });
+  return { ok: true };
+});
 
 const WINDOWS = [7, 30, 90];
 
@@ -146,8 +158,75 @@ function Activity({ stats }: { stats: Extract<StatsView, { recording: true }> })
   );
 }
 
+const ranOn = (r: ModelRun) => (
+  <>
+    <code>{r.model || "unknown"}</code> <span className="muted">({r.kind}, {new Date(r.at).toLocaleString()})</span>
+  </>
+);
+
+/**
+ * The default main chat model, saved live. Everything that pins a model above it is named here, so a save that cannot
+ * change what a turn runs on never looks like it did.
+ */
+function ModelCard({ card }: { card: ModelCardData }) {
+  const result = useActionData() as { error?: string; ok?: boolean } | undefined;
+  const { pins } = card;
+  return (
+    <div className="card">
+      <h2>Model</h2>
+      <div className="card-body">
+        <p className="muted">
+          What a chat turn runs on when nothing pins its own model. Saved live, no restart. Precedence: a role or channel model, then the <b>chat</b> task's
+          model, then this default, then <code>CLAUDE_MODEL</code>.
+        </p>
+        <Banner error={result?.error} />
+        {result?.ok && <div className="banner ok">Saved.</div>}
+        {card.editable ? (
+          <Form method="post" className="row" key={card.default}>
+            <ModelSelect name="model" stored={card.default} options={card.options} inheritLabel={`default (inherit CLAUDE_MODEL: ${card.envDefault})`} />
+            <button type="submit">save model</button>
+          </Form>
+        ) : (
+          <div className="banner error">
+            This default is for the claude-cli provider only. With <code>LLM_PROVIDER=anthropic</code> the bot runs on <code>{card.envDefault}</code> (
+            <code>ANTHROPIC_MODEL</code>).
+          </div>
+        )}
+        <p>
+          Unpinned chat turns run on <code>{card.effective}</code>
+          {card.default ? <span className="muted"> (this default; CLAUDE_MODEL is {card.envDefault})</span> : <span className="muted"> (CLAUDE_MODEL)</span>}
+        </p>
+        {pins.chatTask && (
+          <p className="banner error">
+            The task <b>chat</b> pins <code>{pins.chatTask}</code>, it wins over this default. Clear it on the <Link to="/tasks">Tasks</Link> page for this default to apply.
+          </p>
+        )}
+        {pins.roles.length > 0 && (
+          <p className="muted">
+            Roles with their own model, which wins over this default for their turns:{" "}
+            {pins.roles.map((r, i) => (
+              <span key={r.role}>
+                {i > 0 && ", "}
+                <b>{r.role}</b> <code>{r.model}</code>
+              </span>
+            ))}
+            .
+          </p>
+        )}
+        {pins.channels > 0 && (
+          <p className="muted">
+            {pins.channels} channel{pins.channels === 1 ? "" : "s"} pin their own model (<code>model here</code>), which wins there.
+          </p>
+        )}
+        <p>Last main turn ran on: {card.lastChat ? ranOn(card.lastChat) : <span className="muted">no chat turn recorded yet</span>}</p>
+        {card.lastRun && card.lastRun.kind !== "chat" && <p className="muted">Newest run of any kind: {ranOn(card.lastRun)}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function OverviewPage() {
-  const { overview, stats } = useLoaderData() as { overview: Overview; stats: StatsView };
+  const { overview, stats, model } = useLoaderData() as { overview: Overview; stats: StatsView; model: ModelCardData | null };
   const boot = useRouteLoaderData("root") as Bootstrap;
   const cards = [
     { n: overview.users, l: "allowed users" },
@@ -178,6 +257,7 @@ export function OverviewPage() {
           </div>
         ))}
       </div>
+      {model && <ModelCard card={model} />}
       {stats.recording ? (
         <Activity stats={stats} />
       ) : (
