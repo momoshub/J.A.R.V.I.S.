@@ -357,6 +357,25 @@ describe("handleMessage", () => {
     expect(history[1]?.content).toBe("Streamed");
   });
 
+  test("an observe-only turn runs through complete and only watches its events, so a cut run posts no fragment", async () => {
+    const seen: string[] = [];
+    const llm: LlmPort = {
+      complete: async (p) => {
+        p.onEvent?.({ type: "tool", id: "t1", title: "Listing files", status: "in_progress" });
+        return "Whole answer";
+      },
+      // what the real adapter does when a run is killed: hand back what it has
+      stream: async () => "Half an",
+    };
+    const res = await handleMessage(
+      build(llm),
+      { channelId: "C1", slackUserId: OWNER, text: "go", observeOnly: true },
+      (e) => seen.push(e.type),
+    );
+    expect(res).toEqual({ kind: "reply", text: "Whole answer" });
+    expect(seen).toEqual(["tool"]);
+  });
+
   test("puts channel participants (with tags) into the turn's message, not the system prompt", async () => {
     let seenSystem = "";
     let seenTurn = "";

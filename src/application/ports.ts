@@ -231,6 +231,13 @@ export type LlmCompleteParams = {
    */
   readonly onBackgroundCutOff?: (tasks: readonly string[]) => void;
   /**
+   * Shown the run's events (tool steps, text, usage) as they happen, without changing what `complete` returns or
+   * throws: a turn nobody streams (a bot-started one) shows its tool steps through it, while a stopped or killed run
+   * still throws instead of handing back a fragment, as `stream` would. CLI adapter, traced runs only (the one-shot
+   * json run has no events); must not throw, a throw is ignored.
+   */
+  readonly onEvent?: LlmStreamSink;
+  /**
    * Told each Bash command the moment the model has written it, before the
    * shell runs it (CLI adapter only, streamed and traced runs alike, so a turn
    * with no Slack sink is seen too). Must not throw; a throw is ignored.

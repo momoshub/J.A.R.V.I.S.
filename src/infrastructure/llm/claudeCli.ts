@@ -1386,7 +1386,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
 
   /** `complete`'s contract - throw unless it finished cleanly - over a streamed run. */
   const completeTraced = async (params: LlmCompleteParams): Promise<string> => {
-    const { exitCode, finalText, resultEvent, refused, stderr } = await runStreaming(params, () => {});
+    // `onEvent` only watches: the contract below is the same with or without it.
+    const { exitCode, finalText, resultEvent, refused, stderr } = await runStreaming(params, params.onEvent ?? (() => {}));
     // Before the exit check: a refused token on a failing exit is still the auth error.
     if (refused) throw claudeAuthError();
     if (exitCode !== 0) {
