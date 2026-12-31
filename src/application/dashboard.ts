@@ -703,14 +703,16 @@ export const createDashboardService = (p: DashboardPorts) => {
   },
 
   /**
-   * The default main chat model. A blank value clears it back to `CLAUDE_MODEL`; a value that is not a plain alias or id
-   * is refused and nothing is stored. claude-cli only: with `LLM_PROVIDER=anthropic` it is refused.
+   * The default main chat model. A blank value clears it back to `CLAUDE_MODEL`; a value that is not a string, or not a
+   * plain alias or id, is refused and nothing is stored. claude-cli only: with `LLM_PROVIDER=anthropic` it is refused.
    */
   saveModel: (modelIn: unknown): Outcome<null> => {
     if ((p.model?.provider ?? "claude-cli") !== "claude-cli") {
       return refuse("The default model applies to the claude-cli provider only; LLM_PROVIDER=anthropic runs on ANTHROPIC_MODEL");
     }
-    const model = text(modelIn);
+    // Only a string: a missing or malformed body must not clear the default, and 42 or true is not a model.
+    if (typeof modelIn !== "string") return refuse("Send the model as a string (blank clears it)");
+    const model = modelIn.trim();
     if (model && !MODEL_PATTERN.test(model)) return refuse("That is not a model alias or id");
     if (model) p.settings.set(SETTING_KEYS.defaultModel, model);
     else p.settings.remove(SETTING_KEYS.defaultModel);

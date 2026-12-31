@@ -246,6 +246,9 @@ describe("dashboard use cases", () => {
     // flag-looking, spaced, or option-injecting values: refused, nothing changes
     for (const bad of ["--model x", "a b", "-m", "opus;rm"]) expect([bad, app.saveModel(bad).ok]).toEqual([bad, false]);
     expect(settings.get(SETTING_KEYS.defaultModel)).toBe("claude-opus-5-6");
+    // a missing model (malformed or empty body) or a non-string is refused and does not clear the default
+    for (const bad of [undefined, null, 42, true, ["opus"]]) expect([bad, app.saveModel(bad).ok]).toEqual([bad, false]);
+    expect(settings.get(SETTING_KEYS.defaultModel)).toBe("claude-opus-5-6");
     expect(app.saveModel("").ok).toBe(true);
     expect(settings.has(SETTING_KEYS.defaultModel)).toBe(false);
     expect(app.model()).toMatchObject({ default: "", effective: "opus" });
