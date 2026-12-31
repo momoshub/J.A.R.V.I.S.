@@ -356,6 +356,15 @@ describe("write-target: what the owner already said about this thread posting th
     expect(s.asked).toHaveLength(3);
   });
 
+  test("two re-armed watches asking at once from one thread into one place: one DM, one row", async () => {
+    const s = setup();
+    const answers = await Promise.all([s.coordinator.writeTarget(fired(0)), s.coordinator.writeTarget(fired(1))]);
+    expect(answers.filter((a) => a.startsWith("put to the owner"))).toHaveLength(1);
+    expect(answers.filter((a) => a.startsWith("held:"))).toHaveLength(1);
+    expect(s.asked).toHaveLength(1);
+    expect(s.repo.pending()).toHaveLength(1);
+  });
+
   test("a refused or held answer still spends the turn's one ask", async () => {
     const s = setup();
     await s.coordinator.writeTarget(fired(0));
