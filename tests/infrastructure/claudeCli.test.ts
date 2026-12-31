@@ -1317,6 +1317,44 @@ describe("createClaudeCliLlm.stream cards", () => {
   });
 });
 
+// Bug #117: a bot-started turn runs through `complete` (never `stream`, which hands back a fragment when cut) and
+// shows its tool steps through `onEvent`. Drop the watcher in `completeTraced` and the status and stop button are gone.
+describe("createClaudeCliLlm.complete onEvent (traced)", () => {
+  const toolRun = (result: unknown[]): unknown[] => [
+    { type: "stream_event", event: { type: "message_start" } },
+    { type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t1", name: "Read" } } },
+    { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"file_path":"/x"}' } } },
+    { type: "stream_event", event: { type: "content_block_stop", index: 0 } },
+    { type: "stream_event", event: { type: "message_delta", delta: { stop_reason: "tool_use" } } },
+    ...result,
+  ];
+  const ok = [{ type: "result", subtype: "success", is_error: false, result: "All done." }];
+
+  test("forwards the run's tool events to onEvent and returns the same answer", async () => {
+    const seen: LlmStreamEvent[] = [];
+    const llm = createClaudeCliLlm({ binPath: fakeEventsBin(toolRun(ok), 0), onToolTrace: () => {} });
+    expect(await llm.complete({ ...askParams, onEvent: (e) => void seen.push(e) })).toBe("All done.");
+    expect(seen.filter((e) => e.type === "tool").map((e) => (e as Extract<LlmStreamEvent, { type: "tool" }>).id)).toContain("t1");
+  });
+
+  test("an onEvent that throws never costs the run its answer", async () => {
+    const llm = createClaudeCliLlm({ binPath: fakeEventsBin(toolRun(ok), 0), onToolTrace: () => {} });
+    const throwing = (): void => {
+      throw new Error("slack down");
+    };
+    expect(await llm.complete({ ...askParams, onEvent: throwing })).toBe("All done.");
+  });
+
+  test("a failed run still rejects with onEvent set, after the watcher saw its steps (no fragment comes back)", async () => {
+    const seen: string[] = [];
+    const llm = createClaudeCliLlm({ binPath: fakeEventsBin(toolRun([]), 143), onToolTrace: () => {} });
+    const out = await caught(llm.complete({ ...askParams, onEvent: (e) => void seen.push(e.type) }));
+    expect(out).toBeInstanceOf(Error);
+    expect((out as Error).message).not.toBe("resolved");
+    expect(seen).toContain("tool");
+  });
+});
+
 describe("createClaudeCliLlm.stream", () => {
   test("forwards text deltas and tool events and returns the final text", async () => {
     const llm = createClaudeCliLlm({ binPath: fakeStreamBin(STREAM_EVENTS) });
