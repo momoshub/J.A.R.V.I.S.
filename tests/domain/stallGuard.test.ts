@@ -9,7 +9,9 @@ describe("guardedKind", () => {
   test("reads the kinds builtinCheck writes", () => {
     expect(guardedKind(checkOf(builtinCheck("worker", "ctx_abc123", { orcaWorkerWait: ["bun", "/x/bin/orca-worker-wait.ts"], estimateMs: 600_000, armedAt: 1 })))).toBe("worker");
     expect(guardedKind(checkOf(builtinCheck("review", PR, { prReviewWait: ["bun", "/x/bin/pr-review-wait.ts"], armedAt: 1 })))).toBe("review");
-    expect(guardedKind(checkOf(builtinCheck("pr", PR)))).toBe("pr");
+    expect(guardedKind(checkOf(builtinCheck("pr", PR, { prWatchWait: ["bun", "/x/bin/pr-watch-wait.ts"], armedAt: 1 })))).toBe("pr");
+    // a row stored before bug #109 keeps its merged-only check, still guarded
+    expect(guardedKind(`gh pr view '${PR}' --json state -q .state | grep -qx MERGED`)).toBe("pr");
     expect(guardedKind(checkOf(builtinCheck("checks", PR)))).toBe("checks");
   });
 

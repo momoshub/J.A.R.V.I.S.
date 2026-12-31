@@ -408,7 +408,7 @@ describe("dispatchCommand", () => {
     expect(await run("watch pr https://github.com/o/r/pull/9 promote it -- uname -a")).toContain("needs the *watch:shell* permission");
     expect(watches.waiting()).toEqual([]);
 
-    expect(await run("watch pr https://github.com/o/r/pull/9 promote it")).toContain("to be merged");
+    expect(await run("watch pr https://github.com/o/r/pull/9 promote it")).toContain("following it until it is merged or closed");
     expect(await run("watch --until 30m look again")).toContain("pick this up again");
     expect(watches.waiting()).toHaveLength(2);
 
@@ -429,10 +429,11 @@ describe("dispatchCommand", () => {
       "watch pr <https://github.com/o/r/pull/9|o/r#9> promote it",
       { threadTs: "9.9" },
     );
-    expect(out).toContain("to be merged");
+    expect(out).toContain("a CI result, red or green, a review, a comment, a push");
+    expect(out).toContain("following it until it is merged or closed");
     expect(out).toContain("you can still talk to me");
     const [w] = watches.waiting();
-    expect(w?.check).toContain("gh pr view 'https://github.com/o/r/pull/9'");
+    expect(w?.check).toBe(`'/b/bun' '/x/pr-watch-wait.ts' 'https://github.com/o/r/pull/9' '--since=${deps.clock()}'`);
     expect(w?.note).toBe("promote it");
   });
 

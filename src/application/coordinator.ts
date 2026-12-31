@@ -103,18 +103,31 @@ export const rearmWatch = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
-  /** A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already accounted for. */
-  extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
+  /**
+   * A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already
+   * accounted for. A `watch pr` follow-up (bug #109): its moved-on check, the deadline of the watch that fired, and for a critical
+   * one the `--of` it stands as.
+   */
+  extra?: RearmExtra,
 ): number => {
   const made = armAgain(watches, w, now, extra);
   return made.id;
+};
+
+type RearmExtra = {
+  readonly everyMs?: number;
+  readonly critical?: boolean;
+  readonly alerted?: boolean;
+  readonly check?: string;
+  readonly deadlineAt?: number;
+  readonly successorOf?: number;
 };
 
 const armAgain = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
-  extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
+  extra?: RearmExtra,
 ): { readonly id: number } => {
   let root = w;
   for (let hops = 0; root.parentWatchId && hops < 100; hops++) root = watches.get(root.parentWatchId) ?? root;
@@ -128,12 +141,13 @@ const armAgain = (
         slackUserId: w.slackUserId,
         note: w.note,
         // A reply watch armed again starts after the message that fired it, not at the moment it was first set.
-        check: w.replyAfter ? withAfterTs(w.check, w.replyAfter) : w.check,
+        check: extra?.check ?? (w.replyAfter ? withAfterTs(w.check, w.replyAfter) : w.check),
         ...(w.replyChannel ? { replyChannel: w.replyChannel, replyRoot: w.replyRoot, replyFrom: w.replyFrom, replyAfter: w.replyAfter } : {}),
         everyMs: extra?.everyMs ?? w.everyMs,
-        deadlineAt: plan.deadlineAt,
+        deadlineAt: extra?.deadlineAt ?? plan.deadlineAt,
         createdAt: now,
         ...(extra?.critical ? { critical: true } : {}),
+        ...(extra?.successorOf ? { successorOf: extra.successorOf } : {}),
         ...(extra?.alerted ? { alerted: true } : {}),
         ...(plan.grant ? { createdBy: w.createdBy, writeTargets: w.writeTargets, parentWatchId: w.id } : {}),
       },

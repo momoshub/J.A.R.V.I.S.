@@ -362,6 +362,8 @@ const main = async () => {
   const orcaWorkerWait = [process.execPath, join(import.meta.dir, "..", "bin", "orca-worker-wait.ts")];
   // How `watch review` asks whether a PR's review moved (a decision, comments, a dismissal, a new head, a merge).
   const prReviewWait = [process.execPath, join(import.meta.dir, "..", "bin", "pr-review-wait.ts")];
+  // How `watch pr` asks whether a PR changed (a CI result, a review, a comment, a push, a merge or close).
+  const prWatchWait = [process.execPath, join(import.meta.dir, "..", "bin", "pr-watch-wait.ts")];
   // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
   // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
   // Slack ticket for the length of the check.
@@ -782,6 +784,7 @@ const main = async () => {
     },
     orcaWorkerWait,
     prReviewWait,
+    prWatchWait,
     validateCheck: validateWatchCheck,
     workerTickets,
     roleTickets: config.githubApp?.mergeGate.roleTickets === true,

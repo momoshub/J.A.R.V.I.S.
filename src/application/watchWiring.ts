@@ -121,6 +121,14 @@ export const createWatchWiring = ({
     log: (msg) => console.error(`[watch] ${msg}`),
     // A critical watch whose turn failed or left no successor is armed again, and the owner told once (held through quiet hours).
     rearm: (w, extra) => rearmWatch(watches, w, clock(), extra),
+    // A `watch pr` that fired on a change short of merged or closed follows the PR on, to the same deadline (bug #109). A critical
+    // one stands as its own `--of` successor, so the dead-man check does not re-arm a second copy.
+    follow: (w, check) =>
+      rearmWatch(watches, w, clock(), {
+        check,
+        deadlineAt: w.deadlineAt,
+        ...(w.critical ? { critical: true, successorOf: w.id, ...(w.alert ? { alerted: true } : {}) } : {}),
+      }),
     // A row in the coordinator's day thread (a CI gate, a re-arm, one from before #105) fires in the day's real thread.
     ...(dayHome ? { dayHome } : {}),
     tellOwner: async (text) =>

@@ -37,6 +37,9 @@ export const guardedKind = (check: string): GuardedKind | undefined => {
   if (/orca-worker-wait\.ts'?\s/.test(c)) return "worker";
   if (/pr-review-wait\.ts'?\s/.test(c)) return "review";
   if (/^gh pr checks '/.test(c)) return "checks";
+  // `watch pr` (bug #109): its helper; a row stored before keeps the merged-only check. A still-open hand-back is never
+  // judged stalled, because the follow-up the watcher armed waits in the same thread.
+  if (/pr-watch-wait\.ts'?\s/.test(c)) return "pr";
   if (/^gh pr view '.*grep -qx MERGED$/.test(c)) return "pr";
   return undefined;
 };
