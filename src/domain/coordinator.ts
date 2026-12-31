@@ -104,8 +104,6 @@ export type Words = {
   readonly blockerPut: (prod: boolean, id: number, kind: string, text: string) => string;
   readonly blockerClosed: (id: number, why: string) => string;
   readonly nowFixed: string;
-  /** A write-target ask that waited longer than its Approve may post, closed as the same thread asks again (bug #114). */
-  readonly staleAskClosed: string;
   readonly fixedByMe: string;
   readonly prodFix: (line: string) => string;
   readonly note: (text: string) => string;
@@ -155,7 +153,6 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     blockerPut: (prod, id, kind, text) => `${prod ? "prod " : ""}blocker #${id} (${kind}) put to you: ${text}`,
     blockerClosed: (id, why) => `prod blocker #${id} closed: ${why}`,
     nowFixed: "now fixed by me (urgent, low-risk)",
-    staleAskClosed: "closed: it waited more than a day, and the same thread asked again in a newer message",
     fixedByMe: "fixed by me (urgent, low-risk)",
     prodFix: (line) => `prod fix by me (urgent, low-risk): ${line}`,
     note: (text) => `note: ${text}`,
@@ -189,7 +186,6 @@ const WORDS: Readonly<Record<CoordinatorLang, (name: string) => Words>> = {
     blockerPut: (prod, id, kind, text) => `đã hỏi anh việc vướng${prod ? " prod" : ""} #${id} (${kind}): ${text}`,
     blockerClosed: (id, why) => `việc vướng prod #${id} đã đóng: ${why}`,
     nowFixed: "em đã tự sửa xong (gấp, rủi ro thấp)",
-    staleAskClosed: "đã đóng: việc này chờ quá một ngày, và cùng thread đó đã hỏi lại ở một tin mới hơn",
     fixedByMe: "em đã tự sửa (gấp, rủi ro thấp)",
     prodFix: (line) => `em tự sửa việc prod (gấp, rủi ro thấp): ${line}`,
     note: (text) => `ghi chú: ${text}`,

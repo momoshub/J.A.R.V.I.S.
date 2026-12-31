@@ -336,6 +336,11 @@ const STOP_REARM_MARK = "rearm-stop";
 export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   const log = deps.log ?? (() => {});
   const words = wordsOf(deps.name, deps.lang);
+  /** Why a write-target ask that waited past the day its Approve could post is closed as the same thread asks again (bug #114). */
+  const staleAskClosed =
+    deps.lang === "en"
+      ? "closed: it waited more than a day, and the same thread asked again in a newer message"
+      : "đã đóng: việc này chờ quá một ngày, và cùng thread đó đã hỏi lại ở một tin mới hơn";
   const staleMs = deps.staleJourneyMs ?? DEFAULT_STALE_JOURNEY_MS;
   const repingMs = deps.repingMs ?? DEFAULT_PROD_REPING_MS;
   let running = false;
@@ -570,7 +575,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       for (let p = deps.repo.lastWriteTargetAsk(...cols, "pending"); p && !extraAskLive(p.createdAt, now) && deps.repo.close(p.id, now); p = deps.repo.lastWriteTargetAsk(...cols, "pending")) {
         stale.push(p);
       }
-      const closing = Promise.all(stale.map((p) => settleClosed(p, words.staleAskClosed)));
+      const closing = Promise.all(stale.map((p) => settleClosed(p, staleAskClosed)));
       // Read after the awaits and marked in the same synchronous run below: one approval per watch ever, and per watch thread a day.
       const threadRef = `${input.channelId}:${input.threadTs}`;
       const threadAt = deps.repo.lastMark(WRITE_TARGET_THREAD_MARK, threadRef);
