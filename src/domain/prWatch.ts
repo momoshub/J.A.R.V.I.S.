@@ -46,7 +46,16 @@ const time = (v: unknown): number => {
   const t = typeof v === "string" ? Date.parse(v) : NaN;
   return Number.isFinite(t) ? t : 0;
 };
-const loginOf = (v: unknown): string => (isObj(v) ? str(v.login) : "");
+/**
+ * A field GitHub's answer carries that anyone with access writes (a check's name, a status context, a login): printed on one
+ * line, never more. The fired output is read back line by line (`firedPrWatch`), so a name with a newline in it could otherwise
+ * forge the `pr watch ended: merged` line and hand an open PR back as merged.
+ */
+const oneLine = (v: unknown, max = 120): string => str(v).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").slice(0, max);
+const loginOf = (v: unknown): string => (isObj(v) ? oneLine(v.login, 60) : "");
+/** The rollup with its printed fields made safe; every other field is only read. */
+const safeRollup = (v: unknown): RollupEntry[] =>
+  list(v).map((e) => ({ ...e, ...(typeof e.name === "string" ? { name: oneLine(e.name) } : {}), ...(typeof e.context === "string" ? { context: oneLine(e.context) } : {}) }));
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
 /** Reads the `gh pr view --json <PR_WATCH_FIELDS>` answer. Undefined when it is not a PR. */
@@ -58,11 +67,12 @@ export const parsePrSnapshot = (prJson: string): PrSnapshot | undefined => {
     return undefined;
   }
   if (!isObj(pr) || !str(pr.state)) return undefined;
-  const head = str(pr.headRefOid);
+  // A sha or nothing: it is printed into `seen=`.
+  const head = /^[0-9a-f]{7,40}$/.test(str(pr.headRefOid)) ? str(pr.headRefOid) : "";
   const commits = list(pr.commits);
   const headCommit = commits.find((c) => str(c.oid) === head) ?? commits.at(-1);
   return {
-    state: str(pr.state).toUpperCase(),
+    state: oneLine(pr.state, 20).toUpperCase(),
     author: loginOf(pr.author),
     head,
     headAt: headCommit ? time(headCommit.committedDate) : 0,
@@ -73,9 +83,9 @@ export const parsePrSnapshot = (prJson: string): PrSnapshot | undefined => {
       state: str(r.state).toUpperCase(),
     })),
     comments: list(pr.comments).map((c, i) => ({ id: str(c.id) || `comment-${i}`, login: loginOf(c.author), at: time(c.createdAt) })),
-    rollup: list(pr.statusCheckRollup),
-    reviewDecision: str(pr.reviewDecision).toUpperCase(),
-    mergeState: str(pr.mergeStateStatus).toUpperCase(),
+    rollup: safeRollup(pr.statusCheckRollup),
+    reviewDecision: oneLine(pr.reviewDecision, 40).toUpperCase(),
+    mergeState: oneLine(pr.mergeStateStatus, 40).toUpperCase(),
   };
 };
 
@@ -204,8 +214,9 @@ export const PR_WATCH_ENDED_PREFIX = "pr watch ended: ";
 /** The lines a fired `watch pr` prints: what changed, where the PR stands, then the next `--since`/`--seen` or that it ended. */
 export const prFiredOutput = (url: string, change: PrChange): string =>
   [
-    `pr watch ${url} changed: ${change.changes.join("; ")}`,
-    `pr watch now: ${change.status}`,
+    // One line each, whatever the snapshot held, and short enough that the watcher's output cap never cuts the control line.
+    `pr watch ${url} changed: ${oneLine(change.changes.join("; "), 1500)}`,
+    `pr watch now: ${oneLine(change.status, 600)}`,
     change.terminal
       ? `${PR_WATCH_ENDED_PREFIX}${change.changes.at(-1) === "the PR was closed" ? "closed" : "merged"}`
       : `${PR_WATCH_SINCE_PREFIX}${change.newest} seen=${change.seen}`,
@@ -215,8 +226,10 @@ export const prFiredOutput = (url: string, change: PrChange): string =>
 export const firedPrWatch = (
   output: string,
 ): { readonly ended: "merged" | "closed" } | { readonly since: number; readonly seen: string } | undefined => {
-  const ended = /^pr watch ended: (merged|closed)$/m.exec(output);
+  // Only the last line is the control line: a line anywhere above it is data, however it reads.
+  const last = output.trimEnd().split("\n").at(-1) ?? "";
+  const ended = /^pr watch ended: (merged|closed)$/.exec(last);
   if (ended?.[1] === "merged" || ended?.[1] === "closed") return { ended: ended[1] };
-  const m = /^pr watch since=(\d{10,16}) seen=([0-9a-f]{7,40}:[0-9a-f]{12}(?::\d{1,4})?)$/m.exec(output);
+  const m = /^pr watch since=(\d{10,16}) seen=([0-9a-f]{7,40}:[0-9a-f]{12}(?::\d{1,4})?)$/.exec(last);
   return m?.[1] && m[2] ? { since: Number(m[1]), seen: m[2] } : undefined;
 };

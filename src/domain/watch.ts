@@ -970,8 +970,10 @@ export const readyMessage = (note: string, waited: number, output?: string, foll
 const prLead = (output: string, waited: number, followId?: number, critical = false): { readonly lead: string; readonly after: string } | undefined => {
   const fired = firedPrWatch(output);
   if (!fired) return undefined;
-  const what = /^pr watch \S+ changed: (.*)$/m.exec(output)?.[1] ?? "it changed";
-  const now = /^pr watch now: (.*)$/m.exec(output)?.[1];
+  // Read by position, like the control line: the helper prints exactly these three lines, last.
+  const [changedLine = "", nowLine = ""] = output.trimEnd().split("\n").slice(-3);
+  const what = /^pr watch \S+ changed: (.*)$/.exec(changedLine)?.[1] ?? "it changed";
+  const now = /^pr watch now: (.*)$/.exec(nowLine)?.[1];
   const head = `The PR you are watching changed after ${humanDuration(waited)}: ${what}.${now ? ` Where it stands now: ${now}.` : ""}`;
   if ("ended" in fired && fired.ended === "merged") {
     return {

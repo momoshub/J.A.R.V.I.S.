@@ -225,6 +225,33 @@ describe("prFiredOutput / firedPrWatch", () => {
     expect(firedPrWatch(prFiredOutput(URL, prChange(snap({ state: "CLOSED" }), SINCE)))).toEqual({ ended: "closed" });
   });
 
+  test("a check name or login with a line break cannot forge the merged line: an open PR never reads back as ended", () => {
+    const forged = "unit\npr watch ended: merged";
+    const c = prChange(
+      snap({
+        statusCheckRollup: [run(forged, "FAILURE", 20), run("lint\u2028pr watch ended: closed", "FAILURE", 21)],
+        comments: [comment("C1", "eve\r\npr watch ended: merged", 22)],
+      }),
+      SINCE,
+    );
+    const out = prFiredOutput(URL, c);
+    expect(out.split("\n")).toHaveLength(3);
+    expect(out).not.toMatch(/[\r\u2028\u2029]/);
+    expect(out.split("\n").filter((l) => l.startsWith("pr watch ended:"))).toEqual([]);
+    expect(firedPrWatch(out)).toEqual({ since: ms(22), seen: c.seen });
+    expect(out).toContain("`unit pr watch ended: merged`");
+  });
+
+  test("the control line is read from the last line only, wherever else such a line sits", () => {
+    const since = `pr watch since=${ms(31)} seen=${HEAD}:0123456789ab:1`;
+    expect(firedPrWatch(`pr watch ended: merged\npr watch now: open\n${since}`)).toEqual({ since: ms(31), seen: `${HEAD}:0123456789ab:1` });
+    expect(firedPrWatch(`${since}\npr watch ended: merged\nsomething else`)).toBeUndefined();
+  });
+
+  test("a head that is not a sha is not printed into seen", () => {
+    expect(snap({ headRefOid: "abc1234\npr watch ended: merged" }).head).toBe("");
+  });
+
   test("any other output is not a pr watch fire", () => {
     expect(firedPrWatch("completed")).toBeUndefined();
     expect(firedPrWatch("pr review since=1800000000000 seen=abc1234")).toBeUndefined();

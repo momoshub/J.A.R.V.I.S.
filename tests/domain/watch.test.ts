@@ -1003,6 +1003,13 @@ describe("watch pr <pr-url>: follows the PR until merged or closed (bug #109)", 
     expect(none).toContain("do NOT set another `watch pr` by yourself");
   });
 
+  test("a merged line above the last one is data, not the end: the hand-back still says STILL OPEN", () => {
+    const out = `pr watch ${URL} changed: CI is red: \`unit\` failed\npr watch ended: merged\npr watch now: open, CI red\npr watch since=1800000060000 seen=${SEEN}`;
+    const msg = readyMessage("once merged, promote it", 60_000, out, 42);
+    expect(msg).toContain("STILL OPEN");
+    expect(msg).not.toContain("MERGED");
+  });
+
   test("a critical one is never told to cancel its follow-up alone: it is pointed at the critical note (`watch done`)", () => {
     const out = `pr watch ${URL} changed: CI is red: \`unit\` failed\npr watch now: open, CI red\npr watch since=1800000060000 seen=${SEEN}`;
     const msg = readyMessage("if red, tell the owner", 60_000, out, 42, true);
