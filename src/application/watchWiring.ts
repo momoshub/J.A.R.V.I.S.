@@ -3,7 +3,8 @@ import { SIGNATURES, hostOffsetMin } from "../domain/messageFooter.ts";
 import { inQuietHours } from "../domain/coordinator.ts";
 import { commandPerm } from "../domain/permissions.ts";
 import { can as roleCan } from "../domain/roles.ts";
-import { createShellCheck } from "../infrastructure/system/shellCheck.ts";
+import { createShellCheck, type CheckEnv } from "../infrastructure/system/shellCheck.ts";
+import type { LoopGrant } from "../domain/writeTargets.ts";
 import { createOrcaCli, orcaTurnEnv } from "../infrastructure/system/orcaTerminal.ts";
 import { createOrcaQuestionRepo } from "../infrastructure/db/orcaQuestionRepo.ts";
 import { createWatcher } from "./watcher.ts";
@@ -56,7 +57,8 @@ export type WatchWiringDeps = {
   workerHome: string;
   fullCwd: string;
   watchCheck: ReturnType<typeof createShellCheck>;
-  readOnlySlackEnv: Parameters<typeof createShellCheck>[1];
+  /** A script run's Slack env; with a loop's grant (an owner-approved script loop with `--to`), it may post where that grant says. */
+  scriptSlackEnv: (grant?: LoopGrant) => CheckEnv;
   ciGate: ReturnType<typeof createCiGate>;
   backgroundWatch: ReturnType<typeof createBackgroundWatch>;
   loopApproval: LoopApprovalDeps;
@@ -93,7 +95,7 @@ export const createWatchWiring = ({
   workerHome,
   fullCwd,
   watchCheck,
-  readOnlySlackEnv,
+  scriptSlackEnv,
   ciGate,
   backgroundWatch,
   loopApproval,
@@ -222,7 +224,9 @@ export const createWatchWiring = ({
     },
     permalink: (channel, ts) => slackAdmin.permalink?.(channel, ts) ?? Promise.resolve(undefined),
     // Unattended spend needs a role that can still start a loop: a demoted or removed creator's loops stop.
-    check: createShellCheck(fullCwd, readOnlySlackEnv),
+    // A script loop's run gets a read-only Slack ticket, or its loop grant when the owner approved write targets (bug #113).
+    check: (cmd, timeoutMs, grant) => createShellCheck(fullCwd, () => scriptSlackEnv(grant))(cmd, timeoutMs),
+    ownerSlackId: config.ownerSlackId,
     // Pending script loops nobody answered in 24h are deleted, restart or not.
     sweep: () => expirePendingLoops(loopApproval),
     mayRun: (id, script) => {

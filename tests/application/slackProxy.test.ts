@@ -690,3 +690,100 @@ describe("a watch-fired turn's one extra post (write-target)", () => {
     expect(m.seen).toHaveLength(1);
   });
 });
+
+describe("an owner-approved script loop's grant, end to end (bug #113)", () => {
+  const loopGrant = { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00002" }] };
+  const loopSetup = (active: (id: number) => boolean = () => true) => {
+    const seen: Seen[] = [];
+    const tickets = createSlackTickets(() => 0);
+    const logs: string[] = [];
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), init: init ?? {} });
+      return Response.json({ ok: true, channel: "C0TEAM00002", ts: "9.9" });
+    }) as typeof fetch;
+    const proxy = createSlackProxy({ tickets, botToken: BOT_TOKEN, fetchFn, loopActive: active, log: (l) => logs.push(l) });
+    return { proxy, tickets, seen, logs };
+  };
+  const post = (channel: string, extra: Record<string, string> = {}) => ({ method: "chat.postMessage", params: { channel, text: "on call this week: <@U0USER0001>", ...extra } });
+
+  test("a top-level post into the declared channel reaches Slack, logged as the loop's grant", async () => {
+    const { proxy, tickets, seen, logs } = loopSetup();
+    const ticket = tickets.issue({ loopGrant });
+    const answer = await proxy.call({ ticket, ...post("C0TEAM00002") });
+    expect(answer.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(new URLSearchParams(String(seen[0]!.init.body)).get("channel")).toBe("C0TEAM00002");
+    expect(logs.join("\n")).toContain("loop #7's grant");
+  });
+
+  test("another channel, a thread, an update and a reaction are refused before Slack", async () => {
+    const { proxy, tickets, seen } = loopSetup();
+    const ticket = tickets.issue({ loopGrant });
+    const refused = [
+      post("C0OTHER0001"),
+      post("C0TEAM00002", { thread_ts: "1.1" }),
+      { method: "chat.update", params: { channel: "C0TEAM00002", ts: "9.9", text: "x" } },
+      { method: "reactions.add", params: { channel: "C0TEAM00002", timestamp: "9.9", name: "eyes" } },
+    ];
+    for (const r of refused) {
+      const answer = await proxy.call({ ticket, ...r });
+      expect(answer.status).toBe(403);
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  test("a ticket without the grant stays read-only", async () => {
+    const { proxy, tickets, seen } = loopSetup();
+    const answer = await proxy.call({ ticket: tickets.issue({}), ...post("C0TEAM00002") });
+    expect(answer.status).toBe(403);
+    expect(JSON.parse(answer.body).error).toContain("read_only_ticket");
+    expect(seen).toHaveLength(0);
+  });
+
+  test("a loop cancelled mid-run posts no more, and no loopActive dep means no loop grant", async () => {
+    let active = true;
+    const { proxy, tickets, seen } = loopSetup(() => active);
+    const ticket = tickets.issue({ loopGrant });
+    expect((await proxy.call({ ticket, ...post("C0TEAM00002") })).status).toBe(200);
+    active = false;
+    const answer = await proxy.call({ ticket, ...post("C0TEAM00002") });
+    expect(answer.status).toBe(403);
+    expect(JSON.parse(answer.body).error).toContain("no longer active");
+    expect(seen).toHaveLength(1);
+
+    const bare = setup();
+    expect((await bare.proxy.call({ ticket: bare.tickets.issue({ loopGrant }), ...post("C0TEAM00002") })).status).toBe(403);
+    expect(bare.seen).toHaveLength(0);
+  });
+
+  test("at most 20 posts a run (one ticket), and a new run starts over", async () => {
+    const { proxy, tickets, seen } = loopSetup();
+    const ticket = tickets.issue({ loopGrant });
+    for (let i = 0; i < 20; i++) expect((await proxy.call({ ticket, ...post("C0TEAM00002") })).status).toBe(200);
+    const over = await proxy.call({ ticket, ...post("C0TEAM00002") });
+    expect(over.status).toBe(403);
+    expect(JSON.parse(over.body).error).toContain("at most 20");
+    expect(seen).toHaveLength(20);
+    expect((await proxy.call({ ticket: tickets.issue({ loopGrant }), ...post("C0TEAM00002") })).status).toBe(200);
+  });
+
+  test("padding the ticket does not start a new count (review round 1)", async () => {
+    const { proxy, tickets, seen } = loopSetup();
+    const ticket = tickets.issue({ loopGrant });
+    const statuses: number[] = [];
+    for (let i = 0; i < 30; i++) statuses.push((await proxy.call({ ticket: `${" ".repeat(i)}${ticket}${i % 2 ? "\n" : ""}`, ...post("C0TEAM00002") })).status);
+    expect(statuses.filter((x) => x === 200)).toHaveLength(20);
+    expect(seen).toHaveLength(20);
+  });
+
+  test("@channel, @here and @everyone are refused in a loop's post", async () => {
+    const { proxy, tickets, seen } = loopSetup();
+    const ticket = tickets.issue({ loopGrant });
+    for (const text of ["<!channel> on call", "<!here|here> hi", "<!everyone>"]) {
+      expect((await proxy.call({ ticket, ...post("C0TEAM00002", { text }) })).status).toBe(403);
+    }
+    const blocks = JSON.stringify([{ type: "section", text: { type: "mrkdwn", text: "<!here> x" } }]);
+    expect((await proxy.call({ ticket, ...post("C0TEAM00002", { blocks }) })).status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+});

@@ -309,3 +309,91 @@ describe("parseLoopArgs --name", () => {
     expect(r.name).toBe("run the thing with");
   });
 });
+
+describe("parseLoopArgs --to (a script loop's write targets, bug #113)", () => {
+  test("a script loop names its channels with --to: a mention or a bare id, repeatable, either side of --name", () => {
+    const p = ok('every monday 12:00 --to <#C0TEAM00002|oncall> --name "On-call" --to C0TEAM00003 -- ./notify.sh');
+    expect(p.targets).toEqual([{ channel: "C0TEAM00002" }, { channel: "C0TEAM00003" }]);
+    expect(p.name).toBe("On-call");
+    expect(p.command).toBe("./notify.sh");
+    expect(ok("every 1h --to=<#C0TEAM00002> -- ./x").targets).toEqual([{ channel: "C0TEAM00002" }]);
+    // the same channel twice is one target
+    expect(ok("every 1h --to C0TEAM00002 --to <#C0TEAM00002> -- ./x").targets).toEqual([{ channel: "C0TEAM00002" }]);
+    // none named: no targets, the loop stays read-only on Slack
+    expect(ok("every 1h -- ./x").targets).toEqual([]);
+    expect(ok("every 1h check the board").targets).toEqual([]);
+  });
+
+  test("only whole public or private channels by id: a thread link, a #name, a user, a DM or junk is refused", () => {
+    for (const bad of [
+      "https://acme.slack.com/archives/C0TEAM00002/p1787122692303399",
+      "<https://acme.slack.com/archives/C0TEAM00002/p1787122692303399>",
+      "#oncall",
+      "<@U0USER00001>",
+      "U0USER00001",
+      "D0USER00001",
+      "<#D0USER00001>",
+      "nope",
+    ]) {
+      const p = parseLoopArgs(`every 1h --to ${bad} -- ./x`);
+      expect(p.ok).toBe(false);
+    }
+    expect(parseLoopArgs("every 1h --to -- ./x").ok).toBe(false);
+  });
+
+  test("--to is for a script loop only: a prompt loop reports to its creator's DM", () => {
+    const p = parseLoopArgs("every 1h --to C0TEAM00002 check the board");
+    expect(p.ok).toBe(false);
+    expect(!p.ok && p.error).toContain("script");
+  });
+
+  test("at most 10 channels", () => {
+    const ids = Array.from({ length: 11 }, (_, i) => `--to C0TEAM${String(i).padStart(5, "0")}`).join(" ");
+    expect(parseLoopArgs(`every 1h ${ids} -- ./x`).ok).toBe(false);
+  });
+});
+
+describe("the approval DM shows the exact channels the script may post in", () => {
+  const targets = [{ channel: "C0TEAM00002" }, { channel: "C0TEAM00003" }];
+
+  test("the targets are part of what an Approve press checks, ids in code spans with a fixed end", () => {
+    const core = approvalCore("every monday at 12:00", "./notify.sh", targets);
+    expect(core).toHaveLength(3);
+    expect(core[2]).toBe("posts to: `C0TEAM00002`, `C0TEAM00003` (top-level messages only)");
+    const t = approvalText(7, "every monday at 12:00", "./notify.sh", PENDING_TTL_MS, "On-call", targets);
+    for (const line of core) expect(t).toContain(line);
+    // and a readable line with the channel mentions, saying what is NOT open
+    expect(t).toContain("<#C0TEAM00002>");
+    expect(t).toMatch(/no threads|not in threads/i);
+  });
+
+  test("one target more or less is a different core line, not a prefix of it", () => {
+    const one = approvalCore("every 1h", "./x", [{ channel: "C0TEAM00002" }])[2] as string;
+    const shownWithTwo = approvalText(1, "every 1h", "./x", PENDING_TTL_MS, "", targets);
+    expect(shownWithTwo.includes(one)).toBe(false);
+  });
+
+  test("a loop with no targets keeps the two-line core and says it cannot post", () => {
+    expect(approvalCore("every 1h", "./x")).toHaveLength(2);
+    expect(approvalCore("every 1h", "./x", [])).toHaveLength(2);
+    expect(approvalText(1, "every 1h", "./x")).toMatch(/read-only/i);
+  });
+});
+
+describe("parseLoopArgs --to edge cases", () => {
+  test("a --to after -- is part of the command, never a flag", () => {
+    const p = ok("every 1h -- echo --to C0TEAM00002");
+    expect(p.command).toBe("echo --to C0TEAM00002");
+    expect(p.targets).toEqual([]);
+  });
+  test("--name between two --to flags", () => {
+    const p = ok("every 1h --to C0TEAM00002 --name Notify --to C0TEAM00003 -- ./x");
+    expect(p.name).toBe("Notify");
+    expect(p.targets).toEqual([{ channel: "C0TEAM00002" }, { channel: "C0TEAM00003" }]);
+  });
+  test("the approval DM puts the channels above the command the turn wrote", () => {
+    const t = approvalText(1, "every 1h", "./x", PENDING_TTL_MS, "", [{ channel: "C0TEAM00002" }]);
+    expect(t.indexOf("posts to:")).toBeLessThan(t.indexOf("```"));
+    expect(t).toContain("member");
+  });
+});

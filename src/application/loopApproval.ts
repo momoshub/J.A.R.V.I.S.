@@ -75,7 +75,7 @@ export const proposeScriptLoop = async (
   const notice = await deps.slack
     .postDmInteractive(
       loop.createdBy,
-      approvalText(l.id, l.schedule, l.command, ttlOf(deps), l.name),
+      approvalText(l.id, l.schedule, l.command, ttlOf(deps), l.name, l.writeTargets),
       [
         { actionId: LOOP_APPROVE_ACTION, label: "Approve", value: String(l.id), style: "primary" },
         { actionId: LOOP_REJECT_ACTION, label: "Reject", value: String(l.id), style: "danger" },
@@ -124,7 +124,7 @@ export const decideLoop = async (
   if (!l || !l.command) return { kind: "unknown" };
   // Slack does not reliably flag an app's own chat.update as edited, so what the message shows decides.
   const shown = (press.shown ?? []).join("\n");
-  const showsWhatRuns = approvalCore(l.schedule, l.command).every((line) => shown.includes(line));
+  const showsWhatRuns = approvalCore(l.schedule, l.command, l.writeTargets).every((line) => shown.includes(line));
   const fromTheDm = !!l.noticeChannel && !!l.noticeTs && press.channel === l.noticeChannel && press.messageTs === l.noticeTs;
   if (!fromTheDm || press.edited || !showsWhatRuns) {
     deps.log?.(`loop ${l.id} press refused: not the untouched approval DM`);
