@@ -25,6 +25,8 @@
  * (`writeTargets.ts`) instead of the owner bit. It opens `chat.postMessage`, `reactions.add` and `files.completeUploadExternal`
  * into exactly the targets the watch names (a thread target holds the write to that thread; a reaction on a reply is let through only when the proxy has read that reply's thread from Slack), marked `crossChannel` with the watch
  * id so the proxy logs it; `chat.update`, added methods and every other channel stay refused as in any non-owner turn.
+ * A script loop the owner approved runs with no turn and so no channel (read-only); its grant (`scope.loopGrant`) opens exactly one
+ * write, a top-level `chat.postMessage` into a channel its approval DM showed, marked `crossChannel` with the loop id (bug #113).
  * Narrower still: the one extra post the coordinator approved for a watch-fired turn (`extraWriteTarget.ts`, `scope.extra`) lets
  * exactly that text through once, as a `chat.postMessage` into exactly that place, previews off.
  *
@@ -35,7 +37,7 @@
  * Pure: no I/O, so the whole policy is testable without Slack.
  */
 import { isChannelId } from "./slackLinks.ts";
-import { grantAllows, type WatchGrant } from "./writeTargets.ts";
+import { grantAllows, loopGrantAllows, type LoopGrant, type WatchGrant } from "./writeTargets.ts";
 import { extraAllows, type ExtraGrant } from "./extraWriteTarget.ts";
 
 /** Methods that only read. `conversations.join` is here because reading a public channel the bot is not in needs it, and Slack refuses it for private ones. */
@@ -165,6 +167,11 @@ export type SlackScope = {
    * exactly that place. Ignored when `owner` is set.
    */
   readonly extra?: ExtraGrant;
+  /**
+   * An owner-approved script loop's grant, on a ticket with no channel (a script runs with no turn): a top-level
+   * `chat.postMessage` into the loop's approved channels and nothing else (`loopGrantAllows`). Ignored when the ticket has a channel.
+   */
+  readonly loopGrant?: LoopGrant;
 };
 
 /**
@@ -199,6 +206,8 @@ export type SlackCallCheck =
        * The proxy must take the grant before the call (single use) and send these params as they are (no mention rewriting).
        */
       readonly viaExtra?: number;
+      /** Set with `crossChannel` when a script loop's grant (`SlackScope.loopGrant`) let it through: the id of that loop, for the log. */
+      readonly viaLoop?: number;
     }
   | { readonly ok: false; readonly status: 400 | 403; readonly error: string };
 
@@ -262,7 +271,18 @@ export const checkSlackCall = (
     }
     return { ok: true, method, params };
   }
-  if (!scope.channel) return refuse(403, `read_only_ticket: ${method} writes, and this ticket has no channel`);
+  if (!scope.channel) {
+    // An approved script loop: one top-level post into a channel the owner approved, nothing else.
+    if (scope.loopGrant && loopGrantAllows(scope.loopGrant.targets, method, params)) {
+      const rest = { ...params };
+      if (rest.thread_ts !== undefined) delete rest.thread_ts;
+      return { ok: true, method, params: rest, crossChannel: true, viaLoop: scope.loopGrant.loopId };
+    }
+    const why = scope.loopGrant
+      ? `, and loop #${scope.loopGrant.loopId}'s grant opens only a top-level chat.postMessage into the channels its approval named`
+      : "";
+    return refuse(403, `read_only_ticket: ${method} writes, and this ticket has no channel${why}`);
+  }
   const channelParam = added?.kind === "write" ? added.channelParam : WRITE_METHODS[method];
   const target = channelParam ? params[channelParam] : undefined;
   if (added) {

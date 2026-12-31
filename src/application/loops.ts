@@ -23,6 +23,7 @@ import { loopRef, loopThreadTs, loopTurnText, nextRun, originLinkText, parseSche
 import type { Loop, LoopRepo } from "../infrastructure/db/loopRepo.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import type { Clock } from "./ports.ts";
+import type { LoopGrant } from "../domain/writeTargets.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import { CHECK_TIMEOUT_MS, type CheckResult } from "./watcher.ts";
 import { EMPTY_REPLY_FALLBACK } from "./handleMessage.ts";
@@ -111,8 +112,13 @@ export type LoopRunnerDeps = {
   anchored?: (from: { channel: string; ts: string }) => boolean;
   /** A link to one Slack message, for the origin line of a run's announcement. Without it there is no link. */
   permalink?: (channel: string, ts: string) => Promise<string | undefined>;
-  /** The watcher's shell runner: same cwd, env and timeout. Without it a script loop is stopped. */
-  check?: (cmd: string, timeoutMs: number) => Promise<CheckResult>;
+  /**
+   * The watcher's shell runner: same cwd, env and timeout. Without it a script loop is stopped. `grant` (an approved owner script
+   * loop with `--to` channels, `scriptLoopGrant`) goes on the run's Slack ticket; without it the ticket is read-only.
+   */
+  check?: (cmd: string, timeoutMs: number, grant?: LoopGrant) => Promise<CheckResult>;
+  /** The owner's Slack id: only a script loop the owner created carries a Slack grant. Unset: none does. */
+  ownerSlackId?: string;
   /**
    * Whether the creator may still run this kind of loop unattended; false stops
    * it. A script loop is shell, so it asks for more than a prompt loop does.
@@ -123,6 +129,16 @@ export type LoopRunnerDeps = {
   log?: (msg: string) => void;
   onError?: (e: unknown) => void;
 };
+
+/**
+ * The Slack grant a script loop's run carries (bug #113), or none: only an ACTIVE script loop (only the owner's Approve on the DM
+ * that showed its channels makes one active) that the current owner created, with at least one `--to` channel. Anything else runs
+ * with the read-only ticket it always had.
+ */
+export const scriptLoopGrant = (l: Pick<Loop, "id" | "state" | "command" | "createdBy" | "writeTargets">, ownerSlackId: string | undefined): LoopGrant | undefined =>
+  l.state === "active" && l.command && ownerSlackId && l.createdBy === ownerSlackId && l.writeTargets.length > 0
+    ? { loopId: l.id, createdBy: l.createdBy, targets: l.writeTargets }
+    : undefined;
 
 export type LoopRunner = {
   /** Fire everything that is due. Safe to call on a timer. */
@@ -145,7 +161,11 @@ export const createLoopRunner = (deps: LoopRunnerDeps): LoopRunner => {
     };
     if (!deps.check) return fail("no shell runner wired");
     try {
-      const res = await deps.check(l.command, CHECK_TIMEOUT_MS);
+      // The grant is built from the row as it is NOW, not the tick's snapshot: a loop cancelled (or changed) after `due` read it
+      // runs with no grant (plan check of bug #113).
+      const fresh = deps.loops.get(l.id);
+      const grant = fresh && fresh.command === l.command ? scriptLoopGrant(fresh, deps.ownerSlackId) : undefined;
+      const res = await deps.check(l.command, CHECK_TIMEOUT_MS, grant);
       if (res.error) return await fail(res.error);
       if (res.code !== 0) {
         const last = res.output.trim().split("\n").pop()?.slice(0, 120) ?? "";

@@ -6,6 +6,7 @@
  */
 import type { DbClient } from "./client.ts";
 import { cleanName, deriveName, type LoopState } from "../../domain/loop.ts";
+import { loopTargets, parseTargets, serializeTargets, type WriteTarget } from "../../domain/writeTargets.ts";
 
 export type Loop = {
   readonly id: number;
@@ -30,9 +31,16 @@ export type Loop = {
   readonly noticeTs: string;
   /** Ts of the message that created it (`threadTs` is the thread it sat in); empty when unknown, as for loops made before this was kept. */
   readonly originTs: string;
+  /**
+   * A script loop's whole channels (`--to`) its runs may post top-level messages in, once the owner approved them on the DM that
+   * showed them. Set only on insert (no setter), so changing them means a new loop and a new approval. Empty for most loops.
+   */
+  readonly writeTargets: readonly WriteTarget[];
 };
 
 export type NewLoop = Pick<Loop, "channelId" | "threadTs" | "createdBy" | "schedule" | "prompt" | "command" | "nextAt"> & {
+  /** A script loop's `--to` channels; left out: none. */
+  readonly writeTargets?: readonly WriteTarget[];
   /** Left out or blank: derived from the prompt (or the command). */
   readonly name?: string;
   /** The creating message's ts; left out when there was none (a slash command). */
@@ -59,6 +67,7 @@ type Row = {
   notice_channel: string;
   notice_ts: string;
   origin_ts: string;
+  write_targets: string;
 };
 
 const STATES: readonly string[] = ["pending", "active", "cancelled", "failed"];
@@ -82,6 +91,8 @@ const toLoop = (r: Row): Loop => ({
   noticeChannel: r.notice_channel,
   noticeTs: r.notice_ts,
   originTs: r.origin_ts,
+  // Re-checked on every read: a hand-edited row cannot name a thread, a DM or a user.
+  writeTargets: loopTargets(parseTargets(r.write_targets)),
 });
 
 export type LoopRepo = {
@@ -115,8 +126,8 @@ export type LoopRepo = {
 
 export const createLoopRepo = (db: DbClient): LoopRepo => {
   const insertStmt = db.query(
-    `INSERT INTO loops (channel_id, thread_ts, created_by, name, schedule, prompt, command, next_at, state, origin_ts, created_at, updated_at)
-     VALUES ($channelId, $threadTs, $createdBy, $name, $schedule, $prompt, $command, $nextAt, $state, $originTs, $at, $at)
+    `INSERT INTO loops (channel_id, thread_ts, created_by, name, schedule, prompt, command, next_at, state, origin_ts, write_targets, created_at, updated_at)
+     VALUES ($channelId, $threadTs, $createdBy, $name, $schedule, $prompt, $command, $nextAt, $state, $originTs, $writeTargets, $at, $at)
      RETURNING *`,
   );
   const dueStmt = db.query<Row, [number, number]>(
@@ -164,6 +175,8 @@ export const createLoopRepo = (db: DbClient): LoopRepo => {
           $nextAt: l.nextAt,
           $state: l.state ?? "active",
           $originTs: l.originTs ?? "",
+          // Only a script loop posts; a prompt loop reports to its creator's DM.
+          $writeTargets: l.command ? serializeTargets(loopTargets(l.writeTargets ?? [])) : "",
           $at: at,
         }) as Row,
       ),
