@@ -242,11 +242,12 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
   };
 
-  const handBack = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void): void =>
+  // `followId`: the successor the watcher armed itself (a `watch pr` follow-up), which the critical note must name instead of asking for one.
+  const handBack = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void, followId?: number): void =>
     // Only a day-thread row waits for its home; any other starts at once, as before.
-    deps.dayHome && isDayThread(w.threadTs) ? void homed(w).then((h) => handBackIn(h, text, onEnd)) : handBackIn(w, text, onEnd);
+    deps.dayHome && isDayThread(w.threadTs) ? void homed(w).then((h) => handBackIn(h, text, onEnd, followId)) : handBackIn(w, text, onEnd, followId);
 
-  const handBackIn = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void): void => {
+  const handBackIn = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void, followId?: number): void => {
     // The turn is the point of the watch, so losing it is worth a word in
     // the thread rather than only a line in the log.
     const lost = (e: unknown): Promise<void> => {
@@ -272,7 +273,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
             channelId: w.channelId,
             threadTs: w.threadTs,
             slackUserId: w.slackUserId,
-            text: `${text}${handNote}${onEnd ? `\n\n${criticalNote(w.id)}` : ""}\n\n${note}`,
+            text: `${text}${handNote}${onEnd ? `\n\n${criticalNote(w.id, followId)}` : ""}\n\n${note}`,
             ...(grant ? { watchGrant: grant } : {}),
             // The session that set the watch holds the job; a restart in between
             // (shipping a feature, say) must not hand it to a cold turn.
@@ -556,7 +557,8 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       if (death && deps.say) {
         await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
       }
-      handBack(w, readyMessage(w.note, waited, res.output, followPr(w, res.output, now)), onTurnEnd(w));
+      const followId = followPr(w, res.output, now);
+      handBack(w, readyMessage(w.note, waited, res.output, followId, w.critical), onTurnEnd(w), followId);
       return;
     }
 

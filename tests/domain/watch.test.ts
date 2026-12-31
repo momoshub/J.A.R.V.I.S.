@@ -20,6 +20,7 @@ import {
   QUIET_RULES,
   readyMessage,
   builtinCheck,
+  criticalNote,
   expiryReason,
   withPrState,
   currentCheck,
@@ -995,7 +996,22 @@ describe("watch pr <pr-url>: follows the PR until merged or closed (bug #109)", 
     expect(msg).toContain("Never run a step the job planned for after the merge");
     expect(msg).not.toContain("is ready");
     expect(msg).not.toContain("Do it yourself");
-    expect(readyMessage("x", 60_000, out)).toContain("No follow-up was armed");
+    expect(msg).toContain("`watch cancel 42` once the job is finished");
+    // with no follow-up (time up, or it could not be armed) the turn must not start a chain of its own past the deadline
+    const none = readyMessage("x", 60_000, out);
+    expect(none).toContain("No follow-up was armed");
+    expect(none).toContain("do NOT set another `watch pr` by yourself");
+  });
+
+  test("a critical one is never told to cancel its follow-up alone: it is pointed at the critical note (`watch done`)", () => {
+    const out = `pr watch ${URL} changed: CI is red: \`unit\` failed\npr watch now: open, CI red\npr watch since=1800000060000 seen=${SEEN}`;
+    const msg = readyMessage("if red, tell the owner", 60_000, out, 42, true);
+    expect(msg).toContain("watch #42");
+    expect(msg).toContain("end it as the CRITICAL note below says");
+    expect(msg).not.toContain("watch cancel 42");
+    expect(criticalNote(7, 42)).toContain("`watch done 7` and then `watch cancel 42`");
+    expect(criticalNote(7, 42)).not.toContain("--of 7 ...");
+    expect(criticalNote(7)).toContain("watch --critical --of 7");
   });
 
   test("merged hands the job over; closed says not to run the post-merge steps", () => {

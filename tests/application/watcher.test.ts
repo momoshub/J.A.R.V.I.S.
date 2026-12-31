@@ -1433,6 +1433,65 @@ describe("watch pr follows the PR on (bug #109)", () => {
     expect(watches.waiting()).toEqual([]);
   });
 
+  describe("a critical pr watch: its follow-up is its successor", () => {
+    let rearmed: number[];
+    let told: string[];
+    /** Fires a critical pr watch wired like watchWiring (follow-up critical, `--of` the fired one); `during` runs inside its turn. */
+    const fire = async (during: (id: number, followId: number | undefined) => void = () => {}) => {
+      turns = [];
+      rearmed = [];
+      told = [];
+      const created = add({ check: PR_CHECK, critical: true });
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: changed }),
+        runTurn: async (r) => {
+          turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId });
+          during(created.id, watches.waiting().find((x) => x.id !== created.id)?.id);
+        },
+        say: async () => {},
+        follow: (fw, check) => rearmWatch(watches, fw, now, { check, deadlineAt: fw.deadlineAt, critical: true, successorOf: fw.id }),
+        rearm: (row, extra) => {
+          const c = watches.add({ ...row, everyMs: extra.everyMs, deadlineAt: now + 10 * EVERY, createdAt: now, critical: true, alerted: true }, now);
+          rearmed.push(c.id);
+          return c.id;
+        },
+        tellOwner: async (text) => (told.push(text), true),
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
+      return created;
+    };
+
+    test("its turn ends without setting anything: not re-armed, nobody told, and the note names the follow-up instead of asking for one", async () => {
+      const created = await fire();
+      expect(rearmed).toEqual([]);
+      expect(told).toEqual([]);
+      const follow = watches.waiting();
+      expect(follow).toHaveLength(1);
+      expect(follow[0]).toMatchObject({ critical: true, check: expect.stringContaining("--since=1000500000000") });
+      const text = turns[0]?.text ?? "";
+      expect(text).toContain(`watch done ${created.id}`);
+      expect(text).toContain(`watch cancel ${follow[0]?.id}`);
+      expect(text).toContain("do NOT set another one");
+      expect(text).not.toContain(`set the next one with \`watch --critical --of ${created.id}`);
+      expect(text).not.toContain(`\`watch cancel ${follow[0]?.id}\` once the job is finished`);
+    });
+
+    test("finishing the job the way the note says re-arms nothing: the stale check is not armed again", async () => {
+      await fire((id, followId) => {
+        watches.setCritical(id, false); // `watch done <id>`
+        if (followId !== undefined) watches.cancel(followId, now); // `watch cancel <follow-up>`
+      });
+      expect(rearmed).toEqual([]);
+      expect(told).toEqual([]);
+      expect(watches.waiting()).toEqual([]);
+    });
+  });
+
   test("with nothing wired to follow, the turn is told to arm it itself", async () => {
     add({ check: PR_CHECK });
     const w = buildPr(changed, false);

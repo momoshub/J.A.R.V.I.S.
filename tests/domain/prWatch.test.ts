@@ -187,6 +187,18 @@ describe("prChange: dedupe by the state's fingerprint", () => {
     expect(c.changes).toEqual(["approved by @felix"]);
   });
 
+  test("a red already handed back is not told again when another check passes later and then a comment comes", () => {
+    // `a` fails while `b` runs: one fire. `b` passes: the same red, no fire. A comment: only the comment, not the red again.
+    const failing = snap({ statusCheckRollup: [run("a", "FAILURE", 15), run("b", "")] });
+    const first = prChange(failing, SINCE);
+    expect(first.changes).toEqual(["CI is red: `a` failed"]);
+    const passed = { statusCheckRollup: [run("a", "FAILURE", 15), run("b", "SUCCESS", 20)] };
+    const second = prChange(snap(passed), first.newest, first.seen);
+    expect(second.changes).toEqual([]);
+    const c = prChange(snap({ ...passed, comments: [comment("C1", "dana", 30)] }), second.newest, second.seen);
+    expect(c.changes).toEqual(["a comment by @dana"]);
+  });
+
   test("an event in the very second of since is told once, and a later one in that second still fires", () => {
     const one = snap({ comments: [comment("C1", "bob", 20, 7)] });
     const first = prChange(one, SINCE);

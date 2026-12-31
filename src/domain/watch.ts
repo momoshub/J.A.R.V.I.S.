@@ -916,7 +916,7 @@ const blockedLead = (tasks: readonly string[]): string =>
  * by then. The escape hatch is kept deliberately narrow: name the obstacle, do
  * not ask for permission you were already given.
  */
-export const readyMessage = (note: string, waited: number, output?: string, followId?: number): string => {
+export const readyMessage = (note: string, waited: number, output?: string, followId?: number, critical = false): string => {
   const usage = parseWorkerUsageLine(output ?? "");
   // The usage line is JSON for the watcher to store; the turn gets it as a sentence.
   const report = parseWorkerReportLine(output ?? "", (output ?? "").match(WORKER_LINE)?.[1]);
@@ -927,7 +927,7 @@ export const readyMessage = (note: string, waited: number, output?: string, foll
   const tail = lines.slice(-3).join("\n").slice(0, 400);
   const worker = workerLead(output ?? "", waited);
   const reviewSince = firedReviewSince(output ?? "");
-  const pr = worker ? undefined : prLead(output ?? "", waited, followId);
+  const pr = worker ? undefined : prLead(output ?? "", waited, followId, critical);
   const blocked = worker ? [] : blockedTasks(output ?? "");
   return [
     blocked.length ? blockedLead(blocked) : "",
@@ -967,7 +967,7 @@ export const readyMessage = (note: string, waited: number, output?: string, foll
  * `watch merged ... then promote` set before bug #109 now fires on CI and reviews too, and "ready, do it yourself" would have
  * pushed that turn to promote an open PR. The watcher has already armed the follow-up (`followId`): no second one.
  */
-const prLead = (output: string, waited: number, followId?: number): { readonly lead: string; readonly after: string } | undefined => {
+const prLead = (output: string, waited: number, followId?: number, critical = false): { readonly lead: string; readonly after: string } | undefined => {
   const fired = firedPrWatch(output);
   if (!fired) return undefined;
   const what = /^pr watch \S+ changed: (.*)$/m.exec(output)?.[1] ?? "it changed";
@@ -987,8 +987,12 @@ const prLead = (output: string, waited: number, followId?: number): { readonly l
   }
   const follow =
     followId !== undefined
-      ? `I already armed the follow-up as watch #${followId} (same job, same deadline): do NOT set another \`watch pr\` on this PR; \`watch cancel ${followId}\` once the job is finished.`
-      : "No follow-up was armed: if the job is not finished, set `watch pr <pr-url> ...` again.";
+      ? `I already armed the follow-up as watch #${followId} (same job, same deadline): do NOT set another \`watch pr\` on this PR; ${
+          // A critical chain is ended with `watch done`, never by cancelling the follow-up alone: that leaves this watch without a
+          // successor, and its guard would arm the stale check again and DM the owner.
+          critical ? "once the job is finished, end it as the CRITICAL note below says." : `\`watch cancel ${followId}\` once the job is finished.`
+        }`
+      : "No follow-up was armed (this watch's time is up, or arming it failed): do NOT set another `watch pr` by yourself; if the job is not finished, say in one line that the watch stopped and ask whether to keep watching.";
   return {
     lead: `${head} The PR is STILL OPEN: this is a change on the way, not the end. ${follow} What the watch is for:`,
     after:
@@ -1048,8 +1052,10 @@ export const criticalRearmEveryMs = (everyMs: number): number =>
   Math.min(CRITICAL_REARM_MAX_EVERY_MS, Math.max(CRITICAL_REARM_MIN_EVERY_MS, everyMs * 2));
 
 /** What the turn a critical watch fires is told on top of the hand-back: the rule it will be held to. */
-export const criticalNote = (id: number): string =>
-  `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`;
+export const criticalNote = (id: number, followId?: number): string =>
+  followId === undefined
+    ? `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`
+    : `This watch (#${id}) is CRITICAL: it must never stop silently. Its successor is already armed as watch #${followId} (critical, \`--of ${id}\`), so do NOT set another one. If the job is truly finished and nothing more needs watching, end the chain with \`watch done ${id}\` and then \`watch cancel ${followId}\` (never the cancel alone: this watch would be left without a successor and armed again). A turn that fails is re-armed by the bot and the owner is told once.`;
 
 /** The owner's one DM when a critical watch stopped without a successor (the tag is added by whoever sends it). */
 export const criticalAlertText = (w: { readonly id: number; readonly note: string; readonly timeouts?: number }, lapse: CriticalLapse, rearmed: boolean): string => {

@@ -96,6 +96,9 @@ const resultAt = (e: RollupEntry): number => {
 
 const entryName = (e: RollupEntry): string => str(e.name) || str(e.context) || "check";
 
+/** When the named check came to its (latest) result. */
+const resultOf = (snap: PrSnapshot, name: string): number => Math.max(0, ...snap.rollup.filter((e) => entryName(e) === name).map(resultAt));
+
 /**
  * The state one fire hands back, as a short fingerprint: equal fingerprints are the same state, which fires once. A failing
  * check counts with the time it failed, so a rerun that fails again is a new state (the turn that reran it waits on that
@@ -103,12 +106,11 @@ const entryName = (e: RollupEntry): string => str(e.name) || str(e.context) || "
  */
 export const prFingerprint = (snap: PrSnapshot): string => {
   const ci = ciStatusOf(snap.rollup);
-  const failedAt = (name: string): number => Math.max(0, ...snap.rollup.filter((e) => entryName(e) === name).map(resultAt));
   const canon = JSON.stringify([
     snap.state,
     snap.head,
     ci.verdict,
-    ci.failed.map((n) => `${n}@${failedAt(n)}`).sort(),
+    ci.failed.map((n) => `${n}@${resultOf(snap, n)}`).sort(),
     countedReviews(snap).map((r) => r.id).sort(),
     countedComments(snap).map((c) => c.id).sort(),
   ]);
@@ -178,7 +180,9 @@ export const prChange = (snap: PrSnapshot, since: number, seen = ""): PrChange =
   const timed: { at: number; what: string }[] = [];
   if (!m && snap.headAt > 0) timed.push({ at: snap.headAt, what: `a new head ${snap.head.slice(0, 9)}` });
   const ci = ciStatusOf(snap.rollup);
-  const ciAt = Math.max(0, ...snap.rollup.map(resultAt));
+  // A red CI is as new as its newest failure: another check passing beside the same red ones later must not date it anew, or a
+  // later comment would hand the already-told red back with it.
+  const ciAt = ci.verdict === "red" ? Math.max(0, ...ci.failed.map((n) => resultOf(snap, n))) : Math.max(0, ...snap.rollup.map(resultAt));
   // Red as soon as one check failed, even with others running; green once all passed; still running is never a fire.
   if (ciAt > 0 && ci.verdict !== "running") timed.push({ at: ciAt, what: ci.verdict === "red" ? `CI is red: ${failedList(ci.failed)} failed` : "CI is green" });
   for (const r of countedReviews(snap)) timed.push({ at: r.at, what: reviewWhat(r) });
