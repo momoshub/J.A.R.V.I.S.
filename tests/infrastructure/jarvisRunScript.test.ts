@@ -150,6 +150,17 @@ describe("jarvis-run.sh", () => {
       expect(a.ok && a.to).toBeUndefined();
     });
 
+    test("a named wait in any case stays one; with options inside, or a note split over a curly pair, it is quoted (review round 2)", async () => {
+      const caps = await run(["watch", `CHECKS ${URL}`, "merge it"], { JARVIS_RUN_TICKET: TICKET });
+      expect(parseWatchArgs(JSON.parse(caps.stdout).line.slice("watch ".length))).toMatchObject({ ok: true, kind: "checks", note: "merge it" });
+      const opts = await run(["watch", `pr ${URL} --until 2h`], { JARVIS_RUN_TICKET: TICKET });
+      expect(JSON.parse(opts.stdout).line).toBe(`watch "pr ${URL} --until 2h"`);
+      const split = await run(["watch", "\u201cfoo", "bar\u201d --to #x -- y"], { JARVIS_RUN_TICKET: TICKET });
+      const a = parseWatchArgs(JSON.parse(split.stdout).line.slice("watch ".length));
+      expect(a).toMatchObject({ ok: true, note: "\u201cfoo bar\u201d --to #x -- y", check: "" });
+      expect(a.ok && a.to).toBeUndefined();
+    });
+
     test("a whole line passed as one argument is sent as typed", async () => {
       const whole = `watch pr ${URL} "post --to the thread -- then"`;
       const { stdout } = await run([whole], { JARVIS_RUN_TICKET: TICKET });

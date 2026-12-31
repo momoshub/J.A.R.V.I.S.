@@ -196,6 +196,19 @@ describe("a quoted watch note is one word (bug #116)", () => {
     }
   });
 
+  test("a line full of unclosed quotes is split in linear time (verify round 2)", () => {
+    // 40k chars of `"x ` once took seconds of the event loop: each open quote rescanned to the end.
+    for (const open of ['"', "\u201c"]) {
+      const line = `${open}x `.repeat(13_000) + "-- true";
+      const t = performance.now();
+      const a = parseWatchArgs(line);
+      expect(performance.now() - t).toBeLessThan(500);
+      expect(a).toMatchObject({ ok: true, check: "true" });
+    }
+    // Escaped straight quotes and long backslash runs before a close stay linear and correct.
+    expect(note(`"${'\\\\'.repeat(5000)}" "a\\" b"`)).toBe(`${"\\".repeat(5000)} a" b`);
+  });
+
   test("a quote that never closes is plain text, as before", () => {
     const a = parseWatchArgs(`say "hi to them -- test -f /tmp/x`);
     expect(a.ok && a.note).toBe(`say "hi to them`);

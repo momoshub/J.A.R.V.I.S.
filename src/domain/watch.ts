@@ -460,6 +460,29 @@ const QUOTE_PAIRS: Readonly<Record<string, string>> = { '"': '"', "\u201c": "\u2
 export const splitWatchLine = (line: string): { readonly words: readonly WatchToken[]; readonly check: string; readonly dangling: boolean } => {
   const s = line.trim();
   const words: WatchToken[] = [];
+  // A close is valid where its quote is followed by whitespace or the end and is not escaped
+  // (an odd run of backslashes before a straight quote). That does not depend on where the scan
+  // started, so the next valid close is remembered per quote kind: a line full of unclosed
+  // quotes is scanned once, not once per quote (verify round 2: a 40k line took seconds).
+  const isClose = (k: number, close: string): boolean => {
+    if (s[k] !== close) return false;
+    const next = s[k + 1] ?? "";
+    if (next !== "" && !/\s/.test(next)) return false;
+    if (close !== '"') return true;
+    let b = 0;
+    while (s[k - 1 - b] === "\\") b++;
+    return b % 2 === 0;
+  };
+  const found = new Map<string, number>();
+  const nextClose = (close: string, from: number): number => {
+    const known = found.get(close);
+    if (known !== undefined && (known === -1 || known >= from)) return known;
+    let k = from;
+    while (k < s.length && !isClose(k, close)) k++;
+    const at = k < s.length ? k : -1;
+    found.set(close, at);
+    return at;
+  };
   let i = 0;
   while (i < s.length) {
     if (/\s/.test(s[i] ?? "")) {
@@ -468,27 +491,10 @@ export const splitWatchLine = (line: string): { readonly words: readonly WatchTo
     }
     const close = QUOTE_PAIRS[s[i] ?? ""];
     if (close) {
-      let inner = "";
-      let j = i + 1;
-      let closed = false;
-      while (j < s.length) {
-        const c = s[j] ?? "";
-        const next = s[j + 1] ?? "";
-        if (c === "\\" && (next === '"' || next === "\\")) {
-          inner += next;
-          j += 2;
-          continue;
-        }
-        if (c === close && (next === "" || /\s/.test(next))) {
-          closed = true;
-          break;
-        }
-        inner += c;
-        j++;
-      }
-      if (closed) {
-        words.push({ text: inner, quoted: true });
-        i = j + 1;
+      const k = nextClose(close, i + 1);
+      if (k !== -1) {
+        words.push({ text: s.slice(i + 1, k).replace(/\\(["\\])/g, "$1"), quoted: true });
+        i = k + 1;
         continue;
       }
     }

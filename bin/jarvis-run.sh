@@ -59,28 +59,30 @@ fi
 # and a shell check (bug #116): `watch pr <url> "post --to the thread -- then"`
 # read `--to the` as a write target and `then` as the check. So when the command
 # is the argument `watch` itself, every argument before the check's own `--`
-# argument that holds whitespace goes back in double quotes (`\` and `"`
+# argument that holds whitespace or a double quote (straight or curly, so a
+# note split over two arguments cannot pair a `“` with a later `”`) goes back in double quotes (`\` and `"`
 # escaped), which the watch parser keeps as one note word: a ` -- ` inside it is
 # part of the note, so the check must be its own `--` argument. Left as typed:
 # the check after `--`, an argument that starts with `--` (an option given with
 # its value, `"--every 5m"`), and a first argument that is exactly a named wait
-# and its target (`"pr <url>"`, `"reply <link> from <@U1>"`); a note that merely
-# starts with one of those words is quoted like any other. Other commands do not read quotes and are joined as before.
+# and its target, in any case (`"pr <url>"`, `"CHECKS <url>"`, `"reply <link> from <@U1>"`);
+# a note that merely starts with one of those words, or one with options inside
+# it (`"pr <url> --until 2h"`), is quoted like any other. Other commands do not read quotes and are joined as before.
 line="$*"
 if [ "$#" -gt 0 ] && [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" = "watch" ]; then
   line=""
   in_check=""
   n=0
-  named_wait='^([Pp][Rr]|[Cc]hecks|[Rr]eply|[Uu]rl|[Ww]orker|[Rr]eview)[[:space:]]+[^[:space:]]+([[:space:]]+from[[:space:]]+<@[^[:space:]]+>)?$'
+  named_wait='^(pr|checks|reply|url|worker|review)[[:space:]]+[^[:space:]]+([[:space:]]+from[[:space:]]+<@[^[:space:]]+>)?$'
   for a in "$@"; do
     n=$((n + 1))
     if [ -z "$in_check" ] && [ "$a" = "--" ]; then
       in_check=1
     elif [ -n "$in_check" ] || [[ "$a" == --* ]]; then
       :
-    elif [ "$n" -eq 2 ] && [[ "$a" =~ $named_wait ]]; then
+    elif [ "$n" -eq 2 ] && [[ "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" =~ $named_wait ]]; then
       :
-    elif [[ "$a" =~ [[:space:]] ]]; then
+    elif [[ "$a" =~ [[:space:]] || "$a" == *\"* || "$a" == *“* || "$a" == *”* ]]; then
       a=${a//\\/\\\\}
       a=${a//\"/\\\"}
       a="\"$a\""
