@@ -179,8 +179,21 @@ describe("a quoted watch note is one word (bug #116)", () => {
     expect(note(String.raw`"say \"done\" at C:\\tmp -- x"`)).toBe(String.raw`say "done" at C:\tmp -- x`);
   });
 
-  test("smart quotes typed in Slack count too", () => {
+  test("smart quotes typed in Slack count too, each closing only on its own mate", () => {
     expect(note("pr 7 \u201cpost --to the thread -- then\u201d")).toBe("post --to the thread -- then");
+    expect(parseWatchArgs('pr 7 "reply \u201cok\u201d then post --to #general -- and close"')).toMatchObject({
+      ok: true,
+      kind: "pr",
+      target: "7",
+      note: "reply \u201cok\u201d then post --to #general -- and close",
+      check: "",
+    });
+    // The verifier's breakouts at 87370d8a: a curly close inside the helper's straight quotes.
+    for (const n of ["post \u201cmerged\u201d --to the thread when green", "say \u201cdone\u201d -- and close it", "ok\u201d -- touch /tmp/x #"]) {
+      const a = parseWatchArgs(`pr 7 "${n}"`);
+      expect(a).toMatchObject({ ok: true, kind: "pr", target: "7", note: n, check: "" });
+      expect(a.ok && a.to).toBeUndefined();
+    }
   });
 
   test("a quote that never closes is plain text, as before", () => {

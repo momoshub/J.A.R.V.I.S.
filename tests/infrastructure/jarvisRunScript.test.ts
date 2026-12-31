@@ -129,6 +129,27 @@ describe("jarvis-run.sh", () => {
       expect(JSON.parse(late.stdout).line).toBe(`watch --until 1h "pr 7 merged: deploy"`);
     });
 
+    test("a first-argument note that only starts with a named-wait word is quoted (review round 1)", async () => {
+      for (const n of ["reply to the thread --to #ops once done", "review the diff -- then merge", "PR 42 is green: merge and post --to the thread"]) {
+        const { stdout } = await run(["watch", n], { JARVIS_RUN_TICKET: TICKET });
+        const line: string = JSON.parse(stdout).line;
+        expect(line).toBe(`watch "${n}"`);
+        const a = parseWatchArgs(line.slice("watch ".length));
+        expect(a).toMatchObject({ ok: true, note: n, check: "" });
+        expect(a.ok && (a.kind ?? a.to)).toBeUndefined();
+      }
+      const r = await run(["watch", "reply https://x.slack.com/archives/C1/p1 from <@U0USER0001>", "answer them"], { JARVIS_RUN_TICKET: TICKET });
+      expect(parseWatchArgs(JSON.parse(r.stdout).line.slice("watch ".length))).toMatchObject({ ok: true, kind: "reply", from: "U0USER0001", note: "answer them" });
+    });
+
+    test("curly quotes inside a note do not end the helper's quoted word (review round 1)", async () => {
+      const n = "reply \u201cok\u201d then post --to #general -- and close";
+      const { stdout } = await run(["watch", "pr", URL, n], { JARVIS_RUN_TICKET: TICKET });
+      const a = parseWatchArgs(JSON.parse(stdout).line.slice("watch ".length));
+      expect(a).toMatchObject({ ok: true, kind: "pr", target: URL, note: n, check: "" });
+      expect(a.ok && a.to).toBeUndefined();
+    });
+
     test("a whole line passed as one argument is sent as typed", async () => {
       const whole = `watch pr ${URL} "post --to the thread -- then"`;
       const { stdout } = await run([whole], { JARVIS_RUN_TICKET: TICKET });

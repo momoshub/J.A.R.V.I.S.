@@ -63,21 +63,22 @@ fi
 # escaped), which the watch parser keeps as one note word: a ` -- ` inside it is
 # part of the note, so the check must be its own `--` argument. Left as typed:
 # the check after `--`, an argument that starts with `--` (an option given with
-# its value, `"--every 5m"`), and a first argument that opens with a named wait
-# (`"pr <url>"`). Other commands do not read quotes and are joined as before.
+# its value, `"--every 5m"`), and a first argument that is exactly a named wait
+# and its target (`"pr <url>"`, `"reply <link> from <@U1>"`); a note that merely
+# starts with one of those words is quoted like any other. Other commands do not read quotes and are joined as before.
 line="$*"
 if [ "$#" -gt 0 ] && [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" = "watch" ]; then
   line=""
   in_check=""
   n=0
+  named_wait='^([Pp][Rr]|[Cc]hecks|[Rr]eply|[Uu]rl|[Ww]orker|[Rr]eview)[[:space:]]+[^[:space:]]+([[:space:]]+from[[:space:]]+<@[^[:space:]]+>)?$'
   for a in "$@"; do
     n=$((n + 1))
-    first_word=$(printf '%s' "${a%%[[:space:]]*}" | tr '[:upper:]' '[:lower:]')
     if [ -z "$in_check" ] && [ "$a" = "--" ]; then
       in_check=1
     elif [ -n "$in_check" ] || [[ "$a" == --* ]]; then
       :
-    elif [ "$n" -eq 2 ] && [[ "$first_word" =~ ^(pr|checks|reply|url|worker|review)$ ]]; then
+    elif [ "$n" -eq 2 ] && [[ "$a" =~ $named_wait ]]; then
       :
     elif [[ "$a" =~ [[:space:]] ]]; then
       a=${a//\\/\\\\}

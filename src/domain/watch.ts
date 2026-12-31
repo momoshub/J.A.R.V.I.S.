@@ -442,13 +442,13 @@ export type WatchArgs =
 /** One word of a watch line before its check; `quoted` = it was written in double quotes. */
 export type WatchToken = { readonly text: string; readonly quoted: boolean };
 
-const QUOTE_OPEN = new Set(['"', "\u201c"]);
-const QUOTE_CLOSE = new Set(['"', "\u201d"]);
+/** The quote that closes each opening one: a straight quote only by a straight one, a curly only by its curly mate, so a `”` inside a helper-quoted note does not end it. */
+const QUOTE_PAIRS: Readonly<Record<string, string>> = { '"': '"', "\u201c": "\u201d" };
 
 /**
  * Splits a watch line into the words before its check and the check itself (bug #116).
  *
- * A double-quoted part is ONE word, never an option, never a named wait and never the
+ * A double-quoted part (`"..."`, or curly `“...”`: each closes only on its own mate) is ONE word, never an option, never a named wait and never the
  * check separator: `"post --to the thread (and merge) -- then close"` is a note. A quote
  * opens only at the start of a word and closes only at a quote that ends a word, with
  * `\"` and `\\` unescaped inside (the run helper quotes that way); one that never closes
@@ -466,7 +466,8 @@ export const splitWatchLine = (line: string): { readonly words: readonly WatchTo
       i++;
       continue;
     }
-    if (QUOTE_OPEN.has(s[i] ?? "")) {
+    const close = QUOTE_PAIRS[s[i] ?? ""];
+    if (close) {
       let inner = "";
       let j = i + 1;
       let closed = false;
@@ -478,7 +479,7 @@ export const splitWatchLine = (line: string): { readonly words: readonly WatchTo
           j += 2;
           continue;
         }
-        if (QUOTE_CLOSE.has(c) && (next === "" || /\s/.test(next))) {
+        if (c === close && (next === "" || /\s/.test(next))) {
           closed = true;
           break;
         }
