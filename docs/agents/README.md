@@ -32,4 +32,5 @@ Keep every guide under the cap in `bin/check-docs-size.ts` (`bun run check:docs`
 | [`turn-environment.md`](turn-environment.md) | no secret in the turn env, ticketed Slack, credential gap, tool-use tests |
 | [`turn-lifecycle.md`](turn-lifecycle.md) | turn timeouts, stop, thread queue, sessions, detached writers, background work |
 | [`usage-and-cost.md`](usage-and-cost.md) | llm_usage recording and Orca worker cost |
-| [`watches-loops-reminders.md`](watches-loops-reminders.md) | watch, critical watch, named waits, worker watch, reminders, loops |
+| [`watches-loops-reminders.md`](watches-loops-reminders.md) | watch, critical watch, named waits, reminders, loops |
+| [`worker-and-pr-watches.md`](worker-and-pr-watches.md) | worker watch, review watch, pr watch (every change until merged or closed) |

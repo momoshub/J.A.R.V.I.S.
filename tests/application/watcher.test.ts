@@ -13,6 +13,9 @@ import {
 } from "../../src/application/watcher.ts";
 import { MAX_CONSECUTIVE_ERRORS, MAX_DEADLINE_MS } from "../../src/domain/watch.ts";
 import { DEADLINE_MARGIN_MS } from "../../src/domain/estimateWatch.ts";
+import { rearmWatch } from "../../src/application/coordinator.ts";
+import { createStallGuard } from "../../src/application/stallGuard.ts";
+import { NO_ACTS, STALL_MARK } from "../../src/domain/stallGuard.ts";
 
 let db: DbClient;
 let watches: WatchRepo;
@@ -1409,5 +1412,195 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(calls).toHaveLength(0);
       expect(reportCut).toEqual([undefined]);
     });
+  });
+});
+
+describe("watch pr follows the PR on (bug #109)", () => {
+  const URL = "https://github.com/o/r/pull/7";
+  const PR_CHECK = `'/bun' '/repo/bin/pr-watch-wait.ts' '${URL}' '--since=900000'`;
+  const SEEN = `${"b".repeat(40)}:0123456789ab:1`;
+  const changed = `pr watch ${URL} changed: CI is red: \`unit\` failed\npr watch now: open, CI red (\`unit\`)\npr watch since=1000500000000 seen=${SEEN}`;
+  let followed: { id: number; check: string }[];
+
+  const buildPr = (output: string, follow = true) => {
+    turns = [];
+    said = [];
+    followed = [];
+    return createWatcher({
+      watches,
+      clock: () => now,
+      check: async () => ({ code: 0, output }),
+      runTurn: async (r) => void turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId }),
+      say: async (_c, text) => void said.push(text),
+      ...(follow
+        ? {
+            follow: (w, check) => {
+              followed.push({ id: w.id, check });
+              return rearmWatch(watches, w, now, { check, deadlineAt: w.deadlineAt });
+            },
+          }
+        : {}),
+    });
+  };
+
+  test("a change short of merged arms one follow-up with the same deadline and the next since/seen, and names it", async () => {
+    const created = add({ check: PR_CHECK, note: "if red tell the owner; once merged promote it" });
+    const w = buildPr(changed);
+    now += EVERY;
+    await w.tick();
+    expect(watches.get(created.id)?.state).toBe("fired");
+    expect(followed).toEqual([{ id: created.id, check: `'/bun' '/repo/bin/pr-watch-wait.ts' '${URL}' '--since=1000500000000' '--seen=${SEEN}'` }]);
+    const next = watches.waiting();
+    expect(next).toHaveLength(1);
+    expect(next[0]).toMatchObject({ check: followed[0]?.check, deadlineAt: created.deadlineAt, note: created.note, threadTs: created.threadTs });
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.text).toContain(`watch #${next[0]?.id}`);
+    expect(turns[0]?.text).toContain("STILL OPEN");
+    expect(turns[0]?.text).not.toContain("is ready");
+    expect(turns[0]?.text).not.toContain("Do it yourself");
+  });
+
+  test("merged or closed arms nothing", async () => {
+    add({ check: PR_CHECK });
+    const w = buildPr(`pr watch ${URL} changed: the PR was merged\npr watch now: merged\npr watch ended: merged`);
+    now += EVERY;
+    await w.tick();
+    expect(followed).toEqual([]);
+    expect(watches.waiting()).toEqual([]);
+    expect(turns[0]?.text).toContain("MERGED");
+  });
+
+  test("a fire found at or past the deadline arms nothing", async () => {
+    add({ check: PR_CHECK, deadlineAt: now + EVERY });
+    const w = buildPr(changed);
+    now += EVERY;
+    await w.tick();
+    expect(followed).toEqual([]);
+    expect(watches.waiting()).toEqual([]);
+  });
+
+  describe("with the stall guard (bug #110)", () => {
+    /** Fires a pr watch with the thread's journey open and a turn that does nothing: what the guard leaves waiting. */
+    const fireQuiet = async (output: string) => {
+      turns = [];
+      add({ check: PR_CHECK });
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output }),
+        runTurn: async (r) => {
+          turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId });
+          return { ran: true, acts: NO_ACTS };
+        },
+        say: async () => {},
+        follow: (fw, check) => rearmWatch(watches, fw, now, { check, deadlineAt: fw.deadlineAt }),
+        stall: createStallGuard({ watches, journeyOpenAt: () => true, clock: () => now, prefix: "//bot" }),
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      return watches.waiting();
+    };
+
+    test("a still-open hand-back that ends quietly is not nudged: its follow-up waits in the thread", async () => {
+      const waiting = await fireQuiet(changed);
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]?.check).toContain("pr-watch-wait.ts");
+      expect(waiting.some((x) => x.note.startsWith(STALL_MARK))).toBe(false);
+    });
+
+    test("a merged hand-back that ends quietly with the journey open is nudged, as the merged-only watch was", async () => {
+      const waiting = await fireQuiet(`pr watch ${URL} changed: the PR was merged\npr watch now: merged\npr watch ended: merged`);
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]?.note.startsWith(STALL_MARK)).toBe(true);
+    });
+  });
+
+  describe("a critical pr watch: its follow-up is its successor", () => {
+    let rearmed: number[];
+    let told: string[];
+    /** Fires a critical pr watch wired like watchWiring (follow-up critical, `--of` the fired one); `during` runs inside its turn. */
+    const fire = async (during: (id: number, followId: number | undefined) => void = () => {}) => {
+      turns = [];
+      rearmed = [];
+      told = [];
+      const created = add({ check: PR_CHECK, critical: true });
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: changed }),
+        runTurn: async (r) => {
+          turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId });
+          during(created.id, watches.waiting().find((x) => x.id !== created.id)?.id);
+        },
+        say: async () => {},
+        follow: (fw, check) => rearmWatch(watches, fw, now, { check, deadlineAt: fw.deadlineAt, critical: true, successorOf: fw.id }),
+        rearm: (row, extra) => {
+          const c = watches.add({ ...row, everyMs: extra.everyMs, deadlineAt: now + 10 * EVERY, createdAt: now, critical: true, alerted: true }, now);
+          rearmed.push(c.id);
+          return c.id;
+        },
+        tellOwner: async (text) => (told.push(text), true),
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      await w.tick();
+      return created;
+    };
+
+    test("its turn ends without setting anything: not re-armed, nobody told, and the note names the follow-up instead of asking for one", async () => {
+      const created = await fire();
+      expect(rearmed).toEqual([]);
+      expect(told).toEqual([]);
+      const follow = watches.waiting();
+      expect(follow).toHaveLength(1);
+      expect(follow[0]).toMatchObject({ critical: true, check: expect.stringContaining("--since=1000500000000") });
+      const text = turns[0]?.text ?? "";
+      expect(text).toContain(`watch done ${created.id}`);
+      expect(text).toContain(`watch cancel ${follow[0]?.id}`);
+      expect(text).toContain("do NOT set another one");
+      expect(text).not.toContain(`set the next one with \`watch --critical --of ${created.id}`);
+      expect(text).not.toContain(`\`watch cancel ${follow[0]?.id}\` once the job is finished`);
+    });
+
+    test("finishing the job the way the note says re-arms nothing: the stale check is not armed again", async () => {
+      await fire((id, followId) => {
+        watches.setCritical(id, false); // `watch done <id>`
+        if (followId !== undefined) watches.cancel(followId, now); // `watch cancel <follow-up>`
+      });
+      expect(rearmed).toEqual([]);
+      expect(told).toEqual([]);
+      expect(watches.waiting()).toEqual([]);
+    });
+  });
+
+  test("with nothing wired to follow, the turn is told to arm it itself", async () => {
+    add({ check: PR_CHECK });
+    const w = buildPr(changed, false);
+    now += EVERY;
+    await w.tick();
+    expect(turns[0]?.text).toContain("No follow-up was armed");
+  });
+
+  test("its expiry says nothing changed, not that it never became ready", async () => {
+    const created = add({ check: PR_CHECK, deadlineAt: now + EVERY });
+    const w = build(async () => ({ code: 1, output: "pr watch: nothing new" }));
+    now += EVERY * 2;
+    await w.tick();
+    expect(watches.get(created.id)?.state).toBe("expired");
+    expect(turns[0]?.text).toContain("the PR was not merged or closed");
+    expect(turns[0]?.text).not.toContain("never became ready");
+  });
+
+  test("GitHub that cannot be read is a broken check, so the watch says so instead of sitting silent to its deadline", async () => {
+    const created = add({ check: PR_CHECK, deadlineAt: now + 100 * EVERY });
+    const w = build(async () => ({ code: 3, output: "", error: "pr watch: could not read it (HTTP 502)" }));
+    for (let i = 0; i < MAX_CONSECUTIVE_ERRORS; i++) {
+      now += EVERY;
+      await w.tick();
+    }
+    expect(watches.get(created.id)?.state).toBe("failed");
+    expect(turns[0]?.text).toContain("could not read it");
   });
 });
