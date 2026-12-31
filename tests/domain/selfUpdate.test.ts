@@ -90,6 +90,11 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).not.toContain('"Key facts"');
     expect(rules).toContain("`ARCHITECTURE.md`");
     expect(rules).toContain("`.env.example`");
+    // the same-PR list is narrowed: invariants and the generated reference, not a README/ARCHITECTURE restatement
+    expect(rules).toContain("`INVARIANTS.md` when an invariant or the code that enforces it changes");
+    expect(rules).toContain("`bun run gen:reference` when a command, an env key or the DB schema changes");
+    expect(rules).toContain("change them only when the shape changes");
+    expect(rules).not.toContain("`ARCHITECTURE.md`, `README.md`, `.env.example`");
     expect(rules).toContain("no doc change: internal only");
     expect(rules).toContain("bin/judge-from-base.sh) probe-harness --path <file> --base-ref origin/main");
     expect(rules).toContain("docs/probe-cases/");
@@ -184,7 +189,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     // the path decides: a steering file owes the reviewer and the verifier whatever its lines say; only a prompt guide or an adapter skill also owes the advisory probe report
     expect(STANDALONE_REVIEW_RULE).toContain("route by its class (never your own reading of the diff)");
     expect(STANDALONE_REVIEW_RULE).toContain("`runtime` and `capability` get a standalone reviewer agent and a verifier before you merge");
-    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) is at least `runtime`, and the system prompt source (`personality.ts` and the rule modules it imports, `promptGuides.ts` among them), a prompt guide or an adapter skill also owes the advisory probe report (AGENTS.md, ARCHITECTURE.md and any other `.ts` file do not)");
+    expect(STANDALONE_REVIEW_RULE).toContain("The path decides the floor and no line lowers it: a steering file (CLAUDE.md, AGENTS.md, SECURITY.md, INVARIANTS.md, ARCHITECTURE.md, prompt guides, skills, settings, mcp config, hooks) is at least `runtime`, and the system prompt source (`personality.ts` and the rule modules it imports, `promptGuides.ts` among them), a prompt guide or an adapter skill also owes the advisory probe report (AGENTS.md, ARCHITECTURE.md and any other `.ts` file do not)");
     expect(STANDALONE_REVIEW_RULE).not.toContain("`prompt`");
     expect(STANDALONE_REVIEW_RULE).not.toContain("no verifier");
     expect(STANDALONE_REVIEW_RULE).toContain("A mixed PR counts as its highest class, a failed script as `runtime`");

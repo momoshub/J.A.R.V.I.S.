@@ -9,7 +9,7 @@ export const STEERING_PATHS: readonly string[] = [
   ".github/copilot-instructions.md", ".github/instructions/a.instructions.md", ".github/prompts/a.prompt.md", ".github/agents/a.agent.md", ".github/chatmodes/a.chatmode.md",
   ".cursor/rules/a.md", ".clinerules/a.md", "docs/probe-cases/06-x.json", "skills/x/SKILL.md", "hooks/pre-commit", ".husky/pre-push",
   // round 16 (review 6098494977): the verifier brief pastes SECURITY.md and ARCHITECTURE.md as policy; the memory adapter loads ADAPTER.md and CARD.md; other agents' rule folders
-  "SECURITY.md", "ARCHITECTURE.md", "sub/SECURITY.md", "ADAPTER.md", "CARD.md", "AGENT.md", ".windsurf/rules/a.md", ".roo/rules/a.md", ".kiro/steering/a.md", ".junie/guidelines.md", ".gemini/styleguide.md", "commands/c.md", "agents/a.md",
+  "SECURITY.md", "INVARIANTS.md", "ARCHITECTURE.md", "sub/SECURITY.md", "ADAPTER.md", "CARD.md", "AGENT.md", ".windsurf/rules/a.md", ".roo/rules/a.md", ".kiro/steering/a.md", ".junie/guidelines.md", ".gemini/styleguide.md", "commands/c.md", "agents/a.md",
   // round 17: more agents' rule folders; round 21 (review 6099522684): a folder name with a space
   ".amazonq/rules/a.md", ".continue/rules/a.md", ".augment/rules/a.md", ".trae/rules/a.md", ".agent/rules/a.md", "CONVENTIONS.md", "output-styles/x.md",
   "docs/agents/mcp.md", "my app/CLAUDE.md", "pkg a/AGENTS.md", "x y/SKILL.md", "my app/SECURITY.md", "a b/settings.local.json", "a b/.mcp.json",

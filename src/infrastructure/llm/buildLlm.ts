@@ -39,7 +39,7 @@ export const buildLlm = (
   config.llmProvider === "claude-cli"
     ? createClaudeCliLlm({
         binPath: config.claudeBin,
-        // SEATBELT=on: every turn, whatever its role, starts through the wrapper (docs: README "Seatbelt").
+        // SEATBELT=on: every turn, whatever its role, starts through the wrapper (owner steps: docs/owner-setup.md "Seatbelt").
         ...(config.seatbelt.enabled ? { seatbelt: { wrapper: join(REPO_ROOT, "bin", "sandboxed-claude.sh") } } : {}),
         // TURN_SANDBOX=container: non-owner turns run in their own Apple `container` VM (docs: SECURITY.md "Container sandbox").
         ...(config.turnSandbox.mode === "container"

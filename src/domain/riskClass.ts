@@ -113,7 +113,7 @@ export const SYSTEM_PROMPT_RE = new RegExp(`^src/domain/(?:${SYSTEM_PROMPT_SOURC
 const PROBE_PATH_RE = new RegExp(`${SYSTEM_PROMPT_RE.source}|(?:^|/)(?:prompt-guides|adapter-mirror)/`);
 
 /** What the runtime loads as instructions: instruction files, prompt guides, adapter skills, probe cases, agent and editor rule folders. Any extension: the path decides. */
-// POLICY_DOC_NAMES is the list the verifier brief pastes as policy (SECURITY.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
+// POLICY_DOC_NAMES is the list the verifier brief pastes as policy (SECURITY.md, INVARIANTS.md, ARCHITECTURE.md, AGENTS.md, CLAUDE.md), imported so this file keeps no copy that can drift
 // and POLICY_DOC_DIR (`docs/agents/`, the guides AGENTS.md points to) is loaded as instructions too, whatever its extension
 const POLICY_DOC_RE = new RegExp(`(?:^|/)(?:${POLICY_DOC_NAMES.map((n) => n.replace(".", "\\.")).join("|")})$|(?:^|/)${POLICY_DOC_DIR.replace(/[./]/g, "\\$&")}`, "i");
 const STEERING_PATH_RE = /(?:^|\/)(?:CLAUDE|AGENTS?|GEMINI|ADAPTER|CARD)(?:\.local|\.override)?\.md$|(?:^|\/)\.(?:windsurf|roo|kiro|junie|gemini|amazonq|continue|augment|trae|agent)\/|(?:^|\/)(?:CONVENTIONS\.md|output-styles\/)|(?:^|\/)(?:commands|agents)\/|(?:^|\/)SKILL\.md$|(?:^|\/)\.claude\/|(?:^|\/)skills\/|(?:^|\/)adapter-mirror\/|(?:^|\/)prompt-guides\/|(?:^|\/)docs\/probe-cases\/|(?:^|\/)\.github\/(?:copilot-instructions\.md|(?:instructions|prompts|agents|chatmodes)\/)|(?:^|\/)\.(?:cursor|clinerules)\//i;

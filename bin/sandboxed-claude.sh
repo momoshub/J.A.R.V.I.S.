@@ -8,7 +8,7 @@
 # sandbox) from the first of:
 #   1. CLAUDE_CODE_OAUTH_TOKEN already in the environment (the bot's own token);
 #   2. the file $JARVIS_SANDBOX_CLAUDE_TOKEN_FILE, default ~/.config/jarvis/sandbox-claude-token
-#      (mode 0600; `claude setup-token` makes the token, see README "Sandbox").
+#      (mode 0600; `claude setup-token` makes the token, see docs/owner-setup.md "Seatbelt").
 # With neither it stops, saying so: a worker with no login would only fail later and
 # look like a bug. The real claude is $JARVIS_CLAUDE_BIN, else the first `claude` on
 # PATH that is not this script.

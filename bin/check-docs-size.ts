@@ -1,4 +1,5 @@
-// Size gate for the agent docs: AGENTS.md is the short index every session loads in full, the detail lives in docs/agents/*.md.
+// Size gate for the hand-written docs: AGENTS.md is the short index every session loads in full, the detail lives in docs/agents/*.md,
+// and README.md, ARCHITECTURE.md and INVARIANTS.md stay short (the reference parts are generated: docs/reference/, bin/gen-reference.ts).
 // Run by CI (`bun run check:docs`, part of the required `checks` job) and by hand. Exit 0 ok, 1 a cap is broken.
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -10,6 +11,13 @@ export const GUIDE_MAX_BYTES = 60 * 1024;
 /** A single line of AGENTS.md: an index line is a sentence or a table row, a 2000-character line is a guide entry pasted back in. */
 export const AGENTS_MD_MAX_LINE_CHARS = 2000;
 
+/** The top-level hand-written docs and their caps: a short README, a short map, a short list of rules. Reference material is generated (docs/reference/), never pasted back here. */
+export const TOP_DOC_MAX_BYTES: Readonly<Record<string, number>> = {
+  "README.md": 24 * 1024,
+  "ARCHITECTURE.md": 12 * 1024,
+  "INVARIANTS.md": 12 * 1024,
+};
+
 const MOVE_HINT = "move the text into a guide under docs/agents/ and keep only a pointer in AGENTS.md";
 
 export type DocsSizeInput = {
@@ -17,6 +25,8 @@ export type DocsSizeInput = {
   readonly guides: readonly { readonly name: string; readonly bytes: number }[];
   /** What `CLAUDE.md` is: the link target if it is a symlink, `undefined` when it is a regular file or missing. */
   readonly claudeMdLinkTarget: string | undefined;
+  /** The sizes of the files in TOP_DOC_MAX_BYTES that exist (a missing one is not measured). */
+  readonly topDocs?: readonly { readonly name: string; readonly bytes: number }[];
 };
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
@@ -34,6 +44,11 @@ export const checkDocsSize = (input: DocsSizeInput): readonly string[] => {
   for (const g of input.guides) {
     if (g.bytes > GUIDE_MAX_BYTES)
       problems.push(`docs/agents/${g.name} is ${g.bytes} bytes (${kb(g.bytes)}), over the cap of ${GUIDE_MAX_BYTES} bytes (${kb(GUIDE_MAX_BYTES)}): split it into two guides by area and move text out of it.`);
+  }
+  for (const d of input.topDocs ?? []) {
+    const cap = TOP_DOC_MAX_BYTES[d.name];
+    if (cap !== undefined && d.bytes > cap)
+      problems.push(`${d.name} is ${d.bytes} bytes (${kb(d.bytes)}), over the cap of ${cap} bytes (${kb(cap)}): link the generated reference (docs/reference/) or the area's guide under docs/agents/ instead of restating it.`);
   }
   if (input.claudeMdLinkTarget !== "AGENTS.md")
     problems.push(
@@ -68,6 +83,14 @@ export const readDocsSizeInput = (root: string): DocsSizeInput => {
     agentsMd: readFileSync(agentsPath, "utf8"),
     guides: guideNames.map((name) => ({ name, bytes: readFileSync(join(guidesDir, name)).byteLength })),
     claudeMdLinkTarget: link,
+    topDocs: Object.keys(TOP_DOC_MAX_BYTES).flatMap((name) => {
+      try {
+        return [{ name, bytes: readFileSync(join(root, name)).byteLength }];
+      } catch {
+        // not there: nothing to measure
+        return [];
+      }
+    }),
   };
 };
 

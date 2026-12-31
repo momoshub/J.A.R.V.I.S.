@@ -12,7 +12,7 @@
 // git repository of its own - point DATABASE_BACKUP_DIR at a private clone to
 // keep the old "database in git" property without the live file ever being in
 // a checkout someone stashes.
-// Run it from cron or launchd (README, "Backups").
+// Run it from cron or launchd (docs/owner-setup.md, "Database location and backups").
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { loadConfig } from "../src/config/env.ts";

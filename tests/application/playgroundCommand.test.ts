@@ -428,9 +428,9 @@ describe("a contained turn's bridge runs an allowlist of commands, and a role ma
     // with no executer row the pal row is the ceiling
     const noExecuter = staticBook([...base.filter((r) => r.seed !== "executer"), custom("m", ["command:mindful"])]);
     expect(playgroundRoleRefusal(noExecuter, "m")).toContain(PLAYGROUND_ROLE_CEILING);
-    // the help and every doc use the same words, and none still says "seeded above executer"
+    // the help and every doc that states the rule use the same words (the README only links to them), and none still says "seeded above executer"
     const root = join(import.meta.dir, "..", "..");
-    for (const f of ["README.md", "SECURITY.md", "docs/agents"]) {
+    for (const f of ["SECURITY.md", "docs/agents"]) {
       const text = f === "docs/agents" ? readAgentDocs(root) : readFileSync(join(root, f), "utf8");
       expect(text).toContain(PLAYGROUND_ROLE_CEILING);
       expect(text).not.toContain("seeded above executer");

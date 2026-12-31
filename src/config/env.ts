@@ -66,9 +66,12 @@ const boolFromString = (def: boolean) =>
     .optional()
     .transform((v) => (v === undefined ? def : v === "true"));
 
-const schema = z
+/** The env schema; exported so `bin/gen-reference.ts` can list every key with its default (docs/reference/env.md). */
+export const envSchema = z
   .object({
+    // The Slack bot token (xoxb-...): the bot's own Web API identity.
     SLACK_BOT_TOKEN: z.string().min(1, "SLACK_BOT_TOKEN is required"),
+    // The Slack app-level token (xapp-..., connections:write) that opens Socket Mode.
     SLACK_APP_TOKEN: z.string().min(1, "SLACK_APP_TOKEN is required"),
     // Stream replies live via chat.startStream; tool calls are listed in a separate status message (deleted when the turn ends, kept collapsed if a step failed).
     SLACK_STREAM_UPDATES: boolFromString(true),
@@ -133,7 +136,9 @@ const schema = z
     ANTHROPIC_API_KEY: z.string().optional(),
     ANTHROPIC_MODEL: z.string().default("claude-opus-4-8"),
 
+    // The Slack user id of the owner: the one role that is code, not data.
     OWNER_SLACK_ID: z.string().min(1, "OWNER_SLACK_ID is required"),
+    // Loopback port of the admin dashboard and its JSON API.
     DASHBOARD_PORT: z.coerce.number().int().positive().default(2001),
     // Extra browser origins allowed to POST to the dashboard (comma separated),
     // for when you reach it through a proxy/tunnel/port-forward. Loopback origins
@@ -316,7 +321,7 @@ const schema = z
     // Seatbelt (macOS sandbox-exec) around every turn and Orca worker: no keychain, no gh login, no
     // App key, no bot .env / databases, no Orca runtime token, no way to start a process outside
     // it. GitHub and Orca are reached through the bot's ticketed proxy instead. Off (the
-    // default) changes nothing; "on" also needs the one-time steps in the README ("Sandbox").
+    // default) changes nothing; "on" also needs the one-time steps in docs/owner-setup.md ("Seatbelt").
     SEATBELT: z.enum(["on", "off"]).default("off"),
     // The secret that signs seatbelt sessions (created by bin/sandboxed.sh, read by the bot).
     SEATBELT_SECRET_PATH: z.string().default(join(homedir(), ".config", "jarvis", "sandbox-secret")),
@@ -360,7 +365,7 @@ const schema = z
     // Per-role tickets: `worker-ticket <repo> <dispatch|pending> role:reviewer|verifier`
     // mints a comment-only ticket (one dispatch, one role, never a writer's) whose comments
     // the bot stamps and audits. Off (the default): no role can be minted or used. Turn it on
-    // before MERGE_GATE_APP_VERDICTS (the README says when).
+    // before MERGE_GATE_APP_VERDICTS (docs/owner-setup.md, "Verdict identity", says when).
     MERGE_GATE_ROLE_TICKETS: z.enum(["on", "off"]).default("off"),
 
     // Slack bot ids (comma separated) whose messages are answered as the person
@@ -570,7 +575,7 @@ export const modelLabel = (config: AppConfig, override?: string): string =>
 
 /** Parse `source` (defaults to `process.env`) into a validated config. */
 export const loadConfig = (source: Record<string, string | undefined> = process.env): AppConfig => {
-  const parsed = schema.safeParse(source);
+  const parsed = envSchema.safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
     throw new Error(`Invalid configuration:\n${issues.join("\n")}`);

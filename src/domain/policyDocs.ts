@@ -4,7 +4,7 @@
  * as a steering file. Its own module so the two can share it without importing
  * each other.
  */
-export const POLICY_DOC_NAMES = ["SECURITY.md", "ARCHITECTURE.md", "AGENTS.md", "CLAUDE.md"] as const;
+export const POLICY_DOC_NAMES = ["SECURITY.md", "INVARIANTS.md", "ARCHITECTURE.md", "AGENTS.md", "CLAUDE.md"] as const;
 
 /**
  * The folder of on-demand guides `AGENTS.md` points to. Every file in it is loaded as

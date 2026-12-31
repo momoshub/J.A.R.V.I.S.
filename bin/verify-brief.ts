@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 //
-// A verifier brief that does not start from the writer's claim (README, "Verifying a PR").
+// A verifier brief that does not start from the writer's claim (docs/agents/self-fix-and-review-flow.md, the verifier entry).
 //
 //   verify-brief.ts brief (--pr <n> | [--base origin/main] [--head HEAD]) [--out <file>] [--no-gh]
 //   verify-brief.ts agent [--available codex,claude] [--model sonnet]

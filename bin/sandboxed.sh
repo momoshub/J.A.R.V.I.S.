@@ -15,7 +15,7 @@
 # Where it is used (all behind SEATBELT=on; with it off nothing changes):
 #   - the bot starts every turn through it (src/infrastructure/llm/claudeCli.ts);
 #   - Orca starts every worker through bin/sandboxed-claude.sh, set once as the
-#     agent's command override in Orca's settings (see README, "Sandbox").
+#     agent's command override in Orca's settings (see docs/owner-setup.md, "Seatbelt").
 #
 # It fails CLOSED: not macOS, no sandbox-exec, or a profile that will not render is
 # an error, never a command run unsandboxed. A process already inside the sandbox
