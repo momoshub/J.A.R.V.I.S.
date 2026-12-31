@@ -40,29 +40,42 @@ const clip = (s: string, n: number): string => {
 };
 
 /**
- * The reply with everything that is not the bot's own prose taken out: code
- * blocks and inline code (a semicolon in code is code), Slack links, mentions
- * and channel refs, bare URLs, and HTML entities (`&amp;` ends in `;`).
- * Line structure is kept so paragraph starts stay where they were.
+ * The spans of a reply that are not the bot's own prose, in the order they are
+ * held out: code blocks (an unclosed fence runs to the end), inline code, Slack
+ * tokens (links, mentions, channel refs), markdown links, bare URLs and HTML
+ * entities (`&amp;` ends in `;`). Shared with the pre-post fixer
+ * (`styleFix.ts`), so "what is prose" has one definition.
+ */
+export const FENCE_SPAN = /```[\s\S]*?(?:```|$)/g;
+export const INLINE_CODE_SPAN = /`[^`\n]*`/g;
+export const SLACK_TOKEN_SPAN = /<[^>\n]*>/g;
+export const MD_LINK_SPAN = /\[([^\]\n]*)\]\([^)\n]*\)/g;
+export const URL_SPAN = /\bhttps?:\/\/\S+/g;
+export const ENTITY_SPAN = /&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi;
+
+/**
+ * The reply with everything that is not the bot's own prose taken out (see
+ * the spans above): a semicolon in code is code. Line structure is kept so
+ * paragraph starts stay where they were; a markdown link keeps its label.
  */
 export const proseOf = (reply: string): string =>
   reply
-    .replace(/```[\s\S]*?(?:```|$)/g, (m) => "\n".repeat((m.match(/\n/g) ?? []).length))
-    .replace(/`[^`\n]*`/g, " ")
-    .replace(/<[^>\n]*>/g, " ")
-    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
-    .replace(/\bhttps?:\/\/\S+/g, " ")
-    .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, " ");
+    .replace(FENCE_SPAN, (m) => "\n".repeat((m.match(/\n/g) ?? []).length))
+    .replace(INLINE_CODE_SPAN, " ")
+    .replace(SLACK_TOKEN_SPAN, " ")
+    .replace(MD_LINK_SPAN, "$1")
+    .replace(URL_SPAN, " ")
+    .replace(ENTITY_SPAN, " ");
 
 /** Leading decoration that is not the first word: bullets, quotes, emoji codes, emphasis. */
-const LEAD = /^(?:\s|[-*•>#_~]|\d+[.)]\s|:[a-z0-9_+-]+:|\p{Extended_Pictographic}|️|‍)+/u;
+export const LEAD = /^(?:\s|[-*•>#_~]|\d+[.)]\s|:[a-z0-9_+-]+:|\p{Extended_Pictographic}|️|‍)+/u;
 
 /**
  * The first word decides. "I" (and I'm, I'll, I've, I'd) is a capital by
  * grammar, and an all-caps word of two or more letters is an acronym (PR,
  * AWS, or a plural like PRs), not a capitalised sentence start.
  */
-const startsWithCapital = (line: string): boolean => {
+export const startsWithCapital = (line: string): boolean => {
   const word = line.replace(LEAD, "").match(/^[\p{L}\p{N}'’]+/u)?.[0] ?? "";
   if (!/^\p{Lu}/u.test(word)) return false;
   if (/^I(?:['’](?:m|ll|ve|d|s))?$/u.test(word)) return false;
@@ -72,7 +85,7 @@ const startsWithCapital = (line: string): boolean => {
 };
 
 /** U+2190-21FF arrows, the dingbat arrows, and the long arrows. */
-const ARROW = /[←-⇿➔-➿⟰-⟿⬀-⬑]/u;
+export const ARROW = /[←-⇿➔-➿⟰-⟿⬀-⬑]/u;
 
 /**
  * Every rule the reply breaks, at most one hit per rule (the first one), in a

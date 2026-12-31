@@ -12,6 +12,7 @@
 // TODO(split): big file, deliberately not refactored in one go. What is left is the respond deps, the Slack app, the inner
 //   child and the learning harvest. Rule: split the part you touch into its own module under `application/`
 //   (e.g. `slackWiring.ts`, `innerChildWiring.ts`).
+import { styleFixer } from "./domain/styleFix.ts";
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { buildLlm, containerRuntimeFor } from "./infrastructure/llm/buildLlm.ts";
 import { buildRepos } from "./infrastructure/persistence/buildRepos.ts";
@@ -247,8 +248,11 @@ const main = async () => {
   // The one extra post the coordinator approved for a watch-fired turn (`write-target`), held per turn for the proxy.
   const extraGrants = createExtraWriteGrants(() => Date.now());
   const isNotice = createNoticeLookup(db);
+  // The persona's mechanical voice rules, fixed before posting (`STYLE_FIX_RULES`; none named: text as written).
+  const styleFix = styleFixer(config.styleFix);
   const slackProxy = createSlackProxy({
     tickets: slackTickets,
+    styleFix,
     selfPosts,
     turnActs,
     extraGrants,
@@ -709,6 +713,7 @@ const main = async () => {
     commandLog,
     usage,
     contextWarnTokens: config.contextWarnTokens,
+    styleFix,
     turns,
     watches,
     follows,

@@ -5,6 +5,7 @@
  * All I/O is injected, so this reads as a straight line of business logic and is
  * covered by fast, deterministic tests.
  */
+import type { StyleFix } from "../domain/styleFix.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import type { BackgroundWatch } from "./backgroundWatch.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
@@ -92,6 +93,11 @@ import { createNameResolver, type NameResolver } from "./nameResolver.ts";
 import { annotateMentions, extractMentionIds } from "../domain/mentions.ts";
 
 export type HandleMessageDeps = {
+  /**
+   * The persona's mechanical voice rules fixed on the reply before it is stored and posted (`domain/styleFix.ts`,
+   * `STYLE_FIX_RULES`). Stored fixed, so the drift detector judges what people saw. Absent: the reply as written.
+   */
+  styleFix?: StyleFix;
   /** Tells a thread when background work its turn started was cut off. */
   backgroundWatch?: BackgroundWatch;
   users: UserRepo;
@@ -878,7 +884,7 @@ const runTurn = async (
   if (key) sessions?.touch(key.channelId, key.threadTs, tier, newestTs, deps.clock());
   if (handedBriefs.length > 0) deps.briefs?.markRead(handedBriefs, tier, deps.clock());
 
-  const safeReply = reply.length > 0 ? reply : EMPTY_REPLY_FALLBACK;
+  const safeReply = reply.length > 0 ? (deps.styleFix?.(reply) ?? reply) : EMPTY_REPLY_FALLBACK;
 
   deps.messages.append(
     {

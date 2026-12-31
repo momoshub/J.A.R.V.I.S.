@@ -35,6 +35,7 @@ import { DEFAULT_REVIEW_IDLE_DAYS, DEFAULT_REVIEW_ROUNDS } from "../domain/revie
 import { DEFAULT_CONTEXT_WARN_TOKENS } from "../domain/contextSize.ts";
 import { parseSelfPrAccounts, RESTART_TURN_BUDGET_MS, type SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { parseDenyList } from "../domain/workerMcp.ts";
+import { FIXABLE_RULES, parseStyleFixRules, type FixableRule } from "../domain/styleFix.ts";
 
 /** Where the GitHub App's credentials live by default: outside the repo, never in `.env`. */
 export const GITHUB_APP_DIR = join(homedir(), ".config", "jarvis", "github-app");
@@ -208,6 +209,18 @@ const schema = z
     // coordinator's prod self-fix route is closed and the inner child's autofix stays off whatever its
     // setting says. Anything else leaves it on.
     SELF_FIX: z.string().optional(),
+    // The persona's mechanical voice rules, fixed in code on outgoing text before it is posted (`domain/styleFix.ts`):
+    // a comma list of `capital` (a paragraph starting with a capital), `dash` (em/en dashes) and `arrow` (Unicode
+    // arrows, as -> and <-). Unset or empty (the default) fixes nothing: the rules belong to the instance's persona,
+    // so only an instance whose persona declares them names them. An unknown name is refused at startup.
+    STYLE_FIX_RULES: z
+      .string()
+      .optional()
+      .refine((v) => parseStyleFixRules(v).ok, `STYLE_FIX_RULES takes a comma list of: ${FIXABLE_RULES.join(", ")}`),
+    // Extra lowercase words (comma list) a paragraph may start with that `capital` lowers, on top of the built-in
+    // English function words: the common sentence starters of the instance's own language. Never a word that is
+    // also a name - a word not on either list is left capitalised for the drift detector to record.
+    STYLE_FIX_WORDS: z.string().optional(),
     COORDINATOR_INTERVAL_MS: z.coerce.number().int().min(0).default(DEFAULT_INTERVAL_MS),
     // An open journey untouched this long (ms) is stale and handed to the coordinator's turn. Default 3 days.
     COORDINATOR_STALE_JOURNEY_MS: z.coerce.number().int().min(60_000).default(DEFAULT_STALE_JOURNEY_MS),
@@ -391,6 +404,12 @@ const schema = z
     path: ["ANTHROPIC_API_KEY"],
   });
 
+/** Already validated by the schema; an unknown name cannot reach here. */
+const styleFixRules = (raw: string | undefined): ReadonlySet<FixableRule> => {
+  const parsed = parseStyleFixRules(raw);
+  return parsed.ok ? parsed.rules : new Set();
+};
+
 export type LlmProvider = "claude-cli" | "anthropic";
 
 export type AppConfig = {
@@ -454,6 +473,8 @@ export type AppConfig = {
   coordinator: { enabled: boolean; name: string; intervalMs: number; staleJourneyMs: number; prodRepingMs: number; quietStartHour: number; quietEndHour: number; tzOffsetMin: number; lang: CoordinatorLang };
   /** `SELF_FIX`: false when it is `off` - no fix turn starts on its own (bug report approval, inner child autofix). */
   selfFixEnabled: boolean;
+  /** `STYLE_FIX_RULES` / `STYLE_FIX_WORDS`: the voice rules fixed before posting (empty: none) and the extra words casing may lower. */
+  styleFix: { rules: ReadonlySet<FixableRule>; words: readonly string[] };
   /** Channel the offline alarm posts to when the host drops off; unset is off. */
   offlineAlarmChannel?: string;
   /** Channel for the owner's copy of other people's slash commands; unset is the owner's DM. */
@@ -565,6 +586,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
       maxNudges: env.STALE_PROMISE_MAX_NUDGES,
     },
     selfFixEnabled: !isOff(env.SELF_FIX),
+    styleFix: { rules: styleFixRules(env.STYLE_FIX_RULES), words: parseList(env.STYLE_FIX_WORDS) },
     coordinator: {
       enabled: !isOff(env.COORDINATOR),
       name: coordinatorName(env.COORDINATOR_NAME),

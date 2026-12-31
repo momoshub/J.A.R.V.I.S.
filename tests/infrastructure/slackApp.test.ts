@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { styleFixer, type FixableRule, type StyleFix } from "../../src/domain/styleFix.ts";
 import { TURN_CONTEXT_OPEN } from "../../src/domain/personality.ts";
 import {
   createHandler,
@@ -127,6 +128,8 @@ const build = (opts: {
   coordinatorChat?: (m: OwnerMessage) => Promise<boolean>;
   /** Per-call context limit: with it a threaded turn over it carries a `contextNotice`. */
   contextWarnTokens?: number;
+  /** The persona's voice rules fixed before posting (`STYLE_FIX_RULES`). */
+  styleFix?: StyleFix;
 }) => {
   const db = openDatabase(":memory:");
   const users = createUserRepo(db);
@@ -147,6 +150,7 @@ const build = (opts: {
     ...(opts.coordinatorChat ? { coordinator: { chat: opts.coordinatorChat } as Coordinator } : {}),
     // a turn's run ticket is what its self-posts are keyed by
     ...(opts.selfPosts ? { commandTickets: createCommandTickets(() => t++) } : {}),
+    ...(opts.styleFix ? { styleFix: opts.styleFix } : {}),
   };
   const config: SlackAppConfig = {
     botToken: "x",
@@ -581,6 +585,55 @@ describe("createHandler streaming truth table", () => {
     const contexts = two.updates.map((u) => (u.blocks as { type: string }[]).some((b) => b.type === "context"));
     expect(contexts).toEqual([false, true]);
     expect(two.deletes).toHaveLength(0);
+  });
+
+  describe("the voice rules (STYLE_FIX_RULES)", () => {
+    const styleFix = styleFixer({ rules: new Set<FixableRule>(["capital", "dash", "arrow"]) });
+
+    test("a reply posted whole goes out fixed", async () => {
+      const r = build({ llm: streamingLlm("The deploy is green — next → review"), streamUpdates: false, styleFix });
+      await r.handle(r.msg("hi", "100.8"));
+      expect(r.said.map((m) => m.text)).toEqual(["the deploy is green - next -> review"]);
+    });
+
+    test("a streamed reply is fixed in the end-of-turn rewrite, not mid-stream", async () => {
+      const r = build({ llm: streamingLlm("The deploy — green", [{ type: "text", delta: "The deploy — green" }]), streamUpdates: true, styleFix });
+      await r.handle(r.msg("hi", "000.9"));
+      // the stream showed what was written; the rewrite that adds the footer carries the fix
+      expect(JSON.stringify(r.rec.appends)).toContain("The deploy — green");
+      expect(r.updates.map((u) => String(u.text))).toEqual(["the deploy - green"]);
+    });
+
+    test("a rollover part that starts mid-line is no paragraph start: a cut line keeps its capital", async () => {
+      // the rollover cuts at the last space it can reach, so the second message starts in the middle of a line
+      const head = `The start ${"a".repeat(9_990)}`;
+      const tail = `${"a".repeat(999)} The cut ${"b".repeat(100)}\nThe end`;
+      const r = build({ llm: streamingLlm(head + tail, [{ type: "text", delta: head }, { type: "text", delta: tail }]), streamUpdates: true, styleFix });
+      await r.handle(r.msg("hi", "000.9"));
+      const texts = r.updates.map((u) => String(u.text));
+      expect(texts).toHaveLength(2);
+      expect(texts[0]?.startsWith("the start ")).toBe(true);
+      expect(texts[1]?.startsWith("The cut ")).toBe(true);
+      expect(texts[1]?.endsWith("\nthe end")).toBe(true);
+    });
+
+    test("a code block cut by a rollover stays code in the part that holds its end", async () => {
+      // the cut knows nothing of fences: the second message starts inside the block the first one opened
+      const head = `The start\n\`\`\`\n${"a".repeat(9_990)}`;
+      const tail = ` ${"a".repeat(999)}\nIf x → y:\n    return a — b\n\`\`\`\nThe end — ok`;
+      const r = build({ llm: streamingLlm(head + tail, [{ type: "text", delta: head }, { type: "text", delta: tail }]), streamUpdates: true, styleFix });
+      await r.handle(r.msg("hi", "000.9"));
+      const texts = r.updates.map((u) => String(u.text));
+      expect(texts).toHaveLength(2);
+      expect(texts[0]?.startsWith("the start\n```\n")).toBe(true);
+      expect(texts[1]).toContain("If x → y:\n    return a — b\n```\nthe end - ok");
+    });
+
+    test("no rule named: the reply goes out as written", async () => {
+      const r = build({ llm: streamingLlm("The deploy — green"), streamUpdates: false, styleFix: styleFixer({ rules: new Set() }) });
+      await r.handle(r.msg("hi", "100.9"));
+      expect(r.said.map((m) => m.text)).toEqual(["The deploy — green"]);
+    });
   });
 
   test("tool steps are not part of the answer's stream: no cards, one status message of their own", async () => {
