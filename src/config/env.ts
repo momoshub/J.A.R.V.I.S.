@@ -88,7 +88,8 @@ const schema = z
 
     // claude-cli provider
     CLAUDE_BIN: z.string().default("claude"),
-    // The default; a task can pin its own model and `--effort` on the dashboard Tasks page (`domain/taskTuning.ts`).
+    // The default main chat model. The dashboard's Model card overrides it live (setting `default_model`, no restart);
+    // a role, channel or task model still wins, and a task can pin its own model and `--effort` on the Tasks page (`domain/taskTuning.ts`).
     CLAUDE_MODEL: z.string().default("opus"),
     // Ordinary chat for the lowest role does not need the expensive model.
     CLAUDE_MODEL_PAL: z.string().default("haiku"),
@@ -367,10 +368,11 @@ const schema = z
     WORKER_MCP_DENY: z.string().optional(),
     // Servers kept out of one role's workers on top of WORKER_MCP_DENY, as
     // `reviewer=pg-prod,ch-ro;investigator=pg-prod` (roles: writer, reviewer,
-    // verifier, investigator). Each role starts in its own folder
+    // verifier, investigator, ui-tester). Each role starts in its own folder
     // ($BOT_WORKER_HOME-<role>) whose settings also carry the role's tool rules
     // (a reviewer or investigator cannot edit, push or merge, a writer cannot merge
-    // by hand), written by the same bin/worker-mcp-trim.ts --role <role>.
+    // by hand, a ui-tester is read-only and drives the screen only through
+    // bin/desktop.ts), written by the same bin/worker-mcp-trim.ts --role <role>.
     WORKER_ROLE_MCP_DENY: z.string().optional(),
     // The shared worker home. Each role's Orca workers start in <it>-<role>
     // (`--worktree path:<it>-<role>`), a folder next to it, so the exclusion above and
@@ -515,10 +517,13 @@ export type AppConfig = {
   whisperTimeoutMs: number;
 };
 
-/** A short human label for the active model, shown on the dashboard. */
-export const modelLabel = (config: AppConfig): string =>
+/**
+ * A short human label for the active model, shown on the dashboard. `override` is the dashboard's default model
+ * (`default_model`), which replaces `CLAUDE_MODEL` for claude-cli; the API provider ignores it.
+ */
+export const modelLabel = (config: AppConfig, override?: string): string =>
   config.llmProvider === "claude-cli"
-    ? `claude-cli (${config.claudeModel})`
+    ? `claude-cli (${override || config.claudeModel})`
     : config.anthropicModel;
 
 /** Parse `source` (defaults to `process.env`) into a validated config. */

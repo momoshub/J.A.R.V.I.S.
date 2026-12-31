@@ -23,9 +23,14 @@ describe("routeAuth", () => {
   });
 
   test("every admin mutation, and anything unnamed, is secret-only", () => {
-    for (const path of ["/api/users", "/api/users/update", "/api/roles/save", "/api/slack/post", "/api/restart", "/api/learnings/update", "/api/not-a-route"]) {
+    for (const path of ["/api/users", "/api/users/update", "/api/roles/save", "/api/model", "/api/tasks", "/api/slack/post", "/api/restart", "/api/learnings/update", "/api/not-a-route"]) {
       expect([path, routeAuth("POST", path)]).toEqual([path, "secret"]);
     }
+  });
+
+  test("the Model card's route is owner-only both ways: reading it shows pins and spend, writing it changes every turn", () => {
+    expect(routeAuth("GET", "/api/model")).toBe("secret");
+    expect(routeAuth("POST", "/api/model")).toBe("secret");
   });
 
   test("a ticket route is a ticket route for POST only: its other methods are closed", () => {

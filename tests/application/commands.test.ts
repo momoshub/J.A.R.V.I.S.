@@ -408,7 +408,7 @@ describe("dispatchCommand", () => {
     expect(await run("watch pr https://github.com/o/r/pull/9 promote it -- uname -a")).toContain("needs the *watch:shell* permission");
     expect(watches.waiting()).toEqual([]);
 
-    expect(await run("watch pr https://github.com/o/r/pull/9 promote it")).toContain("to be merged");
+    expect(await run("watch pr https://github.com/o/r/pull/9 promote it")).toContain("following it until it is merged or closed");
     expect(await run("watch --until 30m look again")).toContain("pick this up again");
     expect(watches.waiting()).toHaveLength(2);
 
@@ -429,10 +429,11 @@ describe("dispatchCommand", () => {
       "watch pr <https://github.com/o/r/pull/9|o/r#9> promote it",
       { threadTs: "9.9" },
     );
-    expect(out).toContain("to be merged");
+    expect(out).toContain("a CI result, red or green, a review, a comment, a push");
+    expect(out).toContain("following it until it is merged or closed");
     expect(out).toContain("you can still talk to me");
     const [w] = watches.waiting();
-    expect(w?.check).toContain("gh pr view 'https://github.com/o/r/pull/9'");
+    expect(w?.check).toBe(`'/b/bun' '/x/pr-watch-wait.ts' 'https://github.com/o/r/pull/9' '--since=${deps.clock()}'`);
     expect(w?.note).toBe("promote it");
   });
 
@@ -537,6 +538,19 @@ describe("dispatchCommand", () => {
     );
     expect(past).toContain("to finish, die or sit idle");
     expect(past).not.toContain("stop for input");
+  });
+
+  test("watch review waits on a PR's review on GitHub, from the arm time, and is held to the shell-check bar", async () => {
+    const deps = { ...build(), watches: createWatchRepo(db), prReviewWait: ["/b/bun", "/x/pr-review-wait.ts"] };
+    const url = "https://github.com/o/r/pull/7";
+    const out = await dispatchCommand(deps, actor(), "C1", `watch review ${url} ping the reviewer in this thread`, { threadTs: "5.5" });
+    expect(out).toContain(`waiting for the review on ${url} to move`);
+    const w = deps.watches.waiting().at(-1);
+    expect(w?.check).toBe(`'/b/bun' '/x/pr-review-wait.ts' '${url}' '--since=${deps.clock()}'`);
+    // it asks reviewers again with the bot's gh login: a pal may not arm one
+    const pal = await dispatchCommand(deps, actor({ slackId: "U3", role: "pal" }), "C1", `watch review ${url} tell me`, { threadTs: "4.4" });
+    expect(pal).toContain("needs the");
+    expect(deps.watches.waiting().filter((x) => x.threadTs === "4.4")).toEqual([]);
   });
 
   test("watch worker --est outlives its look and a successor inherits the respawn count without --respawns", async () => {

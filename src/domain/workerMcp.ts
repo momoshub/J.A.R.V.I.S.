@@ -37,8 +37,18 @@ export const WORKER_MCP_DENY_ENV = "BOT_WORKER_MCP_DENY";
 export const WORKER_MCP_TRIM_ENV = "BOT_WORKER_MCP_TRIM";
 /** Env var a turn carries with the worker home, the folder every Orca worker starts in. */
 export const WORKER_HOME_ENV = "BOT_WORKER_HOME";
+/** Env var a turn carries with the path of the helper that starts the Orca app with no turn environment. */
+export const ORCA_LAUNCH_ENV = "BOT_ORCA_LAUNCH";
 /** The project settings file a session reads from its working directory, never committed. */
 export const WORKER_SETTINGS_PATH = ".claude/settings.local.json";
+
+/**
+ * Every worker inherits the Orca app's own environment (bug #108), so an app a turn
+ * starts hands that turn's tickets to each worker for as long as it runs. The tool
+ * policy denies the usual `open` forms (`ORCA_APP_LAUNCH_DENY`); this covers the rest,
+ * a script included, and names the one way to start it.
+ */
+export const ORCA_LAUNCH_RULE = `Never start or relaunch the Orca app itself from a turn, by hand or inside a script you run (an upgrade ending in \`open -a Orca\`): every worker inherits the app's environment, this turn's tickets included. When it has to be started, quit it and run \`"$${ORCA_LAUNCH_ENV}"\`, which starts it with no turn environment`;
 
 /**
  * The sentence every prompt that starts an Orca worker carries. The order is the
@@ -46,13 +56,13 @@ export const WORKER_SETTINGS_PATH = ".claude/settings.local.json";
  * trimmed after keeps every server. The folder is the worker home, never a folder
  * the owner works in, because the trim leaves its file there.
  */
-export const WORKER_MCP_TRIM_RULE = `Workers run in their own folder, never in \`~/Workspaces\` or any folder a person works in (the MCP exclusion below is written into the folder and would strip those servers from the person's own sessions there). Each worker has a role (\`writer\`, \`reviewer\`, \`verifier\` or \`investigator\`) and each role its own folder, because the tools a role may use are written into the folder too and workers of different roles run at the same time. Before the worker starts, run \`"$${WORKER_MCP_TRIM_ENV}" --role <role>\`: it creates the role's worker home (\`$${WORKER_HOME_ENV}-<role>\`), registers it with Orca if missing and writes the role's tool rules (a reviewer or investigator cannot edit, push or merge, a writer cannot merge by hand) and the host's MCP exclusions into its \`${WORKER_SETTINGS_PATH}\`, which a session reads only when it starts, so it must come before the launch, never after. Then start the worker with \`--worktree path:$${WORKER_HOME_ENV}-<role>\`, and put absolute paths in its brief: it is not inside the repository, so a worker that changes code cuts its own \`git worktree add <abs path> -b <branch> origin/<base>\` from the real repository. Its brief ends by telling it to finish its report with the fenced \`${WORKER_REPORT_FENCE}\` block (${WORKER_REPORT_BRIEF_LINE}), keeping the \`VERDICT:\` line a reviewer or verifier posts`;
+export const WORKER_MCP_TRIM_RULE = `Workers run in their own folder, never in \`~/Workspaces\` or any folder a person works in (the MCP exclusion below is written into the folder and would strip those servers from the person's own sessions there). Each worker has a role (\`writer\`, \`reviewer\`, \`verifier\`, \`investigator\` or \`ui-tester\`) and each role its own folder, because the tools a role may use are written into the folder too and workers of different roles run at the same time. Before the worker starts, run \`"$${WORKER_MCP_TRIM_ENV}" --role <role>\`: it creates the role's worker home (\`$${WORKER_HOME_ENV}-<role>\`), registers it with Orca if missing and writes the role's tool rules (a reviewer or investigator cannot edit, push or merge, a writer cannot merge by hand, a ui-tester is read-only and drives the screen only through \`bin/desktop.ts\`) and the host's MCP exclusions into its \`${WORKER_SETTINGS_PATH}\`, which a session reads only when it starts, so it must come before the launch, never after. Then start the worker with \`--worktree path:$${WORKER_HOME_ENV}-<role>\`, and put absolute paths in its brief: it is not inside the repository, so a worker that changes code cuts its own \`git worktree add <abs path> -b <branch> origin/<base>\` from the real repository. Its brief ends by telling it to finish its report with the fenced \`${WORKER_REPORT_FENCE}\` block (${WORKER_REPORT_BRIEF_LINE}), keeping the \`VERDICT:\` line a reviewer or verifier posts. ${ORCA_LAUNCH_RULE}`;
 
 /**
  * Fanout gives each worker its own checkout of the repository instead, so the exclusion goes
  * into that checkout (excluded from git there) rather than into the worker home.
  */
-export const WORKER_CHECKOUT_TRIM_RULE = `Before the worker starts, run \`"$${WORKER_MCP_TRIM_ENV}" <worktree path>\`: it writes the host's MCP exclusions into that checkout's \`${WORKER_SETTINGS_PATH}\` (kept out of git), which a session reads only when it starts, so it must come before the launch, never after. It does nothing when the host excludes none. Never start a worker in a new worktree in one step (\`--worktree new-child\`, \`worktree create --agent\`): the agent would be running before the file exists`;
+export const WORKER_CHECKOUT_TRIM_RULE = `Before the worker starts, run \`"$${WORKER_MCP_TRIM_ENV}" <worktree path>\`: it writes the host's MCP exclusions into that checkout's \`${WORKER_SETTINGS_PATH}\` (kept out of git), which a session reads only when it starts, so it must come before the launch, never after. With no exclusion it still blanks the turn tickets the worker would inherit, so run it every time. Never start a worker in a new worktree in one step (\`--worktree new-child\`, \`worktree create --agent\`): the agent would be running before the file exists. ${ORCA_LAUNCH_RULE}`;
 
 /** Server names from a comma list, trimmed, without blanks or repeats. */
 export const parseDenyList = (raw: string | undefined): string[] => [

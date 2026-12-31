@@ -31,7 +31,8 @@ import type { createAdapterStore } from "../infrastructure/adapter/adapterStore.
 import type { createAdapterRevisionRepo } from "../infrastructure/db/adapterRevisionRepo.ts";
 import type { createUsageRepo } from "../infrastructure/db/usageRepo.ts";
 import type { CommandLogRepo } from "../infrastructure/db/commandLogRepo.ts";
-import type { SettingsRepo } from "../infrastructure/db/settingsRepo.ts";
+import { modelKey, type SettingsRepo } from "../infrastructure/db/settingsRepo.ts";
+import { defaultModelOf } from "./taskTuning.ts";
 import type { createActivityLog } from "../infrastructure/logger.ts";
 import type { createSlackProxy } from "./slackProxy.ts";
 import type { createOwnerTickets } from "./ownerTickets.ts";
@@ -173,7 +174,8 @@ export const createDashboardWiring = ({
       ...(dashboardSecret.ok ? { secret: dashboardSecret.secret } : {}),
       port: config.dashboardPort,
       ownerSlackId: config.ownerSlackId,
-      model: modelLabel(config),
+      // Read per request: a Model card save shows in the header without a restart.
+      model: () => modelLabel(config, defaultModelOf(settings)),
       commandPrefix: config.commandPrefix,
       slashCommand: config.slashCommand,
       distDir: join(REPO_ROOT, "web", "dist"),
@@ -239,6 +241,16 @@ export const createDashboardWiring = ({
       draft,
       commandLog,
       usage,
+      model: {
+        provider: config.llmProvider,
+        envDefault: config.llmProvider === "claude-cli" ? config.claudeModel : config.anthropicModel,
+        // The same picks as `modelsForRoles` in index.ts: a role's own setting, else `CLAUDE_MODEL_PAL` for pal.
+        rolePins: () =>
+          roles.list().flatMap((r) => {
+            const model = settings.get(modelKey(r.name))?.trim() || (r.seed === "pal" ? config.claudeModelPal : "");
+            return model ? [{ role: r.name, model }] : [];
+          }),
+      },
       // Lets the brain run a real command when a chat request is really one.
       // The actor's own role decides what is allowed - nothing is elevated by
       // going through here.

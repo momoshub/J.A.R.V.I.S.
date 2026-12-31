@@ -2,6 +2,7 @@ import { Form, useActionData, useLoaderData } from "react-router";
 import { get, post, type Tasks } from "../api.ts";
 import { guard } from "../routes/guard.ts";
 import { Banner } from "../ui/feedback.tsx";
+import { ModelSelect } from "../ui/modelSelect.tsx";
 
 export const loader = async () => get<Tasks>("tasks");
 
@@ -18,15 +19,11 @@ export function TasksPage() {
     <>
       <h1>Tasks</h1>
       <p className="muted">
-        The model and thinking effort each kind of turn the bot starts itself runs with. Blank keeps today's behaviour: the role, channel or default model, and the claude CLI's own effort.
+        The model and thinking effort each kind of turn the bot starts itself runs with. Default keeps today's behaviour: the role, channel or default model (the
+        overview's Model card, else <code>CLAUDE_MODEL</code>), and the claude CLI's own effort. A model set on <b>chat</b> wins over the Model card's default.
       </p>
       <Banner error={result?.error} />
       {result?.ok && <div className="banner ok">Saved.</div>}
-      <datalist id="task-models">
-        {["opus", "sonnet", "haiku"].map((m) => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
       {data.tasks.map((t) => (
         <Form method="post" key={t.id} className="stack">
           <input type="hidden" name="id" value={t.id} />
@@ -35,7 +32,7 @@ export function TasksPage() {
               <span>
                 <b>{t.id}</b> - {t.summary}
               </span>
-              <input name="model" defaultValue={t.model} placeholder="model alias or id (default)" list="task-models" spellCheck={false} />
+              <ModelSelect name="model" stored={t.model} options={data.models} />
             </label>
             <label>
               <span>effort</span>

@@ -405,7 +405,7 @@ export const rearmPlan = (
   waitingChildren: number,
 ): RearmPlan => {
   const chainEnd = rootCreatedAt + CHAIN_MAX_MS;
-  const grant = !!w.createdBy && w.writeTargets.length > 0 && chainEnd - now > CHAIN_END_MARGIN_MS && waitingChildren < MAX_GRANT_CHILDREN;
+  const grant = !!w.createdBy && chainEnd - now > CHAIN_END_MARGIN_MS && waitingChildren < MAX_GRANT_CHILDREN;
   return { grant, deadlineAt: grant ? Math.min(now + REARM_DEADLINE_MS, chainEnd) : now + REARM_DEADLINE_MS };
 };
 

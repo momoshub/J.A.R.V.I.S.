@@ -6,16 +6,18 @@
 //   worker-mcp-trim.ts                  the shared worker home: BOT_WORKER_HOME (WORKER_HOME_DIR)
 //   worker-mcp-trim.ts --role <role>    that role's own home, $BOT_WORKER_HOME-<role>: the role's
 //                                       tool rules (src/domain/workerRoles.ts) and the MCP exclusions,
-//                                       the folder to start a writer, reviewer, verifier or
-//                                       investigator in
+//                                       the folder to start a writer, reviewer, verifier,
+//                                       investigator or ui-tester in
 //   worker-mcp-trim.ts <folder>         one checkout (fanout's own worktrees); with --role, that role
 //
 // Adds the servers named in BOT_WORKER_MCP_DENY (the bot's WORKER_MCP_DENY, comma
 // separated) to `deniedMcpServers` in <folder>/.claude/settings.local.json and keeps
-// the file out of git. Run it BEFORE the worker launches: a session reads the file
-// once, at start. Safe to repeat. With the variable empty it trims nothing, so a
-// prompt can call it unconditionally. A settings file it cannot read as JSON is left
-// alone (exit 1).
+// the file out of git, and sets every turn ticket and the owner's id to "" in its
+// `env` (WORKER_BLANKED_ENV in src/domain/workerRoles.ts: a worker must not use the
+// tickets its terminal inherited, bug #108). Run it BEFORE the worker launches: a
+// session reads the file once, at start. Safe to repeat. With the variable empty it
+// excludes no server but still blanks the tickets, so a prompt can call it
+// unconditionally. A settings file it cannot read as JSON is left alone (exit 1).
 //
 // With no argument the folder is the worker home, the one place every Orca worker
 // starts: it is created, and registered with Orca as a plain folder when `orca repo
@@ -36,6 +38,7 @@ import {
 } from "../src/domain/workerMcp.ts";
 import {
   applyRoleProfile,
+  applyWorkerEnv,
   isWorkerRole,
   roleHomeDir,
   roleMcpDeny,
@@ -110,10 +113,6 @@ const registerWithOrca = (dir: string): string | undefined => {
  * Returns an exit code and says what it did.
  */
 const trimFolder = (dir: string, names: readonly string[], role?: WorkerRole): number => {
-  if (names.length === 0 && !role) {
-    console.log("worker-mcp-trim: the host excludes no MCP server from workers, nothing to trim");
-    return 0;
-  }
   const file = join(dir, WORKER_SETTINGS_PATH);
   const before = existsSync(file) ? readFileSync(file, "utf8") : undefined;
   const merged = mergeDeniedServers(before, names);
@@ -121,12 +120,13 @@ const trimFolder = (dir: string, names: readonly string[], role?: WorkerRole): n
     console.error(`worker-mcp-trim: ${file}: ${merged.error}`);
     return 1;
   }
-  const profiled = role ? applyRoleProfile(merged.text, role, { home: canonical(dir), repo: canonical(resolve(import.meta.dir, "..")) }) : undefined;
-  if (profiled && !profiled.ok) {
+  // Every worker folder blanks the turn tickets it would inherit (bug #108), a role home with its tool rules.
+  const profiled = role ? applyRoleProfile(merged.text, role, { home: canonical(dir), repo: canonical(resolve(import.meta.dir, "..")) }) : applyWorkerEnv(merged.text);
+  if (!profiled.ok) {
     console.error(`worker-mcp-trim: ${file}: ${profiled.error}`);
     return 1;
   }
-  const text = profiled?.ok ? profiled.text : merged.text;
+  const text = profiled.text;
   const changed = before === undefined || text !== before;
   if (changed) {
     try {
@@ -140,14 +140,14 @@ const trimFolder = (dir: string, names: readonly string[], role?: WorkerRole): n
   keepOutOfGit(dir);
   const what = [
     merged.added.length ? `${merged.added.length} MCP server${merged.added.length === 1 ? "" : "s"} excluded` : "",
-    role ? `${role} tool rules set` : "",
+    role ? `${role} tool rules set` : "turn tickets blanked",
   ].filter(Boolean).join(", ");
-  const settled = role ? `already up to date (${what})` : `already excludes all ${names.length}`;
+  const settled = role ? `already up to date (${what})` : `already excludes all ${names.length} and blanks the turn tickets`;
   console.log(`worker-mcp-trim: ${file}: ${changed ? what : settled}, start the worker now`);
   return 0;
 };
 
-const usage = "usage: worker-mcp-trim.ts [--role writer|reviewer|verifier|investigator] [<folder>]";
+const usage = `usage: worker-mcp-trim.ts [--role ${WORKER_ROLES.join("|")}] [<folder>]`;
 
 const main = (): number => {
   const args = process.argv.slice(2);

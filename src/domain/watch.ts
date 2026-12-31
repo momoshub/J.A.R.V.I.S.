@@ -21,6 +21,8 @@ import { NO_REPLY } from "./tellPrompt.ts";
 import { parseWorkerReportLine, REPORT_LINE_PREFIX, reportSummary } from "./workerReport.ts";
 import { estimateArgs, estimateDeadlineMs, initialEstimate, parseEstimate, respawnsOf, successorDirective } from "./estimateWatch.ts";
 import { parseWorkerUsageLine, usageSummary } from "./workerUsage.ts";
+import { firedReviewSince } from "./reviewWatch.ts";
+import { firedPrWatch, PR_SEEN_RE } from "./prWatch.ts";
 
 /** How often a watch may poll at the fastest. Anything tighter is a spin. */
 export const MIN_EVERY_MS = 15_000;
@@ -88,15 +90,19 @@ export const humanDuration = (ms: number): string => {
  * everyone or is broken for everyone rather than being a coin toss per turn.
  *
  * `pr` and `checks` cover the work it CREATED - the PR it opened, the CI it
- * triggered. `reply` covers the answer it is owed by somebody else, whether
+ * triggered. `pr` follows the PR until it is merged or closed and hands back on
+ * every change on the way: a CI result, a review, a comment, a push
+ * (src/domain/prWatch.ts, bug #109). `reply` covers the answer it is owed by somebody else, whether
  * that is a person, another agent, or a build bot posting back. `url` covers
  * a deployment, once there is something to curl. `worker` covers an Orca
  * worker the turn started: it comes back when the worker finishes, dies or
- * stands waiting for input, whichever is first.
+ * stands waiting for input, whichever is first. `review` covers a PR's review
+ * on GitHub itself: a decision, comments, a dismissal, a new head, a merge
+ * (src/domain/reviewWatch.ts) - none of which a Slack `reply` watch ever sees.
  */
-export type BuiltinKind = "pr" | "checks" | "reply" | "url" | "worker";
+export type BuiltinKind = "pr" | "checks" | "reply" | "url" | "worker" | "review";
 
-export const BUILTIN_KINDS: readonly BuiltinKind[] = ["pr", "checks", "reply", "url", "worker"];
+export const BUILTIN_KINDS: readonly BuiltinKind[] = ["pr", "checks", "reply", "url", "worker", "review"];
 
 export const asBuiltinKind = (word: string): BuiltinKind | undefined => {
   const w = word.toLowerCase();
@@ -105,6 +111,7 @@ export const asBuiltinKind = (word: string): BuiltinKind | undefined => {
   if (w === "reply" || w === "answer" || w === "thread") return "reply";
   if (w === "url" || w === "http" || w === "deploy") return "url";
   if (w === "worker" || w === "dispatch") return "worker";
+  if (w === "review" || w === "approval") return "review";
   return undefined;
 };
 
@@ -129,6 +136,14 @@ export type BuiltinOptions = {
   readonly estimateMs?: number;
   /** `worker` with `estimateMs`: successors already started for this job. */
   readonly respawns?: number;
+  /** `review` only: the command that runs `bin/pr-review-wait.ts` (bun + script path). */
+  readonly prReviewWait?: readonly string[];
+  /** `pr` only: the command that runs `bin/pr-watch-wait.ts` (bun + script path). */
+  readonly prWatchWait?: readonly string[];
+  /** `review` and `pr`: epoch ms after which a change counts (`--since`, else the arm time). */
+  readonly since?: number;
+  /** `review`: the head the last fire already handled; `pr`: `<head>:<fingerprint>` of the state it handed back (`--seen`). */
+  readonly seen?: string;
 };
 
 /** An Orca dispatch id as `worker-start` prints it. */
@@ -185,10 +200,14 @@ export const builtinCheck = (
   opts: BuiltinOptions = {},
 ): { readonly check: string } | { readonly error: string } => {
   if (kind === "pr") {
-    if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(target)) {
-      return { error: "`watch pr` needs a GitHub pull request url" };
-    }
-    return { check: `gh pr view ${shellQuote(target)} --json state -q .state | grep -qx MERGED` };
+    // A tab of the PR (`/files`, `/checks`, an anchor) is the same PR: the helper is handed the PR url itself.
+    const url = /^(https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)(?:\/[\w/-]*)?(?:#[\w-]*)?$/.exec(target)?.[1];
+    if (!url) return { error: "`watch pr` needs a GitHub pull request url" };
+    if (!opts.prWatchWait?.length) return { error: "I have no way to watch a PR here" };
+    // Not the merged-only `gh pr view ... | grep -qx MERGED` it once was: that never fired on red CI or a review (bug #109).
+    const since = Math.floor(opts.since ?? opts.armedAt ?? Date.now());
+    const args = [...opts.prWatchWait, url, `--since=${since}`, ...(opts.seen ? [`--seen=${opts.seen}`] : [])];
+    return { check: args.map(shellQuote).join(" ") };
   }
   if (kind === "checks") {
     if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(target)) {
@@ -205,6 +224,13 @@ export const builtinCheck = (
     if (!opts.orcaWorkerWait?.length) return { error: "I have no way to watch an Orca worker here" };
     const estimate = opts.estimateMs !== undefined ? estimateArgs(initialEstimate(opts.estimateMs, opts.armedAt ?? Date.now(), opts.respawns ?? 0)) : [];
     const args = [...opts.orcaWorkerWait, target, ...(opts.pastWait ? [opts.armedAt !== undefined ? `--past-wait=${Math.floor(opts.armedAt)}` : "--past-wait"] : []), ...estimate];
+    return { check: args.map(shellQuote).join(" ") };
+  }
+  if (kind === "review") {
+    if (!/^https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\/?$/.test(target)) return { error: "`watch review` needs a GitHub pull request url" };
+    if (!opts.prReviewWait?.length) return { error: "I have no way to watch a PR's review here" };
+    const since = Math.floor(opts.since ?? opts.armedAt ?? Date.now());
+    const args = [...opts.prReviewWait, target, `--since=${since}`, ...(opts.seen ? [`--seen=${opts.seen}`] : [])];
     return { check: args.map(shellQuote).join(" ") };
   }
   if (kind === "url") {
@@ -231,6 +257,112 @@ export const withAfterTs = (check: string, afterTs: string): string => {
   const third = quoted[2];
   if (!afterTs || !/^\d+(\.\d+)?$/.test(afterTs) || third?.index === undefined) return check;
   return `${check.slice(0, third.index)}${shellQuote(afterTs)}${check.slice(third.index + third[0].length)}`;
+};
+
+/**
+ * One job, whatever a re-arm moved on (bug #105): the check with its volatile arguments taken out, so two arms of the same job in
+ * one thread can be told to be one. Only the helpers this file builds have volatile arguments, and only a check that STARTS with
+ * one of them is normalised: `watch worker` (`--est*`, `--past-wait`, `--respawns`), `watch review` and `watch pr` (`--since`, `--seen`) and
+ * `watch reply` (its after-ts; the thread and `--from` stay). Any other check, a raw `-- <shell>` one included, is its own key
+ * verbatim, so a hand-written `--since` is never stripped. A plain timer (no check) has no key: two reminders are two jobs. A
+ * duplicate written differently (other quoting, a trailing `/`) is not caught; that only keeps the old behaviour.
+ */
+export const watchJobKey = (check: string): string => {
+  const h = helperOf(check);
+  if (!h) return check;
+  if (h.kind === "reply") return replaceQuoted(check, 2, "''");
+  return h.tokens.filter((t) => !VOLATILE[h.kind].test(t)).join(" ");
+};
+
+const QUOTED = /'(?:[^']|'\\'')*'/g;
+const VOLATILE = {
+  worker: /^'--(?:est(?:-[\w]+)?|past-wait|respawns)(?:=[^']*)?'$/,
+  review: /^'--(?:since|seen)(?:=[^']*)?'$/,
+  pr: /^'--(?:since|seen)(?:=[^']*)?'$/,
+} as const;
+type Helper = { readonly kind: "worker" | "review" | "pr"; readonly tokens: readonly string[] } | { readonly kind: "reply" };
+
+/** Which of this file's helpers a check runs, read off how {@link builtinCheck} writes them; undefined for anything else. */
+const helperOf = (check: string): Helper | undefined => {
+  const tokens = check.split(" ");
+  // `[bun, script, ...]` fully quoted, as `args.map(shellQuote).join(" ")` writes it: every word must be one quoted token.
+  if (tokens.length >= 2 && tokens.every((t) => /^'(?:[^']|'\\'')*'$/.test(t))) {
+    const script = tokens[1]!.slice(1, -1);
+    const name = script.split("/").at(-1);
+    if (name === "orca-worker-wait.ts") return { kind: "worker", tokens };
+    if (name === "pr-review-wait.ts") return { kind: "review", tokens };
+    if (name === "pr-watch-wait.ts") return { kind: "pr", tokens };
+  }
+  // `<script> 'channel' 'thread' 'after' ['from' ['bot']]`: the script path bare, then quoted words only.
+  const [script, ...rest] = tokens;
+  if (script?.split("/").at(-1) === "slack-wait.sh" && rest.length >= 3 && rest.every((t) => /^'(?:[^']|'\\'')*'$/.test(t))) return { kind: "reply" };
+  return undefined;
+};
+
+const replaceQuoted = (check: string, index: number, value: string): string => {
+  const quoted = [...check.matchAll(QUOTED)];
+  const hit = quoted[index];
+  if (hit?.index === undefined) return check;
+  return `${check.slice(0, hit.index)}${value}${check.slice(hit.index + hit[0].length)}`;
+};
+
+const flagOf = (tokens: readonly string[], name: string): string | undefined =>
+  tokens.find((t) => t.startsWith(`'--${name}=`))?.slice(name.length + 4, -1);
+const setFlag = (tokens: readonly string[], name: string, value: string): string[] => {
+  const next = tokens.filter((t) => !t.startsWith(`'--${name}=`));
+  return [...next, shellQuote(`--${name}=${value}`)];
+};
+const maxNum = (a: string | undefined, b: string | undefined): string | undefined => {
+  const nums = [a, b].filter((v): v is string => v !== undefined && /^\d+(\.\d+)?$/.test(v));
+  return nums.length ? nums.reduce((x, y) => (Number(y) > Number(x) ? y : x)) : undefined;
+};
+
+/**
+ * A `watch pr` check moved on to the state a fire handed back (`--since`, `--seen`): the follow-up the watcher arms. Undefined
+ * for any other check, so nothing but the pr helper is ever rewritten.
+ */
+export const withPrState = (check: string, since: number, seen: string): string | undefined => {
+  const h = helperOf(check);
+  if (h?.kind !== "pr" || !PR_SEEN_RE.test(seen) || !Number.isInteger(since) || since <= 0) return undefined;
+  return setFlag(setFlag(h.tokens, "since", String(since)), "seen", seen).join(" ");
+};
+
+/**
+ * The check a merged duplicate keeps (bug #105): the newer arm's, which carries the freshest estimate state, but never a step back
+ * from what the waiting copy already knew - the higher `--respawns` (the job's respawn cap is not reset by a re-arm), the later
+ * review `--since` (a pr watch keeps the earlier one, see below), the `--seen` head when the newer arm names none, and the later after-ts of a reply watch. Anything that is not one of
+ * the helpers is returned as the newer arm wrote it (the two are equal: they share a key).
+ */
+export const mergeJobCheck = (waiting: string, next: string): string => {
+  const h = helperOf(next);
+  if (!h || helperOf(waiting)?.kind !== h.kind) return next;
+  if (h.kind === "reply") {
+    const after = maxNum([...waiting.matchAll(QUOTED)][2]?.[0].slice(1, -1), [...next.matchAll(QUOTED)][2]?.[0].slice(1, -1));
+    return after === undefined ? next : replaceQuoted(next, 2, shellQuote(after));
+  }
+  const old = waiting.split(" ");
+  let tokens = [...h.tokens];
+  if (h.kind === "worker") {
+    const respawns = maxNum(flagOf(old, "respawns"), flagOf(tokens, "respawns"));
+    if (respawns !== undefined && flagOf(tokens, "respawns") !== respawns) tokens = setFlag(tokens, "respawns", respawns);
+  } else if (h.kind === "pr") {
+    // The EARLIER `--since` wins, the opposite of a review watch: the follow-up the watcher armed carries GitHub's own newest event
+    // time, and a turn that arms `watch pr` again without `--since` (its arm time) folded into it must not skip what landed in
+    // between. Its `--seen` goes with it (else the other one's): a state already handed back still does not fire twice.
+    const oldSince = Number(flagOf(old, "since") ?? 0);
+    const newSince = Number(flagOf(tokens, "since") ?? 0);
+    const oldSeen = flagOf(old, "seen");
+    const newSeen = flagOf(tokens, "seen");
+    if (oldSince > 0 && (newSince === 0 || oldSince < newSince)) tokens = setFlag(tokens, "since", String(oldSince));
+    const seen = oldSince > 0 && oldSince <= newSince ? (oldSeen ?? newSeen) : (newSeen ?? oldSeen);
+    if (seen && seen !== newSeen) tokens = setFlag(tokens, "seen", seen);
+  } else {
+    const since = maxNum(flagOf(old, "since"), flagOf(tokens, "since"));
+    if (since !== undefined && flagOf(tokens, "since") !== since) tokens = setFlag(tokens, "since", since);
+    const seen = flagOf(old, "seen");
+    if (seen && !flagOf(tokens, "seen")) tokens = setFlag(tokens, "seen", seen);
+  }
+  return tokens.join(" ");
 };
 
 /** What Slack's `message` event carries that decides a reply watch. */
@@ -292,6 +424,10 @@ export type WatchArgs =
       readonly estimateMs?: number;
       /** `worker` with `--est`: `--respawns <n>`, successors this job already had (a successor's watch carries it on). */
       readonly respawns?: number;
+      /** `review` and `pr`: `--since <ms>`, the newest event the last fire acted on; only later changes count. */
+      readonly since?: number;
+      /** `review`: `--seen <sha>`, the head the last fire handled (no second re-request on it); `pr`: `--seen <head>:<fingerprint>`. */
+      readonly seen?: string;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
       readonly to?: readonly string[];
       /** `--journey <id>`: the journey this watch belongs to, so it carries on in that journey's linked thread. */
@@ -342,6 +478,8 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let of: number | undefined;
   let estimateMs: number | undefined;
   let respawns: number | undefined;
+  let since: number | undefined;
+  let seen: string | undefined;
   for (let i = 0; i < words.length; i++) {
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
@@ -379,6 +517,24 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     if (kind === "reply" && from === undefined && kept.length === 0 && w === "from" && mention) {
       from = mention[1];
       i++;
+      continue;
+    }
+    if ((kind === "review" || kind === "pr") && w === "--since") {
+      const ms = /^(\d{12,14})$/.exec(words[++i] ?? "")?.[1];
+      if (!ms) return { ok: false, error: `\`--since\` needs the epoch ms a fired ${kind} watch printed (\`${kind === "pr" ? "pr watch" : "pr review"} since=...\`)` };
+      since = Number(ms);
+      continue;
+    }
+    if (kind === "pr" && w === "--seen") {
+      const v = words[++i] ?? "";
+      if (!PR_SEEN_RE.test(v)) return { ok: false, error: "`--seen` needs the `<head>:<fingerprint>` a fired pr watch printed (`seen=...`)" };
+      seen = v;
+      continue;
+    }
+    if (kind === "review" && w === "--seen") {
+      const sha = /^([0-9a-f]{7,40})$/.exec(words[++i] ?? "")?.[1];
+      if (!sha) return { ok: false, error: "`--seen` needs the head sha a fired review watch printed (`seen=...`)" };
+      seen = sha;
       continue;
     }
     if (kind === "reply" && w === "--after") {
@@ -459,6 +615,8 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
     ...(target ? { target } : {}),
     ...(from ? { from } : {}),
     ...(after ? { after } : {}),
+    ...(since !== undefined ? { since } : {}),
+    ...(seen ? { seen } : {}),
     ...(pastWait ? { pastWait } : {}),
     ...(estimateMs !== undefined ? { estimateMs, ...(respawns !== undefined ? { respawns } : {}) } : {}),
     ...(to.length ? { to } : {}),
@@ -600,7 +758,7 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
   // Orca's own requires-action set: a worker parked on input, an approval or a
   // request for guidance is waiting on someone either way.
   if (attention.some((a) => /input|approval|guidance/i.test(a)) || (wait !== undefined && wait !== null)) {
-    if (pastWaitAt !== undefined) return idleSincePastWait(isObj(r.terminal) ? r.terminal : {}, now, inRun, pastWaitAt) ?? { kind: "running" };
+    if (pastWaitAt !== undefined) return idleSincePastWait(workerClock(r), now, inRun, pastWaitAt) ?? { kind: "running" };
     const why = isObj(wait) ? (str(wait.prompt) ?? str(wait.evidence) ?? str(wait.kind)) : undefined;
     return { kind: "waiting", detail: `${why ? why.slice(0, 200) : `attention ${attention.join(", ") || "agent wait"}`}${inRun}` };
   }
@@ -617,10 +775,47 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
     return { kind: "died", detail: `liveness ${liveness}, no outcome${state ? `, state ${state}` : ""}${inRun}` };
   }
 
-  // Last: still `live` with no report, but nothing is being painted.
-  const terminal = isObj(r.terminal) ? r.terminal : {};
-  if (pastWaitAt !== undefined) return idleSincePastWait(terminal, now, inRun, pastWaitAt) ?? { kind: "running" };
-  return idleEvent(terminal, attention, now, inRun) ?? { kind: "running" };
+  // Last: still `live` with no report, but nothing is being painted (or, for a structured worker, its turn ended).
+  const clock = workerClock(r);
+  if (pastWaitAt !== undefined) return idleSincePastWait(clock, now, inRun, pastWaitAt) ?? { kind: "running" };
+  return idleEvent(clock, attention, now, inRun) ?? { kind: "running" };
+};
+
+/**
+ * When a worker last did something, and what excuses its silence, from either record shape Orca hands back.
+ *
+ * A TUI worker has a `terminal` with `lastOutputAt` (a working Claude TUI repaints its spinner, so the time stays fresh)
+ * and a footer `preview` that shows a background shell. A structured-session worker - Orca's default now - has
+ * `terminal: null`: watch #4711 waited 3h on one that ended its turn and sat at its prompt, and with no `lastOutputAt`
+ * there was no clock to compare, so it read as running until the watch expired. Its clock is
+ * `projection.stage.activity` (`working` while a turn runs, `done` once it ended), `projection.stage.backgroundWait`
+ * while a background shell runs, and `projection.evidence.lastObservedAt`: when that activity last changed, not a poll
+ * heartbeat. The background wait is read FIRST: Orca reports `working` with `backgroundWait` for a turn that ended on a shell.
+ *
+ * - `at`: epoch ms of the last output or activity change; undefined when there is none to read.
+ * - `shell`: a background shell runs, so silence is excused up to `SHELL_IDLE_MS`.
+ * - `working`: a structured turn is running right now (no background wait): never idle, and progress for an estimate look.
+ */
+export type WorkerClock = { readonly at?: number; readonly shell: boolean; readonly working: boolean };
+
+/** {@link WorkerClock} of a `worker-show --json --full` result (the `result` object). */
+export const workerClock = (record: Record<string, unknown>): WorkerClock => {
+  const terminal = isObj(record.terminal) ? record.terminal : {};
+  if (typeof terminal.lastOutputAt === "number") {
+    const preview = typeof terminal.preview === "string" ? terminal.preview : "";
+    return { at: terminal.lastOutputAt, shell: BACKGROUND_SHELL.test(preview), working: false };
+  }
+  const projection = isObj(record.projection) ? record.projection : {};
+  const stage = isObj(projection.stage) ? projection.stage : {};
+  const evidence = isObj(projection.evidence) ? projection.evidence : {};
+  const observed = typeof evidence.lastObservedAt === "number" ? evidence.lastObservedAt : undefined;
+  if (isObj(stage.backgroundWait)) {
+    const at = observed ?? (typeof stage.backgroundWait.since === "number" ? stage.backgroundWait.since : undefined);
+    return { ...(at !== undefined ? { at } : {}), shell: true, working: false };
+  }
+  if (stage.activity === "working") return { ...(observed !== undefined ? { at: observed } : {}), shell: false, working: true };
+  if (stage.activity === "done" && observed !== undefined) return { at: observed, shell: false, working: false };
+  return { shell: false, working: false };
 };
 
 /**
@@ -628,29 +823,15 @@ export const orcaWorkerEvent = (stdout: string, now?: number, pastWaitAt?: numbe
  * wait (or the earlier idle hand-back) was answered; the stale mark and the old
  * silence belong to it, so only fresh silence after that output counts.
  */
-const idleSincePastWait = (
-  terminal: Record<string, unknown>,
-  now: number | undefined,
-  inRun: string,
-  pastWaitAt: number,
-): WorkerEvent | undefined => {
-  const at = typeof terminal.lastOutputAt === "number" ? terminal.lastOutputAt : undefined;
-  return at !== undefined && at > pastWaitAt ? idleEvent(terminal, [], now, inRun) : undefined;
-};
+const idleSincePastWait = (clock: WorkerClock, now: number | undefined, inRun: string, pastWaitAt: number): WorkerEvent | undefined =>
+  clock.at !== undefined && clock.at > pastWaitAt ? idleEvent(clock, [], now, inRun) : undefined;
 
-/** The idle `waiting`, or undefined while the terminal is fresh or a shell still excuses its silence. */
-const idleEvent = (
-  terminal: Record<string, unknown>,
-  attention: readonly string[],
-  now: number | undefined,
-  inRun: string,
-): WorkerEvent | undefined => {
-  const preview = typeof terminal.preview === "string" ? terminal.preview : "";
-  const lastOutputAt = typeof terminal.lastOutputAt === "number" ? terminal.lastOutputAt : undefined;
-  const silent = now !== undefined && lastOutputAt !== undefined ? now - lastOutputAt : undefined;
-  const limit = BACKGROUND_SHELL.test(preview) ? SHELL_IDLE_MS : WORKER_IDLE_MS;
+/** The idle `waiting`, or undefined while the worker works, its output is fresh or a shell still excuses its silence. */
+const idleEvent = (clock: WorkerClock, attention: readonly string[], now: number | undefined, inRun: string): WorkerEvent | undefined => {
+  const silent = now !== undefined && clock.at !== undefined ? now - clock.at : undefined;
+  const limit = clock.shell ? SHELL_IDLE_MS : WORKER_IDLE_MS;
   const stale = attention.some((a) => /stale/i.test(a));
-  if (!stale && (silent === undefined || silent < limit)) return undefined;
+  if (!stale && (clock.working || silent === undefined || silent < limit)) return undefined;
   const for_ = silent !== undefined ? ` for ${humanDuration(Math.max(silent, 0))}` : "";
   return { kind: "waiting", detail: `${IDLE_DETAIL_PREFIX}${for_} with no report${inRun}` };
 };
@@ -701,7 +882,7 @@ const workerLead = (output: string, waited: number): { readonly lead: string; re
  * result here") got the verdict twice: the worker's own post, then a raw
  * relay of its output - cost line included - from this hand-back.
  */
-const RELAY_RULES = `The worker's result may already be in this thread (it posts its own, or an earlier turn did). Before you say anything, read the thread (\`"$BOT_SLACK_CALL" conversations.replies\`) and check: if the verdict or result is already posted there, say nothing and end the turn with the single word ${NO_REPLY}. If it is not, relay it by the normal style rules - summarise in your own voice, short, never paste the worker's output - and leave out anything the thread did not ask for.`;
+const RELAY_RULES = `The worker's result may already be in this thread (it posts its own, or an earlier turn did). Before you say anything, read the thread (\`"$BOT_SLACK_CALL" conversations.replies\`) and check: if the verdict or result is already posted there, do not repeat it - carry on with the next steps it leaves, and end the turn with the single word ${NO_REPLY} only when none remain. If it is not, relay it by the normal style rules - summarise in your own voice, short, never paste the worker's output - and leave out anything the thread did not ask for.`;
 
 /**
  * How loud a hand-back turn may be. A watch that fires into a long thread
@@ -735,7 +916,7 @@ const blockedLead = (tasks: readonly string[]): string =>
  * by then. The escape hatch is kept deliberately narrow: name the obstacle, do
  * not ask for permission you were already given.
  */
-export const readyMessage = (note: string, waited: number, output?: string): string => {
+export const readyMessage = (note: string, waited: number, output?: string, followId?: number, critical = false): string => {
   const usage = parseWorkerUsageLine(output ?? "");
   // The usage line is JSON for the watcher to store; the turn gets it as a sentence.
   const report = parseWorkerReportLine(output ?? "", (output ?? "").match(WORKER_LINE)?.[1]);
@@ -745,16 +926,20 @@ export const readyMessage = (note: string, waited: number, output?: string): str
     .filter((l) => !(usage && USAGE_PREFIX.test(l)) && !(report && REPORT_LINE_PREFIX.test(l)));
   const tail = lines.slice(-3).join("\n").slice(0, 400);
   const worker = workerLead(output ?? "", waited);
+  const reviewSince = firedReviewSince(output ?? "");
+  const pr = worker ? undefined : prLead(output ?? "", waited, followId, critical);
   const blocked = worker ? [] : blockedTasks(output ?? "");
   return [
     blocked.length ? blockedLead(blocked) : "",
     worker?.lead ??
+      pr?.lead ??
       `The thing you were waiting for is ready (after ${humanDuration(waited)}, counted from when THIS watch was set - it says nothing about how long any job or run started since has been going; read that job's own status before you quote a time for it). Carry on with exactly this, and do not start it over:`,
     note,
     "",
-    worker?.waiting
+    pr?.after ??
+    (worker?.waiting
       ? "Unblock it or finish its job yourself, now, when you can answer it from what you know or can look up; only when the question is genuinely a person's to answer, ask them here in one line. Do not do the planned part above until the worker has finished."
-      : "Do it yourself, now, with the commands and tools you already have. This was agreed before the wait - you are finishing a job, not proposing one, so do not ask whether to go ahead and do not hand the steps back for someone else to type. If something genuinely stops you, say in one line what you tried and what blocked it.",
+      : "Do it yourself, now, with the commands and tools you already have. This was agreed before the wait - you are finishing a job, not proposing one, so do not ask whether to go ahead and do not hand the steps back for someone else to type. If something genuinely stops you, say in one line what you tried and what blocked it."),
     worker && !worker.waiting ? `\n${RELAY_RULES}` : "",
     // A waiting worker's question for a person is the one thing that must not be cut to NO_REPLY.
     worker?.waiting ? "" : `\n${QUIET_RULES}`,
@@ -767,11 +952,59 @@ export const readyMessage = (note: string, waited: number, output?: string): str
     firedReplyTs(output ?? "")
       ? `\nIf you wait for the next reply in this thread, set \`watch reply <link> --after ${firedReplyTs(output ?? "")} ...\`, so nothing said after this message is missed.`
       : "",
+    reviewSince
+      ? `\nIf you keep waiting on this PR's review, set \`watch review <pr-url> --since ${reviewSince.since}${reviewSince.seen ? ` --seen ${reviewSince.seen}` : ""} ...\`, so nothing that happens on the PR after this fire is missed and nobody is asked twice for the same head.`
+      : "",
     tail ? `\nWhat the check last printed:\n${tail}` : "",
   ]
     .join("\n")
     .trim();
 };
+
+/**
+ * The hand-back of a fired `watch pr`, replacing the "it is ready, do it now" text: what changed, and - unless it was merged -
+ * that the PR is NOT done, so a step the job planned for after the merge (promote, deploy, back-merge) must not run on it. A
+ * `watch merged ... then promote` set before bug #109 now fires on CI and reviews too, and "ready, do it yourself" would have
+ * pushed that turn to promote an open PR. The watcher has already armed the follow-up (`followId`): no second one.
+ */
+const prLead = (output: string, waited: number, followId?: number, critical = false): { readonly lead: string; readonly after: string } | undefined => {
+  const fired = firedPrWatch(output);
+  if (!fired) return undefined;
+  // Read by position, like the control line: the helper prints exactly these three lines, last.
+  const [changedLine = "", nowLine = ""] = output.trimEnd().split("\n").slice(-3);
+  const what = /^pr watch \S+ changed: (.*)$/.exec(changedLine)?.[1] ?? "it changed";
+  const now = /^pr watch now: (.*)$/.exec(nowLine)?.[1];
+  const head = `The PR you are watching changed after ${humanDuration(waited)}: ${what}.${now ? ` Where it stands now: ${now}.` : ""}`;
+  if ("ended" in fired && fired.ended === "merged") {
+    return {
+      lead: `${head} It is MERGED, so this watch is done and nothing follows it. Carry on with exactly this, and do not start it over:`,
+      after: "Do it yourself, now, with the commands and tools you already have: it was agreed before the wait. If something genuinely stops you, say in one line what you tried and what blocked it.",
+    };
+  }
+  if ("ended" in fired) {
+    return {
+      lead: `${head} It was CLOSED WITHOUT A MERGE, so this watch is done and nothing follows it. What the watch was for:`,
+      after: "Do NOT run anything the job planned for after a merge (promote, deploy, back-merge, close the ticket): it never merged. Say in one line that it was closed, by whom if you can see it, and ask what to do instead.",
+    };
+  }
+  const follow =
+    followId !== undefined
+      ? `I already armed the follow-up as watch #${followId} (same job, same deadline): do NOT set another \`watch pr\` on this PR; ${
+          // A critical chain is ended with `watch done`, never by cancelling the follow-up alone: that leaves this watch without a
+          // successor, and its guard would arm the stale check again and DM the owner.
+          critical ? "once the job is finished, end it as the CRITICAL note below says." : `\`watch cancel ${followId}\` once the job is finished.`
+        }`
+      : "No follow-up was armed (this watch's time is up, or arming it failed): do NOT set another `watch pr` by yourself; if the job is not finished, say in one line that the watch stopped and ask whether to keep watching.";
+  return {
+    lead: `${head} The PR is STILL OPEN: this is a change on the way, not the end. ${follow} What the watch is for:`,
+    after:
+      "Do only what that job says for THIS kind of change: a red CI is news to relay now (read the failing log first; fix or rerun only if the job says so), a review or a comment is news to relay now (fix only if the job says so), a push or a green CI usually needs one short line or nothing. Never run a step the job planned for after the merge (promote, deploy, back-merge) while the PR is open, and never merge it unless the job says to and its own gate allows.",
+  };
+};
+
+/** Why a watch gave up at its deadline, by kind: a `watch pr` is not "ready" or not, it follows the PR. */
+export const expiryReason = (check: string): string =>
+  helperOf(check)?.kind === "pr" ? "the PR was not merged or closed, and nothing else changed on it since the last hand-back" : "it never became ready";
 
 /** Whether a watch was set for the longest a watch may last, so its expiry is the end of the line. */
 export const hitMaxCap = (w: { readonly createdAt: number; readonly deadlineAt: number }): boolean =>
@@ -821,8 +1054,10 @@ export const criticalRearmEveryMs = (everyMs: number): number =>
   Math.min(CRITICAL_REARM_MAX_EVERY_MS, Math.max(CRITICAL_REARM_MIN_EVERY_MS, everyMs * 2));
 
 /** What the turn a critical watch fires is told on top of the hand-back: the rule it will be held to. */
-export const criticalNote = (id: number): string =>
-  `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`;
+export const criticalNote = (id: number, followId?: number): string =>
+  followId === undefined
+    ? `This watch (#${id}) is CRITICAL: it must never stop silently. Before you end, set the next one with \`watch --critical --of ${id} ...\` in this thread (the \`--of ${id}\` is how the bot knows it follows this watch). If the job is truly finished and nothing more needs watching, say so with \`watch done ${id}\`. A turn that fails or ends with neither is re-armed by the bot and the owner is told once. (This is what the watch fired for: the guard does not cover a watch that expired or whose check kept failing.)`
+    : `This watch (#${id}) is CRITICAL: it must never stop silently. Its successor is already armed as watch #${followId} (critical, \`--of ${id}\`), so do NOT set another one. If the job is truly finished and nothing more needs watching, end the chain with \`watch done ${id}\` and then \`watch cancel ${followId}\` (never the cancel alone: this watch would be left without a successor and armed again). A turn that fails is re-armed by the bot and the owner is told once.`;
 
 /** The owner's one DM when a critical watch stopped without a successor (the tag is added by whoever sends it). */
 export const criticalAlertText = (w: { readonly id: number; readonly note: string; readonly timeouts?: number }, lapse: CriticalLapse, rearmed: boolean): string => {

@@ -108,6 +108,11 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 
 /** The audit line: what was asked, never the body text. */
 const list = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(",").slice(0, 120) : "");
+/** A request field as one short audit word, or "" when it is not a plain action, repo or number. */
+const word = (v: unknown): string => {
+  const s = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
+  return /^[\w./-]{1,100}$/.test(s) ? s : "";
+};
 const describe = (req: ActionRequest): string =>
   [
     req.repo,
@@ -194,6 +199,36 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
     };
   };
 
+  /**
+   * A turn ticket the bot will not resolve is refused with an audit row of its own (bug #107: a worker whose helper sent the
+   * inherited turn ticket instead of its own file left no row at all, so the refusal read like a revoked worker ticket). The row
+   * names what was asked and why it was refused, never the ticket, a part of it or a file path; a failed write never changes the
+   * refusal. The hint is static: an Orca worker acts with its own ticket file.
+   */
+  const resolveTurn = (ticket: string, req: Omit<ActionRequest, "ticket">): ReturnType<GithubActionDeps["resolve"]> => {
+    try {
+      return deps.resolve(ticket);
+    } catch (e) {
+      const reason = errText(e);
+      try {
+        deps.audit.add(
+          {
+            slackUserId: "turn-ticket",
+            command: "github-app",
+            args: [...[req.action, req.repo, req.number].map(word).filter(Boolean), "turn-ticket=refused"].join(" "),
+            channelId: "",
+            ok: false,
+            result: reason.slice(0, 300),
+          },
+          deps.clock(),
+        );
+      } catch {
+        // an audit failure never changes the refusal
+      }
+      throw new Error(`${reason} (an Orca worker acts with its own worker ticket: export JARVIS_RUN_TICKET_FILE=<the path in its brief>)`);
+    }
+  };
+
   return {
     endWorker: async (ticketId) => {
       const p = held.get(ticketId);
@@ -220,7 +255,7 @@ export const createGithubActions = (deps: GithubActionDeps): GithubActions => {
             message: "worker tickets are not accepted here",
           })
         : undefined;
-      const ctx = worker?.ok ? worker : worker ? { actor: worker.actor ?? "worker-ticket", channel: worker.channel ?? "" } : deps.resolve(ticket);
+      const ctx = worker?.ok ? worker : worker ? { actor: worker.actor ?? "worker-ticket", channel: worker.channel ?? "" } : resolveTurn(ticket, req);
       const role = worker?.ok ? worker.role : undefined;
       const tag = worker ? ` worker=${worker.dispatchId ?? "unbound"} t=${worker.id ?? "?"}${role ? ` role=${role}` : ""}` : "";
       // only a TURN ticket may carry a role of its own (the owner's playground): a worker ticket's `role` is its verdict role, not a standing

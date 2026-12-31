@@ -74,6 +74,9 @@ export const createShellCheck = (cwd?: string, extraEnv?: () => CheckEnv): Shell
   };
 };
 
+/** Set to `1` in the environment of the arm-time dry run of a check: a helper with a side effect only reads under it. */
+export const DRY_RUN_ENV = "WATCH_CHECK_DRY_RUN";
+
 /** How long `sh -n` may take: it only parses. */
 const SYNTAX_TIMEOUT_MS = 5_000;
 

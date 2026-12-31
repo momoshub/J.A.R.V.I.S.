@@ -4,9 +4,10 @@
 #
 #   . _proxy.sh; proxy_exec <gh|orca> <stdin-file-or-empty> <arg>...
 #
-# The bearer is the caller's ticket (JARVIS_RUN_TICKET, or the first line of
-# JARVIS_RUN_TICKET_FILE) for gh, a turn's ticket or else the sandbox session for
-# orca. Nothing here holds a credential of its own.
+# The bearer is the caller's ticket for gh (the first line of
+# JARVIS_RUN_TICKET_FILE when that is set, else JARVIS_RUN_TICKET: the file is a
+# worker's own, the variable may be a coordinator's dead turn ticket), a turn's
+# ticket or else the sandbox session for orca. Nothing here holds a credential of its own.
 set -uo pipefail
 
 PROXY_URL=${JARVIS_PROXY_URL:-}
@@ -15,7 +16,8 @@ proxy_bearer() { # <tool>
   local ticket=${JARVIS_RUN_TICKET:-}
   # A worker ticket is not an Orca credential (the bot refuses it there): orca stands on the session.
   case "$ticket" in jvwk_*) [ "$1" = gh ] || ticket="" ;; esac
-  if [ -z "$ticket" ] && [ -n "${JARVIS_RUN_TICKET_FILE:-}" ] && [ "$1" = gh ]; then
+  # For gh a set file is the only ticket: an unreadable one leaves the session, never the turn's.
+  if [ -n "${JARVIS_RUN_TICKET_FILE:-}" ] && [ "$1" = gh ]; then
     ticket=$(sed -n 1p "$JARVIS_RUN_TICKET_FILE" 2>/dev/null | tr -d '[:space:]')
   fi
   if [ -n "$ticket" ]; then printf '%s' "$ticket"; else printf '%s' "${JARVIS_PROXY_SESSION:-}"; fi

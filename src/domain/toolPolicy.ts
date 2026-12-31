@@ -176,8 +176,26 @@ export const ORCA_DENY: readonly string[] = [
 /** Orca is the owner's unless the owner grants `tools:orca`. Everyone else uses the Agent tool in their own process. */
 export const mayUseOrca = (role: UserRole, book: RoleBook = seededBook()): boolean => can(book, role, PERM.orca);
 
+/**
+ * Starting the Orca app itself, denied to every role, owner included (bug #108).
+ * Every worker inherits the app's environment, so an app a turn starts keeps that
+ * turn's tickets for as long as it runs and hands them to each worker; a role
+ * home's settings blank them only for the worker's shells. The sanctioned way is
+ * `bin/orca-clean-launch.sh` (`$BOT_ORCA_LAUNCH`), which none of these match.
+ * Substring patterns like `SHELL_ESCAPE_DENY` (`-g -a`, `env X=1 open`, a full
+ * path to `open`), and as text matching they do not see inside a script a turn runs:
+ * the turn-facing rule (`ORCA_LAUNCH_RULE`) covers that.
+ */
+export const ORCA_APP_LAUNCH_DENY: readonly string[] = [
+  "Bash(*open -*a*Orca*)",
+  "Bash(*open -*b*orca*)",
+  "Bash(*open *Orca.app*)",
+  "Bash(*Orca.app/Contents/MacOS/*)",
+];
+
 export const ALWAYS_DISALLOW: readonly string[] = [
   ...SLACK_CONNECTOR_WRITES,
+  ...ORCA_APP_LAUNCH_DENY,
   "Bash(aws logs:*)",
   "Bash(aws cloudwatch:*)",
 ];

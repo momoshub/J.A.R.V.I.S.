@@ -73,4 +73,16 @@ describe("usageRepo", () => {
     expect(usage.count()).toBe(1);
     expect(usage.byUser(0)[0]?.key).toBe("");
   });
+
+  test("the newest run, overall or of one kind, with a same-millisecond tie going to the later insert", () => {
+    expect(usage.newest()).toBeUndefined();
+    expect(usage.newest("chat")).toBeUndefined();
+    usage.add(run({ kind: "chat", model: "claude-opus-5-5" }), 10);
+    usage.add(run({ kind: "chat", model: "claude-sonnet-5-5" }), 20);
+    usage.add(run({ kind: "pal", model: "claude-haiku-4-5-20251001" }), 30);
+    usage.add(run({ kind: "gate", model: "claude-haiku-4-5-20251001" }), 30);
+    expect(usage.newest()).toEqual({ model: "claude-haiku-4-5-20251001", kind: "gate", at: 30 });
+    expect(usage.newest("chat")).toEqual({ model: "claude-sonnet-5-5", kind: "chat", at: 20 });
+    expect(usage.newest("review")).toBeUndefined();
+  });
 });

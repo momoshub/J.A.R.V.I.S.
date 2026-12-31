@@ -28,8 +28,10 @@
 # account, and a rerun after exit 3 finds its own. A later request-changes, or a
 # dismissed approval, does not count. A failed approval stops the merge (exit 1).
 #
-# THE BOT DECIDES. When this shell holds a ticket (JARVIS_RUN_TICKET, or
-# JARVIS_RUN_TICKET_FILE for an Orca worker) that names `merge-gate`, the merge is
+# THE BOT DECIDES. When this shell holds a ticket (JARVIS_RUN_TICKET_FILE for an
+# Orca worker, else JARVIS_RUN_TICKET; github-app.sh reads the file first and
+# fails on an unreadable one rather than use the variable, which in a worker is
+# its coordinator's turn ticket) that names `merge-gate`, the merge is
 # not made here at all: the script asks the bot (`github-app.sh merge-gate`) and
 # the bot merges, with the app's own credential, only if the PR head is this
 # commit, the required checks are green on it and, for runtime code, the latest
@@ -140,7 +142,8 @@ approve() {
 }
 
 why=""
-if [ -n "${JARVIS_RUN_TICKET:-}${JARVIS_RUN_TICKET_FILE:-}" ]; then
+# Either one sends the merge to the bot; which ticket goes is github-app.sh's call (the file first).
+if [ -n "${JARVIS_RUN_TICKET_FILE:-}" ] || [ -n "${JARVIS_RUN_TICKET:-}" ]; then
   gate
   rc=$?
   if [ "$rc" -eq 10 ] && [ "${MERGE_GATE_REQUIRED:-}" = 1 ]; then

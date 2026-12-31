@@ -22,15 +22,43 @@
  * redirect (`> file`) or a GraphQL mutation read from a file is not caught: this
  * takes away the capabilities a role never needs, it is not a sandbox (the
  * credentials a shell can read are a separate boundary).
+ *
+ * The same file also blanks every turn ticket, the owner's id and the turn's session id (`env`, `WORKER_BLANKED_ENV`):
+ * a worker inherits the environment Orca hands its terminal, which holds a bot turn's tickets
+ * whenever they reached Orca (the coordinator's shell, or the Orca app itself when a turn
+ * relaunched it: then every terminal of that app carries that turn's tickets, bug #108).
+ * Without it every worker inherited a `JARVIS_RUN_TICKET` that dies with that turn, and the
+ * GitHub App helpers used it instead of the worker's own `JARVIS_RUN_TICKET_FILE` (bug #106),
+ * and the owner ticket and the Slack ticket (bug #108). A settings `env` value overrides the
+ * inherited one for the session and its shells (checked on Claude Code: an inherited value reads
+ * as empty under `""`); it does not change the environment of the terminal process that started
+ * the session, which only a launch outside any turn keeps clean (docs/agents/orca-workers.md).
  */
+
+import { OWNER_IDENTITY_ENV, TURN_TICKET_ENV } from "./turnEnv.ts";
 
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 
-export const WORKER_ROLES = ["writer", "reviewer", "verifier", "investigator"] as const;
+export const WORKER_ROLES = ["writer", "reviewer", "verifier", "investigator", "ui-tester"] as const;
 export type WorkerRole = (typeof WORKER_ROLES)[number];
 
 export const isWorkerRole = (v: unknown): v is WorkerRole => typeof v === "string" && (WORKER_ROLES as readonly string[]).includes(v);
+
+/**
+ * The bot turn's own session id. `bin/desktop.ts` holds the screen lock under it, so a worker that kept the id its
+ * terminal inherited would hold, and walk through, that turn's lock (bug #115); blanked, the wrapper keys the lock on
+ * the worker's own Orca session (`desktopHolder` in `desktopLock.ts`).
+ */
+export const TURN_SESSION_ENV: readonly string[] = ["BOT_SESSION_ID"];
+
+/**
+ * Variables a worker session must not inherit, set to empty in its folder's settings `env`: the
+ * tickets belong to the turn that minted them and end with it, a worker acts as the GitHub App
+ * only with its own ticket file (`JARVIS_RUN_TICKET_FILE`, never blanked: the worker exports it
+ * from its brief), it never needs the owner's id, and the turn's session id is not its own.
+ */
+export const WORKER_BLANKED_ENV: readonly string[] = [...TURN_TICKET_ENV, ...OWNER_IDENTITY_ENV, ...TURN_SESSION_ENV];
 
 /** Env var a turn carries with the per-role MCP exclusions (`reviewer=a,b;verifier=c`). */
 export const WORKER_ROLE_MCP_DENY_ENV = "BOT_WORKER_ROLE_MCP_DENY";
@@ -173,12 +201,32 @@ export const NO_NEW_PR: readonly string[] = [
  * script with an `osascript` shebang run directly, `python3` or `bun -e` spawning either driver, and a
  * `VAR=x agent-desktop ...` assignment (a wildcard for it would also deny `VAR=x desktop.ts agent-desktop ...`).
  * A targeted `press cmd+w --app ...` through the wrapper passes: closing the owner's tabs rests on the prompt.
+ * `bin/mac-ui.js` run directly (JXA with an `osascript` shebang and the exec bit, so a path alone runs it) skips the
+ * lock as well, so the forms that execute it are denied too (bug #115): the file at the head of the command
+ * (`mac-ui.js`, `bin/mac-ui.js`, `./mac-ui.js`, `./bin/mac-ui.js`), an absolute or home path ending in `/bin/mac-ui.js`,
+ * and those behind `env`/`command`/`exec`. Only those: a rule that matches the name anywhere would also refuse
+ * `git diff -- bin/mac-ui.js`, `cat` on it, or a writer's `/abs/bin/github-app.sh git ... commit` whose message
+ * names it. A `*` in a rule spans spaces, so the absolute-path rule (a leading slash, anything, then `/bin/mac-ui.js`)
+ * still refuses a command that starts with a path and later names an absolute path to the file
+ * (`/usr/bin/git diff -- /repo/bin/mac-ui.js`): use a plain `git diff` or Read for those.
+ * `desktop.ts mac-ui <args>` names no `.js`, so the wrapper passes. The wrapper itself stays open to every role, as
+ * the one way to the screen; the ui-tester is the role made for it.
  */
 const NO_OSASCRIPT = denyBash("osascript:*", "*/osascript:*", "env osascript:*", "command osascript:*", "exec osascript:*");
+const MAC_UI_RUN = ["mac-ui.js:*", "bin/mac-ui.js:*", "./mac-ui.js:*", "./bin/mac-ui.js:*", "/*/bin/mac-ui.js:*", "~/*/bin/mac-ui.js:*"];
 const NO_RAW_DESKTOP = [
   ...NO_OSASCRIPT,
   ...bash("agent-desktop:*", "*/agent-desktop:*", "env agent-desktop:*", "command agent-desktop:*", "exec agent-desktop:*", "bunx agent-desktop:*", "npx agent-desktop:*"),
+  ...bash(...MAC_UI_RUN, ...["env", "command", "exec"].flatMap((w) => MAC_UI_RUN.map((m) => `${w} ${m}`))),
 ];
+
+/**
+ * What the ui-tester runs: the wrapper, by absolute path or through `bun`, and the Slack upload helper for its
+ * screenshots. A worker holds no Slack ticket (`WORKER_BLANKED_ENV`), so the upload refuses (exit 3) and the worker
+ * lists the screenshot paths in its report instead; the rule is there for a host that hands one in its brief.
+ * The screen can type into any window on the owner's Mac, a terminal included: a ui-tester is trusted with the screen.
+ */
+const SCREEN = bash("bun */bin/desktop.ts:*", "*/bin/desktop.ts:*", "bash */bin/slack-upload.sh:*", "*/bin/slack-upload.sh:*");
 
 /**
  * No process is stopped by name (bug #101): a worker cleaned up "its" stale tests with `pkill -f "bun test"` and
@@ -203,7 +251,9 @@ const RAW_MERGE = [...denyBash("gh pr merge:*"), ...githubApp("pr-merge"), ...de
  * checkout (`bin/worker-checkout.sh`) to run the checks; the verifier runs the change in a checkout of its
  * own the same way (and a prompt change through `bin/verify-prompt-run.ts`, `promptRunRules`) and comments its verdict; the writer does everything but merge by hand: its one
  * way to land a PR is `bin/merge-when-green.sh`, a script whose own `gh` calls are not
- * subject to the writer's rules. No role may stop a process by name (`NO_KILL_BY_NAME`).
+ * subject to the writer's rules. No role may stop a process by name (`NO_KILL_BY_NAME`). The ui-tester is the
+ * investigator plus the screen: it drives the desktop only through `bin/desktop.ts` (the role a UI test runs in), writes only to
+ * scratch, uploads screenshots with `bin/slack-upload.sh` and may comment; it builds and pushes nothing (bug #115).
  */
 export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
   writer: {
@@ -244,6 +294,17 @@ export const ROLE_PROFILES: Readonly<Record<WorkerRole, RoleProfile>> = {
       ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "comment", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
     ],
   },
+  "ui-tester": {
+    allow: withAssignment([...READ_TOOLS, ...SCRATCH_WRITE, ...READ_SHELL, ...READ_GIT, ...READ_GH, ...ORCA, ...SCREEN,
+      ...bash("gh pr comment:*"),
+      ...githubApp("comment"),
+    ]),
+    deny: [
+      "Edit", "NotebookEdit", ...NO_HOME_WRITE, ...GIT_WRITES, ...RAW_MERGE, ...NO_RAW_DESKTOP, ...NO_KILL_BY_NAME, ...denyBash(...GIT_OPTIONS, ...NO_GRAPHQL, ...NO_REST_WRITES), ...NO_RAW_CLAUDE,
+      ...denyBash("git worktree add:*", "git worktree remove:*", "gh pr create:*", "gh pr edit:*", "gh pr close:*", "gh pr reopen:*", "gh pr review:*", "gh issue create:*", "gh issue edit:*", "gh issue comment:*", "gh issue close:*", "gh release:*", "gh auth switch:*"),
+      ...githubApp("pr-create", "pr-edit", "pr-close", "pr-reopen", "labels-add", "labels-remove", "reviewers-request", "git", "push", "review", "ticket-renew"),
+    ],
+  },
 };
 
 /** The folder a role's workers start in: next to the shared worker home, never inside it. */
@@ -277,10 +338,42 @@ export const roleMcpDeny = (all: readonly string[], raw: string | undefined, rol
 
 export type ProfileResult = { ok: true; text: string; changed: boolean } | { ok: false; error: string };
 
+/** `env` (a settings file's, or nothing) with each `WORKER_BLANKED_ENV` name set to "" and its other entries kept. */
+const blankedEnv = (env: Record<string, unknown> | undefined): Record<string, unknown> => ({
+  ...env,
+  ...Object.fromEntries(WORKER_BLANKED_ENV.map((name) => [name, ""])),
+});
+
+/**
+ * `existing` (the text of any worker folder's settings file, or nothing) with each `WORKER_BLANKED_ENV`
+ * name set to "" in its `env`. The no-role trim (the shared worker home, a fanout checkout) writes this
+ * even when the host excludes no MCP server; a role home gets it through `applyRoleProfile`.
+ */
+export const applyWorkerEnv = (existing: string | undefined): ProfileResult => {
+  let settings: Record<string, unknown> = {};
+  if (existing !== undefined && existing.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(existing);
+    } catch {
+      return { ok: false, error: "the settings file is not valid JSON; fix or remove it by hand" };
+    }
+    const record = asRecord(parsed);
+    if (!record) return { ok: false, error: "the settings file is not a JSON object; fix or remove it by hand" };
+    settings = record;
+  }
+  if (settings.env !== undefined && !asRecord(settings.env)) {
+    return { ok: false, error: "`env` in the settings file is not an object; fix it by hand" };
+  }
+  const text = `${JSON.stringify({ ...settings, env: blankedEnv(asRecord(settings.env)) }, null, 2)}\n`;
+  return { ok: true, text, changed: text !== existing };
+};
+
 /**
  * `existing` (the text of a role home's settings file, or nothing) with the role's
  * `permissions.allow` and `permissions.deny` set. A role home belongs to the helper, so the two lists
  * are replaced, not merged: a profile that lost a rule loses it in the folder too.
+ * `env` keeps its other entries and gets each `WORKER_BLANKED_ENV` name set to "".
  * Everything else in the file stays; a file that is not a settings object is refused.
  */
 export const applyRoleProfile = (existing: string | undefined, role: WorkerRole, paths?: PromptRunPaths): ProfileResult => {
@@ -300,9 +393,17 @@ export const applyRoleProfile = (existing: string | undefined, role: WorkerRole,
   if (permissions !== undefined && !asRecord(permissions)) {
     return { ok: false, error: "`permissions` in the settings file is not an object; fix it by hand" };
   }
+  const env = settings.env;
+  if (env !== undefined && !asRecord(env)) {
+    return { ok: false, error: "`env` in the settings file is not an object; fix it by hand" };
+  }
   const profile = ROLE_PROFILES[role];
   const run = role === "verifier" && paths ? promptRunRules(paths) : { allow: [], deny: [] };
-  const next = { ...settings, permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] } };
+  const next = {
+    ...settings,
+    env: blankedEnv(asRecord(env)),
+    permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] },
+  };
   const text = `${JSON.stringify(next, null, 2)}\n`;
   return { ok: true, text, changed: text !== existing };
 };

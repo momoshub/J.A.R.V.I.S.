@@ -17,6 +17,7 @@ const setup = () => {
     stopRearm: (d) => void calls.push(`stop-rearm:${d}`),
     status: () => "status text",
     chat: async () => false,
+    dayHome: async () => undefined,
   };
   const deps: CommandDeps = {
     ...build(),

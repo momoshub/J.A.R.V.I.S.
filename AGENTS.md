@@ -91,6 +91,7 @@ Verifying a PR (a separate verifier, never the writer; what to run and what evid
 | [`docs/agents/turn-environment.md`](docs/agents/turn-environment.md) | when you touch what a chat turn can see in its environment: tokens, Slack reads for sandboxed roles, names, the credential-gap rule. |
 | [`docs/agents/turn-lifecycle.md`](docs/agents/turn-lifecycle.md) | when you touch how a chat turn starts, ends, is stopped, queued or resumed. |
 | [`docs/agents/usage-and-cost.md`](docs/agents/usage-and-cost.md) | when you touch cost recording (`llm_usage`) or the cost of an Orca worker read from its transcript. |
-| [`docs/agents/watches-loops-reminders.md`](docs/agents/watches-loops-reminders.md) | when you touch `watch`, `remind` or `loop`, a watch hand-back, a critical watch, a worker watch or a watch's write targets (`--to`, `write-target`). |
+| [`docs/agents/watches-loops-reminders.md`](docs/agents/watches-loops-reminders.md) | when you touch `watch`, `remind` or `loop`, a watch hand-back, a critical watch or a watch's write targets (`--to`, `write-target`). |
+| [`docs/agents/worker-and-pr-watches.md`](docs/agents/worker-and-pr-watches.md) | when you touch `watch worker`, `watch review` or `watch pr`: the helpers that poll an Orca worker or a GitHub PR, and their hand-backs. |
 
 The list of every guide with a one-line summary is `docs/agents/README.md`.

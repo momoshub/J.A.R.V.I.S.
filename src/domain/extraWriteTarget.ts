@@ -190,9 +190,49 @@ export const extraAllows = (grant: ExtraGrant, method: string, channel: string, 
 /** `thread 1700000000.000100 in <#C123>` or `<#C123> (top level)`. */
 export const describeExtraTarget = (t: ExtraTarget): string => (t.threadTs ? `thread \`${t.threadTs}\` in <#${t.channel}>` : `<#${t.channel}> (top level)`);
 
-/** The coordinator blocker key: one ask per watch, place and text, whatever else changes. */
-export const extraBlockerKey = (watchId: number, t: ExtraTarget, text: string): string =>
-  `write-target:${watchId}:${t.channel}:${t.threadTs ?? "top"}:${createHash("sha256").update(text.trim()).digest("hex").slice(0, 10)}`;
+/**
+ * The coordinator blocker key: one ask per watch THREAD and place (bug #114). Never the watch id (a watch that keeps following
+ * a PR re-arms as a new id in the same thread) and never the text (each turn words the post a little differently): either made
+ * every turn a new key, so an ask the owner had refused was put to them again. Ids longer than usual are hashed rather than
+ * left to `cleanKey`'s 80-character cut, which would fold two target threads into one key.
+ */
+export const extraBlockerKey = (source: { readonly channelId: string; readonly threadTs: string }, t: ExtraTarget): string => {
+  const plain = `write-target:${source.channelId}:${source.threadTs || "top"}:${t.channel}:${t.threadTs ?? "top"}`;
+  return plain.length <= 80 ? plain : `write-target:h:${createHash("sha256").update(plain).digest("hex").slice(0, 32)}`;
+};
+
+/** How long an owner's Reject of an extra post stands for the same watch thread and place: asks there are refused unasked. */
+export const WRITE_TARGET_REFUSAL_MS = 7 * 24 * 60 * 60_000;
+
+/** An earlier `write-target` row, as far as the decision on it goes. */
+export type PriorExtraAsk = {
+  readonly id: number;
+  readonly state: "pending" | "approved" | "rejected" | "fixed";
+  readonly createdAt: number;
+  readonly decidedAt: number;
+};
+
+/** Is this ask still one an Approve would post (pressed no later than `EXTRA_REQUEST_MAX_AGE_MS` after it was made)? */
+export const extraAskLive = (createdAt: number, at: number): boolean => at - createdAt <= EXTRA_REQUEST_MAX_AGE_MS;
+
+/**
+ * What the earlier asks from the same watch thread into the same place mean for a new one, read before anything is approved
+ * or asked (bug #114). `refusal` is the newest rejected row, `latest` the newest row of any state (the two differ when a Reject
+ * was followed by more asks). A Reject in the last `WRITE_TARGET_REFUSAL_MS` refuses it, in code or to the owner alike; an ask
+ * still waiting on the owner while its Approve could post holds it; an Approve that did post, in the last day, holds it too.
+ * A late Approve posted nothing and told the thread to ask again, so it asks; so does anything older, or nothing.
+ */
+export const priorExtraAsk = (
+  refusal: PriorExtraAsk | undefined,
+  latest: PriorExtraAsk | undefined,
+  now: number,
+): "refused" | "pending" | "approved" | "ask" => {
+  if (refusal?.state === "rejected" && now - refusal.decidedAt < WRITE_TARGET_REFUSAL_MS) return "refused";
+  if (!latest) return "ask";
+  if (latest.state === "pending" && extraAskLive(latest.createdAt, now)) return "pending";
+  if (latest.state === "approved" && extraAskLive(latest.createdAt, latest.decidedAt) && now - latest.decidedAt < EXTRA_REQUEST_MAX_AGE_MS) return "approved";
+  return "ask";
+};
 
 /** A channel id stored on a blocker row read back; anything else is no target. */
 export const storedExtraTarget = (channel: string, threadTs: string): ExtraTarget | undefined =>
