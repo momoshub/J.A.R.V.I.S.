@@ -942,13 +942,14 @@ const main = async () => {
   const logChannel = (): string => config.drainNoticeChannel ?? "";
   let drainPost: { channel: string; ts: string } | undefined;
   let drainPosting: Promise<void> = Promise.resolve();
-  const inbox = config.slackTransport === "inbox" ? openInbox(config.inboxDatabasePath) : undefined;
+  const inbox = config.slackTransport === "inbox" ? openInbox(config.inboxDatabasePath, config.inboxUpkeep) : undefined;
   const slack = createSlackApp(
     {
       inbox: inbox
         ? createInboxReceiver({
             inbox,
             acceptedBotIds: config.acceptedBotIds,
+            maintainEveryMs: config.inboxUpkeep.maintainEveryMs,
             log: (l) => activity.line(`inbox: ${l}`),
             // A turn that started while a restart waits ran past its budget:
             // cut it and tell its thread once; the next process picks it up.

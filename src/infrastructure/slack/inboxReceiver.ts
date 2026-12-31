@@ -71,6 +71,8 @@ export type InboxReceiverOptions = {
    * work that cannot be cut at a budget and picked up again).
    */
   readonly waitsForRestart?: (row: InboxRow) => boolean;
+  /** How often the inbox upkeep (`InboxRepo.maintain`) runs; hourly by default. */
+  readonly maintainEveryMs?: number;
   /** Bot ids whose messages count as a person asking (`ACCEPTED_BOT_IDS`), so they earn a restart notice too. */
   readonly acceptedBotIds?: readonly string[];
 };
@@ -78,15 +80,16 @@ export type InboxReceiverOptions = {
 export const INBOX_POLL_MS = 100;
 /** How far past the batch to look for held-back rows behind chat that is about to be claimed. */
 const HELD_LOOKAHEAD = 200;
-/** Old finished rows are swept roughly hourly. */
-const PRUNE_EVERY_MS = 60 * 60_000;
+/** Old finished rows are swept, and the file trimmed, roughly hourly. */
+export const INBOX_MAINTAIN_EVERY_MS = 60 * 60_000;
 
 export const createInboxReceiver = (opts: InboxReceiverOptions) => {
   const now = opts.now ?? Date.now;
   const log = opts.log ?? ((l: string) => console.log(`[inbox] ${l}`));
   let app: EventProcessor | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
-  let lastPrune = 0;
+  let lastMaintain = 0;
+  const maintainEveryMs = opts.maintainEveryMs ?? INBOX_MAINTAIN_EVERY_MS;
   // A pending restart stops taking rows; the gateway keeps queueing them.
   let paused = false;
   // Set while a restart waits: rows claimed from then on run on this budget.
@@ -199,10 +202,19 @@ export const createInboxReceiver = (opts: InboxReceiverOptions) => {
       drain();
       // After the claim, so the only rows left to list are the held-back ones.
       if (!paused && budgetMs !== undefined && opts.waitsForRestart) reassure(opts.waitsForRestart);
-      if (now() - lastPrune > PRUNE_EVERY_MS) {
-        lastPrune = now();
-        const gone = opts.inbox.prune(now());
-        if (gone > 0) log(`pruned ${gone} finished row(s)`);
+      if (now() - lastMaintain > maintainEveryMs) {
+        lastMaintain = now();
+        const m = opts.inbox.maintain(now());
+        if (m.pruned > 0 || m.freedPages > 0 || m.convert !== "not-needed") {
+          const mb = (b: number) => `${Math.round(b / (1024 * 1024))} MB`;
+          const convert =
+            m.convert === "done"
+              ? ", switched to incremental vacuum"
+              : m.convert === "deferred"
+                ? `, incremental-vacuum switch waits for less live data (now ${mb(m.liveBytes)})`
+                : "";
+          log(`upkeep: pruned ${m.pruned} finished row(s), freed ${m.freedPages} page(s)${convert} in ${m.ms}ms`);
+        }
       }
     } catch (err) {
       // A locked or busy database is a hiccup, not a reason to stop reading.

@@ -56,8 +56,12 @@ export type Recovery = "redeliver" | "defer" | "drop";
 export const REDELIVER_MAX_AGE_MS = 15 * 60_000;
 export const PENDING_MAX_AGE_MS = 24 * 60 * 60_000;
 
-/** Finished rows are kept this long, for "did it ever arrive" questions. */
-export const KEEP_FINISHED_MS = 7 * 24 * 60 * 60_000;
+/**
+ * Finished rows are kept this long, for "did it ever arrive" questions; the
+ * default of `INBOX_KEEP_FINISHED_HOURS`. Two days, not seven: envelopes carry
+ * the whole Slack payload, and a week of them made the file hundreds of MB.
+ */
+export const KEEP_FINISHED_MS = 48 * 60 * 60_000;
 
 /** A gateway that has not written a heartbeat for this long is not listening. */
 export const HEARTBEAT_STALE_MS = 30_000;
