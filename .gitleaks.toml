@@ -1,7 +1,7 @@
 # Leak guard for this public repo. Extends the gitleaks default rules with one
 # project rule (Slack ids). A second rule (real people and brand names) is NOT
 # committed, as listing the names here would publish them: it is loaded from an
-# uncommitted file by bin/leak-scan.sh (see docs/leak-names.example.toml and the README).
+# uncommitted file by bin/leak-scan.sh (see docs/leak-names.example.toml and SECURITY.md, "Keeping private data out of the repo").
 title = "jarvis leak guard"
 
 [extend]

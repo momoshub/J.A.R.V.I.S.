@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 //
-// Contrastive probe for a prompt or skill change (README, "Probing a prompt or skill change").
+// Contrastive probe for a prompt or skill change (docs/probe-cases/README.md, "Probing a prompt or skill change").
 //
 //   probe-harness.ts --path <file> [--base-ref origin/main] [options]
 //   probe-harness.ts --base <file> --candidate <file> [options]

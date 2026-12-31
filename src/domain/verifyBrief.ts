@@ -6,8 +6,8 @@
  * so it shares the writer's blind spots. This builds the brief from sources the
  * writer did not write and cannot edit in the same PR's description: the
  * boundaries the diff's paths cross (each with the escalation cases that boundary
- * deserves), the policy text that governs them (`SECURITY.md`, `ARCHITECTURE.md`,
- * `AGENTS.md`), the regression history of those paths (reverts, fix and bug merges
+ * deserves), the policy text that governs them (`SECURITY.md`, `INVARIANTS.md`,
+ * `ARCHITECTURE.md`, `AGENTS.md`), the regression history of those paths (reverts, fix and bug merges
  * and the tests they added, `[review round]` blockers) and the contracts the paths
  * touch (the tests next to them, the system-model tests, command help, env
  * contracts). The same diff always gives the same brief.
@@ -120,7 +120,7 @@ export const BOUNDARIES: readonly Boundary[] = [
     keywords: ["fails fast", "env.ts"],
     cases: [
       "start with the new variable unset, blank and malformed: fail fast with a name in the message, or a documented default",
-      "`.env.example`, `src/config/env.ts` comments and the README table must agree on name, default and meaning",
+      "`.env.example`, `src/config/env.ts` comments and `docs/reference/env.md` (generated) must agree on name, default and meaning",
     ],
   },
   {

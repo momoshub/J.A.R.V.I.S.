@@ -521,7 +521,7 @@ describe("classifyDiff and touchesRuntime agree on every path (round 17)", () =>
 describe("the docs describe the merge gate and the steering list as the code has them (round 19)", () => {
   test("no doc keeps the old touchesRuntime list (anything but *.md, docs/, web/, skills, guides, .env.example)", async () => {
     const { readFileSync } = await import("node:fs");
-    for (const f of ["AGENTS.md", "docs/agents", "README.md", "ARCHITECTURE.md"]) {
+    for (const f of ["AGENTS.md", "docs/agents", "README.md", "ARCHITECTURE.md", "INVARIANTS.md"]) {
       const text = f === "docs/agents" ? readAgentDocs() : readFileSync(f, "utf8");
       expect([f, text.includes("anything but `*.md`")]).toEqual([f, false]);
       expect([f, text.includes("anything that is not `*.md`")]).toEqual([f, false]);
@@ -529,15 +529,13 @@ describe("the docs describe the merge gate and the steering list as the code has
     }
   });
 
-  test("AGENTS.md and README.md say the gate counts everything isDocPath does not call a plain doc file", async () => {
-    const { readFileSync } = await import("node:fs");
+  test("the agent docs say the gate counts everything isDocPath does not call a plain doc file (the README only links to them)", () => {
     expect(readAgentDocs().includes("`isDocPath` does not call a plain doc file")).toBe(true);
-    expect(readFileSync("README.md", "utf8").includes("`isDocPath` does not call a plain doc file")).toBe(true);
   });
 
   test("AGENTS.md's steering list names every folder and file the classifier has", async () => {
     const text = readAgentDocs();
-    for (const name of [".windsurf/", ".roo/", ".kiro/", ".junie/", ".gemini/", ".amazonq/", ".continue/", ".augment/", ".trae/", ".agent/", "CONVENTIONS.md", "output-styles/", "ADAPTER.md", "CARD.md", "SECURITY.md", "ARCHITECTURE.md"]) expect([name, text.includes(`\`${name}\``)]).toEqual([name, true]);
+    for (const name of [".windsurf/", ".roo/", ".kiro/", ".junie/", ".gemini/", ".amazonq/", ".continue/", ".augment/", ".trae/", ".agent/", "CONVENTIONS.md", "output-styles/", "ADAPTER.md", "CARD.md", "SECURITY.md", "ARCHITECTURE.md", "INVARIANTS.md"]) expect([name, text.includes(`\`${name}\``)]).toEqual([name, true]);
   });
 });
 

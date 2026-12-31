@@ -2,8 +2,8 @@
  * The system as data: the boxes on the architecture diagram, the wires between
  * them, and the request flows that walk those wires step by step.
  *
- * Hand-kept from ARCHITECTURE.md. Change it in the same PR as the code it
- * describes - `checkModel` refuses a flow that names a box or wire that is not
+ * Hand-kept: the runtime shape ARCHITECTURE.md only maps, drawn in full. Change
+ * it in the same PR as the code it describes - `checkModel` refuses a flow that names a box or wire that is not
  * here, so a rename cannot leave a flow pointing at nothing.
  */
 

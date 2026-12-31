@@ -10,7 +10,7 @@ web/dist/
 .env.local
 
 # the live sqlite databases belong OUTSIDE the checkout (DATABASE_PATH, see
-# README "Where the database lives"). Any .db that still lands in data/ stays
+# docs/owner-setup.md "Database location and backups"). Any .db that still lands in data/ stays
 # out of git, and so do its WAL sidecars.
 data/*.db
 data/*.db-shm

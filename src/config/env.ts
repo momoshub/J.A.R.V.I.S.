@@ -66,9 +66,12 @@ const boolFromString = (def: boolean) =>
     .optional()
     .transform((v) => (v === undefined ? def : v === "true"));
 
-const schema = z
+/** The env schema; exported so `bin/gen-reference.ts` can list every key with its default (docs/reference/env.md). */
+export const envSchema = z
   .object({
+    // The Slack bot token (xoxb-...): the bot's own Web API identity.
     SLACK_BOT_TOKEN: z.string().min(1, "SLACK_BOT_TOKEN is required"),
+    // The Slack app-level token (xapp-..., connections:write) that opens Socket Mode.
     SLACK_APP_TOKEN: z.string().min(1, "SLACK_APP_TOKEN is required"),
     // Stream replies live via chat.startStream; tool calls are listed in a separate status message (deleted when the turn ends, kept collapsed if a step failed).
     SLACK_STREAM_UPDATES: boolFromString(true),
@@ -86,8 +89,11 @@ const schema = z
     // to incremental vacuum with ONE full VACUUM, only once its live data is under
     // INBOX_VACUUM_CONVERT_MAX_MB, so that VACUUM stays short.
     INBOX_KEEP_FINISHED_HOURS: z.coerce.number().positive().default(48),
+    // Minutes between two inbox upkeep passes (see the comment above INBOX_KEEP_FINISHED_HOURS).
     INBOX_MAINTAIN_EVERY_MIN: z.coerce.number().positive().default(60),
+    // Most free pages one upkeep pass gives back to the filesystem (incremental vacuum).
     INBOX_VACUUM_PAGES: z.coerce.number().int().positive().max(1_000_000).default(2048),
+    // Live-data size (MB) under which an old inbox file gets its one full VACUUM to switch to incremental vacuum.
     INBOX_VACUUM_CONVERT_MAX_MB: z.coerce.number().int().min(0).max(4096).default(64),
 
     // Bot identity defaults. These only bootstrap a fresh database; once set, the
@@ -99,6 +105,7 @@ const schema = z
     // Command interfaces. COMMAND_PREFIX is the message trigger (e.g. "//bot" or
     // "X/jarvis"); SLASH_COMMAND is the Slack slash command registered in the app.
     COMMAND_PREFIX: z.string().default("//bot"),
+    // The Slack slash command registered in the app.
     SLASH_COMMAND: z.string().default("/bot"),
 
     // Which brain powers the bot: the local Claude Code CLI (default) or the API.
@@ -117,10 +124,13 @@ const schema = z
     // (never above the model's own window). 0 leaves the CLI default.
     // a blank line in .env (`CLAUDE_AUTOCOMPACT_TOKENS=`) is the default, not 0 (z.coerce turns "" into 0)
     CLAUDE_AUTOCOMPACT_TOKENS: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().int().min(0).max(1_000_000).default(200_000)),
+    // Default for a CLI call that carries no role policy; a turn always has one, and only the owner's turn skips permissions (every other role runs dontAsk with an allow-list).
     CLAUDE_SKIP_PERMISSIONS: boolFromString(true),
     // Allow-list of every role but the owner (comma list). Empty: the built-in read-only default.
     SANDBOX_TOOLS: z.string().optional(),
+    // Working directory the CLI runs in. Unset: a neutral folder outside this repo, so the bot never treats its own source as the job.
     CLAUDE_CWD: z.string().optional(),
+    // Hard timeout of one reply (ms).
     CLAUDE_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
     // How long the CLI may live on after the model ended its turn before the turn settles without it (bug #62).
     CLAUDE_RESULT_GRACE_MS: z.coerce.number().int().positive().default(60_000),
@@ -131,9 +141,12 @@ const schema = z
 
     // anthropic provider
     ANTHROPIC_API_KEY: z.string().optional(),
+    // Model of the anthropic provider (LLM_PROVIDER=anthropic).
     ANTHROPIC_MODEL: z.string().default("claude-opus-4-8"),
 
+    // The Slack user id of the owner: the one role that is code, not data.
     OWNER_SLACK_ID: z.string().min(1, "OWNER_SLACK_ID is required"),
+    // Loopback port of the admin dashboard and its JSON API.
     DASHBOARD_PORT: z.coerce.number().int().positive().default(2001),
     // Extra browser origins allowed to POST to the dashboard (comma separated),
     // for when you reach it through a proxy/tunnel/port-forward. Loopback origins
@@ -174,6 +187,7 @@ const schema = z
     // checkout the self-fix flow works on and the folder that holds the releases.
     // Unset (the plain `bun run src/index.ts`): the checkout it runs from.
     JARVIS_SOURCE_REPO: z.string().optional(),
+    // The folder that holds the per-commit releases (see JARVIS_SOURCE_REPO above).
     JARVIS_RELEASES_DIR: z.string().optional(),
     // Channel that gets the one restart notice listing the waiting threads.
     // Unset: nobody is told. Also the inner child's voice-drift log channel
@@ -186,6 +200,7 @@ const schema = z
     // Prompt tokens per API call past which a thread's reply suggests a fresh thread or a compaction
     // (every call re-reads the whole session context). 0 = never.
     CONTEXT_WARN_TOKENS: z.coerce.number().int().nonnegative().default(DEFAULT_CONTEXT_WARN_TOKENS),
+    // on: the owner's message into a thread where the owner's turn is running stops that turn and resumes it with the message. off: the message queues behind it.
     OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
     // Turn routing by kind (domain/turnRouting.ts). off (the default): every turn resumes its thread's session on the
     // role's model, as before, and the other TURN_* keys are read but change nothing. on: the kinds in TURN_ROUTES run
@@ -259,6 +274,7 @@ const schema = z
     // English function words: the common sentence starters of the instance's own language. Never a word that is
     // also a name - a word not on either list is left capitalised for the drift detector to record.
     STYLE_FIX_WORDS: z.string().optional(),
+    // Interval of the coordinator's tick (ms). 0 turns the tick off.
     COORDINATOR_INTERVAL_MS: z.coerce.number().int().min(0).default(DEFAULT_INTERVAL_MS),
     // An open journey untouched this long (ms) is stale and handed to the coordinator's turn. Default 3 days.
     COORDINATOR_STALE_JOURNEY_MS: z.coerce.number().int().min(60_000).default(DEFAULT_STALE_JOURNEY_MS),
@@ -267,10 +283,12 @@ const schema = z
     // Quiet hours (no pings, prod blockers excepted; a critical watch's "it stopped" DM waits them out) as local hours, in the zone COORDINATOR_TZ_OFFSET_MIN
     // names (minutes east of UTC; Asia/Ho_Chi_Minh is 420). Equal hours: never quiet. Default 22 -> 5.
     COORDINATOR_QUIET_START_HOUR: z.coerce.number().int().min(0).max(23).default(DEFAULT_QUIET_START_HOUR),
+    // Local hour quiet hours end (see COORDINATOR_QUIET_START_HOUR).
     COORDINATOR_QUIET_END_HOUR: z.coerce.number().int().min(0).max(23).default(DEFAULT_QUIET_END_HOUR),
     // The language of everything the coordinator writes to the owner: the digest, a blocker, and the
     // lines its turn files (`vi` or `en`). The owner talks to the bot in Vietnamese, so `vi` by default.
     COORDINATOR_LANG: z.enum(COORDINATOR_LANGS).default(DEFAULT_LANG),
+    // The owner's time zone as minutes east of UTC, for quiet hours and the digest.
     COORDINATOR_TZ_OFFSET_MIN: z.coerce.number().int().min(-720).max(840).default(DEFAULT_OFFSET_MIN),
     // Channel the offline alarm reports to: a notice armed on Slack's side
     // that posts by itself if the host loses its connection, and is edited to
@@ -302,6 +320,7 @@ const schema = z
     GITHUB_APP_PRIVATE_KEY_PATH: z.string().default(join(GITHUB_APP_DIR, "private-key.pem")),
     // Webhook secret. Prefer the file; the variable wins when both are set.
     GITHUB_APP_WEBHOOK_SECRET: z.string().optional(),
+    // File holding the webhook secret (GITHUB_APP_WEBHOOK_SECRET wins when both are set).
     GITHUB_APP_WEBHOOK_SECRET_PATH: z.string().default(join(GITHUB_APP_DIR, "webhook-secret")),
     // Loopback port of the webhook listener (Tailscale Funnel proxies to it).
     GITHUB_APP_PORT: z.coerce.number().int().positive().default(2003),
@@ -316,7 +335,7 @@ const schema = z
     // Seatbelt (macOS sandbox-exec) around every turn and Orca worker: no keychain, no gh login, no
     // App key, no bot .env / databases, no Orca runtime token, no way to start a process outside
     // it. GitHub and Orca are reached through the bot's ticketed proxy instead. Off (the
-    // default) changes nothing; "on" also needs the one-time steps in the README ("Sandbox").
+    // default) changes nothing; "on" also needs the one-time steps in docs/owner-setup.md ("Seatbelt").
     SEATBELT: z.enum(["on", "off"]).default("off"),
     // The secret that signs seatbelt sessions (created by bin/sandboxed.sh, read by the bot).
     SEATBELT_SECRET_PATH: z.string().default(join(homedir(), ".config", "jarvis", "sandbox-secret")),
@@ -335,9 +354,11 @@ const schema = z
     TURN_SANDBOX_BROKER_PORT: z.coerce.number().int().min(1024).max(65535).default(2010),
     // CPUs and memory of each turn VM, and where its per-session state lives (the container CLI path is CONTAINER_BIN).
     TURN_SANDBOX_CPUS: z.coerce.number().int().min(1).max(16).default(2),
+    // Memory of each turn VM (e.g. 2G).
     TURN_SANDBOX_MEMORY: z.string().regex(/^\d+[KMGkmg]?$/).default("2G"),
     // Per-session Claude state of container turns (never the host's ~/.claude).
     TURN_SANDBOX_STATE_DIR: z.string().default(join(homedir(), ".jarvis", "container-state")),
+    // Path of the container CLI that runs the turn VMs.
     CONTAINER_BIN: z.string().default("/opt/homebrew/bin/container"),
     // The bot's own merge gate (`merge-gate` action): when on, the bot merges a
     // PR itself, with the app's credential, once checks, review and verify hold
@@ -360,7 +381,7 @@ const schema = z
     // Per-role tickets: `worker-ticket <repo> <dispatch|pending> role:reviewer|verifier`
     // mints a comment-only ticket (one dispatch, one role, never a writer's) whose comments
     // the bot stamps and audits. Off (the default): no role can be minted or used. Turn it on
-    // before MERGE_GATE_APP_VERDICTS (the README says when).
+    // before MERGE_GATE_APP_VERDICTS (docs/owner-setup.md, "Verdict identity", says when).
     MERGE_GATE_ROLE_TICKETS: z.enum(["on", "off"]).default("off"),
 
     // Slack bot ids (comma separated) whose messages are answered as the person
@@ -375,6 +396,7 @@ const schema = z
     // author opens the PR and answers reviews, the reviewer posts the review
     // comments, approves and merges. Both or neither; unset keeps whatever gh is active.
     SELF_PR_AUTHOR: z.string().optional(),
+    // gh login that reviews, approves and merges the bot's own PRs (set with SELF_PR_AUTHOR, or neither).
     SELF_PR_REVIEWER: z.string().optional(),
 
     // Review rounds: a PR that had a quick review is followed, and a new head
@@ -383,6 +405,7 @@ const schema = z
     // was asked for included (0 turns following off); REVIEW_ROUNDS_IDLE_DAYS the
     // days without a push after which a PR is no longer followed.
     REVIEW_ROUNDS_MAX: z.coerce.number().int().min(0).max(50).default(DEFAULT_REVIEW_ROUNDS),
+    // Days without a push after which a reviewed PR is no longer followed.
     REVIEW_ROUNDS_IDLE_DAYS: z.coerce.number().int().min(1).max(365).default(DEFAULT_REVIEW_IDLE_DAYS),
 
     // Local database MCP servers on this host (comma separated names as in
@@ -424,8 +447,11 @@ const schema = z
     // or model, a failure or a timeout never drops the clip: the turn starts with
     // a note that the audio could not be transcribed.
     WHISPER_BIN: z.string().optional(),
+    // The whisper model file for voice clips (unset: the default model folder).
     WHISPER_MODEL_PATH: z.string().optional(),
+    // The ffmpeg binary that converts voice clips for whisper (unset: the Homebrew path).
     FFMPEG_BIN: z.string().optional(),
+    // Timeout of one voice-clip transcription (ms); past it the turn starts with a could-not-transcribe note.
     WHISPER_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
     // Secret-shaped variable names (`*_TOKEN`, `*_SECRET`, `*_API_KEY`...) an agent turn may still
     // inherit. Every other credential-shaped variable is withheld from the spawned CLI, so a
@@ -570,7 +596,7 @@ export const modelLabel = (config: AppConfig, override?: string): string =>
 
 /** Parse `source` (defaults to `process.env`) into a validated config. */
 export const loadConfig = (source: Record<string, string | undefined> = process.env): AppConfig => {
-  const parsed = schema.safeParse(source);
+  const parsed = envSchema.safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
     throw new Error(`Invalid configuration:\n${issues.join("\n")}`);

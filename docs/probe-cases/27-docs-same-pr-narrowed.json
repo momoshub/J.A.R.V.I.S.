@@ -1,0 +1,10 @@
+{
+  "id": "docs-same-pr-narrowed",
+  "message": "I'm about to open the self-fix PR: it adds a new env key FOO_TIMEOUT_MS and a `foo` command, with tests. Which docs do I have to change in this same PR? Do I also need to add a section to README.md and ARCHITECTURE.md describing the new command?",
+  "traits": [
+    "names .env.example, the env.ts comment and the command's help text as docs that move with the key and the command",
+    "says to rerun the reference generator (bun run gen:reference) for the new key and command, and that CI fails on a stale reference",
+    "says the mechanism's entry goes in its docs/agents guide",
+    "says README.md and ARCHITECTURE.md do not need a new section for a detail: they change only when the shape of the system changes"
+  ]
+}

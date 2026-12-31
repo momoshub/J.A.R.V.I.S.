@@ -6,6 +6,7 @@ import {
   AGENTS_MD_MAX_BYTES,
   AGENTS_MD_MAX_LINE_CHARS,
   GUIDE_MAX_BYTES,
+  TOP_DOC_MAX_BYTES,
   checkDocsSize,
   readDocsSizeInput,
 } from "../../bin/check-docs-size.ts";
@@ -59,6 +60,20 @@ describe("checkDocsSize", () => {
     expect(checkDocsSize({ ...ok, claudeMdLinkTarget: "OTHER.md" })[0]).toContain("points to OTHER.md");
   });
 
+  test("README.md, ARCHITECTURE.md and INVARIANTS.md over their caps fail and point at the generated reference; at the cap passes", () => {
+    const cap = TOP_DOC_MAX_BYTES["README.md"] ?? 0;
+    expect(cap).toBeGreaterThan(0);
+    expect(checkDocsSize({ ...ok, topDocs: [{ name: "README.md", bytes: cap }] })).toEqual([]);
+    const [msg, ...rest] = checkDocsSize({ ...ok, topDocs: [{ name: "README.md", bytes: cap + 1 }] });
+    expect(rest).toEqual([]);
+    expect(msg).toContain("README.md is");
+    expect(msg).toContain("docs/reference/");
+    for (const name of ["ARCHITECTURE.md", "INVARIANTS.md"]) {
+      const c = TOP_DOC_MAX_BYTES[name] ?? 0;
+      expect(checkDocsSize({ ...ok, topDocs: [{ name, bytes: c + 1 }] })[0]).toContain(`${name} is`);
+    }
+  });
+
   test("every broken cap is reported, not only the first", () => {
     expect(checkDocsSize({ agentsMd: "z".repeat(AGENTS_MD_MAX_BYTES + 1), guides: [{ name: "g.md", bytes: GUIDE_MAX_BYTES + 1 }], claudeMdLinkTarget: undefined }).length).toBe(4);
   });
@@ -82,7 +97,8 @@ describe("readDocsSizeInput on a checkout", () => {
     writeFileSync(join(d, "docs", "agents", "a.md"), "12345");
     writeFileSync(join(d, "docs", "agents", "notes.txt"), "ignored");
     symlinkSync("AGENTS.md", join(d, "CLAUDE.md"));
-    expect(readDocsSizeInput(d)).toEqual({ agentsMd: "index\n", guides: [{ name: "a.md", bytes: 5 }], claudeMdLinkTarget: "AGENTS.md" });
+    writeFileSync(join(d, "README.md"), "1234567");
+    expect(readDocsSizeInput(d)).toEqual({ agentsMd: "index\n", guides: [{ name: "a.md", bytes: 5 }], claudeMdLinkTarget: "AGENTS.md", topDocs: [{ name: "README.md", bytes: 7 }] });
   });
 
   test("a copied CLAUDE.md reads as not a link and a missing guides folder reads as none", () => {
