@@ -3,6 +3,7 @@ import {
   DESKTOP_LOCK_TTL_MS,
   busyMessage,
   decideDesktopLock,
+  desktopHolder,
   isDesktopFree,
   isReadOnly,
   releasesKeysAfter,
@@ -184,5 +185,21 @@ describe("targetProblem", () => {
     expect(targetProblem("agent-desktop", ["skills", "get", "desktop"])).toBeNull();
     expect(targetProblem("agent-desktop", ["--version"])).toBeNull();
     expect(targetProblem("agent-desktop", [])).toBeNull();
+  });
+});
+
+describe("desktopHolder (bug #115)", () => {
+  test("the bot session holds under its own id", () => {
+    expect(desktopHolder({ BOT_SESSION_ID: "s1", ORCA_AGENT_SESSION_ID: "a1", ORCA_TERMINAL_HANDLE: "t1" })).toBe("s1");
+  });
+
+  test("a worker, whose home blanks BOT_SESSION_ID, holds under its own Orca session, never anonymous", () => {
+    expect(desktopHolder({ BOT_SESSION_ID: "", ORCA_AGENT_SESSION_ID: "a1", ORCA_TERMINAL_HANDLE: "t1" })).toBe("orca:a1");
+    expect(desktopHolder({ BOT_SESSION_ID: "", ORCA_TERMINAL_HANDLE: "t1" })).toBe("orca-terminal:t1");
+    expect(desktopHolder({ ORCA_AGENT_SESSION_ID: "a1" })).not.toBe(desktopHolder({ ORCA_AGENT_SESSION_ID: "a2" }));
+  });
+
+  test("with none of them it is anonymous, as before", () => {
+    expect(desktopHolder({})).toBe("anonymous");
   });
 });

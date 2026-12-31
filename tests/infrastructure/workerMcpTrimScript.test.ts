@@ -261,7 +261,24 @@ esac
         expect(profile(dir).allow).toContain("Edit");
       });
 
-      test("an unknown or missing role is a usage error", async () => {
+      test("--role ui-tester makes its own home with the desktop wrapper allowed and the raw drivers denied (bug #115)", async () => {
+        const home = join(root, "worker-home");
+        const orca = fakeOrca([]);
+        const r = await run(["--role", "ui-tester"], "pg-prod", { BOT_WORKER_HOME: home, PATH: orca.path, BOT_WORKER_ROLE_MCP_DENY: "ui-tester=ch-ro" });
+        expect(r.code).toBe(0);
+        const dir = `${home}-ui-tester`;
+        const file = JSON.parse(readFileSync(join(dir, ".claude", "settings.local.json"), "utf8"));
+        expect(file.deniedMcpServers).toEqual([{ serverName: "pg-prod" }, { serverName: "ch-ro" }]);
+        expect(file.env.BOT_SESSION_ID).toBe("");
+        expect(profile(dir).allow).toContain("Bash(bun */bin/desktop.ts*)");
+        expect(profile(dir).allow).toContain("Bash(*/bin/slack-upload.sh*)");
+        for (const d of ["Bash(agent-desktop:*)", "Bash(osascript:*)", "Bash(bin/mac-ui.js:*)", "Bash(git push:*)", "Bash(gh pr merge:*)", "Edit"]) expect(profile(dir).deny).toContain(d);
+        expect(orca.calls()).toContain(`repo add --path ${dir} --kind folder --json`);
+      });
+
+      test("an unknown or missing role is a usage error that names every role", async () => {
+        const bad = await run(["--role", "boss"], undefined, { BOT_WORKER_HOME: join(root, "h") });
+        expect(bad.stderr).toContain("ui-tester");
         expect((await run(["--role", "boss"], undefined, { BOT_WORKER_HOME: join(root, "h") })).code).toBe(2);
         expect((await run(["--role"], undefined, { BOT_WORKER_HOME: join(root, "h") })).code).toBe(2);
       });

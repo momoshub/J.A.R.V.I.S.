@@ -6,8 +6,8 @@
 //   worker-mcp-trim.ts                  the shared worker home: BOT_WORKER_HOME (WORKER_HOME_DIR)
 //   worker-mcp-trim.ts --role <role>    that role's own home, $BOT_WORKER_HOME-<role>: the role's
 //                                       tool rules (src/domain/workerRoles.ts) and the MCP exclusions,
-//                                       the folder to start a writer, reviewer, verifier or
-//                                       investigator in
+//                                       the folder to start a writer, reviewer, verifier,
+//                                       investigator or ui-tester in
 //   worker-mcp-trim.ts <folder>         one checkout (fanout's own worktrees); with --role, that role
 //
 // Adds the servers named in BOT_WORKER_MCP_DENY (the bot's WORKER_MCP_DENY, comma
@@ -147,7 +147,7 @@ const trimFolder = (dir: string, names: readonly string[], role?: WorkerRole): n
   return 0;
 };
 
-const usage = "usage: worker-mcp-trim.ts [--role writer|reviewer|verifier|investigator] [<folder>]";
+const usage = `usage: worker-mcp-trim.ts [--role ${WORKER_ROLES.join("|")}] [<folder>]`;
 
 const main = (): number => {
   const args = process.argv.slice(2);
