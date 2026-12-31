@@ -113,7 +113,9 @@ abs_path() { # <value> <default>: ~ and relative paths the way src/config/env.ts
 }
 db_rules=";; --- the databases this deployment names in .env ---"
 # (the dashboard's admin secret is one of them: wherever DASHBOARD_SECRET_PATH puts it, the sandbox may not read or move it)
-for pair in DATABASE_PATH:data/bot.db INBOX_DATABASE_PATH:data/inbox.db DASHBOARD_SECRET_PATH:$HOME_DIR/.config/jarvis/dashboard-secret; do
+# (TOKEN_DATABASE_PATH and TOKEN_KEY_PATH belong to the removed `2fa` token database: nothing opens them any more, but a host may keep
+#  those files, possibly at a custom path, until its owner deletes them, so their denies stay until no host has them)
+for pair in DATABASE_PATH:data/bot.db TOKEN_DATABASE_PATH:data/tokens.db TOKEN_KEY_PATH:data/tokens.key INBOX_DATABASE_PATH:data/inbox.db DASHBOARD_SECRET_PATH:$HOME_DIR/.config/jarvis/dashboard-secret; do
   dbp=$(abs_path "$(env_value "${pair%%:*}")" "${pair#*:}") || exit 78
   safe_path "$dbp" "${pair%%:*}"
   db_rules="$db_rules"$'\n'"(deny file-read* file-write* (regex #\"^$(re_escape "$dbp")\"))"
