@@ -28,7 +28,10 @@ export type TurnRequest = {
    * included) and not that it was ignored or cut for a restart, which `hold` alone reports as nothing, like a silence, `cut` that a restart cut it (its inbox row is run again by the next process), and `usage` is what the turn cost when the model reported it.
    */
   reportRan?: boolean;
-  /** Answer `{ cut: true }` when a restart cut the turn (it is run again by the next process), nothing otherwise; the reply is posted as usual. */
+  /**
+   * Answer `{ cut: true }` when a restart cut the turn (it is run again by the next process); otherwise, once the reply is posted
+   * as usual, `{ text: "", ran, acts? }`: whether the turn really ran, and what it did that picks its thread back up (for the stall guard).
+   */
   reportCut?: boolean;
   /** The gateway inbox row the turn answers, so a restart can cut it and the next process runs the message again. */
   inboxRowId?: number;
@@ -78,6 +81,7 @@ export const createTurnRunner =
     }
     if (hold) return result.kind === "ignored" ? undefined : loopReplyOf(result.text);
     if (reportCut && result.kind === "ignored" && result.cut) return { text: "", cut: true };
+    if (reportCut && result.kind === "ignored") return { text: "", ran: false };
     if (result.kind !== "ignored" && result.text.trim() && !isSilenceNote(result.text)) {
       // Signed with what the turn cost, as a reply streamed live would be.
       await d.post(
@@ -89,4 +93,5 @@ export const createTurnRunner =
         result.kind === "reply" ? result.trigger : undefined,
       );
     }
+    if (reportCut) return { text: "", ran: true, ...(result.kind === "reply" && result.acts ? { acts: result.acts } : {}) };
   };
