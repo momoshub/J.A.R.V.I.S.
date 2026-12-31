@@ -7,7 +7,10 @@ import {
   linkedChannels,
   notOrdinaryPost,
   parseWriteTargetArgs,
+  priorExtraAsk,
   routeExtraTarget,
+  WRITE_TARGET_REFUSAL_MS,
+  type PriorExtraAsk,
   type ChannelFacts,
   type ExtraGrant,
   type ExtraRouteFacts,
@@ -17,6 +20,7 @@ import { checkSlackCall } from "../../src/domain/slackProxy.ts";
 const PR = "https://github.com/acme/widget/pull/42";
 const REVIEW = `<@U0PAL00001> could you review ${PR}? It moves the parser to the new module.`;
 const TS = "1787122692.303399";
+const DAY = 24 * 60 * 60_000;
 const pub: ChannelFacts = { kind: "channel", name: "team-web", member: true };
 
 const facts = (over: Partial<ExtraRouteFacts> = {}): ExtraRouteFacts => ({
@@ -179,12 +183,42 @@ describe("the hand-back line and the blocker key", () => {
     expect(note).toContain("do not ask the owner to send it");
   });
 
-  test("one key per watch, place and text", () => {
-    const a = extraBlockerKey(3, { channel: "C0TEAM00002" }, REVIEW);
-    expect(a).toBe(extraBlockerKey(3, { channel: "C0TEAM00002" }, ` ${REVIEW} `));
-    expect(a).not.toBe(extraBlockerKey(3, { channel: "C0TEAM00002", threadTs: TS }, REVIEW));
-    expect(a).not.toBe(extraBlockerKey(4, { channel: "C0TEAM00002" }, REVIEW));
-    expect(a).not.toBe(extraBlockerKey(3, { channel: "C0TEAM00002" }, `${REVIEW}!`));
+  test("one key per watch thread and place: never the watch id or the text (bug #114)", () => {
+    const src = { channelId: "C0DEV00001", threadTs: TS };
+    const a = extraBlockerKey(src, { channel: "C0TEAM00002" });
+    expect(a).toBe(`write-target:C0DEV00001:${TS}:C0TEAM00002:top`);
+    expect(a).toBe(extraBlockerKey({ ...src }, { channel: "C0TEAM00002" }));
+    expect(a).not.toBe(extraBlockerKey(src, { channel: "C0TEAM00002", threadTs: TS }));
+    expect(a).not.toBe(extraBlockerKey(src, { channel: "C0TEAM00003" }));
+    expect(a).not.toBe(extraBlockerKey({ channelId: "C0DEV00001", threadTs: "1787122692.000001" }, { channel: "C0TEAM00002" }));
+    expect(extraBlockerKey({ channelId: "C0DEV00001", threadTs: "" }, { channel: "C0TEAM00002" })).toBe("write-target:C0DEV00001:top:C0TEAM00002:top");
+    expect(extraBlockerKey(src, { channel: "C0TEAM00002", threadTs: TS }).length).toBeLessThanOrEqual(80);
+  });
+
+  test("an earlier ask: a Reject stands 7 days, a waiting ask and a posted Approve one day", () => {
+    const now = 100 * DAY;
+    const row = (state: PriorExtraAsk["state"], at: number, decidedAt = at): PriorExtraAsk => ({ id: 1, state, createdAt: at, decidedAt });
+    // As the coordinator reads it: the newest rejected row and the newest row of any state.
+    const latest = (r: PriorExtraAsk) => priorExtraAsk(r.state === "rejected" ? r : undefined, r, now);
+    expect(priorExtraAsk(undefined, undefined, now)).toBe("ask");
+    expect(latest(row("rejected", now - 6 * DAY))).toBe("refused");
+    expect(latest(row("rejected", now - WRITE_TARGET_REFUSAL_MS))).toBe("ask");
+    expect(latest(row("pending", now - DAY))).toBe("pending");
+    expect(latest(row("pending", now - DAY - 1))).toBe("ask");
+    expect(latest(row("approved", now - DAY + 1))).toBe("approved");
+    expect(latest(row("approved", now - DAY))).toBe("ask");
+    // A late Approve posted nothing and told the thread to ask again.
+    expect(latest(row("approved", now - 3 * DAY, now - 60_000))).toBe("ask");
+    expect(latest(row("fixed", now))).toBe("ask");
+    // A Reject followed by newer asks still refuses: the newest row is not the only one read.
+    expect(priorExtraAsk(row("rejected", now - 2 * DAY), row("pending", now - 2 * DAY + 1), now)).toBe("refused");
+  });
+
+  test("a key too long for the cap is hashed, never cut", () => {
+    const long = "C0VERYLONGCHANNELID000001";
+    const a = extraBlockerKey({ channelId: long, threadTs: TS }, { channel: long, threadTs: TS });
     expect(a.length).toBeLessThanOrEqual(80);
+    expect(a).toMatch(/^write-target:h:[0-9a-f]{32}$/);
+    expect(a).not.toBe(extraBlockerKey({ channelId: long, threadTs: TS }, { channel: long, threadTs: "1787122692.303398" }));
   });
 });

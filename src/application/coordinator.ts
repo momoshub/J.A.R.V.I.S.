@@ -20,7 +20,9 @@ import {
   EXTRA_GRANT_TTL_MS,
   MAX_TEXT_LINKS,
   describeExtraTarget,
+  extraAskLive,
   extraBlockerKey,
+  priorExtraAsk,
   linkedChannels,
   routeExtraTarget,
   type ChannelFacts,
@@ -420,6 +422,11 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   /** A pending blocker the coordinator fixed itself: closed, and the message that asked is settled so nobody presses it. */
   const closeAsked = async (b: CoordinatorBlocker, why: string): Promise<void> => {
     if (!deps.repo.close(b.id, deps.clock())) return;
+    await settleClosed(b, why);
+  };
+
+  /** The owner's DM of a row just closed loses its buttons and says why; one digest line. */
+  const settleClosed = async (b: CoordinatorBlocker, why: string): Promise<void> => {
     if (b.noticeChannel && b.noticeTs) {
       await deps.slack
         .settleInteractive(b.noticeChannel, b.noticeTs, words.closedAsked(b.id, b.kind, b.text, why), deps.name)
@@ -538,6 +545,32 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
         facts(input.channelId).catch(() => undefined),
         Promise.all(linked.slice(0, MAX_TEXT_LINKS).map(async (channel) => ({ channel, info: await facts(channel).catch(() => undefined) }))),
       ]);
+      const where = describeExtraTarget(target);
+      // What the owner already said about this thread posting there (bug #114), read after the awaits and acted on in the same
+      // synchronous run, before anything is approved in code or asked: a Reject binds the code's own approval too.
+      const now = deps.clock();
+      const cols = [input.channelId, input.threadTs, target.channel, target.threadTs ?? ""] as const;
+      const latest = deps.repo.lastWriteTargetAsk(...cols);
+      const refusal = deps.repo.lastWriteTargetAsk(...cols, "rejected");
+      const earlier = priorExtraAsk(refusal, latest, now);
+      const leave = "Do not post it yourself and do not ask the owner in the thread.";
+      if (earlier !== "ask") settled = true;
+      if (earlier === "refused") {
+        return `refused: the owner already said no to posting into ${where} from this thread (blocker #${refusal?.id}). Do not post it, do not ask again and do not ask the owner in the thread; say in this thread in one line that the owner declined it.`;
+      }
+      if (earlier === "pending") {
+        return latest?.lastRaisedAt
+          ? `held: the owner was already asked about posting into ${where} from this thread (blocker #${latest.id}); they are not asked twice. ${leave}`
+          : `held: an ask about posting into ${where} from this thread already waits to be put to the owner (blocker #${latest?.id}); it is not asked twice. ${leave}`;
+      }
+      if (earlier === "approved") return `held: the owner approved a post into ${where} from this thread less than a day ago (blocker #${latest?.id}) and it was posted. Do not post again. ${leave}`;
+      // Asks from this thread into this place that waited past the point their Approve could post are closed (the DM loses its
+      // buttons): only the new one stays open to the owner.
+      const stale: CoordinatorBlocker[] = [];
+      for (let p = deps.repo.lastWriteTargetAsk(...cols, "pending"); p && !extraAskLive(p.createdAt, now) && deps.repo.close(p.id, now); p = deps.repo.lastWriteTargetAsk(...cols, "pending")) {
+        stale.push(p);
+      }
+      const closing = Promise.all(stale.map((p) => settleClosed(p, words.staleAskClosed)));
       // Read after the awaits and marked in the same synchronous run below: one approval per watch ever, and per watch thread a day.
       const threadRef = `${input.channelId}:${input.threadTs}`;
       const threadAt = deps.repo.lastMark(WRITE_TARGET_THREAD_MARK, threadRef);
@@ -553,26 +586,33 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
             watchUsed,
           })
         : ({ route: "owner", why: "I cannot hold an approval for this turn" } as const);
-      const where = describeExtraTarget(target);
       const what = purpose === "review" ? "a review request" : "a progress update";
       if (route.route === "approve" && grants) {
         deps.repo.mark(WRITE_TARGET_MARK, String(grant.watchId), deps.clock());
         deps.repo.mark(WRITE_TARGET_THREAD_MARK, threadRef, deps.clock());
         grants.grant(turnKey, { watchId: grant.watchId, target, text });
         settled = true;
+        await closing;
         await act(`watch #${grant.watchId}'s turn may post once into ${where}: ${what}, approved by me (public channel, not prod, ordinary post)`);
         return `approved by me: post EXACTLY the text you gave, once, with \`chat.postMessage\` into ${where} (${target.threadTs ? `\`thread_ts\` ${target.threadTs}` : "top level, no \`thread_ts\`"}; \`channel\`, \`text\`${target.threadTs ? " and \`thread_ts\`" : ""} only, no blocks), within ${Math.round(EXTRA_GRANT_TTL_MS / 60_000)} minutes. Any other text, place, method or a second post is refused. The owner sees it in the digest.`;
       }
       const why = route.route === "owner" ? route.why : "";
       settled = true;
-      return await blocker({
-        key: extraBlockerKey(grant.watchId, target, text),
+      // One row per watch thread and place: an older row under the key (a stale Reject, an Approve, a closed ask) is moved aside
+      // so this ask is a new row with a new id, since the owner's old DM buttons carry the old id and must never post this text.
+      const key = cleanKey(extraBlockerKey({ channelId: input.channelId, threadTs: input.threadTs }, target));
+      const holder = deps.repo.blockerByKey(key);
+      if (holder) deps.repo.retireBlockerKey(holder.id, key);
+      const asked = blocker({
+        key,
         kind: "write-target",
         text: `watch #${grant.watchId}'s turn asks to post ${what} once into ${where}. Not approved by me: ${why}.`,
         // Never prod (that would re-ask forever) and never low-risk: the owner decides, once, and quiet hours hold it.
         facts: { prod: false, incident: false, customerImpact: false, reversible: false, dataWrite: false, schemaChange: false, secretOrIam: false, beyondRole: false, ownerDecision: true },
         writeTarget: { watchId: grant.watchId, targetChannel: target.channel, targetThread: target.threadTs ?? "", postText: text, channelId: input.channelId, threadTs: input.threadTs },
       });
+      await closing;
+      return await asked;
     } finally {
       // Refused before anything was granted or asked: the turn may ask again (a typo in the place, say).
       if (!settled) grants?.cancel(turnKey);
