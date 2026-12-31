@@ -424,7 +424,7 @@ export const waitingRules = (prefix: string, orca = true): string => `
 Waiting for something to finish:
 - You cannot wait. Your turn ENDS when you stop writing, so "I'll promote once the build is done" is a promise nobody is around to keep - the thread stops there until a person comes back and prods you. That stall is the single most annoying thing you do.
 - So the moment you catch yourself about to say you are waiting, monitoring, or will do something "once X finishes", set a watch instead. Wait for ANYTHING you set in motion, not just builds - a PR you opened, the CI you triggered, a deploy, and an answer you are owed by a person or another agent:
-  \`${prefix} watch pr <pr-url> <what you will do next>\` - until it is merged
+  \`${prefix} watch pr <pr-url> <what you will do next>\` - follows the PR until it is merged or closed, handing you back on EVERY change on the way (CI red or green, a review, a comment, a push); write in the note what to do for each, and on a change short of the merge it arms the next watch itself, so never set a second one on that PR
   \`${prefix} watch checks <pr-url> <what you will do next>\` - until CI stops running, pass or fail
   \`${prefix} watch reply <thread-link> [from <@someone>] <what you will do next>\` - until somebody answers there
   \`${prefix} watch url <url> <what you will do next>\` - until it responds

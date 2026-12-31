@@ -22,6 +22,7 @@ import { parseWorkerReportLine, REPORT_LINE_PREFIX, reportSummary } from "./work
 import { estimateArgs, estimateDeadlineMs, initialEstimate, parseEstimate, respawnsOf, successorDirective } from "./estimateWatch.ts";
 import { parseWorkerUsageLine, usageSummary } from "./workerUsage.ts";
 import { firedReviewSince } from "./reviewWatch.ts";
+import { firedPrWatch, PR_SEEN_RE } from "./prWatch.ts";
 
 /** How often a watch may poll at the fastest. Anything tighter is a spin. */
 export const MIN_EVERY_MS = 15_000;
@@ -89,7 +90,9 @@ export const humanDuration = (ms: number): string => {
  * everyone or is broken for everyone rather than being a coin toss per turn.
  *
  * `pr` and `checks` cover the work it CREATED - the PR it opened, the CI it
- * triggered. `reply` covers the answer it is owed by somebody else, whether
+ * triggered. `pr` follows the PR until it is merged or closed and hands back on
+ * every change on the way: a CI result, a review, a comment, a push
+ * (src/domain/prWatch.ts, bug #109). `reply` covers the answer it is owed by somebody else, whether
  * that is a person, another agent, or a build bot posting back. `url` covers
  * a deployment, once there is something to curl. `worker` covers an Orca
  * worker the turn started: it comes back when the worker finishes, dies or
@@ -135,9 +138,11 @@ export type BuiltinOptions = {
   readonly respawns?: number;
   /** `review` only: the command that runs `bin/pr-review-wait.ts` (bun + script path). */
   readonly prReviewWait?: readonly string[];
-  /** `review` only: epoch ms after which a change counts (`--since`, else the arm time). */
+  /** `pr` only: the command that runs `bin/pr-watch-wait.ts` (bun + script path). */
+  readonly prWatchWait?: readonly string[];
+  /** `review` and `pr`: epoch ms after which a change counts (`--since`, else the arm time). */
   readonly since?: number;
-  /** `review` only: the head the last fire already handled (`--seen`). */
+  /** `review`: the head the last fire already handled; `pr`: `<head>:<fingerprint>` of the state it handed back (`--seen`). */
   readonly seen?: string;
 };
 
@@ -195,10 +200,14 @@ export const builtinCheck = (
   opts: BuiltinOptions = {},
 ): { readonly check: string } | { readonly error: string } => {
   if (kind === "pr") {
-    if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(target)) {
-      return { error: "`watch pr` needs a GitHub pull request url" };
-    }
-    return { check: `gh pr view ${shellQuote(target)} --json state -q .state | grep -qx MERGED` };
+    // A tab of the PR (`/files`, `/checks`, an anchor) is the same PR: the helper is handed the PR url itself.
+    const url = /^(https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)(?:\/[\w/-]*)?(?:#[\w-]*)?$/.exec(target)?.[1];
+    if (!url) return { error: "`watch pr` needs a GitHub pull request url" };
+    if (!opts.prWatchWait?.length) return { error: "I have no way to watch a PR here" };
+    // Not the merged-only `gh pr view ... | grep -qx MERGED` it once was: that never fired on red CI or a review (bug #109).
+    const since = Math.floor(opts.since ?? opts.armedAt ?? Date.now());
+    const args = [...opts.prWatchWait, url, `--since=${since}`, ...(opts.seen ? [`--seen=${opts.seen}`] : [])];
+    return { check: args.map(shellQuote).join(" ") };
   }
   if (kind === "checks") {
     if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/.test(target)) {
@@ -253,7 +262,7 @@ export const withAfterTs = (check: string, afterTs: string): string => {
 /**
  * One job, whatever a re-arm moved on (bug #105): the check with its volatile arguments taken out, so two arms of the same job in
  * one thread can be told to be one. Only the helpers this file builds have volatile arguments, and only a check that STARTS with
- * one of them is normalised: `watch worker` (`--est*`, `--past-wait`, `--respawns`), `watch review` (`--since`, `--seen`) and
+ * one of them is normalised: `watch worker` (`--est*`, `--past-wait`, `--respawns`), `watch review` and `watch pr` (`--since`, `--seen`) and
  * `watch reply` (its after-ts; the thread and `--from` stay). Any other check, a raw `-- <shell>` one included, is its own key
  * verbatim, so a hand-written `--since` is never stripped. A plain timer (no check) has no key: two reminders are two jobs. A
  * duplicate written differently (other quoting, a trailing `/`) is not caught; that only keeps the old behaviour.
@@ -269,8 +278,9 @@ const QUOTED = /'(?:[^']|'\\'')*'/g;
 const VOLATILE = {
   worker: /^'--(?:est(?:-[\w]+)?|past-wait|respawns)(?:=[^']*)?'$/,
   review: /^'--(?:since|seen)(?:=[^']*)?'$/,
+  pr: /^'--(?:since|seen)(?:=[^']*)?'$/,
 } as const;
-type Helper = { readonly kind: "worker" | "review"; readonly tokens: readonly string[] } | { readonly kind: "reply" };
+type Helper = { readonly kind: "worker" | "review" | "pr"; readonly tokens: readonly string[] } | { readonly kind: "reply" };
 
 /** Which of this file's helpers a check runs, read off how {@link builtinCheck} writes them; undefined for anything else. */
 const helperOf = (check: string): Helper | undefined => {
@@ -281,6 +291,7 @@ const helperOf = (check: string): Helper | undefined => {
     const name = script.split("/").at(-1);
     if (name === "orca-worker-wait.ts") return { kind: "worker", tokens };
     if (name === "pr-review-wait.ts") return { kind: "review", tokens };
+    if (name === "pr-watch-wait.ts") return { kind: "pr", tokens };
   }
   // `<script> 'channel' 'thread' 'after' ['from' ['bot']]`: the script path bare, then quoted words only.
   const [script, ...rest] = tokens;
@@ -307,9 +318,19 @@ const maxNum = (a: string | undefined, b: string | undefined): string | undefine
 };
 
 /**
+ * A `watch pr` check moved on to the state a fire handed back (`--since`, `--seen`): the follow-up the watcher arms. Undefined
+ * for any other check, so nothing but the pr helper is ever rewritten.
+ */
+export const withPrState = (check: string, since: number, seen: string): string | undefined => {
+  const h = helperOf(check);
+  if (h?.kind !== "pr" || !PR_SEEN_RE.test(seen) || !Number.isInteger(since) || since <= 0) return undefined;
+  return setFlag(setFlag(h.tokens, "since", String(since)), "seen", seen).join(" ");
+};
+
+/**
  * The check a merged duplicate keeps (bug #105): the newer arm's, which carries the freshest estimate state, but never a step back
  * from what the waiting copy already knew - the higher `--respawns` (the job's respawn cap is not reset by a re-arm), the later
- * `--since`, the `--seen` head when the newer arm names none, and the later after-ts of a reply watch. Anything that is not one of
+ * review `--since` (a pr watch keeps the earlier one, see below), the `--seen` head when the newer arm names none, and the later after-ts of a reply watch. Anything that is not one of
  * the helpers is returned as the newer arm wrote it (the two are equal: they share a key).
  */
 export const mergeJobCheck = (waiting: string, next: string): string => {
@@ -324,6 +345,17 @@ export const mergeJobCheck = (waiting: string, next: string): string => {
   if (h.kind === "worker") {
     const respawns = maxNum(flagOf(old, "respawns"), flagOf(tokens, "respawns"));
     if (respawns !== undefined && flagOf(tokens, "respawns") !== respawns) tokens = setFlag(tokens, "respawns", respawns);
+  } else if (h.kind === "pr") {
+    // The EARLIER `--since` wins, the opposite of a review watch: the follow-up the watcher armed carries GitHub's own newest event
+    // time, and a turn that arms `watch pr` again without `--since` (its arm time) folded into it must not skip what landed in
+    // between. Its `--seen` goes with it (else the other one's): a state already handed back still does not fire twice.
+    const oldSince = Number(flagOf(old, "since") ?? 0);
+    const newSince = Number(flagOf(tokens, "since") ?? 0);
+    const oldSeen = flagOf(old, "seen");
+    const newSeen = flagOf(tokens, "seen");
+    if (oldSince > 0 && (newSince === 0 || oldSince < newSince)) tokens = setFlag(tokens, "since", String(oldSince));
+    const seen = oldSince > 0 && oldSince <= newSince ? (oldSeen ?? newSeen) : (newSeen ?? oldSeen);
+    if (seen && seen !== newSeen) tokens = setFlag(tokens, "seen", seen);
   } else {
     const since = maxNum(flagOf(old, "since"), flagOf(tokens, "since"));
     if (since !== undefined && flagOf(tokens, "since") !== since) tokens = setFlag(tokens, "since", since);
@@ -392,9 +424,9 @@ export type WatchArgs =
       readonly estimateMs?: number;
       /** `worker` with `--est`: `--respawns <n>`, successors this job already had (a successor's watch carries it on). */
       readonly respawns?: number;
-      /** `review` only: `--since <ms>`, the newest event the last fire acted on; only later changes count. */
+      /** `review` and `pr`: `--since <ms>`, the newest event the last fire acted on; only later changes count. */
       readonly since?: number;
-      /** `review` only: `--seen <sha>`, the head the last fire handled (no second re-request on it). */
+      /** `review`: `--seen <sha>`, the head the last fire handled (no second re-request on it); `pr`: `--seen <head>:<fingerprint>`. */
       readonly seen?: string;
       /** Each `--to <thread-link|#channel>`, as typed: where the fired turn may write (owner's turn only; the command resolves them). */
       readonly to?: readonly string[];
@@ -487,10 +519,16 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
       i++;
       continue;
     }
-    if (kind === "review" && w === "--since") {
+    if ((kind === "review" || kind === "pr") && w === "--since") {
       const ms = /^(\d{12,14})$/.exec(words[++i] ?? "")?.[1];
-      if (!ms) return { ok: false, error: "`--since` needs the epoch ms a fired review watch printed (`pr review since=...`)" };
+      if (!ms) return { ok: false, error: `\`--since\` needs the epoch ms a fired ${kind} watch printed (\`${kind === "pr" ? "pr watch" : "pr review"} since=...\`)` };
       since = Number(ms);
+      continue;
+    }
+    if (kind === "pr" && w === "--seen") {
+      const v = words[++i] ?? "";
+      if (!PR_SEEN_RE.test(v)) return { ok: false, error: "`--seen` needs the `<head>:<fingerprint>` a fired pr watch printed (`seen=...`)" };
+      seen = v;
       continue;
     }
     if (kind === "review" && w === "--seen") {
@@ -878,7 +916,7 @@ const blockedLead = (tasks: readonly string[]): string =>
  * by then. The escape hatch is kept deliberately narrow: name the obstacle, do
  * not ask for permission you were already given.
  */
-export const readyMessage = (note: string, waited: number, output?: string): string => {
+export const readyMessage = (note: string, waited: number, output?: string, followId?: number): string => {
   const usage = parseWorkerUsageLine(output ?? "");
   // The usage line is JSON for the watcher to store; the turn gets it as a sentence.
   const report = parseWorkerReportLine(output ?? "", (output ?? "").match(WORKER_LINE)?.[1]);
@@ -889,16 +927,19 @@ export const readyMessage = (note: string, waited: number, output?: string): str
   const tail = lines.slice(-3).join("\n").slice(0, 400);
   const worker = workerLead(output ?? "", waited);
   const reviewSince = firedReviewSince(output ?? "");
+  const pr = worker ? undefined : prLead(output ?? "", waited, followId);
   const blocked = worker ? [] : blockedTasks(output ?? "");
   return [
     blocked.length ? blockedLead(blocked) : "",
     worker?.lead ??
+      pr?.lead ??
       `The thing you were waiting for is ready (after ${humanDuration(waited)}, counted from when THIS watch was set - it says nothing about how long any job or run started since has been going; read that job's own status before you quote a time for it). Carry on with exactly this, and do not start it over:`,
     note,
     "",
-    worker?.waiting
+    pr?.after ??
+    (worker?.waiting
       ? "Unblock it or finish its job yourself, now, when you can answer it from what you know or can look up; only when the question is genuinely a person's to answer, ask them here in one line. Do not do the planned part above until the worker has finished."
-      : "Do it yourself, now, with the commands and tools you already have. This was agreed before the wait - you are finishing a job, not proposing one, so do not ask whether to go ahead and do not hand the steps back for someone else to type. If something genuinely stops you, say in one line what you tried and what blocked it.",
+      : "Do it yourself, now, with the commands and tools you already have. This was agreed before the wait - you are finishing a job, not proposing one, so do not ask whether to go ahead and do not hand the steps back for someone else to type. If something genuinely stops you, say in one line what you tried and what blocked it."),
     worker && !worker.waiting ? `\n${RELAY_RULES}` : "",
     // A waiting worker's question for a person is the one thing that must not be cut to NO_REPLY.
     worker?.waiting ? "" : `\n${QUIET_RULES}`,
@@ -919,6 +960,45 @@ export const readyMessage = (note: string, waited: number, output?: string): str
     .join("\n")
     .trim();
 };
+
+/**
+ * The hand-back of a fired `watch pr`, replacing the "it is ready, do it now" text: what changed, and - unless it was merged -
+ * that the PR is NOT done, so a step the job planned for after the merge (promote, deploy, back-merge) must not run on it. A
+ * `watch merged ... then promote` set before bug #109 now fires on CI and reviews too, and "ready, do it yourself" would have
+ * pushed that turn to promote an open PR. The watcher has already armed the follow-up (`followId`): no second one.
+ */
+const prLead = (output: string, waited: number, followId?: number): { readonly lead: string; readonly after: string } | undefined => {
+  const fired = firedPrWatch(output);
+  if (!fired) return undefined;
+  const what = /^pr watch \S+ changed: (.*)$/m.exec(output)?.[1] ?? "it changed";
+  const now = /^pr watch now: (.*)$/m.exec(output)?.[1];
+  const head = `The PR you are watching changed after ${humanDuration(waited)}: ${what}.${now ? ` Where it stands now: ${now}.` : ""}`;
+  if ("ended" in fired && fired.ended === "merged") {
+    return {
+      lead: `${head} It is MERGED, so this watch is done and nothing follows it. Carry on with exactly this, and do not start it over:`,
+      after: "Do it yourself, now, with the commands and tools you already have: it was agreed before the wait. If something genuinely stops you, say in one line what you tried and what blocked it.",
+    };
+  }
+  if ("ended" in fired) {
+    return {
+      lead: `${head} It was CLOSED WITHOUT A MERGE, so this watch is done and nothing follows it. What the watch was for:`,
+      after: "Do NOT run anything the job planned for after a merge (promote, deploy, back-merge, close the ticket): it never merged. Say in one line that it was closed, by whom if you can see it, and ask what to do instead.",
+    };
+  }
+  const follow =
+    followId !== undefined
+      ? `I already armed the follow-up as watch #${followId} (same job, same deadline): do NOT set another \`watch pr\` on this PR; \`watch cancel ${followId}\` once the job is finished.`
+      : "No follow-up was armed: if the job is not finished, set `watch pr <pr-url> ...` again.";
+  return {
+    lead: `${head} The PR is STILL OPEN: this is a change on the way, not the end. ${follow} What the watch is for:`,
+    after:
+      "Do only what that job says for THIS kind of change: a red CI is news to relay now (read the failing log first; fix or rerun only if the job says so), a review or a comment is news to relay now (fix only if the job says so), a push or a green CI usually needs one short line or nothing. Never run a step the job planned for after the merge (promote, deploy, back-merge) while the PR is open, and never merge it unless the job says to and its own gate allows.",
+  };
+};
+
+/** Why a watch gave up at its deadline, by kind: a `watch pr` is not "ready" or not, it follows the PR. */
+export const expiryReason = (check: string): string =>
+  helperOf(check)?.kind === "pr" ? "the PR was not merged or closed, and nothing else changed on it since the last hand-back" : "it never became ready";
 
 /** Whether a watch was set for the longest a watch may last, so its expiry is the end of the line. */
 export const hitMaxCap = (w: { readonly createdAt: number; readonly deadlineAt: number }): boolean =>

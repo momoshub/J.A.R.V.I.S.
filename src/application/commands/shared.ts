@@ -99,6 +99,8 @@ export type CommandDeps = {
   orcaWorkerWait?: readonly string[];
   /** The command that runs `bin/pr-review-wait.ts` (bun + script), for `watch review`. */
   prReviewWait?: readonly string[];
+  /** The command that runs `bin/pr-watch-wait.ts` (bun + script), for `watch pr`. */
+  prWatchWait?: readonly string[];
   /** Scoped GitHub App tickets for Orca workers, for `worker-ticket`. */
   workerTickets?: WorkerTickets;
   /** `MERGE_GATE_ROLE_TICKETS`: `worker-ticket` may mint a verdict role (`role:reviewer|verifier`). Absent = off. */

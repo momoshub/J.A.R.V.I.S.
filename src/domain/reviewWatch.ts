@@ -19,7 +19,7 @@
  */
 
 /** `app/x` (how `gh pr view` names an App) and `x[bot]` (how the API does) are one login; same rule as `loginKey` in coordinator.ts, kept here so watch.ts does not import the coordinator. */
-const loginKey = (login: string): string => login.trim().toLowerCase().replace(/^app\//, "").replace(/\[bot\]$/, "");
+export const loginKey = (login: string): string => login.trim().toLowerCase().replace(/^app\//, "").replace(/\[bot\]$/, "");
 
 export type ReviewRecord = { readonly login: string; readonly state: string; readonly submittedAt: number; readonly commit: string };
 

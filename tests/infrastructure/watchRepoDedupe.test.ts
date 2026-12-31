@@ -13,6 +13,7 @@ const PR_CHECK = "gh pr view 'https://github.com/acme/widgets/pull/2180' --json 
 const q = (args: string[]) => args.map((a) => `'${a}'`).join(" ");
 const worker = (extra: string[] = []) => q(["bun", "/srv/bot/bin/orca-worker-wait.ts", "ctx_abc123", ...extra]);
 const review = (extra: string[] = []) => q(["bun", "/srv/bot/bin/pr-review-wait.ts", "https://github.com/acme/widgets/pull/1", ...extra]);
+const prw = (extra: string[] = []) => q(["bun", "/srv/bot/bin/pr-watch-wait.ts", "https://github.com/acme/widgets/pull/1", ...extra]);
 const reply = (after: string, from = "U1") => `/srv/bot/bin/slack-wait.sh 'C1' '1700000000.000100' '${after}' '${from}' 'UBOT'`;
 const base: NewWatch = { channelId: "D1", threadTs: "1700000000.000100", slackUserId: OWNER, note: "report the merge", check: PR_CHECK, everyMs: 60_000, deadlineAt: T0 + 3_600_000, createdAt: T0 };
 const repo = () => createWatchRepo(openDatabase(":memory:"));
@@ -25,6 +26,8 @@ describe("watchJobKey: one job, whatever its re-arm-volatile arguments", () => {
   });
   test("a review watch's --since/--seen and a reply watch's after-ts are not part of the job; the reply's --from is", () => {
     expect(watchJobKey(review(["--since=1", "--seen=abc"]))).toBe(watchJobKey(review(["--since=2"])));
+    expect(watchJobKey(prw(["--since=1", "--seen=abc1234:0123456789ab"]))).toBe(watchJobKey(prw(["--since=2"])));
+    expect(watchJobKey(prw())).not.toBe(watchJobKey(review()));
     expect(watchJobKey(reply("1700000001.000000"))).toBe(watchJobKey(reply("1700000500.000000")));
     expect(watchJobKey(reply("1"))).not.toBe(watchJobKey(reply("1", "U2")));
   });
@@ -47,6 +50,13 @@ describe("mergeJobCheck: the newer arm's check, never a step back", () => {
     expect(merged).toContain("'--since=50'");
     expect(merged).toContain("'--seen=abc'");
     expect(mergeJobCheck(review(["--seen=abc"]), review(["--seen=def"]))).toContain("'--seen=def'");
+  });
+  test("a pr watch keeps the EARLIER --since with its --seen, so a re-arm never skips what landed in between (bug #109)", () => {
+    const followUp = prw(["--since=500", "--seen=abc1234:0123456789ab:1"]);
+    expect(mergeJobCheck(followUp, prw(["--since=900"]))).toBe(prw(["--since=500", "--seen=abc1234:0123456789ab:1"]));
+    expect(mergeJobCheck(prw(["--since=900"]), followUp)).toBe(followUp);
+    expect(mergeJobCheck(prw(["--since=900", "--seen=def5678:ba9876543210"]), followUp)).toBe(followUp);
+    expect(mergeJobCheck(prw(["--since=300", "--seen=def5678:ba9876543210"]), followUp)).toBe(prw(["--since=300", "--seen=def5678:ba9876543210"]));
   });
   test("a reply keeps the later after-ts", () => {
     expect(mergeJobCheck(reply("1700000500.000000"), reply("1700000001.000000"))).toBe(reply("1700000500.000000"));

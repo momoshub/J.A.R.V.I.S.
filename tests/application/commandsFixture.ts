@@ -124,6 +124,7 @@ export const build = (thread: SlackMessage[] = [threadMsg("hi there")]): Command
     ownerSlackId: OWNER,
     slack: fakeSlack(slackCalls, thread),
     draft: async () => "an AI-drafted reply",
+    prWatchWait: ["/b/bun", "/x/pr-watch-wait.ts"],
   };
   // The adapter is read per call, so a test that sets `adapterStore` after `build` is honoured.
   deps.learningApproval = {

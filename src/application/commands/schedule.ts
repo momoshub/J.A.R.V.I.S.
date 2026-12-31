@@ -290,6 +290,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           from: parsed.from,
           orcaWorkerWait: deps.orcaWorkerWait,
           prReviewWait: deps.prReviewWait,
+          prWatchWait: deps.prWatchWait,
           since: parsed.since,
           seen: parsed.seen,
           pastWait: parsed.pastWait,
@@ -439,7 +440,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         foldLine;
       const what =
         parsed.kind === "pr"
-          ? `${parsed.target} to be merged`
+          ? `${parsed.target} to change (a CI result, red or green, a review, a comment, a push), following it until it is merged or closed`
           : parsed.kind === "checks"
             ? `CI on ${parsed.target}`
             : parsed.kind === "reply"

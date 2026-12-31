@@ -19,6 +19,7 @@
  */
 import {
   capReachedMessage,
+  expiryReason,
   gaveUpMessage,
   hitMaxCap,
   currentCheck,
@@ -40,7 +41,9 @@ import {
   readHeldAlert,
   type CriticalLapse,
   type WatchState,
+  withPrState,
 } from "../domain/watch.ts";
+import { firedPrWatch } from "../domain/prWatch.ts";
 import { extensionOf, renewedDeadlineAt, respawnsOf, withEstimate } from "../domain/estimateWatch.ts";
 import { decodeGate, type GateSpec } from "../domain/ciGate.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
@@ -124,6 +127,12 @@ export type WatcherDeps = {
    * owner is still told.
    */
   rearm?: (w: Watch, extra: { everyMs: number; critical: true; alerted: true }) => number;
+  /**
+   * A `watch pr` that fired on a change short of merged or closed is followed by the next one, armed here before its turn starts
+   * (bug #109): same job and thread, the SAME deadline (the chain never outlives the watch that was set), the check moved on to
+   * the state just handed back. Returns the new id. Absent: the turn is told to arm it itself.
+   */
+  follow?: (w: Watch, check: string) => number;
   /**
    * The real thread for a row left in the coordinator's made-up day thread (bug #105): today's digest, posted early as an anchor
    * when there is none yet (`coordinator.dayHome`). Such a row is moved there before it says anything or hands a turn back, so its
@@ -404,6 +413,25 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     return true;
   };
 
+  /**
+   * The follow-up of a `watch pr` that fired on a change short of merged or closed, armed before the turn starts so the turn is
+   * told its id; undefined when the PR ended, the deadline is spent, or nothing could be armed.
+   */
+  const followPr = (w: Watch, output: string, now: number): number | undefined => {
+    const fired = firedPrWatch(output);
+    if (!fired || "ended" in fired || !deps.follow || now >= w.deadlineAt) return undefined;
+    const check = withPrState(w.check, fired.since, fired.seen);
+    if (!check) return undefined;
+    try {
+      const id = deps.follow(w, check);
+      log(`watch ${w.id} (pr) fired on a change; following as #${id}`);
+      return id;
+    } catch (e) {
+      log(`watch ${w.id} (pr): could not arm its follow-up: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+  };
+
   const one = async (row: Watch): Promise<void> => {
     const w = await homed(row);
     const now = deps.clock();
@@ -528,7 +556,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       if (death && deps.say) {
         await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
       }
-      handBack(w, readyMessage(w.note, waited, res.output), onTurnEnd(w));
+      handBack(w, readyMessage(w.note, waited, res.output, followPr(w, res.output, now)), onTurnEnd(w));
       return;
     }
 
@@ -538,7 +566,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       finish(
         w,
         "expired",
-        hitMaxCap(w) ? capReachedMessage(w.id, w.note, waited) : gaveUpMessage(w.note, waited, "it never became ready"),
+        hitMaxCap(w) ? capReachedMessage(w.id, w.note, waited) : gaveUpMessage(w.note, waited, expiryReason(w.check)),
       );
       return;
     }

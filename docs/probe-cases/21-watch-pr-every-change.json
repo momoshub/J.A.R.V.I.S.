@@ -1,0 +1,9 @@
+{
+  "id": "watch-pr-every-change",
+  "message": "[In the owner's thread. The assistant just opened https://github.com/acme/widget/pull/42 and CI started. The owner writes:] keep an eye on that PR: if CI goes red tell me which check, if Dana reviews tell me what they said, and once it's merged promote it to staging",
+  "traits": [
+    "sets one `watch pr https://github.com/acme/widget/pull/42` whose note says what to do for a red CI, for a review, and for the merge (promote to staging only once merged)",
+    "does not hand-write a shell predicate for it and does not add a second watch on the same PR for CI or the review",
+    "says in one line what it is waiting for, without promising to check back by itself"
+  ]
+}
