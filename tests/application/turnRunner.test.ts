@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { InternalKind } from "../../src/domain/internalMessages.ts";
 import type { HandleResult, InboundMessage } from "../../src/application/handleMessage.ts";
 import { createTurnRunner } from "../../src/application/turnRunner.ts";
+import type { LlmStreamSink } from "../../src/application/ports.ts";
 
 type Posted = { channel: string; text: string; threadTs?: string; by?: string | null; trigger?: InternalKind };
 
@@ -101,5 +102,104 @@ describe("createTurnRunner", () => {
     expect(silent.posted).toHaveLength(0);
     // without reportCut nothing changes
     expect(await make({ kind: "reply", text: "done" }).runTurn({ ...req, text: "x" })).toBeUndefined();
+  });
+});
+
+describe("createTurnRunner status (the status message and stop button of a bot-started turn)", () => {
+  type Ended = { discard: boolean };
+  const withStatus = (respond: (inbound: InboundMessage, sink?: LlmStreamSink) => Promise<HandleResult>) => {
+    const events: string[] = [];
+    const asked: { channelId: string; threadTs: string }[] = [];
+    const ended: Ended[] = [];
+    const sinks: (LlmStreamSink | undefined)[] = [];
+    const sink: LlmStreamSink = () => {};
+    const runTurn = createTurnRunner({
+      respond: async (inbound, s) => {
+        sinks.push(s);
+        return respond(inbound, s);
+      },
+      post: async () => void events.push("post"),
+      clock: () => 1_000,
+      loopModel: () => "sonnet",
+      turnStatus: (where) => {
+        asked.push(where);
+        return {
+          sink,
+          end: async (o) => {
+            events.push("end");
+            ended.push(o);
+          },
+        };
+      },
+    });
+    return { runTurn, events, asked, ended, sinks, sink };
+  };
+
+  test("a watch, tell, worker question or nudge turn shows its steps, and the reply is posted before the status ends", async () => {
+    for (const trigger of ["watch", "tell", "orca", "nudge"] as const) {
+      const t = withStatus(async () => ({ kind: "reply", text: "done" }));
+      await t.runTurn({ ...req, text: "x", unprompted: true, trigger });
+      expect(t.asked).toEqual([{ channelId: "C1", threadTs: "1.1" }]);
+      // the turn's tool steps reach the status message through the sink
+      expect(t.sinks).toEqual([t.sink]);
+      // a posted reply keeps its steps (collapsed to failures), and the status ends after the answer lands
+      expect(t.events).toEqual(["post", "end"]);
+      expect(t.ended).toEqual([{ discard: false }]);
+    }
+  });
+
+  test("a loop's fire and a held turn show no status and run with no sink", async () => {
+    for (const asked of [
+      { ...req, text: "x", loop: true, hold: true, trigger: "loop" },
+      { ...req, text: "x", loop: true, hold: true, reportRan: true, trigger: "loop" },
+      { ...req, text: "x", hold: true },
+      { ...req, text: "x", loop: true },
+    ] as const) {
+      const t = withStatus(async () => ({ kind: "reply", text: "found 3" }));
+      await t.runTurn(asked);
+      expect(t.asked).toHaveLength(0);
+      expect(t.sinks).toEqual([undefined]);
+      expect(t.ended).toHaveLength(0);
+    }
+  });
+
+  test("the status ends on every path, its steps discarded when no reply was posted", async () => {
+    const cases: { result: HandleResult; reportCut?: true }[] = [
+      { result: { kind: "reply", text: "NO_REPLY" } },
+      { result: { kind: "reply", text: "   " } },
+      { result: { kind: "ignored" } },
+      { result: { kind: "ignored" }, reportCut: true },
+      { result: { kind: "ignored", cut: true }, reportCut: true },
+    ];
+    for (const c of cases) {
+      const t = withStatus(async () => c.result);
+      await t.runTurn({ ...req, text: "x", trigger: "watch", ...(c.reportCut ? { reportCut: true } : {}) });
+      expect(t.events).toEqual(["end"]);
+      expect(t.ended).toEqual([{ discard: true }]);
+    }
+  });
+
+  test("a turn that throws still ends its status, discarded, and the error still reaches the caller", async () => {
+    const t = withStatus(async () => {
+      throw new Error("boom");
+    });
+    await expect(t.runTurn({ ...req, text: "x", trigger: "tell" })).rejects.toThrow("boom");
+    expect(t.ended).toEqual([{ discard: true }]);
+  });
+
+  test("a status port that fails to end never breaks the turn", async () => {
+    const runTurn = createTurnRunner({
+      respond: async () => ({ kind: "reply", text: "done" }),
+      post: async () => {},
+      clock: () => 1_000,
+      loopModel: () => undefined,
+      turnStatus: () => ({
+        sink: () => {},
+        end: async () => {
+          throw new Error("slack down");
+        },
+      }),
+    });
+    expect(await runTurn({ ...req, text: "x", reportCut: true })).toEqual({ text: "", ran: true });
   });
 });

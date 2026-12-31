@@ -4,7 +4,6 @@
  */
 import { createLabelPicker } from "../../domain/thinkingLabels.ts";
 import { respond } from "../../application/respond.ts";
-import { SET_SESSION_STATUS } from "../../domain/agentSession.ts";
 import { commandLineOf } from "../../application/commands.ts";
 import { annotateGroups, annotateMentions, extractGroupIds, extractMentionIds } from "../../domain/mentions.ts";
 import { isTimeout } from "../../domain/threadSession.ts";
@@ -17,7 +16,8 @@ import { footerLine, footerUpdate, signedText, SIGNATURES, withFooter } from "..
 import { isSilenceNote, OWED_ANSWER_STEER, owedAnswerLost } from "../../domain/silence.ts";
 import { closingLogLine, closingReply, type ClosingOutcome } from "../../domain/selfPost.ts";
 import { createSlackStream, STREAM_CHAR_BUDGET, type Streamer } from "./stream.ts";
-import { createStatusMessage, type StatusMessage } from "./statusMessage.ts";
+import type { StatusMessage } from "./statusMessage.ts";
+import { createTurnStatus } from "./turnStatus.ts";
 import { ignoreQuietly, logAndIgnore } from "../../application/ignoredError.ts";
 import { GROUP_NAMES_TTL_MS, fetchDisplayName, fetchGroupHandles, idleSession, mutedAway, type Deps, type Incoming, type SlackAppConfig, type SlackClient } from "./appShared.ts";
 
@@ -102,48 +102,21 @@ export const createHandler =
     // The turn's tool steps: one message of their own in the thread, apart from
     // the answer's stream. Posted when the first step is worth showing, deleted
     // (or collapsed to its failures) when the turn ends.
-    // Set once the status message is up: the session is then `processing` (Slack draws its stop button),
-    // which a turn that only runs tools would otherwise never be, as no stream opens for it.
-    let statusBusy = false;
-    let statusBusyCall: Promise<unknown> | undefined;
-    const status: StatusMessage | undefined =
-      config.streamUpdates && msg.client.chat.postMessage
-        ? createStatusMessage({
-            label: pickLabel,
-            api: {
-              post: async (view) => {
-                const res = (await msg.client.chat.postMessage?.({
-                  channel: msg.channelId,
-                  ...(msg.threadTs ? { thread_ts: msg.threadTs } : {}),
-                  text: view.text,
-                  blocks: view.blocks,
-                })) as { ts?: string } | undefined;
-                if (res?.ts && msg.threadTs && !statusBusy) {
-                  statusBusy = true;
-                  // Best effort: a workspace without the method simply has no button during tool-only phases.
-                  // Awaited in the `finally` before the session is idled, so it can never land after it.
-                  statusBusyCall = msg.client
-                    .apiCall?.(SET_SESSION_STATUS, { channel_id: msg.channelId, thread_ts: msg.threadTs, status: "processing" })
-                    .catch(ignoreQuietly("mark session processing"));
-                }
-                return res?.ts;
-              },
-              update: (ts, view) => msg.client.chat.update({ channel: msg.channelId, ts, text: view.text, blocks: view.blocks }),
-              remove: (ts) => msg.client.chat.delete?.({ channel: msg.channelId, ts }) ?? Promise.resolve(),
-            },
-            ...(deps.statusMessages
-              ? {
-                  store: {
-                    add: (ts: string, at: number) => deps.statusMessages?.add(msg.channelId, ts, at),
-                    remove: (ts: string) => deps.statusMessages?.remove(msg.channelId, ts),
-                  },
-                }
-              : {}),
-            ...(config.statusDeleteDelayMs !== undefined ? { deleteDelayMs: config.statusDeleteDelayMs } : {}),
-            ...(config.statusMinIntervalMs !== undefined ? { minIntervalMs: config.statusMinIntervalMs } : {}),
-            log,
-          })
-        : undefined;
+    // Posting it puts the session in `processing` (Slack draws its stop button), which a turn that only runs tools
+    // would otherwise never be, as no stream opens for it (`turnStatus.ts`, shared with bot-started turns).
+    const turnStatus = config.streamUpdates
+      ? createTurnStatus({
+          client: msg.client,
+          channelId: msg.channelId,
+          ...(msg.threadTs ? { threadTs: msg.threadTs } : {}),
+          label: pickLabel,
+          ...(deps.statusMessages ? { statusMessages: deps.statusMessages } : {}),
+          ...(config.statusDeleteDelayMs !== undefined ? { deleteDelayMs: config.statusDeleteDelayMs } : {}),
+          ...(config.statusMinIntervalMs !== undefined ? { minIntervalMs: config.statusMinIntervalMs } : {}),
+          log,
+        })
+      : undefined;
+    const status: StatusMessage | undefined = turnStatus?.status;
     // The run ticket of this turn, known once it starts: what the turn posted into its thread is keyed by it.
     let runTicketOfTurn: string | undefined;
     const makeStream = () =>
@@ -474,7 +447,9 @@ export const createHandler =
       // The one place the status message ends (`abandon` already discarded it on an ignored turn, and
       // ending twice does nothing): by now it is known whether the reply is kept.
       await status?.end({ discard: discardStatus });
-      await statusBusyCall;
+      // Awaited before the session is idled, so the `processing` call can never land after it.
+      await turnStatus?.settled();
+      const statusBusy = turnStatus?.busy === true;
       // A stream whose first append failed never reported `onOpen`, yet Slack may
       // already have put the session in `processing` (startStream) and keeps the
       // stop button up: `started` covers that, so a broken stream cannot stick the thread.

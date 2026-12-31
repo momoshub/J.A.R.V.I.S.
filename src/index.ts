@@ -56,6 +56,7 @@ import { noTools } from "./domain/toolPolicy.ts";
 import { GATE_TIMEOUT_MS } from "./application/followGate.ts";
 import { createClaudeJsonReader, unknownMcpServers, unlistedLocalMcpServers } from "./infrastructure/llm/mcpConfig.ts";
 import { createTurnRunner } from "./application/turnRunner.ts";
+import { createBotTurnStatus, type TurnStatusClient } from "./infrastructure/slack/turnStatus.ts";
 import type { LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
 import { createCheckValidator, createShellCheck, DRY_RUN_ENV } from "./infrastructure/system/shellCheck.ts";
@@ -807,10 +808,20 @@ const main = async () => {
     // same role checks - a retry that took a shortcut would not be a retry of
     // the thing that failed.
     runTurn: createTurnRunner({
-      respond: (inbound) => respond(deps, inbound),
+      respond: (inbound, sink) => respond(deps, inbound, sink),
       post: (...args) => slackAdmin.post(...args),
       clock,
       loopModel: () => agentModels().loop,
+      // The status message and Slack's stop button for a turn nobody typed (a watch, tell, a worker question, a nudge).
+      turnStatus: createBotTurnStatus({
+        // The same narrow view of the Web API the Slack app hands its handler (`app.ts` casts `app.client` the same way).
+        client: slackWeb as unknown as TurnStatusClient,
+        runs,
+        statusMessages,
+        labels: () => profile().thinkingLabels,
+        streamUpdates: config.slackStreamUpdates,
+        log: activity.line,
+      }),
     }),
     disabledCommands,
     roles,

@@ -1125,6 +1125,11 @@ the session, or use `//bot stop`. Both follow one rule: your own turn, or an adm
 or the owner for someone else's. Anyone else's press is ignored (they get a
 private notice) and the turn keeps going.
 
+A turn the bot starts itself (a watch hand-back, a `tell`, a worker's question, a
+nudge) shows the same status message with its tool steps and the same stop
+button, and its answer is still posted whole when it ends. A loop's fire and a
+held turn show neither.
+
 `//bot stop` ends the turn from a thread without needing a new message: a turn
 going wrong while you have nothing to add.
 It also ends the background agents the thread's turns started outside their

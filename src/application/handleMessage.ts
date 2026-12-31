@@ -394,6 +394,12 @@ export type InboundMessage = {
    * Shown in the reply's footer (domain/messageFooter.ts).
    */
   trigger?: InternalKind;
+  /**
+   * The turn's sink only watches it (a bot-started turn's status message): the run goes through `complete`, whose
+   * answer and failures are what the caller posts, with the sink as its `onEvent`, never through `stream`, which
+   * hands back a stopped or killed run's fragment as if it were the answer.
+   */
+  observeOnly?: true;
 };
 
 /** The message was typed by the person it is from: not started by the bot (`trigger`, `unprompted`), not a followed thread's chatter. */
@@ -822,7 +828,11 @@ const runTurn = async (
       : {}),
   };
   const run = (p: Parameters<typeof deps.llm.complete>[0]) =>
-    sink && deps.llm.stream ? deps.llm.stream(p, sink) : deps.llm.complete(p);
+    sink && inbound.observeOnly
+      ? deps.llm.complete({ ...p, onEvent: sink })
+      : sink && deps.llm.stream
+        ? deps.llm.stream(p, sink)
+        : deps.llm.complete(p);
 
   // Named after the thread, so another thread's session can find this one.
   const name = key ? threadSessionName(key.channelId, key.threadTs) : undefined;
