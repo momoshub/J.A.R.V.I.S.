@@ -87,6 +87,23 @@ import type { SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { targetsNamedIn, type WatchGrant } from "../domain/writeTargets.ts";
 import { contextNotice, contextTokens, overContextLimit, turnCostNote } from "../domain/contextSize.ts";
 import { OPEN_STATUSES } from "../domain/journey.ts";
+import {
+  CARRY_MAX_CHARS,
+  carryBlock,
+  carryNote,
+  escalationRequest,
+  freshContextBlock,
+  mayEscalate,
+  overSessionBudget,
+  refusedEscalationNote,
+  routeFor,
+  ROUTING_OFF,
+  turnKindOf,
+  type ContextMode,
+  type JourneyState,
+  type TurnKind,
+  type TurnRouting,
+} from "../domain/turnRouting.ts";
 import { isRestartCut } from "./runRegistry.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 import { createNameResolver, type NameResolver } from "./nameResolver.ts";
@@ -108,6 +125,8 @@ export type HandleMessageDeps = {
   contextWindow?: number;
   /** Prompt tokens per call past which a reply says the thread is too long; 0 or absent = never. */
   contextWarnTokens?: number;
+  /** Model and context by turn kind, and session rotation past a budget (`domain/turnRouting.ts`); absent = off. */
+  turnRouting?: TurnRouting;
   /** Supplies the editable base prompt + learnings; defaults to the built-in personality. */
   promptContext?: (channelId?: string) => PromptContext;
   /** Learnings repo, for the `learn`/`learnings` commands. */
@@ -397,6 +416,12 @@ export type InboundMessage = {
    * Shown in the reply's footer (domain/messageFooter.ts).
    */
   trigger?: InternalKind;
+  /**
+   * The turn's kind when no `trigger` names it: set only by a bot sender that has no trigger of its own (the
+   * background-cut hand-back sets `background`). Never set from a Slack event. `unprompted` alone does not make a turn
+   * routable: the coordinator's chat and a bug-report approval are unprompted too (`domain/turnRouting.ts`).
+   */
+  turnKind?: TurnKind;
   /**
    * The turn's sink only watches it (a bot-started turn's status message): the run goes through `complete`, whose
    * answer and failures are what the caller posts, with the sink as its `onEvent`, never through `stream`, which
@@ -735,7 +760,19 @@ const runTurn = async (
   if (found && stale && key && !inbound.keepSession) {
     sessions?.drop(key.channelId, key.threadTs, tier);
   }
-  const bound = found && (!stale || inbound.keepSession) ? found : undefined;
+  const resumable = found && (!stale || inbound.keepSession) ? found : undefined;
+  // Turn routing (off by default: then every line below is a no-op). The kind is read off the inbound's fields only.
+  const routing = deps.turnRouting ?? ROUTING_OFF;
+  const turnKind = turnKindOf(inbound);
+  const route = routeFor(routing, turnKind);
+  // A session whose last turn re-read more than the budget per call is replaced by a new one now, at this turn's start,
+  // never during a turn: the new id is claimed on the same thread row below (bind-before-run), so the thread keeps its
+  // link, and the claim resets the size, so a rotated turn that is cut is resumed by the next one, not rotated again.
+  const rotated = !!resumable && !!key && overSessionBudget(routing, resumable.ctxTokens);
+  if (rotated && resumable) {
+    console.log(`[session] ${resumable.sessionId} is ${resumable.ctxTokens ?? 0} tokens per call, over ${routing.sessionBudgetTokens}: a new session for this turn`);
+  }
+  const bound = rotated ? undefined : resumable;
   const cold = () => buildContextWindow(history, window);
   // Names ride in each turn: the speaker and every `<@U…>` in the text as `<@U…:Name>`, the shape the trigger message already has.
   const named = (messages: PromptMessage[]) => nameTurns(names, messages);
@@ -841,12 +878,6 @@ const runTurn = async (
   const name = key ? threadSessionName(key.channelId, key.threadTs) : undefined;
   let sessionId = bound?.sessionId ?? deps.newSessionId?.() ?? crypto.randomUUID();
   let resumed = !!bound;
-  // Bind BEFORE the run, not after. A turn that dies - and a turn that dies is
-  // usually the long, expensive one - would otherwise leave nothing bound, so
-  // the retry starts cold and repeats the same expensive discovery that ran it
-  // out of time in the first place. The CLI writes its session as it goes, so
-  // resuming a killed one picks up everything it had already done.
-  if (key && !bound) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
   // What a resumed session is handed when the thread holds nothing new for it (a hand-back whose text Slack lags on, a
   // stored memory without it): the turn's own text. A resume with an empty prompt is the CLI's deferred-tool path
   // ("No deferred tool marker found in the resumed session", exit 1), which a session that was never deferred cannot take.
@@ -854,31 +885,119 @@ const runTurn = async (
     const text = cleanInboundText(inbound.text);
     return text.trim() ? [{ role: "user", content: text }] : [];
   };
-  const decorated = async (turns: PromptMessage[], fresh: boolean): Promise<PromptMessage[]> => withTurnContext(withBriefs(await named(turns), fresh));
-  let raw: string;
-  try {
-    let turns = bound ? buildContextWindow(unseenTurns(history, bound.lastTs), window) : cold();
-    if (bound && !carriesText(turns)) turns = await ownText();
-    raw = await run({
+  // A fresh or rotated turn's structured state (open journeys, how to read more) rides at the end of its message, before the turn context.
+  const withState = (messages: PromptMessage[], state: string | undefined): PromptMessage[] => {
+    const last = messages[messages.length - 1];
+    if (!state || !last) return messages;
+    return [...messages.slice(0, -1), { ...last, content: `${last.content}${state}` }];
+  };
+  const prefix = deps.commandPrefix ?? "//bot";
+  const threadJourneys = (): JourneyState[] =>
+    (deps.journeys?.list({ statuses: OPEN_STATUSES }) ?? [])
+      .filter((j) => j.channelId === inbound.channelId && j.threadTs === inbound.threadTs)
+      .sort((a, b) => b.id - a.id)
+      .map((j) => ({ id: j.id, title: j.title, status: j.status, now: j.now, next: j.next, prs: j.prs }));
+  const decorated = async (turns: PromptMessage[], fresh: boolean, state?: string): Promise<PromptMessage[]> =>
+    withTurnContext(withState(withBriefs(await named(turns), fresh), state));
+  // The model a routed kind runs on (its fresh run, or its whole turn on a resume route); the turn's own on escalation.
+  const routedPolicy = route.model && policy ? { ...policy, model: route.model } : policy;
+
+  // A fresh turn (routing on, a kind routed `fresh`): a throwaway session, unnamed and never bound to the thread, sees
+  // the thread's last few messages and its open journeys instead of resuming the whole session. Its answer is the
+  // turn's, and the thread's session is left exactly as it was, so the next resumed turn is handed this one as unseen.
+  // It may answer `ESCALATE: <why>` to be re-run on the full session and the turn's own model, but only when it was
+  // seen to the end and made no tool call (`mayEscalate`): a run that already acted would act twice.
+  let freshReply: string | undefined;
+  let escalated = false;
+  if (route.context === "fresh" && inbound.threadTs) {
+    const seen = { observed: false, toolCalls: 0 };
+    const recent = route.recent ?? routing.freshRecent;
+    const state = `${freshContextBlock({ journeys: threadJourneys(), mode: "fresh", shown: Math.min(recent, history.length), prefix })}${carryBlock(found?.carry)}`;
+    const answer = await deps.llm.complete({
       ...base,
-      messages: await decorated(turns, !bound),
-      ...(key ? { session: { id: sessionId, resume: resumed, name } } : {}),
+      policy: routedPolicy,
+      bill: { ...base.bill, turnKind, contextMode: "fresh" },
+      messages: await decorated(buildContextWindow(history, recent), true, state),
+      session: { id: deps.newSessionId?.() ?? crypto.randomUUID(), resume: false },
+      onEvent: (e) => {
+        if (e.type === "tool") seen.toolCalls += 1;
+        if (e.type === "usage") seen.observed = true;
+        if (sink && inbound.observeOnly) sink(e);
+      },
+      onBashCommand: (command) => {
+        seen.toolCalls += 1;
+        base.onBashCommand?.(command);
+      },
     });
-  } catch (err) {
-    // The same refusal from a prompt that looked non-empty to us: resume plainly, with the turn's own text.
-    const plain = bound && isEmptyResume(err) ? await ownText() : [];
-    if (bound && plain.length > 0) {
-      console.log(`[session] ${sessionId} refused a bare resume, resuming it with the turn's text: ${err instanceof Error ? err.message : String(err)}`);
-      raw = await run({ ...base, messages: await decorated(plain, false), session: { id: sessionId, resume: true, name } });
+    // What it was shown is not what the thread's session has seen: those briefs stay unread for it.
+    handedBriefs = [];
+    if (isRestartCut(signal)) return { kind: "ignored", cut: true };
+    const ask = escalationRequest(answer);
+    if (ask === undefined) {
+      freshReply = answer;
+    } else if (mayEscalate(seen)) {
+      escalated = true;
+      usage = undefined;
+      console.log(`[route] ${turnKind} turn in ${inbound.channelId}/${inbound.threadTs} escalated to the full session: ${ask || "no reason given"}`);
     } else {
-      // The CLI prunes its own history and a database outlives the machine it was
-      // written on, so a session that will not resume is expected, not an error to
-      // put in front of anyone: start a new one and hand it the thread cold.
-      if (!bound || !isMissingSession(err)) throw err;
-      sessionId = deps.newSessionId?.() ?? crypto.randomUUID();
-      resumed = false;
-      if (key) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
-      raw = await run({ ...base, messages: withTurnContext(withBriefs(await named(cold()), true)), session: { id: sessionId, resume: false, name } });
+      console.log(`[route] ${turnKind} turn in ${inbound.channelId}/${inbound.threadTs} asked to escalate after ${seen.toolCalls} tool call(s)${seen.observed ? "" : " (unobserved)"}: not re-run`);
+      freshReply = refusedEscalationNote(ask);
+    }
+    // The hand-back's text is not in Slack: leave it, and what was answered, for the thread session's next run (`carryNote`).
+    if (freshReply !== undefined && key && found) {
+      sessions?.addCarry(key.channelId, key.threadTs, tier, carryNote({ kind: turnKind, handBack: text, reply: freshReply }), CARRY_MAX_CHARS);
+    }
+  }
+  const mode: ContextMode = bound ? "resume" : rotated ? "rotated" : "cold";
+  // The run on the thread's own session: an escalation runs on the turn's own model, a resume route on its routed one.
+  const onSession = {
+    ...base,
+    policy: escalated ? policy : routedPolicy,
+    bill: { ...base.bill, turnKind, contextMode: mode, ...(escalated ? { escalated: true as const } : {}) },
+  };
+  // What the session missed while fresh turns ran outside it rides on every run on it (resume, cold, rotated); `touch` clears it.
+  const sessionState =
+    [rotated ? freshContextBlock({ journeys: threadJourneys(), mode: "rotated", shown: Math.min(window, history.length), prefix }) : "", carryBlock(found?.carry)].join("") ||
+    undefined;
+  let raw: string;
+  if (freshReply !== undefined) {
+    raw = freshReply;
+  } else {
+    // Bind BEFORE the run, not after. A turn that dies - and a turn that dies is
+    // usually the long, expensive one - would otherwise leave nothing bound, so
+    // the retry starts cold and repeats the same expensive discovery that ran it
+    // out of time in the first place. The CLI writes its session as it goes, so
+    // resuming a killed one picks up everything it had already done.
+    if (key && !bound) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
+    try {
+      let turns = bound ? buildContextWindow(unseenTurns(history, bound.lastTs), window) : cold();
+      if (bound && !carriesText(turns)) turns = await ownText();
+      raw = await run({
+        ...onSession,
+        messages: await decorated(turns, !bound, sessionState),
+        ...(key ? { session: { id: sessionId, resume: resumed, name } } : {}),
+      });
+    } catch (err) {
+      // The same refusal from a prompt that looked non-empty to us: resume plainly, with the turn's own text.
+      const plain = bound && isEmptyResume(err) ? await ownText() : [];
+      if (bound && plain.length > 0) {
+        console.log(`[session] ${sessionId} refused a bare resume, resuming it with the turn's text: ${err instanceof Error ? err.message : String(err)}`);
+        raw = await run({ ...onSession, messages: await decorated(plain, false, sessionState), session: { id: sessionId, resume: true, name } });
+      } else {
+        // The CLI prunes its own history and a database outlives the machine it was
+        // written on, so a session that will not resume is expected, not an error to
+        // put in front of anyone: start a new one and hand it the thread cold.
+        if (!bound || !isMissingSession(err)) throw err;
+        sessionId = deps.newSessionId?.() ?? crypto.randomUUID();
+        resumed = false;
+        if (key) sessions?.claim(key.channelId, key.threadTs, tier, sessionId, newestTs, deps.clock(), fingerprint);
+        raw = await run({
+          ...onSession,
+          bill: { ...onSession.bill, contextMode: "cold" },
+          messages: await decorated(cold(), true, sessionState),
+          session: { id: sessionId, resume: false, name },
+        });
+      }
     }
   }
   const reply = raw.trim();
@@ -891,7 +1010,8 @@ const runTurn = async (
 
   // Already bound above; this only records that the turn landed and how far the
   // session has now been shown.
-  if (key) sessions?.touch(key.channelId, key.threadTs, tier, newestTs, deps.clock());
+  // A fresh turn never ran on it: the session stays as it was, and is handed this turn as unseen next time.
+  if (key && freshReply === undefined) sessions?.touch(key.channelId, key.threadTs, tier, newestTs, deps.clock(), usage ? contextTokens(usage) : undefined);
   if (handedBriefs.length > 0) deps.briefs?.markRead(handedBriefs, tier, deps.clock());
 
   const safeReply = reply.length > 0 ? (deps.styleFix?.(reply) ?? reply) : EMPTY_REPLY_FALLBACK;

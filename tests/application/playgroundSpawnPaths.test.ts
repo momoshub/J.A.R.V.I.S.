@@ -29,7 +29,7 @@ const starts = (file: string): number => read(file).match(START)?.length ?? 0;
 
 type Kind = "turn" | "dispatch" | "refused" | "background" | "wiring" | "types";
 const CLASSIFIED: Record<string, { kind: Kind; starts: number; why: string }> = {
-  "application/handleMessage.ts": { kind: "turn", starts: 6, why: "chat turns, watches, loops, reminders, tell, hand-backs, bug-report and journey turns all end here (runTurn): the owner's identity in a playground thread gets the reduced role and requireContainer; the playground actor fails decideAccess" },
+  "application/handleMessage.ts": { kind: "turn", starts: 7, why: "chat turns, watches, loops, reminders, tell, hand-backs (including the routed small-context run, which takes the same policy with only its model swapped), bug-report and journey turns all end here (runTurn): the owner's identity in a playground thread gets the reduced role and requireContainer; the playground actor fails decideAccess" },
   "application/commands/chat.ts": { kind: "dispatch", starts: 3, why: "ask, btw: reached through dispatchCommand, whose deps are containedDeps" },
   "application/commands/errands.ts": { kind: "dispatch", starts: 30, why: "read, investigate, fanout, ticket, note, close: toolPolicy(\"owner\") + host login, replaced by containedDeps" },
   "application/commands/adapter.ts": { kind: "dispatch", starts: 4, why: "the adapter commands: toolPolicy(\"owner\"), replaced by containedDeps" },

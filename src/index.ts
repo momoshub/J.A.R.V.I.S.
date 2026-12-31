@@ -13,6 +13,7 @@
 //   child and the learning harvest. Rule: split the part you touch into its own module under `application/`
 //   (e.g. `slackWiring.ts`, `innerChildWiring.ts`).
 import { styleFixer } from "./domain/styleFix.ts";
+import { contextTokens } from "./domain/contextSize.ts";
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { buildLlm, containerRuntimeFor } from "./infrastructure/llm/buildLlm.ts";
 import { buildRepos } from "./infrastructure/persistence/buildRepos.ts";
@@ -462,6 +463,9 @@ const main = async () => {
         cacheWrite: u.cacheWriteTokens,
         costUsd: u.costUsd,
         durationMs: u.durationMs,
+        ...(bill?.turnKind ? { turnKind: bill.turnKind } : {}),
+        ...(bill?.contextMode ? { contextMode: bill.contextMode, contextTokens: contextTokens(u) } : {}),
+        ...(bill?.escalated ? { escalated: true } : {}),
       },
       clock(),
     );
@@ -714,6 +718,7 @@ const main = async () => {
     commandLog,
     usage,
     contextWarnTokens: config.contextWarnTokens,
+    turnRouting: config.turnRouting,
     styleFix,
     turns,
     watches,

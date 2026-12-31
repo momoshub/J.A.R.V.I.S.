@@ -33,6 +33,13 @@ import {
 import { DEFAULT_REAP_IDLE_MS, DEFAULT_REAP_INTERVAL_MS } from "../domain/idleWorkers.ts";
 import { DEFAULT_REVIEW_IDLE_DAYS, DEFAULT_REVIEW_ROUNDS } from "../domain/reviewRounds.ts";
 import { DEFAULT_CONTEXT_WARN_TOKENS } from "../domain/contextSize.ts";
+import {
+  DEFAULT_FRESH_RECENT,
+  DEFAULT_SESSION_BUDGET_TOKENS,
+  DEFAULT_TURN_ROUTES,
+  parseTurnRoutes,
+  type TurnRouting,
+} from "../domain/turnRouting.ts";
 import { parseSelfPrAccounts, RESTART_TURN_BUDGET_MS, type SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { parseDenyList } from "../domain/workerMcp.ts";
 import { FIXABLE_RULES, parseStyleFixRules, type FixableRule } from "../domain/styleFix.ts";
@@ -180,6 +187,27 @@ const schema = z
     // (every call re-reads the whole session context). 0 = never.
     CONTEXT_WARN_TOKENS: z.coerce.number().int().nonnegative().default(DEFAULT_CONTEXT_WARN_TOKENS),
     OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
+    // Turn routing by kind (domain/turnRouting.ts). off (the default): every turn resumes its thread's session on the
+    // role's model, as before, and the other TURN_* keys are read but change nothing. on: the kinds in TURN_ROUTES run
+    // on their model and context (a hand-back on a small fresh context, re-run on the full session when it says
+    // ESCALATE), and a thread session past TURN_SESSION_BUDGET_TOKENS per call is rotated at the next turn's start.
+    TURN_ROUTING: z.enum(["on", "off"]).default("off"),
+    // kind=model:context[:recent], comma separated. Kinds: watch, orca, tell, nudge, background. context: resume|fresh;
+    // an empty model keeps the turn's own; recent (fresh only) overrides TURN_FRESH_RECENT for that kind.
+    TURN_ROUTES: z
+      .string()
+      .default(DEFAULT_TURN_ROUTES)
+      .superRefine((v, ctx) => {
+        try {
+          parseTurnRoutes(v);
+        } catch (e) {
+          ctx.addIssue({ code: "custom", message: e instanceof Error ? e.message : String(e) });
+        }
+      }),
+    // Thread messages a fresh turn sees (the hand-back included).
+    TURN_FRESH_RECENT: z.coerce.number().int().min(1).max(50).default(DEFAULT_FRESH_RECENT),
+    // Per-call context tokens past which a thread session is replaced by a new one at the next turn's start. 0 = never.
+    TURN_SESSION_BUDGET_TOKENS: z.coerce.number().int().nonnegative().default(DEFAULT_SESSION_BUDGET_TOKENS),
     // Not config of the bot: JARVIS_TEST_LOCK, JARVIS_TEST_LOCK_TIMEOUT_MS,
     // JARVIS_TEST_NICE and JARVIS_TEST_LOCK_DIR are read by the `bun test`
     // preload (tests/support/hostLock.ts) so full test runs queue per host.
@@ -471,6 +499,8 @@ export type AppConfig = {
   /** How long a turn started while a restart waits may run before it is cut. */
   restartTurnBudgetMs: number;
   contextWarnTokens: number;
+  /** Turn routing by kind (`TURN_ROUTING`, default off): model and context per turn kind, session rotation past a budget. */
+  turnRouting: TurnRouting;
   /** The owner's message ends the thread's running turn so it is read at once (`OWNER_INTERRUPT`, default on). */
   ownerInterrupt: boolean;
   /** Idle-worker reaper: sweep interval (0 = off), idle threshold, log-only mode. */
@@ -595,6 +625,12 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     ...(env.DRAIN_NOTICE_CHANNEL ? { drainNoticeChannel: env.DRAIN_NOTICE_CHANNEL } : {}),
     restartTurnBudgetMs: env.RESTART_TURN_BUDGET_MS,
     contextWarnTokens: env.CONTEXT_WARN_TOKENS,
+    turnRouting: {
+      on: env.TURN_ROUTING === "on",
+      routes: parseTurnRoutes(env.TURN_ROUTES),
+      freshRecent: env.TURN_FRESH_RECENT,
+      sessionBudgetTokens: env.TURN_SESSION_BUDGET_TOKENS,
+    },
     ownerInterrupt: env.OWNER_INTERRUPT === "on",
     orcaReap: { intervalMs: env.ORCA_REAP_INTERVAL_MS, idleMs: env.ORCA_REAP_IDLE_MS, dryRun: env.ORCA_REAP_DRY_RUN },
     stalePromise: {

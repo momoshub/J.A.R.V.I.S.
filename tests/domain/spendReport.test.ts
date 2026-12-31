@@ -79,3 +79,22 @@ describe("formatting", () => {
     expect(windowLabel(7 * 86_400_000)).toBe("last 7 days");
   });
 });
+
+describe("spendReport by turn kind", () => {
+  const totals = { runs: 3, costUsd: 1, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, durationMs: 0 };
+
+  test("lists what each kind of thread turn re-reads, with its escalations", () => {
+    const out = spendReport(totals, [], [slice("chat", 1, 3)], 86_400_000, new Map(), [
+      { turnKind: "watch", contextMode: "resume", runs: 1, promptTokens: 600_000, avgContextTokens: 150_000, escalated: 1 },
+      { turnKind: "watch", contextMode: "fresh", runs: 2, promptTokens: 100_000, avgContextTokens: 50_000, escalated: 0 },
+    ]);
+    expect(out).toContain("*by turn kind* (prompt tokens re-read)");
+    expect(out).toContain("- watch/resume - ");
+    expect(out).toContain("1 escalated");
+    expect(out.split("\n").find((l) => l.startsWith("- watch/fresh"))).not.toContain("escalated");
+  });
+
+  test("has no section when nothing was recorded with a kind", () => {
+    expect(spendReport(totals, [], [slice("chat", 1, 3)], 86_400_000)).not.toContain("by turn kind");
+  });
+});

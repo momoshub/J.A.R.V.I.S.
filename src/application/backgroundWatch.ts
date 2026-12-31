@@ -23,6 +23,7 @@
 import { backgroundDiedNotice, backgroundHandBack, backgroundLostNotice, MAX_HANDBACKS_PER_HOUR } from "../domain/backgroundJobs.ts";
 import type { BackgroundJob, BackgroundJobRepo } from "../infrastructure/db/backgroundJobRepo.ts";
 import type { Clock } from "./ports.ts";
+import type { TurnKind } from "../domain/turnRouting.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 
 export type BackgroundThread = { readonly channelId: string; readonly threadTs: string; readonly slackUserId: string };
@@ -40,6 +41,7 @@ export type BackgroundWatchDeps = {
     text: string;
     keepSession?: boolean;
     unprompted?: boolean;
+    turnKind?: TurnKind;
   }) => Promise<unknown>;
   /** Whether the person whose turn started the work may still have a turn run for them. */
   mayRun?: (slackUserId: string) => boolean;
@@ -113,6 +115,8 @@ export const createBackgroundWatch = (deps: BackgroundWatchDeps): BackgroundWatc
           // The session that started the work holds what it was doing.
           keepSession: true,
           unprompted: true,
+          // It has no trigger of its own: named here, so turn routing can tell it from other unprompted turns.
+          turnKind: "background",
         })
         .catch((e: unknown) => log(`background hand-back failed: ${e instanceof Error ? e.message : String(e)}`));
     } catch (e) {

@@ -9,6 +9,7 @@ import type { PromptMessage } from "../domain/types.ts";
 import type { ToolPolicy } from "../domain/toolPolicy.ts";
 import type { BackgroundLaunch, BackgroundStopResult } from "../domain/threadBackground.ts";
 import type { WatchGrant } from "../domain/writeTargets.ts";
+import type { ContextMode, TurnKind } from "../domain/turnRouting.ts";
 
 /** An incremental event produced while the model is generating a reply. */
 export type LlmStreamEvent =
@@ -92,6 +93,12 @@ export type BillingContext = {
    * bit; `slackTicketContext` turns it into a scoped grant on the Slack ticket.
    */
   readonly watchGrant?: WatchGrant;
+  /** A thread turn's kind (`domain/turnRouting.ts`), recorded on its usage row. */
+  readonly turnKind?: TurnKind;
+  /** How the thread turn's context was built, recorded on its usage row. */
+  readonly contextMode?: ContextMode;
+  /** This run re-does a fresh turn on the full session, because the fresh run asked for it. */
+  readonly escalated?: true;
 };
 
 /**

@@ -55,6 +55,16 @@ export const windowLabel = (ms: number): string => {
 const nameOf = (key: string, names: ReadonlyMap<string, string>): string =>
   key ? (names.get(key) ?? `\`${key}\``) : "unattributed";
 
+/** One turn kind and context mode's line (`usageRepo.byTurnKind`): what that kind of thread turn re-reads. */
+export type TurnKindLine = {
+  readonly turnKind: string;
+  readonly contextMode: string;
+  readonly runs: number;
+  readonly promptTokens: number;
+  readonly avgContextTokens: number;
+  readonly escalated: number;
+};
+
 /**
  * The report. Both breakdowns are shown because they answer different
  * questions: who is spending it, and what on.
@@ -65,6 +75,8 @@ export const spendReport = (
   byKind: readonly SpendSlice[],
   windowMs: number,
   names: ReadonlyMap<string, string> = new Map(),
+  /** Thread turns by kind and context mode, most prompt tokens first (turn routing, issue #260); empty: no section. */
+  byTurn: readonly TurnKindLine[] = [],
 ): string => {
   const when = windowLabel(windowMs);
   if (totals.runs === 0) return `nothing has run in the ${when}`;
@@ -79,6 +91,16 @@ export const spendReport = (
     "",
     "*by command*",
     ...byKind.map((k) => `- ${k.key || "chat"} - ${money(k.costUsd)}, ${runs(k.runs)}`),
+    ...(byTurn.length > 0
+      ? [
+          "",
+          "*by turn kind* (prompt tokens re-read)",
+          ...byTurn.map(
+            (t) =>
+              `- ${t.turnKind}/${t.contextMode || "?"} - ${tokens(t.promptTokens)}, ${runs(t.runs)}, ${tokens(t.avgContextTokens)} per call${t.escalated > 0 ? `, ${t.escalated} escalated` : ""}`,
+          ),
+        ]
+      : []),
   ];
   return lines.join("\n");
 };

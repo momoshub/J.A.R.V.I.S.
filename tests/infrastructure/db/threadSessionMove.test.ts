@@ -39,3 +39,21 @@ test("watches and reminders of a made-up thread can be counted and re-bound", as
   expect(reminders.rebind("D1", "100.000007", "")).toBe(1);
   expect(reminders.waiting()[0]?.threadTs).toBe("");
 });
+
+test("carry: appended oldest first and capped to its newest characters, kept by claim, cleared by touch, none without a row", () => {
+  const db = openDatabase(":memory:");
+  migrate(db);
+  const repo = createThreadSessionRepo(db);
+  repo.addCarry("C1", "1.1", "full", "lost", 100);
+  expect(repo.find("C1", "1.1", "full")).toBeUndefined();
+  repo.claim("C1", "1.1", "full", "sess-a", "1.1", 1, "h");
+  repo.addCarry("C1", "1.1", "full", "ONE", 100);
+  repo.addCarry("C1", "1.1", "full", "TWO", 100);
+  expect(repo.find("C1", "1.1", "full")?.carry).toBe("ONE\n\nTWO");
+  repo.addCarry("C1", "1.1", "full", "x".repeat(20), 10);
+  expect(repo.find("C1", "1.1", "full")?.carry).toBe("x".repeat(10));
+  repo.claim("C1", "1.1", "full", "sess-b", "1.2", 2, "h");
+  expect(repo.find("C1", "1.1", "full")?.carry).toBe("x".repeat(10));
+  repo.touch("C1", "1.1", "full", "1.3", 3);
+  expect(repo.find("C1", "1.1", "full")?.carry).toBeUndefined();
+});
