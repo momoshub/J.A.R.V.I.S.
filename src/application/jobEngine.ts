@@ -20,9 +20,13 @@
  *
  * - `handed-on`: Orca handed the worker's terminal on to a follow-up dispatch (`followUpOf` names this one). The old one reads
  *   as finished, which used to hand back a false FINISHED. The row's check is swapped to the new dispatch (a compare-and-set
- *   against the check it was seen under) and the job keeps waiting. No turn. What the old one printed is kept in the job's
- *   chain and named in the final hand-back. A dispatch whose follow-up is NOT a continuation of it is not followed: its
- *   finish is handed back as before.
+ *   against the check it was seen under, in one transaction with the event marked applied and the job's chain) and the job
+ *   keeps waiting. No turn. The old dispatch's end is settled right then (usage kept, tickets revoked, claims released:
+ *   `onEarlierEnd`, all idempotent, run before that commit), so however the job ends later nothing of it is left held. What
+ *   it printed is kept in the job's chain and named in the final hand-back. A dispatch whose follow-up was read and is NOT a
+ *   continuation of it is not followed: its finish is handed back as before. A follow-up that could not be read, or that
+ *   does not say yet what it follows, is "could not tell": a failed look (back off, look again, no event), and only after
+ *   `MAX_JOB_ERRORS` such looks does the old finish go back as before.
  * - `extended`: the estimate look found the worker moving; the watcher re-arms it silently (`Watcher.deliver`).
  * - `finished` / `died` / `waiting` / `stalled`: `run-turn`. The watcher's own exit-0 path (`Watcher.deliver`) settles the
  *   row through `claim` and hands the thread its turn, so however often the event is delivered there is one turn.
@@ -55,7 +59,7 @@ export type JobEngineDeps = {
   readonly lookDeps: (dispatchId: string) => WorkerLookDeps;
   /** The look (`lookAtWorker`), given the `worker-show` already read for the dispatch. */
   readonly look: (dispatchId: string, args: readonly string[], deps: WorkerLookDeps, shown: string) => Promise<WorkerLook>;
-  /** The watcher's end-of-worker side effects (usage kept, tickets revoked, claims released), for a dispatch followed past. */
+  /** The watcher's end-of-worker side effects (usage kept, tickets revoked, claims released), for a dispatch followed past; run when the hand-on is applied, may run again on a replay. */
   readonly onEarlierEnd?: (w: Watch, output: string) => void;
   readonly clock: () => number;
   readonly log?: (msg: string) => void;
@@ -142,13 +146,28 @@ export const createJobEngine = (deps: JobEngineDeps): JobEngine => {
         const from = workerCheckOf(w.check)?.dispatchId;
         const to = typeof body.to === "string" ? body.to : "";
         const next = withWorkerDispatch(w.check, to);
-        if (from && next && deps.watches.swapCheck(w.id, w.check, next, now)) {
-          const lines = Array.isArray(body.lines) ? body.lines.filter((l): l is string => typeof l === "string") : [];
-          const payload = withLink(job.payload, { from, to, lines, at: now });
-          deps.jobs.applied(ev.id, now);
-          deps.jobs.step(job.id, "wait-for-event", now, now, { subject: to, payload });
-          log(`job ${job.id}: worker ${from} was handed on to ${to}; following it`);
-        } else {
+        const lines = Array.isArray(body.lines) ? body.lines.filter((l): l is string => typeof l === "string") : [];
+        const link = from ? { from, to, lines, at: now } : undefined;
+        // The old dispatch is over whatever this row does next: settle it first (idempotent, so a replay only repeats it).
+        if (link && next) {
+          try {
+            deps.onEarlierEnd?.(w, earlierEndOutput(link));
+          } catch (e) {
+            logAndIgnore("job earlier dispatch end")(e);
+          }
+        }
+        // Swap, mark applied and keep the chain together: a crash cannot leave a swapped row with its link lost.
+        const swapped =
+          link && next
+            ? deps.jobs.atomically(() => {
+                if (!deps.watches.swapCheck(w.id, w.check, next, now)) return false;
+                deps.jobs.applied(ev.id, now);
+                deps.jobs.step(job.id, "wait-for-event", now, now, { subject: to, payload: withLink(job.payload, link) });
+                return true;
+              })
+            : false;
+        if (swapped) log(`job ${job.id}: worker ${from} was handed on to ${to}; following it`);
+        else {
           deps.jobs.discard(ev.id);
           deps.jobs.step(job.id, "wait-for-event", now, now);
           log(`job ${job.id}: hand-on to ${to || "?"} not applied (the watch changed); looking again`);
@@ -169,16 +188,8 @@ export const createJobEngine = (deps: JobEngineDeps): JobEngine => {
         const chain = chainOf(job.payload);
         const r = await deps.watcher.deliver(w, chainedOutput(ev.body, chain));
         deps.jobs.applied(ev.id, deps.clock());
-        if (r === "fired") {
-          for (const link of chain) {
-            try {
-              deps.onEarlierEnd?.(w, earlierEndOutput(link));
-            } catch (e) {
-              logAndIgnore("job earlier dispatch end")(e);
-            }
-          }
-          done(job, `${kind} handed back`);
-        } else if (live(job)) handOver(job, w, `the ${kind} event was not taken`);
+        if (r === "fired") done(job, `${kind} handed back`);
+        else if (live(job)) handOver(job, w, `the ${kind} event was not taken`);
         else done(job, `${kind}: the watch had already ended`);
         return;
       }
@@ -200,6 +211,34 @@ export const createJobEngine = (deps: JobEngineDeps): JobEngine => {
     } else if (errors >= MAX_JOB_ERRORS) {
       deps.watcher.giveUp(w, "failed", error);
       done(job, "its looks kept failing");
+    }
+  };
+
+  /**
+   * A handler or a look threw (a DB error, a throwing hand-back): this job backs off so it neither blocks the others nor
+   * retries every tick, and after MAX_JOB_ERRORS it goes back to the watcher.
+   */
+  const stumbled = (jobId: number, what: string, e: unknown): void => {
+    log(`job ${jobId}: ${what} failed: ${message(e)}`);
+    try {
+      const job = deps.jobs.get(jobId);
+      if (!job || job.step === "done") return;
+      const now = deps.clock();
+      const errors = deps.jobs.step(job.id, "timer", now + jobBackoffMs(job.errors + 1), now, { error: `${what}: ${message(e)}` });
+      if (errors < MAX_JOB_ERRORS) return;
+      const w = live(job);
+      if (w) handOver(job, w, `${what} kept failing`);
+      else done(job, "its watch is no longer waiting");
+    } catch (again) {
+      logAndIgnore("job back-off after a failure")(again);
+    }
+  };
+
+  const applySafely = async (jobId: number): Promise<void> => {
+    try {
+      await apply(jobId);
+    } catch (e) {
+      stumbled(jobId, "applying its event", e);
     }
   };
 
@@ -227,16 +266,34 @@ export const createJobEngine = (deps: JobEngineDeps): JobEngine => {
       return;
     }
 
+    let rest: readonly Job[] = group;
     const to = handedOnOf(shown);
     if (to && to !== dispatchId) {
-      let next = "";
+      let next: string | undefined;
+      let unsure = "";
       try {
         next = await timed(deps.lookDeps(to).show(), lookTimeoutMs, `worker-show ${to}`);
       } catch (e) {
-        logAndIgnore("job hand-on follow-up show")(e);
+        unsure = `handed on to ${to}, whose worker-show failed: ${message(e)}`;
       }
-      // Followed only when the new dispatch continues this one; anything else ends this worker as before.
-      if (followUpOfShown(next) === dispatchId) {
+      const follows = next === undefined ? undefined : followUpOfShown(next);
+      if (next !== undefined && follows === undefined) unsure = `handed on to ${to}, which does not say yet what it follows`;
+      // Could not tell whether the new dispatch continues this one: never a FINISHED on that. Look again (a failed look),
+      // and only when that has kept happening does the old finish go back as before.
+      if (unsure) {
+        rest = group.filter((job) => {
+          const w = live(job);
+          if (!w) return false;
+          if (job.errors + 1 < MAX_JOB_ERRORS) {
+            failed(job, w, unsure);
+            return false;
+          }
+          log(`job ${job.id}: ${unsure}; still unsure after ${job.errors} looks, handing back the old end as before`);
+          return true;
+        });
+      }
+      // Followed only when the new dispatch was read and continues this one; one that continues another ends this as before.
+      if (follows === dispatchId) {
         let lines: readonly string[] = [];
         for (const job of group) {
           const w = live(job);
@@ -256,47 +313,60 @@ export const createJobEngine = (deps: JobEngineDeps): JobEngine => {
       }
     }
 
-    for (const job of group) {
-      const w = live(job);
-      const parsed = w ? workerCheckOf(w.check) : undefined;
-      if (!w || !parsed) continue;
-      if (parsed.dispatchId !== dispatchId) continue; // swapped since the due list was read: the next tick looks at it
-      let res: WorkerLook;
+    for (const job of rest) {
       try {
-        res = await timed(deps.look(dispatchId, parsed.args, lookDeps, shown), lookTimeoutMs, `look ${dispatchId}`);
+        await lookOne(job, dispatchId, lookDeps, shown);
       } catch (e) {
-        failed(job, w, message(e));
-        continue;
+        stumbled(job.id, "its look", e);
       }
-      const now = deps.clock();
-      if (res.code === 0) {
-        const output = res.lines.join("\n");
-        const ev = lookEventOf(output);
-        if (ev) {
-          const key = jobEventKey(w.id, dispatchId, ev.kind, ev.extra);
-          const step = TERMINAL_KINDS.has(ev.kind) ? "run-turn" : "wait-for-event";
-          if (!deps.jobs.record(job.id, { key, kind: ev.kind, body: output, seenCheck: w.check }, step, now)) {
-            log(`job ${job.id}: ${ev.kind} seen again (event ${key} already recorded)`);
-            deps.jobs.step(job.id, "wait-for-event", now + w.everyMs, now);
-          }
-          continue;
-        }
-      }
-      if (res.code === 0 || res.code === 1) {
-        if (now >= w.deadlineAt) {
-          deps.watcher.giveUp(w, "expired", "");
-          done(job, "deadline passed");
-        } else deps.jobs.step(job.id, "wait-for-event", now + w.everyMs, now, { subject: dispatchId });
-        continue;
-      }
-      failed(job, w, res.lines.join(" ").slice(0, 300) || `exit ${res.code}`);
     }
+  };
+
+  /** This job's own look (its own flags) at a dispatch already shown, recorded as an event or a next step. */
+  const lookOne = async (job: Job, dispatchId: string, lookDeps: WorkerLookDeps, shown: string): Promise<void> => {
+    const w = live(job);
+    const parsed = w ? workerCheckOf(w.check) : undefined;
+    if (!w || !parsed) return;
+    if (parsed.dispatchId !== dispatchId) return; // swapped since the due list was read: the next tick looks at it
+    let res: WorkerLook;
+    try {
+      res = await timed(deps.look(dispatchId, parsed.args, lookDeps, shown), lookTimeoutMs, `look ${dispatchId}`);
+    } catch (e) {
+      failed(job, w, message(e));
+      return;
+    }
+    const now = deps.clock();
+    if (res.code === 0) {
+      const output = res.lines.join("\n");
+      const ev = lookEventOf(output);
+      if (ev) {
+        const key = jobEventKey(w.id, dispatchId, ev.kind, ev.extra);
+        const step = TERMINAL_KINDS.has(ev.kind) ? "run-turn" : "wait-for-event";
+        if (!deps.jobs.record(job.id, { key, kind: ev.kind, body: output, seenCheck: w.check }, step, now)) {
+          log(`job ${job.id}: ${ev.kind} seen again (event ${key} already recorded)`);
+          deps.jobs.step(job.id, "wait-for-event", now + w.everyMs, now);
+        }
+        return;
+      }
+    }
+    if (res.code === 0 || res.code === 1) {
+      if (now >= w.deadlineAt) {
+        deps.watcher.giveUp(w, "expired", "");
+        done(job, "deadline passed");
+      } else deps.jobs.step(job.id, "wait-for-event", now + w.everyMs, now, { subject: dispatchId });
+      return;
+    }
+    failed(job, w, res.lines.join(" ").slice(0, 300) || `exit ${res.code}`);
   };
 
   const pass = async (): Promise<void> => {
     adopt();
     reap();
-    for (const job of deps.jobs.active()) if (deps.jobs.pending(job.id).length) await apply(job.id);
+    // A job backing off after a failed apply waits for its timer like any other (a poison event never spins every tick).
+    for (const job of deps.jobs.active()) {
+      if (job.step === "timer" && job.nextAt > deps.clock()) continue;
+      if (deps.jobs.pending(job.id).length) await applySafely(job.id);
+    }
 
     const groups = new Map<string, Job[]>();
     for (const job of deps.jobs.due(deps.clock())) {
@@ -322,7 +392,7 @@ export const createJobEngine = (deps: JobEngineDeps): JobEngine => {
       } catch (e) {
         log(`jobs on ${id}: ${message(e)}`);
       }
-      for (const job of group) if (deps.jobs.pending(job.id).length) await apply(job.id);
+      for (const job of group) if (deps.jobs.pending(job.id).length) await applySafely(job.id);
     }
   };
 

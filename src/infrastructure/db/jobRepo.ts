@@ -56,6 +56,8 @@ export type JobRepo = {
   applied: (eventId: number, at: number) => void;
   /** Forget a stale event, so the same key can be recorded afresh by the next poll. */
   discard: (eventId: number) => void;
+  /** Run `fn` in one immediate transaction on this database (the watch rows share it): all of it lands or none. */
+  atomically: <T>(fn: () => T) => T;
   /** Move a job on; `errors` reset unless `error` is given, which counts one. Returns the error streak. */
   step: (jobId: number, step: JobStep, nextAt: number, at: number, opts?: { subject?: string; payload?: string; error?: string }) => number;
 };
@@ -150,6 +152,7 @@ export const createJobRepo = (db: DbClient): JobRepo => {
   };
 
   return {
+    atomically: (fn) => db.transaction(fn).immediate(),
     unadopted: (helper, limit = 50) => unadoptedStmt.all({ $like: helper, $limit: Math.max(1, limit) }).map((r) => ({ watchId: r.id, check: r.check_cmd })),
     adopt: (watchId, kind, subject, at) => adoptStmt.run({ $kind: kind, $watch: watchId, $subject: subject, $at: at }).changes > 0,
     get: (id) => {
