@@ -109,6 +109,7 @@ import { createSlackTickets, slackTicketContext } from "./application/slackTicke
 import { createOwnerTickets, ownerTicketWanted } from "./application/ownerTickets.ts";
 import { createNoticeLookup } from "./infrastructure/db/noticeLookup.ts";
 import { createSlackProxy } from "./application/slackProxy.ts";
+import type { LoopGrant } from "./domain/writeTargets.ts";
 import { parseExtraMethods } from "./domain/slackProxy.ts";
 import { createSelfPosts } from "./application/selfPosts.ts";
 import { createTurnActs } from "./application/turnActs.ts";
@@ -290,6 +291,8 @@ const main = async () => {
     extraMethods: () => parseExtraMethods(settings.get(SETTING_KEYS.slackExtraMethods)),
     // An owner's chat.update outside the turn's channel is allowed only on a message this id wrote.
     botUserId: () => slackAdmin.botUserId(),
+    // A script loop's grant (bug #113) holds only while the loop is active: a cancel mid-run stops its next post.
+    loopActive: (id) => loops.get(id)?.state === "active",
     log: (line) => activity.line(`slack-proxy: ${line}`),
   });
   // Scoped GitHub App tickets for Orca workers; revoked when `watch worker` sees the worker end.
@@ -367,8 +370,9 @@ const main = async () => {
   // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
   // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
   // Slack ticket for the length of the check.
-  const readOnlySlackEnv = () => {
-    const token = slackTickets.issue({});
+  // An owner-approved script loop's run carries its loop grant (bug #113): a top-level post into the channels its approval named.
+  const scriptSlackEnv = (grant?: LoopGrant) => {
+    const token = slackTickets.issue(grant ? { loopGrant: grant } : {});
     return {
       env: {
         JARVIS_SLACK_TICKET: token,
@@ -377,6 +381,7 @@ const main = async () => {
       done: () => slackTickets.revoke(token),
     };
   };
+  const readOnlySlackEnv = () => scriptSlackEnv();
   const watchCheck = createShellCheck(fullCwd, readOnlySlackEnv);
   // The arm-time dry run says it is one (`DRY_RUN_ENV`), so a check with a side effect (`watch review` asks reviewers again)
   // only reads: the real first poll must still see, report and act on what the dry run saw.
@@ -1106,7 +1111,7 @@ const main = async () => {
     workerHome,
     fullCwd,
     watchCheck,
-    readOnlySlackEnv,
+    scriptSlackEnv,
     ciGate,
     backgroundWatch,
     loopApproval,

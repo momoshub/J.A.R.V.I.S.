@@ -16,7 +16,7 @@
  *
  * Tickets live in memory; a restart ends every turn anyway.
  */
-import type { WatchGrant } from "../domain/writeTargets.ts";
+import type { LoopGrant, WatchGrant } from "../domain/writeTargets.ts";
 import type { BillingContext, Clock } from "./ports.ts";
 
 /** Longer than any turn the bot allows, so a long investigation keeps its Slack access. */
@@ -49,6 +49,11 @@ export type SlackTicketContext = {
    * `files.completeUploadExternal` into its named targets, logged with the watch id. Not the owner bit and never both.
    */
   grant?: WatchGrant;
+  /**
+   * An owner-approved script loop's run (no turn, no channel): a top-level `chat.postMessage` into the channels its approval DM
+   * showed, and nothing else (`loopGrantAllows`, bug #113). Only ever on a channel-less ticket minted by the loop runner's shell.
+   */
+  loopGrant?: LoopGrant;
 };
 
 /**
@@ -121,6 +126,7 @@ export const createSlackTickets = (
           ...(entry.turn ? { turn: entry.turn } : {}),
           ...(entry.owner ? { owner: true } : {}),
           ...(entry.grant ? { grant: entry.grant } : {}),
+          ...(entry.loopGrant ? { loopGrant: entry.loopGrant } : {}),
         },
         left: calls - entry.used,
       };

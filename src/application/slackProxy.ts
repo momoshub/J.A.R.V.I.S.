@@ -15,7 +15,7 @@
  * lets the edit through when its own id wrote it (`isBotMessage`); unreadable,
  * missing or anyone else's, it is refused.
  */
-import { needsThreadLookup } from "../domain/writeTargets.ts";
+import { MAX_LOOP_POSTS_PER_RUN, needsThreadLookup } from "../domain/writeTargets.ts";
 import { channelParamOf, checkSlackCall, isAuditedMethod, isSlackFileUrl, type ExtraSlackMethods, type IsNotice } from "../domain/slackProxy.ts";
 import { fixGroupMentionsInCall } from "../domain/slackFormat.ts";
 import { RELAY_TTL_MS, postedNote, uploadedNote } from "../domain/threadBrief.ts";
@@ -56,6 +56,11 @@ export type SlackProxyDeps = {
   briefs?: ThreadBriefRepo;
   /** Who the brief says asked: the owner, whose own message started the turn. */
   ownerSlackId?: string;
+  /**
+   * Whether a script loop is still active, asked on every call its grant lets through: a loop cancelled while its script runs
+   * stops posting at once. Absent: no loop grant is honoured.
+   */
+  loopActive?: (loopId: number) => boolean;
   clock?: () => number;
   fetchFn?: typeof fetch;
   log?: (line: string) => void;
@@ -183,6 +188,8 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
 
   // One brief per turn and target thread: the first write carries the reason, and the rest of that turn's writes there say the same thing.
   const briefed = new Set<string>();
+  /** Loop-grant posts per ticket (one ticket is one script run), capped at MAX_LOOP_POSTS_PER_RUN. */
+  const loopPosts = new Map<string, number>();
 
   /**
    * An owner's write that lands in a thread other than the turn's own files a brief there, same shape as `post`, and starts or
@@ -270,13 +277,36 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
       const checked = checkSlackCall(
         method,
         params,
-        { channel: resolved.ctx.channel, threadTs: resolved.ctx.threadTs, owner: resolved.ctx.owner, grant: resolved.ctx.grant, reactedThreadTs, ...(extraGrant ? { extra: extraGrant } : {}) },
+        {
+          channel: resolved.ctx.channel,
+          threadTs: resolved.ctx.threadTs,
+          owner: resolved.ctx.owner,
+          grant: resolved.ctx.grant,
+          reactedThreadTs,
+          ...(extraGrant ? { extra: extraGrant } : {}),
+          ...(resolved.ctx.loopGrant ? { loopGrant: resolved.ctx.loopGrant } : {}),
+        },
         deps.isNotice,
         extra,
       );
       if (!checked.ok) {
         log(`slack proxy refused ${String(method)}: ${checked.error}`);
         return failure(checked.status, checked.error);
+      }
+      if (checked.viaLoop !== undefined) {
+        // Still active (a cancel mid-run stops it), and a bounded number of posts per run (one ticket is one run).
+        if (!deps.loopActive?.(checked.viaLoop)) {
+          log(`slack proxy refused ${checked.method}: loop #${checked.viaLoop} is no longer active`);
+          return failure(403, `read_only_ticket: loop #${checked.viaLoop} is no longer active`);
+        }
+        const key = String(ticket);
+        const posts = loopPosts.get(key) ?? 0;
+        if (posts >= MAX_LOOP_POSTS_PER_RUN) {
+          log(`slack proxy refused ${checked.method}: loop #${checked.viaLoop} already posted ${posts} times this run`);
+          return failure(403, `channel_not_allowed: loop #${checked.viaLoop} may post at most ${MAX_LOOP_POSTS_PER_RUN} times a run`);
+        }
+        if (loopPosts.size > 1000) loopPosts.clear();
+        loopPosts.set(key, posts + 1);
       }
       // One use: taken before the call, so a parallel second post finds it gone.
       if (checked.viaExtra !== undefined && !(turn && deps.extraGrants?.take(turn))) {
@@ -300,7 +330,9 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
         const why =
           checked.viaExtra !== undefined
             ? ` (watch #${checked.viaExtra}'s one extra post the coordinator approved, outside the turn's channel)`
-            : checked.viaWatch !== undefined
+            : checked.viaLoop !== undefined
+              ? ` (loop #${checked.viaLoop}'s grant, a script run outside any turn)`
+              : checked.viaWatch !== undefined
               ? ` (watch #${checked.viaWatch}'s grant, outside the turn's channel)`
               : checked.crossChannel
                 ? " (owner's turn, outside the turn's channel)"

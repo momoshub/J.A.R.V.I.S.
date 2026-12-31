@@ -1052,7 +1052,10 @@ anything else. `slack-read.sh`, `slack-react.sh`, `slack-file.sh` and
 `slack-upload.sh` are built on the same helper, so a sandboxed role has no more
 power than before (reacting and uploading now only work in the turn's own channel). A watch predicate and a loop script are admin-written shell
 that runs **as the bot**, so they keep the bot's own environment; `watch reply`
-gets a read-only ticket for the length of each check.
+gets a read-only ticket for the length of each check. A script loop the owner
+approved with write targets (`--to <#channel>`, shown on the approval DM) gets a
+ticket that may also post new top-level messages into exactly those channels:
+no threads, edits, reactions or uploads, at most 20 posts a run.
 
 **What this does not do.** It takes the token out of the turn's environment.
 Reads are not channel-scoped, so a turn in a public channel can still read a

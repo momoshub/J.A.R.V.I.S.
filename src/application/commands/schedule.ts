@@ -519,8 +519,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
     // Every fire is a model turn with nobody present, so it spends tokens
     // unattended - a standing decision, not a one-off request.
     minRole: "admin",
-    usage: "every <monday 9am | day at 18:00 | 6h | week> [--name \"PR board\"] <prompt> | every <schedule> [--name <name>] -- <shell command> (my own turn only, at the owner's ask, then the owner approves) | list | rename <id> <name> | cancel <id>",
-    summary: "on a schedule, run a prompt as a real turn; silent unless the prompt asks for a post or a person is needed, then it DMs you under its name (--name, else the first words of the prompt; rename later). A script loop is never typed: ask me in plain words and I write it, the owner approves it",
+    usage: "every <monday 9am | day at 18:00 | 6h | week> [--name \"PR board\"] <prompt> | every <schedule> [--name <name>] [--to <#channel>]... -- <shell command> (my own turn only, at the owner's ask, then the owner approves) | list | rename <id> <name> | cancel <id>",
+    summary: "on a schedule, run a prompt as a real turn; silent unless the prompt asks for a post or a person is needed, then it DMs you under its name (--name, else the first words of the prompt; rename later). A script loop is never typed: ask me in plain words and I write it, the owner approves it. It reads Slack only, unless it names --to channels: then the approved script may post new top-level messages there and nowhere else",
     run: async ({ deps, actor, args, rest, prefix, threadTs, messageTs, channelId, fromBrainRun }) => {
       if (!deps.loops) return "I have nowhere to keep a loop right now.";
       const now = deps.clock();
@@ -535,10 +535,11 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         return rows
           .map((l, i) => {
             const what = l.command ? `\`${l.command.slice(0, 80)}\`` : l.prompt.slice(0, 80);
+            const posts = l.writeTargets.length ? `, posts to ${l.writeTargets.map((t) => `<#${t.channel}>`).join(", ")}` : "";
             // A pending one has no next run: it never runs until the owner approves it.
             return l.state === "pending"
               ? `- #${l.id} *${l.name}* script ${l.schedule} - pending the owner's approval, never runs until then: ${what}${origins[i]}`
-              : `- #${l.id} *${l.name}* ${l.command ? "script" : "prompt"} ${l.schedule} - next ${formatWhen(l.nextAt, offset)} (${humanLead(l.nextAt - now)}): ${what}${origins[i]}`;
+              : `- #${l.id} *${l.name}* ${l.command ? "script" : "prompt"} ${l.schedule} - next ${formatWhen(l.nextAt, offset)} (${humanLead(l.nextAt - now)}): ${what}${posts}${origins[i]}`;
           })
           .join("\n");
       }
@@ -598,10 +599,14 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           schedule: scheduleText(parsed.schedule),
           prompt: "",
           command: parsed.command,
+          writeTargets: parsed.targets,
           nextAt,
         });
         if (!proposed.ok) return proposed.error;
-        return `🔐 script ${loopRef(proposed.loop.id, proposed.loop.name)} (${proposed.loop.schedule}) is PENDING: nothing is scheduled and nothing runs until the owner presses Approve on the DM I just sent with the exact command. Reject, or no answer in 24h, deletes it. Tell the person that.`;
+        const posts = proposed.loop.writeTargets.length
+          ? ` Once approved, it may post new top-level messages in ${proposed.loop.writeTargets.map((t) => `<#${t.channel}>`).join(", ")} and nowhere else; I must be a member of each.`
+          : " It reads Slack only: to let it post, ask again with the channels it posts in (`--to <#channel>`).";
+        return `🔐 script ${loopRef(proposed.loop.id, proposed.loop.name)} (${proposed.loop.schedule}) is PENDING: nothing is scheduled and nothing runs until the owner presses Approve on the DM I just sent with the exact command.${posts} Reject, or no answer in 24h, deletes it. Tell the person that.`;
       }
       const l = deps.loops.add(
         { channelId, threadTs: threadTs ?? "", originTs: messageTs, createdBy: actor.slackId, name: parsed.name, schedule: scheduleText(parsed.schedule), prompt: parsed.prompt, command: parsed.command, nextAt },

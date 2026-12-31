@@ -30,6 +30,13 @@ describe("Slack tickets", () => {
     expect(r.ok && r.ctx).toEqual({});
   });
 
+  test("a script loop's ticket carries its loop grant and still no channel (bug #113)", () => {
+    const tickets = createSlackTickets(() => 0);
+    const loopGrant = { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00002" }] };
+    const r = tickets.redeem(tickets.issue({ loopGrant }));
+    expect(r.ok && r.ctx).toEqual({ loopGrant });
+  });
+
   test("an unknown ticket, an empty one and a revoked one are refused", () => {
     const tickets = createSlackTickets(() => 0);
     expect(tickets.redeem("jvsl_nope")).toMatchObject({ ok: false, reason: "unknown" });

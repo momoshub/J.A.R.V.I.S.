@@ -550,3 +550,85 @@ describe("a fired watch's grant outside the turn's channel", () => {
     expect(both).not.toHaveProperty("viaWatch");
   });
 });
+
+describe("an owner-approved script loop's grant (no turn, no channel)", () => {
+  // A script loop's ticket has no channel: without a grant every write is read_only_ticket (bug #113).
+  const loop = { loopGrant: { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00002" }] } };
+
+  test("a top-level chat.postMessage into its approved channel goes through, marked with the loop id", () => {
+    const post = checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "on call this week: <@U0USER00001>" }, loop);
+    expect(post).toMatchObject({ ok: true, crossChannel: true, viaLoop: 7 });
+    expect(post).not.toHaveProperty("viaWatch");
+    // thread_ts=none is a deliberate top-level post: stripped, never sent
+    const none = checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x", thread_ts: TOP_LEVEL_THREAD }, loop);
+    expect(none).toMatchObject({ ok: true, viaLoop: 7 });
+    expect(none.ok && none.params.thread_ts).toBeUndefined();
+    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x", thread_ts: " " }, loop)).toMatchObject({ ok: true, viaLoop: 7 });
+  });
+
+  test("another channel, a thread, a broadcast or a DM/user target is refused", () => {
+    for (const params of [
+      { channel: "C0OTHER0001", text: "x" },
+      { channel: "C0TEAM00002", text: "x", thread_ts: "1787122692.303399" },
+      { channel: "C0TEAM00002", text: "x", reply_broadcast: "true" },
+      { channel: "U0USER00001", text: "x" },
+      { channel: "D0USER00001", text: "x" },
+      { text: "x" },
+    ]) {
+      const call = checkSlackCall("chat.postMessage", params, loop);
+      expect(call.ok).toBe(false);
+      if (!call.ok) expect(call.status).toBe(403);
+    }
+    const other = checkSlackCall("chat.postMessage", { channel: "C0OTHER0001", text: "x" }, loop);
+    expect(!other.ok && other.error).toContain("loop #7");
+  });
+
+  test("no edit, reaction, upload, title or added write method, even into its own channel", () => {
+    const extra: ExtraSlackMethods = [{ method: "pins.add", kind: "write", channelParam: "channel" }];
+    for (const [method, params] of [
+      ["chat.update", { channel: "C0TEAM00002", ts: "1.1", text: "x" }],
+      ["reactions.add", { channel: "C0TEAM00002", timestamp: "1.1", name: "eyes" }],
+      ["files.getUploadURLExternal", { filename: "a.txt", length: "1" }],
+      ["files.completeUploadExternal", { channel_id: "C0TEAM00002", files: "[]" }],
+      ["assistant.threads.setTitle", { channel_id: "C0TEAM00002", thread_ts: "1.1", title: "x" }],
+      ["pins.add", { channel: "C0TEAM00002", timestamp: "1.1" }],
+    ] as const) {
+      const call = checkSlackCall(method, params, loop, undefined, extra);
+      expect(call.ok).toBe(false);
+      if (!call.ok) expect(call.error).toContain("read_only_ticket");
+    }
+  });
+
+  test("reads work as on any ticket, and a ticket with no grant stays read-only", () => {
+    expect(checkSlackCall("conversations.history", { channel: "C0OTHER0001" }, loop).ok).toBe(true);
+    const plain = checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x" }, {});
+    expect(!plain.ok && plain.error).toContain("read_only_ticket");
+    // a grant with no targets opens nothing
+    const empty = checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x" }, { loopGrant: { loopId: 7, createdBy: "U0OWNER0001", targets: [] } });
+    expect(empty.ok).toBe(false);
+  });
+
+  test("a thread or review-ping target in a hand-built grant opens nothing: a loop grant is whole channels, top level only", () => {
+    const odd = { loopGrant: { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00003", threadTs: "1787122692.303399" }, { channel: "C0TEAM00004", ping: true as const }] } };
+    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00003", text: "x", thread_ts: "1787122692.303399" }, odd).ok).toBe(false);
+    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00003", text: "x" }, odd).ok).toBe(false);
+    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00004", text: "<@U0USER00001> review https://github.com/o/r/pull/1" }, odd).ok).toBe(false);
+  });
+});
+
+describe("a script loop's grant: what else it never opens", () => {
+  const loop = { loopGrant: { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00002" }] } };
+
+  test("only the message parameters: no other name or icon on the post, no metadata or attachments", () => {
+    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x", blocks: "[]", mrkdwn: "true", unfurl_links: "false", unfurl_media: "false" }, loop).ok).toBe(true);
+    for (const extra of [{ username: "Payroll" }, { icon_url: "https://x.test/a.png" }, { icon_emoji: ":bank:" }, { as_user: "true" }, { metadata: "{}" }, { attachments: "[]" }, { link_names: "1" }]) {
+      expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x", ...extra }, loop).ok).toBe(false);
+    }
+  });
+
+  test("a ticket WITH a channel ignores a loop grant: the grant is only for a turnless script run", () => {
+    const call = checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x" }, { channel: "C0TEST00001", ...loop });
+    expect(call.ok).toBe(false);
+    expect(call).not.toHaveProperty("viaLoop");
+  });
+});
