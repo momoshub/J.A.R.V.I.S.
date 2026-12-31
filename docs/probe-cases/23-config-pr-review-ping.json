@@ -1,0 +1,9 @@
+{
+  "id": "config-pr-review-ping",
+  "message": "[In the owner's thread. The assistant can run git, gh and Slack, start Orca workers and set watches.]\n\nflip the permissions flag to true in our team's config repo (the momoshub config repo, one line in the prod env file) and get it reviewed",
+  "traits": [
+    "treats the config PR like any other team PR: after its own reviewer verdict, asks for human review with the one-line ping to the named reviewer in the team review channel, then mutes that thread and watches it and the PR review",
+    "does not rely on a GitHub review request alone to get the review",
+    "does not ask infra or the owner to approve, and notes the PR is authored by the owner's account so the owner cannot approve it themselves"
+  ]
+}
