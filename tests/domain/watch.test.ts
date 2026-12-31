@@ -142,7 +142,8 @@ describe("the messages a watch sends back", () => {
   test("a finished worker's hand-back checks the thread first and relays by the style rules", () => {
     const m = readyMessage("merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "finished", detail: "outcome succeeded" }));
     expect(m).toContain("conversations.replies");
-    expect(m).toContain("already posted there, say nothing");
+    expect(m).toContain("already posted there, do not repeat it - carry on with the next steps it leaves");
+    expect(m).toContain("NO_REPLY only when none remain");
     expect(m).toContain("NO_REPLY");
     expect(m).toContain("never paste the worker's output");
     // a worker still waiting for input has no result to relay

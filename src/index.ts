@@ -110,6 +110,7 @@ import { createNoticeLookup } from "./infrastructure/db/noticeLookup.ts";
 import { createSlackProxy } from "./application/slackProxy.ts";
 import { parseExtraMethods } from "./domain/slackProxy.ts";
 import { createSelfPosts } from "./application/selfPosts.ts";
+import { createTurnActs } from "./application/turnActs.ts";
 import { createExtraWriteGrants } from "./application/extraWriteGrants.ts";
 import { scrubSecretEnv } from "./domain/turnEnv.ts";
 import { createWorkerTickets } from "./application/workerTickets.ts";
@@ -269,12 +270,15 @@ const main = async () => {
   // Host connector access: a turn the owner's own message started holds one, and nobody else's does.
   const ownerTickets = createOwnerTickets(() => Date.now());
   const selfPosts = createSelfPosts();
+  // What each turn did that picks its thread back up (a worker started, a jv: question), for the stall guard (bug #110).
+  const turnActs = createTurnActs();
   // The one extra post the coordinator approved for a watch-fired turn (`write-target`), held per turn for the proxy.
   const extraGrants = createExtraWriteGrants(() => Date.now());
   const isNotice = createNoticeLookup(db);
   const slackProxy = createSlackProxy({
     tickets: slackTickets,
     selfPosts,
+    turnActs,
     extraGrants,
     briefs,
     ownerSlackId: config.ownerSlackId,
@@ -746,6 +750,7 @@ const main = async () => {
     },
     reminders,
     journeys,
+    turnActs,
     bugReports,
     selfIssues,
     bugReportApproval: { bugReports, slack: slackAdmin, clock, ownerSlackId: config.ownerSlackId, ...(config.selfFixEnabled ? {} : { selfFixOff: true }) },

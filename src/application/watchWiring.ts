@@ -7,6 +7,8 @@ import { createShellCheck } from "../infrastructure/system/shellCheck.ts";
 import { createOrcaCli, orcaTurnEnv } from "../infrastructure/system/orcaTerminal.ts";
 import { createOrcaQuestionRepo } from "../infrastructure/db/orcaQuestionRepo.ts";
 import { createWatcher } from "./watcher.ts";
+import { createStallGuard } from "./stallGuard.ts";
+import { OPEN_STATUSES } from "../domain/journey.ts";
 import { rearmWatch } from "./coordinator.ts";
 import { keepWorkerUsage } from "./workerCost.ts";
 import { releaseClaimsOnWorkerEnd } from "./writerClaims.ts";
@@ -132,6 +134,15 @@ export const createWatchWiring = ({
     tellOwner: async (text) =>
       !!(await slackAdmin.postDm(config.ownerSlackId, `<@${config.ownerSlackId}> ${text}`, SIGNATURES.watch)),
     quiet: () => inQuietHours(clock(), config.coordinator.tzOffsetMin, config.coordinator.quietStartHour, config.coordinator.quietEndHour),
+    // A worker, PR, CI or review hand-back that ended with the thread's journey open and nothing armed gets a 30m stall timer (bug #110).
+    stall: createStallGuard({
+      watches,
+      journeyOpenAt: (channel, thread) =>
+        (deps.journeys?.list({ statuses: OPEN_STATUSES }) ?? []).some((j) => j.channelId === channel && j.threadTs === thread),
+      clock,
+      prefix: config.commandPrefix,
+      log: (msg) => console.error(`[watch] ${msg}`),
+    }),
     // A `watch worker` that fired printed the worker's usage; keep it.
     onFired: (w, output) => {
       keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);

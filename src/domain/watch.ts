@@ -882,7 +882,7 @@ const workerLead = (output: string, waited: number): { readonly lead: string; re
  * result here") got the verdict twice: the worker's own post, then a raw
  * relay of its output - cost line included - from this hand-back.
  */
-const RELAY_RULES = `The worker's result may already be in this thread (it posts its own, or an earlier turn did). Before you say anything, read the thread (\`"$BOT_SLACK_CALL" conversations.replies\`) and check: if the verdict or result is already posted there, say nothing and end the turn with the single word ${NO_REPLY}. If it is not, relay it by the normal style rules - summarise in your own voice, short, never paste the worker's output - and leave out anything the thread did not ask for.`;
+const RELAY_RULES = `The worker's result may already be in this thread (it posts its own, or an earlier turn did). Before you say anything, read the thread (\`"$BOT_SLACK_CALL" conversations.replies\`) and check: if the verdict or result is already posted there, do not repeat it - carry on with the next steps it leaves, and end the turn with the single word ${NO_REPLY} only when none remain. If it is not, relay it by the normal style rules - summarise in your own voice, short, never paste the worker's output - and leave out anything the thread did not ask for.`;
 
 /**
  * How loud a hand-back turn may be. A watch that fires into a long thread

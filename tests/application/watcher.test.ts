@@ -8,11 +8,14 @@ import {
   describeCheck,
   OWNER_DM_TIMEOUT_MS,
   type CheckResult,
+  type TurnEnd,
   type Watcher,
 } from "../../src/application/watcher.ts";
 import { MAX_CONSECUTIVE_ERRORS, MAX_DEADLINE_MS } from "../../src/domain/watch.ts";
 import { DEADLINE_MARGIN_MS } from "../../src/domain/estimateWatch.ts";
 import { rearmWatch } from "../../src/application/coordinator.ts";
+import { createStallGuard } from "../../src/application/stallGuard.ts";
+import { NO_ACTS, STALL_MARK } from "../../src/domain/stallGuard.ts";
 
 let db: DbClient;
 let watches: WatchRepo;
@@ -1367,6 +1370,49 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(owner).toHaveLength(0);
     });
   });
+
+  describe("stall guard", () => {
+    const PR_CHECK = "gh pr view 'https://github.com/acme/app/pull/12' --json state -q .state | grep -qx MERGED";
+
+    /** Fires the due watch once with `stall` wired; answers what the guard was called with. */
+    const fire = async (answer: unknown) => {
+      const calls: { id: number; end: TurnEnd }[] = [];
+      const reportCut: (boolean | undefined)[] = [];
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: "MERGED" }),
+        runTurn: async (r) => (reportCut.push(r.reportCut), answer as undefined),
+        say: async () => {},
+        stall: (row, end) => void calls.push({ id: row.id, end }),
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      return { calls, reportCut };
+    };
+
+    test("a guarded hand-back asks for the turn's end and hands it to the guard", async () => {
+      add({ check: PR_CHECK });
+      const { calls, reportCut } = await fire({ text: "", ran: true, acts: { workerStarted: false, buttons: true } });
+      expect(reportCut).toEqual([true]);
+      expect(calls).toEqual([{ id: 1, end: { ran: true, acts: { workerStarted: false, buttons: true } } }]);
+    });
+
+    test("a cut or ignored turn reaches the guard as such", async () => {
+      add({ check: PR_CHECK });
+      expect((await fire({ text: "", cut: true })).calls[0]?.end).toEqual({ cut: true });
+      add({ check: PR_CHECK });
+      expect((await fire({ text: "", ran: false })).calls[0]?.end).toEqual({ ran: false });
+    });
+
+    test("an unguarded watch (a hand-written check) never calls the guard", async () => {
+      add();
+      const { calls, reportCut } = await fire({ text: "", ran: true });
+      expect(calls).toHaveLength(0);
+      expect(reportCut).toEqual([undefined]);
+    });
+  });
 });
 
 describe("watch pr follows the PR on (bug #109)", () => {
@@ -1431,6 +1477,43 @@ describe("watch pr follows the PR on (bug #109)", () => {
     await w.tick();
     expect(followed).toEqual([]);
     expect(watches.waiting()).toEqual([]);
+  });
+
+  describe("with the stall guard (bug #110)", () => {
+    /** Fires a pr watch with the thread's journey open and a turn that does nothing: what the guard leaves waiting. */
+    const fireQuiet = async (output: string) => {
+      turns = [];
+      add({ check: PR_CHECK });
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output }),
+        runTurn: async (r) => {
+          turns.push({ threadTs: r.threadTs, text: r.text, slackUserId: r.slackUserId });
+          return { ran: true, acts: NO_ACTS };
+        },
+        say: async () => {},
+        follow: (fw, check) => rearmWatch(watches, fw, now, { check, deadlineAt: fw.deadlineAt }),
+        stall: createStallGuard({ watches, journeyOpenAt: () => true, clock: () => now, prefix: "//bot" }),
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      return watches.waiting();
+    };
+
+    test("a still-open hand-back that ends quietly is not nudged: its follow-up waits in the thread", async () => {
+      const waiting = await fireQuiet(changed);
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]?.check).toContain("pr-watch-wait.ts");
+      expect(waiting.some((x) => x.note.startsWith(STALL_MARK))).toBe(false);
+    });
+
+    test("a merged hand-back that ends quietly with the journey open is nudged, as the merged-only watch was", async () => {
+      const waiting = await fireQuiet(`pr watch ${URL} changed: the PR was merged\npr watch now: merged\npr watch ended: merged`);
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]?.note.startsWith(STALL_MARK)).toBe(true);
+    });
   });
 
   describe("a critical pr watch: its follow-up is its successor", () => {
