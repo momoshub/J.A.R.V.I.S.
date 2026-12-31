@@ -149,21 +149,6 @@ const schema = z
     // work (deleting a thread's messages, reacting to a batch) finishes, or it
     // becomes pressure to work around the audited path.
     COMMAND_TICKET_USES: z.coerce.number().int().positive().default(50),
-    // The shared 2FA seeds live in their OWN database, never the one that
-    // gets committed, and are encrypted under a key kept beside it. Both paths
-    // are gitignored; set them elsewhere if the data directory is shared.
-    TOKEN_DATABASE_PATH: z.string().default("data/tokens.db"),
-    // Same one-time move as DATABASE_MIGRATE_FROM, for the token database.
-    TOKEN_DATABASE_MIGRATE_FROM: z.string().optional(),
-    TOKEN_KEY_PATH: z.string().default("data/tokens.key"),
-    // Where that key lives. `file` (default) is TOKEN_KEY_PATH. `keychain` keeps
-    // it in one macOS Keychain item instead (service below, account = the login
-    // user): a key file left at TOKEN_KEY_PATH is moved in on first boot and then
-    // deleted. Keychain locked or unreachable: boot continues with 2FA seeds
-    // switched off. Item missing, no file, and the token database already has
-    // 2FA seeds: boot fails rather than mint a key over them.
-    TOKEN_KEY_SOURCE: z.enum(["file", "keychain"]).default("file"),
-    TOKEN_KEY_KEYCHAIN_SERVICE: z.string().trim().min(1).default("jarvis-token-key"),
     // Folder for the activity/error logs (one JSON line per event).
     LOG_DIR: z.string().default("logs"),
     // Set by the release supervisor (bin/jarvis-release.sh launch), never by hand:
@@ -447,12 +432,6 @@ export type AppConfig = {
   adapterBudget: number;
   /** Commands one turn may trigger through the run helper. */
   commandTicketUses: number;
-  tokenDatabasePath: string;
-  /** Old location of the token database, copied from once when `tokenDatabasePath` is missing. */
-  tokenDatabaseMigrateFrom?: string;
-  tokenKeyPath: string;
-  tokenKeySource: "file" | "keychain";
-  tokenKeyKeychainService: string;
   logDir: string;
   sourceRepo?: string;
   releasesDir?: string;
@@ -571,13 +550,6 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     adapterPath: env.ADAPTER_PATH,
     adapterBudget: env.ADAPTER_BUDGET,
     commandTicketUses: env.COMMAND_TICKET_USES,
-    tokenDatabasePath: expandHome(env.TOKEN_DATABASE_PATH.trim()),
-    ...(env.TOKEN_DATABASE_MIGRATE_FROM?.trim()
-      ? { tokenDatabaseMigrateFrom: expandHome(env.TOKEN_DATABASE_MIGRATE_FROM.trim()) }
-      : {}),
-    tokenKeyPath: env.TOKEN_KEY_PATH,
-    tokenKeySource: env.TOKEN_KEY_SOURCE,
-    tokenKeyKeychainService: env.TOKEN_KEY_KEYCHAIN_SERVICE,
     logDir: env.LOG_DIR,
     sourceRepo: env.JARVIS_SOURCE_REPO,
     releasesDir: env.JARVIS_RELEASES_DIR,

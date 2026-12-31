@@ -121,15 +121,15 @@ describe("parity: the seeded roles behave exactly as the hard-coded ones did", (
   test("the guarded sub-actions and per-role behaviours that were `role >= x` checks", () => {
     const held = (role: string) => [
       PERM.selfUpdate, PERM.desktop, PERM.unlimited, PERM.approveCommands, PERM.decideAccess, PERM.manageSettings,
-      PERM.reviewPolicy, PERM.stopAny, PERM.twoFa, PERM.shellWatch, PERM.manageReminders, PERM.cloudwatchDirect, PERM.orca,
+      PERM.reviewPolicy, PERM.stopAny, PERM.shellWatch, PERM.manageReminders, PERM.cloudwatchDirect, PERM.orca,
     ].filter((p) => can(book, role, p));
     expect(held("pal")).toEqual([]);
     expect(held("executer").sort()).toEqual([PERM.desktop, PERM.unlimited, PERM.reviewPolicy, PERM.shellWatch].sort());
     expect(held("admin").sort()).toEqual(
       [PERM.selfUpdate, PERM.desktop, PERM.unlimited, PERM.approveCommands, PERM.decideAccess, PERM.manageSettings,
-        PERM.reviewPolicy, PERM.stopAny, PERM.twoFa, PERM.shellWatch, PERM.manageReminders].sort(),
+        PERM.reviewPolicy, PERM.stopAny, PERM.shellWatch, PERM.manageReminders].sort(),
     );
-    expect(held("owner").length).toBe(13);
+    expect(held("owner").length).toBe(12);
     // cloudwatch: owner direct, admin and executer confirm, pal refused
     expect(["pal", "executer", "admin", "owner"].map((r) => cloudwatchMode(r, book))).toEqual(["refuse", "confirm", "confirm", "run"]);
   });
@@ -203,6 +203,20 @@ describe("migration: existing deny policies and floors keep working with zero be
       expect(repo.book.get(name)!.grants).not.toContain(commandPerm("token"));
     }
     expect(can(repo.book, "qa", commandPerm("ping"))).toBe(true);
+  });
+
+  test("boot drops command:2fa and secrets:2fa-manage from stored roles, and the rest of the role still loads", () => {
+    const { db, settings, repo } = stored();
+    const admin = repo.book.get("admin")!;
+    repo.save({ ...admin, grants: [...admin.grants, commandPerm("2fa"), "secrets:2fa-manage"] }, "owner", 2);
+    repo.save({ name: "qa", rank: 1, description: "", enabled: true, grants: [commandPerm("ping"), commandPerm("2fa"), "secrets:2fa-manage"], deniedTools: [] }, "owner", 2);
+    seedRoles({ repo, settings, clock: () => 3, legacyPolicies: () => readLegacyPolicies(db), input: () => SEED });
+    for (const name of ["admin", "qa"]) {
+      expect(repo.book.get(name)!.grants).not.toContain(commandPerm("2fa"));
+      expect(repo.book.get(name)!.grants).not.toContain("secrets:2fa-manage");
+    }
+    expect(can(repo.book, "qa", commandPerm("ping"))).toBe(true);
+    expect(can(repo.book, "admin", PERM.stopAny)).toBe(true);
   });
 
   test("seeding is idempotent, a revoke sticks, and a later permission reaches only the built-ins", () => {

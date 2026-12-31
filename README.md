@@ -24,9 +24,8 @@ The codebase is generic - the bot's identity (name, persona, labels) lives in th
 - **Bun** (CI pins the version in `.github/workflows/ci.yml`), **git**, the **Claude Code CLI** (`claude`) for the default `claude-cli` brain (or an `ANTHROPIC_API_KEY` with `LLM_PROVIDER=anthropic`), and a Slack workspace where you can install an app. `gh` is needed for the review and self-update features.
 - **macOS first.** It is developed and run on a Mac. These parts are Mac-only:
   - **desktop control** (`bin/desktop.ts`, `bin/mac-ui.js`: `osascript` and the Accessibility permission, see [Desktop access](#desktop-access));
-  - **Keychain token key mode** (`TOKEN_KEY_SOURCE=keychain`; the default `file` mode works anywhere);
   - **restart via launchd**: `bin/jarvis-restart.sh` returns at once (it detaches and prints the path of its log, `~/.jarvis/restart/restart.log`, where the checks' outcome ends as `== exit N`; `--foreground` keeps it synchronous), then asks the running bot to exit once idle and relies on a supervisor to start it again (signed with the dashboard secret; with no secret file yet, i.e. a bot from before it, the request goes unsigned once, see [Dashboard](#dashboard)). On a Mac the repo ships a LaunchAgent template (`launchd/com.example.jarvis.plist`) that runs the release supervisor `bin/jarvis-release.sh` instead of `bun` directly: each restart is built and checked in its own per-commit folder, health-checked after the start and rolled back by itself, with `jarvis-release.sh rollback` as the way back that needs neither the bot nor CI (see `docs/releases.md`, including the one-time manual install). Elsewhere use anything that restarts the process on exit (systemd `Restart=always`, a container restart policy, ...); `jarvis-restart.sh` then checks the checkout in place, as before.
-- **On Linux** everything else runs (Slack, memory, dashboard, commands, GitHub App, reviews). Desktop control is unavailable, keychain mode is unavailable (stay on `file`), and restarts need your own supervisor.
+- **On Linux** everything else runs (Slack, memory, dashboard, commands, GitHub App, reviews). Desktop control is unavailable, and restarts need your own supervisor.
 - **Orca is optional.** It is the multi-agent IDE the owner's turns use for background workers; with it missing or stopped, a turn gets the kept handle marked `unverified` in `ORCA_TERMINAL_STATUS` (or no `ORCA_TERMINAL_HANDLE` at all when none was ever kept) and falls back to the Agent tool once `orca` refuses. Turn it off with `ORCA_TERMINAL_WORKTREE=off`.
 
 ## Quickstart
@@ -130,19 +129,15 @@ Required / notable env (see `.env.example`):
 | `DASHBOARD_ALLOWED_ORIGINS` | extra browser origins allowed to POST (proxy/tunnel access) |
 | `DATABASE_PATH` | the live sqlite file (default `data/bot.db`). Put it **outside the git checkout**, `~/` works, e.g. `~/.jarvis/data/bot.db` - see [Where the database lives](#where-the-database-lives) |
 | `DATABASE_MIGRATE_FROM` | one-time move: when `DATABASE_PATH` does not exist and this file does, the first boot fills it with a consistent snapshot of this one (the old file is only read). Unset: nothing |
-| `TOKEN_DATABASE_PATH` / `TOKEN_DATABASE_MIGRATE_FROM` | the same pair for the token database (default `data/tokens.db`) |
-| `TOKEN_KEY_PATH` | the token database key file (default `data/tokens.key`) |
-| `TOKEN_KEY_SOURCE` | `file` (default: the key is `TOKEN_KEY_PATH`, unchanged) or `keychain` (macOS only: one Keychain item, see [The token database key](#the-token-database-key)) |
-| `TOKEN_KEY_KEYCHAIN_SERVICE` | the Keychain item's service name (default `jarvis-token-key`); the account is the login user |
 | `DATABASE_BACKUP_DIR` | where `bin/db-backup.ts` writes snapshots (default `~/.jarvis/backups`) |
 
 Env values for identity only **bootstrap a fresh database**. Once set, the DB values (edited from the dashboard) take precedence, so the code stays generic.
 
 ### Where the database lives
 
-Keep the live SQLite files out of the git checkout. Point `DATABASE_PATH`, `TOKEN_DATABASE_PATH` and (with `SLACK_TRANSPORT=inbox`) `INBOX_DATABASE_PATH` at a folder outside the repo (`~/.jarvis/data/`). To move an existing instance without copying by hand, also set `DATABASE_MIGRATE_FROM=data/<old>.db` (and `TOKEN_DATABASE_MIGRATE_FROM=data/tokens.db`): on boot, a missing (or 0-byte / table-less) destination is filled once with a consistent snapshot of the old file (`VACUUM INTO`, so the WAL is included and a running writer is fine). A relative source resolves against the checkout, not the working directory, and the resolved `to`/`from` are logged on every boot. If the source is configured but missing, the bot refuses to start rather than create an empty database. A destination that has tables is never touched, so the lines can stay in `.env`. The old file is only read, never changed or deleted.
+Keep the live SQLite files out of the git checkout. Point `DATABASE_PATH` and (with `SLACK_TRANSPORT=inbox`) `INBOX_DATABASE_PATH` at a folder outside the repo (`~/.jarvis/data/`). To move an existing instance without copying by hand, also set `DATABASE_MIGRATE_FROM=data/<old>.db`: on boot, a missing (or 0-byte / table-less) destination is filled once with a consistent snapshot of the old file (`VACUUM INTO`, so the WAL is included and a running writer is fine). A relative source resolves against the checkout, not the working directory, and the resolved `to`/`from` are logged on every boot. If the source is configured but missing, the bot refuses to start rather than create an empty database. A destination that has tables is never touched, so the lines can stay in `.env`. The old file is only read, never changed or deleted.
 
-Backups: `bun bin/db-backup.ts [--keep N] [--commit]` writes a consistent snapshot of both databases to `DATABASE_BACKUP_DIR` (default `~/.jarvis/backups`, `<name>-<UTC stamp>.db`, newest 14 kept per database). To keep the old "the database is in git" property, make that folder a private git repository of its own and use `--commit`: the history lives in git, and the live file never does. Run it from cron or launchd, e.g. every 6 hours: `0 */6 * * * cd /path/to/repo && bun bin/db-backup.ts --commit`. The token database is ciphertext; its key (`TOKEN_KEY_PATH`, or the Keychain item in keychain mode) is not backed up, so keep a copy of it somewhere safe.
+Backups: `bun bin/db-backup.ts [--keep N] [--commit]` writes a consistent snapshot of the database to `DATABASE_BACKUP_DIR` (default `~/.jarvis/backups`, `<name>-<UTC stamp>.db`, newest 14 kept). To keep the old "the database is in git" property, make that folder a private git repository of its own and use `--commit`: the history lives in git, and the live file never does. Run it from cron or launchd, e.g. every 6 hours: `0 */6 * * * cd /path/to/repo && bun bin/db-backup.ts --commit`.
 
 ## Run
 
@@ -1015,8 +1010,7 @@ how many variables were withheld and their **names**, never their values.
 
 Withheld from every turn: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`,
 `ANTHROPIC_API_KEY`, `GITHUB_APP_WEBHOOK_SECRET`, and the variables that only
-name where a secret lives (`TOKEN_KEY_PATH`, `TOKEN_DATABASE_PATH`,
-`GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_APP_WEBHOOK_SECRET_PATH`, ...), plus any
+name where a secret lives (`GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_APP_WEBHOOK_SECRET_PATH`, ...), plus any
 other credential-shaped variable in the environment the bot was started with.
 If `LLM_PROVIDER=claude-cli` is authenticated by `ANTHROPIC_API_KEY` instead of
 the recommended `CLAUDE_CODE_OAUTH_TOKEN`, add it to `TURN_ENV_PASSTHROUGH`.
@@ -1667,38 +1661,6 @@ If a review hits an authentication failure, the bot does not post the CLI's
 error. It says in one line that its own Claude login was refused and that someone
 with access to the machine has to renew it.
 
-## The token database key
-
-`TOKEN_DATABASE_PATH` (default `data/tokens.db`) holds the shared 2FA setup keys of
-the `2fa` command, encrypted with AES-256-GCM under a key in `TOKEN_KEY_PATH`
-(default `data/tokens.key`). Keep the database outside the checkout like the main
-one; **the key is gitignored**, so a backup of it is ciphertext and a copy taken
-from anywhere but the host opens nothing. An older database may still carry the
-per-user Claude token tables: they are dropped at boot, and the 2FA keys stay.
-
-On macOS the key can live in the login Keychain instead of a file:
-`TOKEN_KEY_SOURCE=keychain` (service `TOKEN_KEY_KEYCHAIN_SERVICE`, default
-`jarvis-token-key`, account = the login user; read and written with the
-`security` CLI). First boot in that mode:
-
-- Item missing, key file present: the file key is copied into the Keychain, read
-  back and compared byte for byte, and only then is the file deleted. A mismatch
-  aborts the boot and keeps the file.
-- Item missing, no file: a fresh key is created only if the token database has no
-  2FA keys. If it has some, the boot fails: a new key over existing ciphertext would
-  orphan every one, so restore the key instead.
-- Keychain locked or unreachable (e.g. a reboot before login): the boot
-  **continues**, with 2FA seeds switched off until the next
-  restart. `2fa` then says there is nowhere to keep a key, and the log has one
-  `[token-key] WARNING` line naming the cause. Unlock the Keychain and restart.
-
-The key is written through `security -i` on stdin, so it never appears in a
-process's arguments, and it is never logged. A leftover key file next to an item
-holding the same key is deleted at boot (an interrupted move is finished); two
-different keys abort the boot. The key is not in git and
-not in `data/` any more, so back up the Keychain item (Keychain Access, or
-`security find-generic-password -s jarvis-token-key -w`) instead of a file.
-
 ## What a review comment looks like
 
 One line saying where it lands - good to merge, or what blocks - then two
@@ -1860,7 +1822,7 @@ A permission is an id; `role perms [filter]` and the Roles page list them all:
 | `commands:unlimited`, `commands:approve` | not held back by the per-window command allowance (`pal` is); pressing the approve / reject buttons on a held command |
 | `access:decide` | deciding access requests |
 | `settings:manage` | the configuration sub-actions of commands: model, review-agents, review policy overrides, logsource, review-inbox moves, inner-child on/off, autofix and channel, harvest on/off, ticket config, cloudwatch default group, someone's allowance, `token who`, `note parent` |
-| `review:policy`, `runs:stop-any`, `secrets:2fa-manage`, `watch:shell`, `reminders:manage-all`, `cloudwatch:direct` | choosing a review policy; stopping someone else's turn or session; adding and removing 2FA setup keys; shell-check watches (and seeing everyone's watches); everyone's reminders; CloudWatch without the Confirm step |
+| `review:policy`, `runs:stop-any`, `watch:shell`, `reminders:manage-all`, `cloudwatch:direct` | choosing a review policy; stopping someone else's turn or session; shell-check watches (and seeing everyone's watches); everyone's reminders; CloudWatch without the Confirm step |
 
 As seeded: `owner` holds everything. `admin` is sandboxed like an `executer` (never fewer tools than one): `tools:code`, the read-only database servers (`EXECUTER_DB_MCP_SERVERS`), Notion and Datadog, with no arbitrary shell and no permission bypass; on top of that every command at or below admin, all twelve `github:` actions and the admin sub-actions (no `tools:orca`: `Bash(orca:*)` is denied by name). `executer` is sandboxed with `tools:code`, the read-only database servers (`EXECUTER_DB_MCP_SERVERS`) and executer-level commands, the `git`/`pr-create`/`pr-edit`/`comment`/`labels-add`/`reviewers-request` App actions (commit identity only: no `github:push`, so no token). `pal` is sandboxed read-only (GitHub read, Notion read, web, read-only git and aws), may use `quick-review` and react, and is held to the per-window command allowance.
 

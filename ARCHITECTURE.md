@@ -53,16 +53,15 @@ no classes.
   +-------------------------------------------------------------------------+
             |                                   |
             v                                   v
-   DATABASE_PATH, TOKEN_DATABASE_PATH    bin/ helpers the brain calls
+   DATABASE_PATH                         bin/ helpers the brain calls
    (outside the checkout, ~/.jarvis),   (slack-api, slack-read, run, ...)
    data/adapter-mirror/ (from DB),      bin/db-backup.ts -> DATABASE_BACKUP_DIR
    data/prompt-guides/ (from code)
 ```
 
-- **The live databases are outside git.** `DATABASE_PATH` and
-  `TOKEN_DATABASE_PATH` point outside the checkout, because a git operation that
-  replaces a file under an open SQLite handle crashes the bot. A path may be moved
-  once with `DATABASE_MIGRATE_FROM` / `TOKEN_DATABASE_MIGRATE_FROM`:
+- **The live databases are outside git.** `DATABASE_PATH` points outside the
+  checkout, because a git operation that replaces a file under an open SQLite
+  handle crashes the bot. It may be moved once with `DATABASE_MIGRATE_FROM`:
   `adoptDatabase` (`infrastructure/db/location.ts`) fills a missing (or empty) destination
   with a `VACUUM INTO` snapshot at boot, never overwrites a database with tables,
   and fails closed (throws) when the source is configured but missing. `bin/db-backup.ts`
@@ -450,7 +449,7 @@ Concrete implementations of the seams and the transports.
 
 - `slack/gateway.ts` - the gateway's socket, writing envelopes to the inbox
 - `slack/inboxReceiver.ts` - the Bolt receiver that reads the inbox instead of a socket
-- `slack/app.ts` - composition: the Bolt app, connection watchdog, follow gate and the mention/message/approval listeners mapping Slack events to `respond`; it re-exports the adapter's public API. The rest of the adapter lives beside it: `appShared.ts` (config/dependency types, `Incoming`, shared helpers such as `mutedAway`, `threadKeyOf`, `idleSession`), `handler.ts` (`createHandler`, the message intake), `kitListeners.ts` (`createKitListeners`, `retireOpenKit`), `credentialModals.ts` (2FA setup-key modal), `menuHandlers.ts` (command menu), `reactionHandlers.ts` (`reaction_added`), `threadFollow.ts` (`threadInfo`, `autoFollow`) and `slashCommands.ts`
+- `slack/app.ts` - composition: the Bolt app, connection watchdog, follow gate and the mention/message/approval listeners mapping Slack events to `respond`; it re-exports the adapter's public API. The rest of the adapter lives beside it: `appShared.ts` (config/dependency types, `Incoming`, shared helpers such as `mutedAway`, `threadKeyOf`, `idleSession`), `handler.ts` (`createHandler`, the message intake), `kitListeners.ts` (`createKitListeners`, `retireOpenKit`), `menuHandlers.ts` (command menu), `reactionHandlers.ts` (`reaction_added`), `threadFollow.ts` (`threadInfo`, `autoFollow`) and `slashCommands.ts`
 - `slack/statusMessage.ts` + `domain/statusSteps.ts` + `db/statusMessageRepo.ts` - the turn's tool steps as ONE separate message in the thread: posted at the first visible step, edited about once a second (trailing edit always lands, 429 waits retry-after), rendered as a title-only header `task_card` (a random one of the dashboard thinking labels, a new pick on every send, never the one just shown: `domain/thinkingLabels.ts`), one top-level `task_card` per step carrying `details` / `output` / `sources` rich_text (clipped and secret-scrubbed) and a last `context` line with the step count (no `plan` block: it folds the cards and Slack allows only one per message), capped to the running steps plus the last few finished, deleted 3 s after a clean turn or collapsed to its failed steps when a step failed; recorded in `status_messages` so a boot sweeps what a dead process left
 - `slack/stream.ts` (+ `domain/fences.ts`, which `toSlackMarkdown` also runs so a finished or one-shot `markdown` block gets the same fence fix) - bridges the `LlmStreamSink` onto Slack's `chatStream` (text and Block Kit fences only: tool steps go to the turn's status message instead;  a blocks chunk Slack refuses is written as its words and the stream carries on; a failed append, rollover stop or final stop makes `finish` answer false and `handler.ts` rewrites the first message, or deletes the stream's messages and posts the full reply, so a streamed message is never left blank), falling back to a single post
 - `slack/adminClient.ts` - `SlackAdminPort` over the Slack Web API; every post and edit carries the signed footer (`by` names the poster; `post` also takes a turn's usage, so an unwatched turn's reply shows the same usage line as a live one), falling back to bare text when Slack refuses the blocks
@@ -461,7 +460,7 @@ Concrete implementations of the seams and the transports.
 - `mcp/approvals.ts` + `domain/mcpApproval.ts` + `application/commands/mcpTools.ts` - discovery is not exposure: per-server approval state in `<schema cache>/approvals/<server>.json`; the proxy takes a server's first-run tools as the baseline, hides any tool listed later from `tools/list` and refuses its `tools/call` until the owner runs `mcp-tools approve`
 - `mcp/codeMode.ts` + `mcp/sandbox.ts` + `domain/mcpCodeMode.ts` + `domain/mcpTypes.ts` + `domain/mcpSandbox.ts` + `bin/mcp.ts` - the `mcp list | search | schema | call | types | run` CLI: reads tool lists from the schema cache, calls through the same lazy proxy, writes the full result to a file and prints a short summary; `--fields` projects JSON; `types` generates TypeScript declarations from the cache and `run` executes one model-written script in a QuickJS/WASM isolate (no network, files, process or env; only `mcp.<server>.<tool>()` bridged to the host, each call gated like `call`, with time, memory, call-count and output limits); refuses what the turn's role (`BOT_MCP_ACCESS`, `BOT_MCP_DENY`) may not use
 - `llm/anthropic.ts` - alternative `LlmPort` backed by the Anthropic API
-- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, usage, turn and command logs, Orca worker threads and questions, ...), `secretBox.ts` and `tokenDatabase.ts` for the encrypted 2FA seeds, `tokenKeyStore.ts` for where its key lives (file, or a macOS Keychain item via the `security` CLI, `TOKEN_KEY_SOURCE`)
+- `db/` - `bun:sqlite` client, schema + migrations, one repo per table (users, roles, messages, sessions, thread briefs, watches, reminders, loops, journeys + their append-only events, bug reports, usage, turn and command logs, Orca worker threads and questions, ...)
 - `adapter/adapterStore.ts` - the memory adapter in the `adapter_files` table, mirrored to `data/adapter-mirror` so skills can be read by path
 - `github/` - `gh` CLI wrapper and review-request polling; the GitHub App's fetch client (`appClient.ts`, RS256 JWT -> cached installation token), credentials from files (`appCredentials.ts`) and webhook listener (`webhookServer.ts`)
 - `system/` - host probes (system load, Accessibility access, shell checks for watches, `orcaProbe.ts` reading Orca's status, newest Runs and their tasks for `sys` under one deadline), `guideWriter.ts`, which writes the prompt's how-to guides to `data/prompt-guides`, and `orcaTerminal.ts`, the bot's own Orca terminal (created once, checked against Orca at most once a minute, re-created when gone) whose handle every spawned turn gets as `ORCA_TERMINAL_HANDLE` so it can open Orca Runs and start workers, and `workerTranscript.ts`, which finds an Orca worker's Claude Code session (one message id from `worker-read --source transcript`, matched to the `uuid` in a `~/.claude/projects` jsonl) and sums what it used

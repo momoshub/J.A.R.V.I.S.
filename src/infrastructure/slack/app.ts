@@ -13,7 +13,6 @@
  * - `appShared.ts`: config/dependency types, `Incoming`, shared helpers
  * - `handler.ts`: `createHandler`, the message intake
  * - `kitListeners.ts`: `createKitListeners`, `retireOpenKit`
- * - `credentialModals.ts`: the 2FA setup-key modal
  * - `menuHandlers.ts`: the command menu and its modal
  * - `reactionHandlers.ts`: `reaction_added`
  * - `threadFollow.ts`: `threadInfo` and `autoFollow`
@@ -60,7 +59,6 @@ import { ignoreQuietly, logAndIgnore } from "../../application/ignoredError.ts";
 import { fetchDisplayName, idleSession, mutedAway, shouldHandleDm, threadKeyOf, type ApprovalArgs, type Deps, type Incoming, type KitClient, type ListenerContext, type RawMessage, type SlackAppConfig, type SlackClient } from "./appShared.ts";
 import { createHandler } from "./handler.ts";
 import { createKitListeners, retireOpenKit } from "./kitListeners.ts";
-import { registerCredentialModals } from "./credentialModals.ts";
 import { registerMenuHandlers } from "./menuHandlers.ts";
 import { registerReactionHandlers } from "./reactionHandlers.ts";
 import { registerSlashCommands } from "./slashCommands.ts";
@@ -560,7 +558,6 @@ export const createSlackApp = (config: SlackAppConfig, deps: Deps) => {
     }
   }) as never);
 
-  registerCredentialModals(ctx);
   registerMenuHandlers(ctx);
 
 

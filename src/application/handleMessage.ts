@@ -71,7 +71,6 @@ import { requestAccess } from "./accessRequests.ts";
 import type { CommandTickets } from "./commandTickets.ts";
 import type { PlaygroundPort } from "./commands/shared.ts";
 import { playgroundRoleRefusal } from "../domain/playground.ts";
-import type { TotpPort } from "./totp.ts";
 import { carriesText, isEmptyResume, isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
 import { promptFingerprint } from "../domain/promptFingerprint.ts";
 import type { ThreadSessionRepo } from "../infrastructure/db/threadSessionRepo.ts";
@@ -218,8 +217,6 @@ export type HandleMessageDeps = {
   noTools?: readonly string[];
   /** Review rounds a finished review reports to (see `CommandDeps`). */
   reviewRounds?: Pick<ReviewRounds, "reviewed"> & { maxRounds?: () => number };
-  /** Shared 2FA setup keys, for the `2fa` command. */
-  totp?: TotpPort;
   /** One CLI session per thread, so a follow-up costs a follow-up. */
   threadSessions?: ThreadSessionRepo;
   /** Whether thread sessions are switched on. Read per turn, so it needs no restart. */

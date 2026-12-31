@@ -25,7 +25,7 @@ let repo = "";
 let work = "";
 
 /** The fake checkout's .env: a secret, and databases and a worker home somewhere other than the defaults. */
-const envText = (): string => `SLACK_BOT_TOKEN=SECRET\nDATABASE_PATH=~/.jarvis/data/bot.db\nTOKEN_DATABASE_PATH=${join(base, "elsewhere", "tok.db")}\nWORKER_HOME_DIR=~/.jarvis/wh\nDASHBOARD_SECRET_PATH=${join(base, "elsewhere", "dash-secret")}\n`;
+const envText = (): string => `SLACK_BOT_TOKEN=SECRET\nDATABASE_PATH=~/.jarvis/data/bot.db\nINBOX_DATABASE_PATH=${join(base, "elsewhere", "inbox.db")}\nWORKER_HOME_DIR=~/.jarvis/wh\nDASHBOARD_SECRET_PATH=${join(base, "elsewhere", "dash-secret")}\n`;
 
 const write = (p: string, s: string): void => {
   mkdirSync(join(p, ".."), { recursive: true });
@@ -75,7 +75,7 @@ beforeAll(() => {
   write(join(repo, ".env"), envText());
   write(join(home, ".jarvis/data/bot.db"), "DB\n");
   write(join(home, ".jarvis/data/bot.db-wal"), "WAL\n");
-  write(join(base, "elsewhere", "tok.db"), "TOK\n");
+  write(join(base, "elsewhere", "inbox.db"), "INBOX\n");
   write(join(home, ".jarvis/keys/backup-age.key"), "AGE\n");
   write(join(home, ".jarvis/bin/offsite-backup.sh"), "#!/bin/sh\n");
   write(join(home, ".jarvis/briefs/brief.md"), "brief\n");
@@ -320,7 +320,7 @@ describe("sandbox profile (macOS)", () => {
       closed(`cat "$HOME/.jarvis/data/bot.db" >/dev/null`);
       closed(`cat "$HOME/.jarvis/data/bot.db-wal" >/dev/null`);
       closed(`echo x >> "$HOME/.jarvis/data/bot.db"`);
-      closed(`cat '${join(base, "elsewhere", "tok.db")}' >/dev/null`);
+      closed(`cat '${join(base, "elsewhere", "inbox.db")}' >/dev/null`);
       closed(`cat "$HOME/.jarvis/keys/backup-age.key" >/dev/null`);
     });
     t("round 3: what launchd and the owner's sessions run later is not writable (~/.jarvis/bin, ~/.orca hooks, Homebrew, dotfiles)", () => {
@@ -600,12 +600,12 @@ describe("sandbox profile (macOS)", () => {
     t("A: a relative WORKER_HOME_DIR (./wh) and relative or odd database paths are normalized, so the deny rules really match", () => {
       const repoN = join(base, "repo-reldb");
       mkdirSync(repoN, { recursive: true });
-      writeFileSync(join(repoN, ".env"), "WORKER_HOME_DIR=./relwh3/\nDATABASE_PATH=./data/../data//bot.db\nTOKEN_DATABASE_PATH=data/./tok.db\n");
+      writeFileSync(join(repoN, ".env"), "WORKER_HOME_DIR=./relwh3/\nDATABASE_PATH=./data/../data//bot.db\nINBOX_DATABASE_PATH=data/./in2.db\n");
       const text = rules(repoN);
       expect(text).not.toContain("//");
       expect(text).not.toMatch(/\/\.\.?\//);
       expect(text).toContain(`^${repoN.replace(/[.]/g, "\\\\.")}/data/bot\\.db`);
-      expect(text).toContain(`^${repoN.replace(/[.]/g, "\\\\.")}/data/tok\\.db`);
+      expect(text).toContain(`^${repoN.replace(/[.]/g, "\\\\.")}/data/in2\\.db`);
       const fake = join(work, "fake-reldb");
       writeFileSync(fake, `#!/bin/sh\necho "dir=$CLAUDE_CONFIG_DIR"\n`);
       chmodSync(fake, 0o755);

@@ -1,55 +1,14 @@
-/** Runs, sessions and credentials: stop, session, 2fa, review-agents. */
+/** Runs and sessions: stop, session, review-agents. */
 
 import { cancelWorkerWatches } from "../watcher.ts";
 import { asAgentCap, DEFAULT_REVIEW_AGENTS, REVIEW_AGENT_CEILING } from "../../domain/reviewPrompt.ts";
-import { encodeTotpRequest, TOTP_ACTION } from "../totp.ts";
-import { normaliseLabel, secondsLeft, totpCode } from "../../domain/totp.ts";
 import { tierOf } from "../../domain/threadSession.ts";
 import { mayStopRun, stillStoppingNotice, stopRefusal, stoppedNotice } from "../../domain/runControl.ts";
 import { NOTHING_IN_BACKGROUND, stopReply } from "../../domain/threadBackground.ts";
 import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
-import { SIGNATURES } from "../../domain/messageFooter.ts";
-import { type Context, type CommandDef, since, reviewAgentsOf } from "./shared.ts";
+import { type CommandDef, reviewAgentsOf } from "./shared.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { logAndIgnore } from "../ignoredError.ts";
-
-/**
- * A code with only a moment left is a code that fails while it is being typed,
- * so under this many seconds the next one is handed over instead.
- */
-const MIN_CODE_SECONDS = 5;
-
-/**
- * Ask for a 2FA setup key, with the button that opens the modal. The key itself is
- * never typed into a channel, and the button carries only the label it will be filed under.
- *
- * Returns "" when the button was posted (the thread has it), or the text to show
- * when there is nowhere to put one - a slash invocation, or no Slack wired up.
- */
-const askForSecret = async (ctx: Context, label: string): Promise<string> => {
-  const { deps, channelId, threadTs, slash } = ctx;
-  const ask = `🔐 paste the setup key for \`${label}\` - the \`otpauth://\` link the QR code encodes, or the base32 key printed beside it`;
-  if (ctx.reply && deps.slack?.postInteractive) {
-    const posted = await deps.slack
-      .postInteractive(
-        channelId,
-        ask,
-        [
-          {
-            actionId: TOTP_ACTION,
-            label: "Paste the setup key",
-            value: encodeTotpRequest({ channelId, threadTs, label }),
-            style: "primary",
-          },
-        ],
-        threadTs,
-        SIGNATURES.command,
-      )
-      .catch(logAndIgnore("stop command reply post"));
-    if (posted) return "";
-  }
-  return `${ask}\n\nrun \`${slash} 2fa add ${label}\` in a channel I am in and a box will open for it`;
-};
 
 export const RUNTIME_COMMANDS: readonly CommandDef[] = [
   {
@@ -144,68 +103,6 @@ export const RUNTIME_COMMANDS: readonly CommandDef[] = [
       return bound
         ? `This thread is on one session, ${bound.turns} ${bound.turns === 1 ? "turn" : "turns"} in. \`${prefix} session reset\` starts it over.`
         : "No session bound yet - the next message in this thread opens one.";
-    },
-  },
-  {
-    name: "2fa",
-    aliases: ["totp", "otp"],
-    minRole: "executer",
-    usage: "<label> | list | add <label> | remove <label>",
-    summary: "a 2FA code for a shared login I hold the setup key for",
-    run: async (ctx) => {
-      const { deps, args, slash } = ctx;
-      if (!deps.totp) return "2FA storage is not wired up here.";
-      const sub = (args[0] ?? "").toLowerCase();
-
-      if (args.length === 0 || sub === "list" || sub === "ls") {
-        const held = deps.totp.list();
-        if (held.length === 0) {
-          return `I hold no setup keys yet. Someone allowed to manage setup keys adds one with \`${slash} 2fa add <name>\`.`;
-        }
-        const lines = held.map(
-          (h) => `- \`${h.label}\`${h.account ? ` - ${h.account}` : ""}, added by <@${h.addedBy}> ${since(deps.clock() - h.updatedAt)}`,
-        );
-        return `${held.length} shared ${held.length === 1 ? "login" : "logins"}. \`${slash} 2fa <name>\` for a code.\n${lines.join("\n")}`;
-      }
-
-      if (sub === "add" || sub === "set") {
-        if (!ctx.can(PERM.twoFa)) return "You are not allowed to add a setup key.";
-        const label = normaliseLabel(args.slice(1).join(" "));
-        if (!label) return `Name it: \`${slash} 2fa add <name>\` - that name is how you ask for a code later.`;
-        // Never accept a setup key as command text: a message is readable by
-        // everyone in the channel, lands in my memory, and outlives the turn.
-        // The box the button opens is not a message.
-        const box = await askForSecret(ctx, label);
-        const replacing = deps.totp.has(label) ? `\`${label}\` already has a key - this replaces it.\n\n` : "";
-        return box ? `${replacing}${box}` : "";
-      }
-
-      if (sub === "remove" || sub === "forget" || sub === "delete") {
-        if (!ctx.can(PERM.twoFa)) return "You are not allowed to remove a setup key.";
-        const label = normaliseLabel(args.slice(1).join(" "));
-        if (!label) return `Which one? \`${slash} 2fa remove <name>\`.`;
-        return deps.totp.remove(label)
-          ? `Forgotten the setup key for \`${label}\`. Nobody gets a code for it from me now.`
-          : `I had no setup key for \`${label}\` anyway.`;
-      }
-
-      const label = normaliseLabel(args.join(" "));
-      const cfg = deps.totp.get(label);
-      if (!cfg) {
-        const known = deps.totp.list().map((h) => `\`${h.label}\``);
-        return known.length
-          ? `No setup key for \`${label}\`. I have ${known.join(", ")}.`
-          : `No setup key for \`${label}\`, and I hold none at all yet.`;
-      }
-      const now = deps.clock();
-      const left = secondsLeft(cfg, now);
-      // A code with a couple of seconds on it is a code that fails while you are
-      // still typing it, so hand over the next one rather than that.
-      if (left <= MIN_CODE_SECONDS) {
-        const next = totpCode(cfg, now + left * 1000);
-        return `\`${next}\` for \`${label}\` - the one on screen right now expires in ${left}s, so this is the next one. Give it ${left}s.`;
-      }
-      return `\`${totpCode(cfg, now)}\` for \`${label}\`${cfg.account ? ` (${cfg.account})` : ""} - ${left}s left.`;
     },
   },
   {

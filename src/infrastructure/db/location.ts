@@ -3,14 +3,13 @@
  *
  * The live SQLite files used to sit in `data/`, inside the git checkout, so a
  * `git stash`, `checkout`, `reset` or `rebase` could swap the file under the
- * open handle. They now belong outside the repo (`DATABASE_PATH`,
- * `TOKEN_DATABASE_PATH`), and an instance moves over without a manual copy:
+ * open handle. They now belong outside the repo (`DATABASE_PATH`), and an instance moves over without a manual copy:
  * `adoptDatabase` fills a missing destination from the old file on first boot.
  *
  * Nothing here ever deletes or overwrites a database that holds tables.
  */
 import { Database } from "bun:sqlite";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { expandHome } from "../../domain/dbPath.ts";
@@ -29,7 +28,7 @@ export const resolveDbPath = (path: string, cwd: string = process.cwd(), home: s
  * The copy is built beside `dest` and renamed into place, so `dest` is either
  * absent or whole. Refuses to replace an existing `dest`. `src` is never modified (a read-only open of a WAL file may leave an empty `-shm` beside it).
  */
-export const snapshotDatabase = (src: string, dest: string, mode?: number): void => {
+export const snapshotDatabase = (src: string, dest: string): void => {
   if (existsSync(dest)) throw new Error(`refusing to overwrite ${dest}`);
   mkdirSync(dirname(dest), { recursive: true });
   const tmp = `${dest}.tmp-${process.pid}`;
@@ -52,7 +51,6 @@ export const snapshotDatabase = (src: string, dest: string, mode?: number): void
       for (const side of ["-wal"]) if (existsSync(src + side)) copyFileSync(src + side, copy + side);
       vacuumInto(copy, tmp, false);
     }
-    if (mode !== undefined) chmodSync(tmp, mode);
     renameSync(tmp, dest);
   } catch (e) {
     rmSync(tmp, { force: true });
@@ -80,8 +78,6 @@ export type AdoptResult =
   | "nothing-to-adopt";
 
 export type AdoptOptions = {
-  /** File mode for the new database (0o600 for credentials). */
-  mode?: number;
   /** Receives the resolved absolute `to` / `from` and the outcome, on every call. */
   log?: (line: string) => void;
   /** What a relative `from` resolves against; the checkout by default, never the cwd. */
@@ -125,7 +121,7 @@ const isEmptyShell = (path: string): boolean => {
 export const adoptDatabase = (
   to: string,
   from: string | undefined,
-  { mode, log, root = CHECKOUT_ROOT }: AdoptOptions = {},
+  { log, root = CHECKOUT_ROOT }: AdoptOptions = {},
 ): AdoptResult => {
   if (to === ":memory:") return "nothing-to-adopt";
   const absTo = resolve(to);
@@ -146,6 +142,6 @@ export const adoptDatabase = (
     );
   }
   if (existsSync(absTo)) for (const f of [absTo, `${absTo}-wal`, `${absTo}-shm`]) rmSync(f, { force: true });
-  snapshotDatabase(absFrom, absTo, mode);
+  snapshotDatabase(absFrom, absTo);
   return done("migrated");
 };

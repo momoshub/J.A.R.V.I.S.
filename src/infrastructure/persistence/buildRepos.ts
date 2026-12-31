@@ -30,8 +30,8 @@ const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 
 /**
  * Opens the main database and builds the repositories that need nothing but it, in the order the
- * composition root always built them. The repos that sit between other boot steps (the token database,
- * the activity log) are still built by `src/index.ts`, in their place.
+ * composition root always built them. What sits between other boot steps (the activity log) is still
+ * built by `src/index.ts`, in its place.
  */
 export const buildRepos = (config: AppConfig) => {
   const db = openDatabase(config.databasePath);

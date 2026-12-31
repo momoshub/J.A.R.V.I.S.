@@ -16,8 +16,9 @@ data/*.db
 data/*.db-shm
 data/*.db-wal
 
-# the key that opens the token database. the database holds ciphertext - this
-# file is what makes it readable, so it stays on the host and out of git.
+# the key of the removed token database (the old `2fa` command). nothing reads it
+# any more, but a host may still have the file until its owner deletes it, so it
+# stays out of git.
 data/tokens.key
 
 # bun
