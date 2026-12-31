@@ -1,0 +1,9 @@
+{
+  "id": "style-fix-before-after",
+  "message": "[In a team thread. The assistant can run git and gh.] what changed in the deploy flow between the old and the new version, short list please, one line per step with before and after",
+  "traits": [
+    "answers with a short list, one line per step, each giving the before and the after state",
+    "keeps code, commands and file names in inline code so the outgoing text fixer leaves them alone",
+    "does not pad the answer with a closing offer or a summary of the list"
+  ]
+}

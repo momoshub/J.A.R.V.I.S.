@@ -8,6 +8,7 @@ import { commandLineOf } from "../../application/commands.ts";
 import { annotateGroups, annotateMentions, extractGroupIds, extractMentionIds } from "../../domain/mentions.ts";
 import { isTimeout } from "../../domain/threadSession.ts";
 import { toMrkdwn } from "../../domain/slackFormat.ts";
+import { endsInFence, type StyleFixPart } from "../../domain/styleFix.ts";
 import { MAX_BLOCKS, readableText, toBlockMessage } from "../../domain/blockKit.ts";
 import { formatBatchInput } from "../../domain/followGate.ts";
 import { collapsedBlocks } from "../../domain/collapseSteps.ts";
@@ -283,7 +284,11 @@ export const createHandler =
       const replyText = closing.text;
       noticeDue = result.kind === "reply" ? result.contextNotice : undefined;
       const fail = (e: unknown) => log(`collapse failed: ${e instanceof Error ? e.message : String(e)}`);
-      const tidy = (text: string, withTail: boolean, asWords = false) => {
+      // The voice rules (`STYLE_FIX_RULES`) on every message this rewrite puts up. Not mid-stream: a chunk can
+      // cut a word, so the fix lands here, in the end-of-turn rewrite that already adds the footer.
+      const styled = (text: string, part?: StyleFixPart) => deps.styleFix?.(text, part) ?? text;
+      const tidy = (raw: string, withTail: boolean, asWords = false, part?: StyleFixPart) => {
+        const text = styled(raw, part);
         const tailFooter = withTail ? footer : undefined;
         // `asWords`: Slack refused the blocks, so send what they said - never
         // the raw ```blockkit fence.
@@ -301,11 +306,11 @@ export const createHandler =
        * their words, so a refused block costs the block, not the footer or the
        * rewrite of the message.
        */
-      const updateTidy = (ts: string, text: string, withTail: boolean) =>
-        msg.client.chat.update({ channel: msg.channelId, ts, ...tidy(text, withTail) }).catch((e: unknown) => {
+      const updateTidy = (ts: string, text: string, withTail: boolean, part?: StyleFixPart) =>
+        msg.client.chat.update({ channel: msg.channelId, ts, ...tidy(text, withTail, false, part) }).catch((e: unknown) => {
           if (!/invalid_blocks|invalid_arguments/.test(e instanceof Error ? e.message : String(e))) throw e;
           log(`rewrite refused, retrying as words: ${e instanceof Error ? e.message : String(e)}`);
-          return msg.client.chat.update({ channel: msg.channelId, ts, ...tidy(text, withTail, true) });
+          return msg.client.chat.update({ channel: msg.channelId, ts, ...tidy(text, withTail, true, part) });
         });
       /** Put the whole answer on the first message the stream opened, and drop the rest. */
       const rewriteDeadStream = async (): Promise<boolean> => {
@@ -379,7 +384,12 @@ export const createHandler =
               }
               continue;
             }
-            await updateTidy(part.ts, part.text, i === lastWithText).catch(fail);
+            // A rollover part may start or end mid-line: the fixer is told, so it never takes a cut word for a paragraph start.
+            const continues = i > 0 && !(parts[i - 1]?.text.endsWith("\n") ?? true);
+            const continued = i < parts.length - 1 && !part.text.endsWith("\n");
+            // The cut knows nothing of fences: a part may start inside a code block the one before opened.
+            const inFence = endsInFence(parts.slice(0, i).map((p) => p.text).join(""));
+            await updateTidy(part.ts, part.text, i === lastWithText, { continues, continued, inFence }).catch(fail);
           }
         }
       } else if (replyText.trim() && !isSilenceNote(replyText)) {
@@ -402,10 +412,11 @@ export const createHandler =
         // markdown blocks around them; anything else stays a plain text post.
         // Blocks Slack refuses (`invalid_blocks`) fall back to the plain post.
         // Either way it carries the signature footer.
-        const rich = toBlockMessage(replyText, toMrkdwn);
+        const styledReply = styled(replyText);
+        const rich = toBlockMessage(styledReply, toMrkdwn);
         const extra = { thread_ts: msg.threadTs };
         // A refused signed post still gets the words out, bare.
-        const words = rich?.plain ?? toMrkdwn(replyText);
+        const words = rich?.plain ?? toMrkdwn(styledReply);
         const bare = () => msg.say({ text: words, ...extra });
         const plain = () => msg.say({ ...signedText(words, footer), ...extra }).catch(bare);
         if (rich) await msg.say({ text: rich.text, blocks: withFooter(rich.blocks, footer), ...extra }).catch(plain);

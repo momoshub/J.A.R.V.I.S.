@@ -5,6 +5,7 @@
  * All I/O is injected, so this reads as a straight line of business logic and is
  * covered by fast, deterministic tests.
  */
+import type { StyleFix } from "../domain/styleFix.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import type { BackgroundWatch } from "./backgroundWatch.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
@@ -71,7 +72,6 @@ import { requestAccess } from "./accessRequests.ts";
 import type { CommandTickets } from "./commandTickets.ts";
 import type { PlaygroundPort } from "./commands/shared.ts";
 import { playgroundRoleRefusal } from "../domain/playground.ts";
-import type { TotpPort } from "./totp.ts";
 import { carriesText, isEmptyResume, isMissingSession, threadSessionName, tierOf, unseenTurns } from "../domain/threadSession.ts";
 import { promptFingerprint } from "../domain/promptFingerprint.ts";
 import type { ThreadSessionRepo } from "../infrastructure/db/threadSessionRepo.ts";
@@ -93,6 +93,11 @@ import { createNameResolver, type NameResolver } from "./nameResolver.ts";
 import { annotateMentions, extractMentionIds } from "../domain/mentions.ts";
 
 export type HandleMessageDeps = {
+  /**
+   * The persona's mechanical voice rules fixed on the reply before it is stored and posted (`domain/styleFix.ts`,
+   * `STYLE_FIX_RULES`). Stored fixed, so the drift detector judges what people saw. Absent: the reply as written.
+   */
+  styleFix?: StyleFix;
   /** Tells a thread when background work its turn started was cut off. */
   backgroundWatch?: BackgroundWatch;
   users: UserRepo;
@@ -218,8 +223,6 @@ export type HandleMessageDeps = {
   noTools?: readonly string[];
   /** Review rounds a finished review reports to (see `CommandDeps`). */
   reviewRounds?: Pick<ReviewRounds, "reviewed"> & { maxRounds?: () => number };
-  /** Shared 2FA setup keys, for the `2fa` command. */
-  totp?: TotpPort;
   /** One CLI session per thread, so a follow-up costs a follow-up. */
   threadSessions?: ThreadSessionRepo;
   /** Whether thread sessions are switched on. Read per turn, so it needs no restart. */
@@ -891,7 +894,7 @@ const runTurn = async (
   if (key) sessions?.touch(key.channelId, key.threadTs, tier, newestTs, deps.clock());
   if (handedBriefs.length > 0) deps.briefs?.markRead(handedBriefs, tier, deps.clock());
 
-  const safeReply = reply.length > 0 ? reply : EMPTY_REPLY_FALLBACK;
+  const safeReply = reply.length > 0 ? (deps.styleFix?.(reply) ?? reply) : EMPTY_REPLY_FALLBACK;
 
   deps.messages.append(
     {

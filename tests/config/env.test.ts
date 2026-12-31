@@ -190,31 +190,29 @@ describe("loadConfig", () => {
   test("database paths may live outside the checkout (~ expands) and name where to migrate from", () => {
     const c = loadConfig(base);
     expect(c.databaseMigrateFrom).toBeUndefined();
-    expect(c.tokenDatabaseMigrateFrom).toBeUndefined();
     const o = loadConfig({
       ...base,
       DATABASE_PATH: "~/.jarvis/data/jarvis.db",
       DATABASE_MIGRATE_FROM: "data/jarvis.db",
-      TOKEN_DATABASE_PATH: "/srv/jarvis/tokens.db",
-      TOKEN_DATABASE_MIGRATE_FROM: " data/tokens.db ",
     });
     expect(o.databasePath).toMatch(/^\/.*\/\.jarvis\/data\/jarvis\.db$/);
     expect(o.databasePath.startsWith("~")).toBe(false);
     expect(o.databaseMigrateFrom).toBe("data/jarvis.db");
-    expect(o.tokenDatabasePath).toBe("/srv/jarvis/tokens.db");
-    expect(o.tokenDatabaseMigrateFrom).toBe("data/tokens.db");
     // a blank line in .env is unset, not a path
     expect(loadConfig({ ...base, DATABASE_MIGRATE_FROM: " " }).databaseMigrateFrom).toBeUndefined();
   });
 
-  test("the token key defaults to a file; keychain is opt-in with a service name", () => {
-    const d = loadConfig(base);
-    expect(d.tokenKeySource).toBe("file");
-    expect(d.tokenKeyKeychainService).toBe("jarvis-token-key");
-    const k = loadConfig({ ...base, TOKEN_KEY_SOURCE: "keychain", TOKEN_KEY_KEYCHAIN_SERVICE: " my-svc " });
-    expect(k.tokenKeySource).toBe("keychain");
-    expect(k.tokenKeyKeychainService).toBe("my-svc");
-    expect(() => loadConfig({ ...base, TOKEN_KEY_SOURCE: "vault" })).toThrow();
+  test("the removed token database settings left in an old .env are ignored, whatever their value", () => {
+    const leftover = loadConfig({
+      ...base,
+      TOKEN_DATABASE_PATH: "/srv/jarvis/tokens.db",
+      TOKEN_DATABASE_MIGRATE_FROM: "data/tokens.db",
+      TOKEN_KEY_PATH: "data/tokens.key",
+      TOKEN_KEY_SOURCE: "vault",
+      TOKEN_KEY_KEYCHAIN_SERVICE: "",
+    });
+    expect(leftover).toEqual(loadConfig(base));
+    expect(Object.keys(leftover).filter((k) => /^token(Database|Key)/.test(k))).toEqual([]);
   });
 
   test("GitHub App defaults keep every secret in files outside the repo", () => {
@@ -292,5 +290,16 @@ describe("loadConfig", () => {
     expect(loadConfig(base).dashboardSecretPath).toBe(join(homedir(), ".config", "jarvis", "dashboard-secret"));
     expect(loadConfig({ ...base, DASHBOARD_SECRET_PATH: "~/d" }).dashboardSecretPath).toBe(join(homedir(), "d"));
     expect(() => loadConfig({ ...base, DASHBOARD_SECRET_PATH: "secret" })).toThrow("DASHBOARD_SECRET_PATH");
+  });
+});
+
+describe("loadConfig: the voice rules fixed in code (STYLE_FIX_RULES)", () => {
+  test("off by default, a comma list turns rules on, an unknown name refuses to start", () => {
+    expect(loadConfig(base).styleFix.rules.size).toBe(0);
+    expect(loadConfig(base).styleFix.words).toEqual([]);
+    const on = loadConfig({ ...base, STYLE_FIX_RULES: "capital, arrow", STYLE_FIX_WORDS: "Okay,Sure" }).styleFix;
+    expect([...on.rules].sort()).toEqual(["arrow", "capital"]);
+    expect(on.words).toEqual(["Okay", "Sure"]);
+    expect(() => loadConfig({ ...base, STYLE_FIX_RULES: "capital,semicolon" })).toThrow("STYLE_FIX_RULES");
   });
 });

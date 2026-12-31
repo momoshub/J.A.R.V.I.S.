@@ -32,8 +32,6 @@ export const PERM = {
   reviewPolicy: "review:policy",
   /** Stop or reset someone else's running turn or thread session. */
   stopAny: "runs:stop-any",
-  /** Add and remove 2FA setup keys. */
-  twoFa: "secrets:2fa-manage",
   /** Create a `watch` whose check is a shell command, and see everyone's watches. */
   shellWatch: "watch:shell",
   /** List and cancel everyone's reminders. */
@@ -74,7 +72,6 @@ const NAMED_LABELS: Record<string, string> = {
   [PERM.manageSettings]: "Change bot configuration through commands",
   [PERM.reviewPolicy]: "Set a review policy / approve up front",
   [PERM.stopAny]: "Stop or reset someone else's turn or session",
-  [PERM.twoFa]: "Add and remove 2FA setup keys",
   [PERM.shellWatch]: "Shell-check watches, and see everyone's watches",
   [PERM.manageReminders]: "List and cancel everyone's reminders",
   [PERM.cloudwatchDirect]: "CloudWatch runs directly, no Confirm step",

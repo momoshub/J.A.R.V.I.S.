@@ -24,6 +24,7 @@ import { PERM } from "../../src/domain/permissions.ts";
 import { turnSandboxFor } from "../../src/domain/turnSandbox.ts";
 import { playgroundContextLine } from "../../src/domain/playground.ts";
 import { coordinatorContextLine } from "../../src/domain/coordinator.ts";
+import { styleFixer, type FixableRule } from "../../src/domain/styleFix.ts";
 
 const slackMsg = (over: Partial<SlackMessage> & { ts: string; userId: string; text: string }): SlackMessage => ({
   userName: "",
@@ -291,6 +292,19 @@ describe("handleMessage", () => {
     const history = deps.messages.recentForChannel("C1", 10);
     expect(history.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(history[1]?.content).toBe("Working on it.");
+  });
+
+  test("with the voice rules named, the reply is fixed before it is stored and returned, so the detector judges what was posted", async () => {
+    const deps = { ...build(fakeLlm("The deploy is green — next → review")), styleFix: styleFixer({ rules: new Set<FixableRule>(["capital", "dash", "arrow"]) }) };
+    const res = await handleMessage(deps, { channelId: "C1", slackUserId: OWNER, text: "ping" });
+    expect(res.kind === "reply" && res.text).toBe("the deploy is green - next -> review");
+    expect(deps.messages.recentForChannel("C1", 10)[1]?.content).toBe("the deploy is green - next -> review");
+  });
+
+  test("with no voice rule named, the reply is stored exactly as written", async () => {
+    const deps = { ...build(fakeLlm("The deploy — green")), styleFix: styleFixer({ rules: new Set() }) };
+    const res = await handleMessage(deps, { channelId: "C1", slackUserId: OWNER, text: "ping" });
+    expect(res.kind === "reply" && res.text).toBe("The deploy — green");
   });
 
   test("feeds prior history into the prompt", async () => {

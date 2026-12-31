@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -40,39 +40,38 @@ const run = (...args: string[]) =>
       ANTHROPIC_API_KEY: "sk-x",
       OWNER_SLACK_ID: "U0OWNER0001",
       DATABASE_PATH: join(dir, "jarvis.db"),
+      // Left over from the removed token database: still in an old .env, ignored.
       TOKEN_DATABASE_PATH: join(dir, "tokens.db"),
       TOKEN_KEY_PATH: join(dir, "tokens.key"),
+      TOKEN_KEY_SOURCE: "keychain",
       DATABASE_BACKUP_DIR: backups,
     },
   });
 
 describe("bin/db-backup.ts", () => {
-  test("writes a snapshot of each database, the token copy owner-only", () => {
+  test("writes a snapshot of the database, and none of a leftover token database", () => {
     const res = run();
     expect(res.exitCode).toBe(0);
     const files = readdirSync(backups).sort();
-    expect(files).toHaveLength(2);
+    expect(files).toHaveLength(1);
     expect(files[0]).toMatch(/^jarvis-\d{8}T\d{6}Z\.db$/);
-    expect(files[1]).toMatch(/^tokens-\d{8}T\d{6}Z\.db$/);
-    expect(statSync(join(backups, files[1] as string)).mode & 0o777).toBe(0o600);
     const copy = new Database(join(backups, files[0] as string), { readonly: true });
     expect(copy.query("SELECT v FROM t").all()).toEqual([{ v: "jarvis" }]);
     copy.close();
   });
 
-  test("--keep N prunes the oldest beyond N per database", () => {
+  test("--keep N prunes the oldest beyond N", () => {
     mkdirSync(backups);
     for (const name of ["jarvis", "tokens"]) {
       for (const day of ["01", "02", "03", "04"]) writeFileSync(join(backups, `${name}-202001${day}T000000Z.db`), "old");
     }
     expect(run("--keep", "2").exitCode).toBe(0);
     const files = readdirSync(backups).sort();
-    // the new snapshot plus the newest old one, for each database
+    // the new snapshot plus the newest old one; old files of another name are not this script's
     expect(files.filter((f) => f.startsWith("jarvis-"))).toHaveLength(2);
-    expect(files.filter((f) => f.startsWith("tokens-"))).toHaveLength(2);
     expect(files).toContain("jarvis-20200104T000000Z.db");
     expect(files).not.toContain("jarvis-20200103T000000Z.db");
-    expect(files).not.toContain("tokens-20200101T000000Z.db");
+    expect(files.filter((f) => f.startsWith("tokens-"))).toHaveLength(4);
   });
 
   test("a --keep that is not a whole number of 1 or more is refused", () => {
@@ -87,8 +86,8 @@ describe("bin/db-backup.ts", () => {
     git(backups, "init", "-q");
     expect(run("--commit").exitCode).toBe(0);
     const committed = git(backups, "show", "--name-only", "--format=", "HEAD").stdout.toString().trim().split("\n").sort();
-    expect(committed).toHaveLength(2);
-    expect(committed.every((f) => /^(jarvis|tokens)-\d{8}T\d{6}Z\.db$/.test(f))).toBe(true);
+    expect(committed).toHaveLength(1);
+    expect(committed[0]).toMatch(/^jarvis-\d{8}T\d{6}Z\.db$/);
     // the outer repo saw nothing: nothing staged, the file still untracked
     expect(git(dir, "diff", "--cached", "--name-only").stdout.toString().trim()).toBe("");
     expect(git(dir, "status", "--porcelain").stdout.toString()).toContain("?? unrelated.txt");

@@ -35,6 +35,7 @@ import { DEFAULT_REVIEW_IDLE_DAYS, DEFAULT_REVIEW_ROUNDS } from "../domain/revie
 import { DEFAULT_CONTEXT_WARN_TOKENS } from "../domain/contextSize.ts";
 import { parseSelfPrAccounts, RESTART_TURN_BUDGET_MS, type SelfPrAccounts } from "../domain/selfUpdate.ts";
 import { parseDenyList } from "../domain/workerMcp.ts";
+import { FIXABLE_RULES, parseStyleFixRules, type FixableRule } from "../domain/styleFix.ts";
 
 /** Where the GitHub App's credentials live by default: outside the repo, never in `.env`. */
 export const GITHUB_APP_DIR = join(homedir(), ".config", "jarvis", "github-app");
@@ -149,21 +150,6 @@ const schema = z
     // work (deleting a thread's messages, reacting to a batch) finishes, or it
     // becomes pressure to work around the audited path.
     COMMAND_TICKET_USES: z.coerce.number().int().positive().default(50),
-    // The shared 2FA seeds live in their OWN database, never the one that
-    // gets committed, and are encrypted under a key kept beside it. Both paths
-    // are gitignored; set them elsewhere if the data directory is shared.
-    TOKEN_DATABASE_PATH: z.string().default("data/tokens.db"),
-    // Same one-time move as DATABASE_MIGRATE_FROM, for the token database.
-    TOKEN_DATABASE_MIGRATE_FROM: z.string().optional(),
-    TOKEN_KEY_PATH: z.string().default("data/tokens.key"),
-    // Where that key lives. `file` (default) is TOKEN_KEY_PATH. `keychain` keeps
-    // it in one macOS Keychain item instead (service below, account = the login
-    // user): a key file left at TOKEN_KEY_PATH is moved in on first boot and then
-    // deleted. Keychain locked or unreachable: boot continues with 2FA seeds
-    // switched off. Item missing, no file, and the token database already has
-    // 2FA seeds: boot fails rather than mint a key over them.
-    TOKEN_KEY_SOURCE: z.enum(["file", "keychain"]).default("file"),
-    TOKEN_KEY_KEYCHAIN_SERVICE: z.string().trim().min(1).default("jarvis-token-key"),
     // Folder for the activity/error logs (one JSON line per event).
     LOG_DIR: z.string().default("logs"),
     // Set by the release supervisor (bin/jarvis-release.sh launch), never by hand:
@@ -223,6 +209,18 @@ const schema = z
     // coordinator's prod self-fix route is closed and the inner child's autofix stays off whatever its
     // setting says. Anything else leaves it on.
     SELF_FIX: z.string().optional(),
+    // The persona's mechanical voice rules, fixed in code on outgoing text before it is posted (`domain/styleFix.ts`):
+    // a comma list of `capital` (a paragraph starting with a capital), `dash` (em/en dashes) and `arrow` (Unicode
+    // arrows, as -> and <-). Unset or empty (the default) fixes nothing: the rules belong to the instance's persona,
+    // so only an instance whose persona declares them names them. An unknown name is refused at startup.
+    STYLE_FIX_RULES: z
+      .string()
+      .optional()
+      .refine((v) => parseStyleFixRules(v).ok, `STYLE_FIX_RULES takes a comma list of: ${FIXABLE_RULES.join(", ")}`),
+    // Extra lowercase words (comma list) a paragraph may start with that `capital` lowers, on top of the built-in
+    // English function words: the common sentence starters of the instance's own language. Never a word that is
+    // also a name - a word not on either list is left capitalised for the drift detector to record.
+    STYLE_FIX_WORDS: z.string().optional(),
     COORDINATOR_INTERVAL_MS: z.coerce.number().int().min(0).default(DEFAULT_INTERVAL_MS),
     // An open journey untouched this long (ms) is stale and handed to the coordinator's turn. Default 3 days.
     COORDINATOR_STALE_JOURNEY_MS: z.coerce.number().int().min(60_000).default(DEFAULT_STALE_JOURNEY_MS),
@@ -406,6 +404,12 @@ const schema = z
     path: ["ANTHROPIC_API_KEY"],
   });
 
+/** Already validated by the schema; an unknown name cannot reach here. */
+const styleFixRules = (raw: string | undefined): ReadonlySet<FixableRule> => {
+  const parsed = parseStyleFixRules(raw);
+  return parsed.ok ? parsed.rules : new Set();
+};
+
 export type LlmProvider = "claude-cli" | "anthropic";
 
 export type AppConfig = {
@@ -447,12 +451,6 @@ export type AppConfig = {
   adapterBudget: number;
   /** Commands one turn may trigger through the run helper. */
   commandTicketUses: number;
-  tokenDatabasePath: string;
-  /** Old location of the token database, copied from once when `tokenDatabasePath` is missing. */
-  tokenDatabaseMigrateFrom?: string;
-  tokenKeyPath: string;
-  tokenKeySource: "file" | "keychain";
-  tokenKeyKeychainService: string;
   logDir: string;
   sourceRepo?: string;
   releasesDir?: string;
@@ -475,6 +473,8 @@ export type AppConfig = {
   coordinator: { enabled: boolean; name: string; intervalMs: number; staleJourneyMs: number; prodRepingMs: number; quietStartHour: number; quietEndHour: number; tzOffsetMin: number; lang: CoordinatorLang };
   /** `SELF_FIX`: false when it is `off` - no fix turn starts on its own (bug report approval, inner child autofix). */
   selfFixEnabled: boolean;
+  /** `STYLE_FIX_RULES` / `STYLE_FIX_WORDS`: the voice rules fixed before posting (empty: none) and the extra words casing may lower. */
+  styleFix: { rules: ReadonlySet<FixableRule>; words: readonly string[] };
   /** Channel the offline alarm posts to when the host drops off; unset is off. */
   offlineAlarmChannel?: string;
   /** Channel for the owner's copy of other people's slash commands; unset is the owner's DM. */
@@ -571,13 +571,6 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     adapterPath: env.ADAPTER_PATH,
     adapterBudget: env.ADAPTER_BUDGET,
     commandTicketUses: env.COMMAND_TICKET_USES,
-    tokenDatabasePath: expandHome(env.TOKEN_DATABASE_PATH.trim()),
-    ...(env.TOKEN_DATABASE_MIGRATE_FROM?.trim()
-      ? { tokenDatabaseMigrateFrom: expandHome(env.TOKEN_DATABASE_MIGRATE_FROM.trim()) }
-      : {}),
-    tokenKeyPath: env.TOKEN_KEY_PATH,
-    tokenKeySource: env.TOKEN_KEY_SOURCE,
-    tokenKeyKeychainService: env.TOKEN_KEY_KEYCHAIN_SERVICE,
     logDir: env.LOG_DIR,
     sourceRepo: env.JARVIS_SOURCE_REPO,
     releasesDir: env.JARVIS_RELEASES_DIR,
@@ -593,6 +586,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
       maxNudges: env.STALE_PROMISE_MAX_NUDGES,
     },
     selfFixEnabled: !isOff(env.SELF_FIX),
+    styleFix: { rules: styleFixRules(env.STYLE_FIX_RULES), words: parseList(env.STYLE_FIX_WORDS) },
     coordinator: {
       enabled: !isOff(env.COORDINATOR),
       name: coordinatorName(env.COORDINATOR_NAME),
