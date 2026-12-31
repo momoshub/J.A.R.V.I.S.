@@ -6,6 +6,7 @@ import {
   MIN_INTERVAL_MS,
   MIN_SCRIPT_INTERVAL_MS,
   PENDING_TTL_MS,
+  approvalCore,
   approvalText,
   cleanName,
   deriveName,
@@ -112,9 +113,20 @@ describe("script loop approval text", () => {
     expect(PENDING_TTL_MS).toBe(86_400_000);
   });
   test("settled text says what was decided", () => {
-    expect(settledLoopText("approved", 3, "U1")).toContain("approved by <@U1>");
-    expect(settledLoopText("rejected", 3)).toContain("deleted");
-    expect(settledLoopText("expired", 3)).toContain("expired");
+    const l = { id: 3, schedule: "every 1h", command: "./sync.sh" };
+    expect(settledLoopText("approved", l, "U1")).toContain("approved by <@U1>");
+    expect(settledLoopText("rejected", l)).toContain("deleted");
+    expect(settledLoopText("expired", l)).toContain("expired");
+  });
+
+  test("settled text keeps the schedule and the command it was asked about (bug #112)", () => {
+    const l = { id: 3, schedule: "every 1h", command: "curl <x> && ./sync.sh" };
+    for (const kind of ["approved", "rejected", "expired"] as const) {
+      const text = settledLoopText(kind, l, "U1");
+      const lines = text.split("\n");
+      expect(lines[0]).toContain(`script loop #3 ${kind}`);
+      for (const line of approvalCore(l.schedule, l.command)) expect(lines).toContain(line);
+    }
   });
 });
 
@@ -215,9 +227,10 @@ describe("loop names", () => {
     expect(named).toContain("script loop (#7)");
     expect(named).toContain("name (chosen by the turn, not checked): Sync");
     expect(approvalText(7, "every 15m", "./x")).not.toContain("name (");
-    expect(settledLoopText("approved", 3, "U1", "Sync")).toContain("Sync - script loop #3 approved by <@U1>");
-    expect(settledLoopText("rejected", 3, undefined, "Sync")).toContain("Sync - script loop #3 rejected");
-    expect(settledLoopText("expired", 3, undefined, "Sync")).toContain("Sync - script loop #3 expired");
+    const l = { id: 3, schedule: "every 1h", command: "./sync.sh", name: "Sync" };
+    expect(settledLoopText("approved", l, "U1")).toContain("Sync - script loop #3 approved by <@U1>");
+    expect(settledLoopText("rejected", l)).toContain("Sync - script loop #3 rejected");
+    expect(settledLoopText("expired", l)).toContain("Sync - script loop #3 expired");
   });
 
   test("the turn text names the loop", () => {
