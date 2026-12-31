@@ -766,4 +766,24 @@ describe("an owner-approved script loop's grant, end to end (bug #113)", () => {
     expect(seen).toHaveLength(20);
     expect((await proxy.call({ ticket: tickets.issue({ loopGrant }), ...post("C0TEAM00002") })).status).toBe(200);
   });
+
+  test("padding the ticket does not start a new count (review round 1)", async () => {
+    const { proxy, tickets, seen } = loopSetup();
+    const ticket = tickets.issue({ loopGrant });
+    const statuses: number[] = [];
+    for (let i = 0; i < 30; i++) statuses.push((await proxy.call({ ticket: `${" ".repeat(i)}${ticket}${i % 2 ? "\n" : ""}`, ...post("C0TEAM00002") })).status);
+    expect(statuses.filter((x) => x === 200)).toHaveLength(20);
+    expect(seen).toHaveLength(20);
+  });
+
+  test("@channel, @here and @everyone are refused in a loop's post", async () => {
+    const { proxy, tickets, seen } = loopSetup();
+    const ticket = tickets.issue({ loopGrant });
+    for (const text of ["<!channel> on call", "<!here|here> hi", "<!everyone>"]) {
+      expect((await proxy.call({ ticket, ...post("C0TEAM00002", { text }) })).status).toBe(403);
+    }
+    const blocks = JSON.stringify([{ type: "section", text: { type: "mrkdwn", text: "<!here> x" } }]);
+    expect((await proxy.call({ ticket, ...post("C0TEAM00002", { blocks }) })).status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
 });

@@ -259,7 +259,10 @@ export type LoopGrant = {
   readonly targets: readonly WriteTarget[];
 };
 
-/** A script loop's targets are whole channels (`C`/`G`, never a DM): no thread, no review-ping default. Anything else is dropped. */
+/**
+ * A script loop's targets are whole conversations by id, `C` or `G` (a public or private channel; a legacy `G` id may also be a
+ * group DM, which the owner sees by id on the approval DM): never a `D` DM, no thread, no review-ping default. Anything else is dropped.
+ */
 export const loopTargets = (targets: readonly WriteTarget[]): WriteTarget[] =>
   normalizeTargets(targets.filter((t) => !t.threadTs && !t.ping && /^[CG]/.test(t.channel) && isChannelId(t.channel)).map((t) => ({ channel: t.channel }))).slice(0, MAX_WRITE_TARGETS);
 
@@ -268,6 +271,9 @@ export const loopTargets = (targets: readonly WriteTarget[]): WriteTarget[] =>
  * `icon_*` / `as_user` (another name on the post), no `metadata`, no `attachments`.
  */
 export const LOOP_POST_PARAMS: readonly string[] = ["channel", "text", "blocks", "mrkdwn", "unfurl_links", "unfurl_media", "thread_ts"];
+
+/** `@channel`, `@here`, `@everyone`: a script loop's post never pings a whole channel. */
+const BROADCAST_MENTION = /<!(?:channel|here|everyone)(?:[|>])/i;
 
 /** Posts one script-loop run may make through its grant: a notify script posts a handful, a runaway over a list must not flood a channel. */
 export const MAX_LOOP_POSTS_PER_RUN = 20;
@@ -283,5 +289,6 @@ export const loopGrantAllows = (targets: readonly WriteTarget[], method: string,
   const thread = params.thread_ts?.trim();
   if (thread && thread !== "none") return false;
   if (!Object.keys(params).every((k) => LOOP_POST_PARAMS.includes(k))) return false;
+  if (BROADCAST_MENTION.test(params.text ?? "") || BROADCAST_MENTION.test(params.blocks ?? "")) return false;
   return grantAllows(loopTargets(targets), method, channel, params);
 };

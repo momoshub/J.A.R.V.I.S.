@@ -626,6 +626,14 @@ describe("a script loop's grant: what else it never opens", () => {
     }
   });
 
+  test("no @channel / @here / @everyone, in text or blocks; a user mention is fine", () => {
+    for (const text of ["<!channel>", "hi <!here>", "<!everyone|everyone>", "<!HERE>"]) {
+      expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text }, loop).ok).toBe(false);
+    }
+    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x", blocks: '[{"text":"<!channel>"}]' }, loop).ok).toBe(false);
+    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "on call: <@U0USER0001>" }, loop).ok).toBe(true);
+  });
+
   test("a ticket WITH a channel ignores a loop grant: the grant is only for a turnless script run", () => {
     const call = checkSlackCall("chat.postMessage", { channel: "C0TEAM00002", text: "x" }, { channel: "C0TEST00001", ...loop });
     expect(call.ok).toBe(false);

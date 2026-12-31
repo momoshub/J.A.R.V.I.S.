@@ -1055,7 +1055,7 @@ that runs **as the bot**, so they keep the bot's own environment; `watch reply`
 gets a read-only ticket for the length of each check. A script loop the owner
 approved with write targets (`--to <#channel>`, shown on the approval DM) gets a
 ticket that may also post new top-level messages into exactly those channels:
-no threads, edits, reactions or uploads, at most 20 posts a run.
+no threads, edits, reactions, uploads or `@channel`/`@here`, at most 20 posts a run.
 
 **What this does not do.** It takes the token out of the turn's environment.
 Reads are not channel-scoped, so a turn in a public channel can still read a

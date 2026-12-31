@@ -188,8 +188,6 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
 
   // One brief per turn and target thread: the first write carries the reason, and the rest of that turn's writes there say the same thing.
   const briefed = new Set<string>();
-  /** Loop-grant posts per ticket (one ticket is one script run), capped at MAX_LOOP_POSTS_PER_RUN. */
-  const loopPosts = new Map<string, number>();
 
   /**
    * An owner's write that lands in a thread other than the turn's own files a brief there, same shape as `post`, and starts or
@@ -299,14 +297,11 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
           log(`slack proxy refused ${checked.method}: loop #${checked.viaLoop} is no longer active`);
           return failure(403, `read_only_ticket: loop #${checked.viaLoop} is no longer active`);
         }
-        const key = String(ticket);
-        const posts = loopPosts.get(key) ?? 0;
-        if (posts >= MAX_LOOP_POSTS_PER_RUN) {
-          log(`slack proxy refused ${checked.method}: loop #${checked.viaLoop} already posted ${posts} times this run`);
+        // Counted on the redeemed ticket itself: the same token however it is spelled (padding included), gone when it is revoked.
+        if (typeof ticket !== "string" || !deps.tickets.takeLoopPost(ticket, MAX_LOOP_POSTS_PER_RUN)) {
+          log(`slack proxy refused ${checked.method}: loop #${checked.viaLoop} already posted ${MAX_LOOP_POSTS_PER_RUN} times this run`);
           return failure(403, `channel_not_allowed: loop #${checked.viaLoop} may post at most ${MAX_LOOP_POSTS_PER_RUN} times a run`);
         }
-        if (loopPosts.size > 1000) loopPosts.clear();
-        loopPosts.set(key, posts + 1);
       }
       // One use: taken before the call, so a parallel second post finds it gone.
       if (checked.viaExtra !== undefined && !(turn && deps.extraGrants?.take(turn))) {

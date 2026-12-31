@@ -113,7 +113,7 @@ export const approvalText = (
     ...(core[2]
       ? [
           core[2],
-          `Slack: it may post new top-level messages in ${where.map((t) => `<#${t.channel}>`).join(", ")} and nowhere else - no threads, no edits, no reactions, no uploads, at most ${MAX_LOOP_POSTS_PER_RUN} posts a run. I must already be a member of each channel.`,
+          `Slack: it may post new top-level messages in ${where.map((t) => `<#${t.channel}>`).join(", ")} and nowhere else - no threads, no edits, no reactions, no uploads, no @channel/@here, at most ${MAX_LOOP_POSTS_PER_RUN} posts a run. I must already be a member of each channel.`,
         ]
       : ["Slack: read-only (it cannot post anywhere)."]),
     "command (runs as me, with no turn):",
@@ -257,7 +257,7 @@ const readTo = (tail: string): { target: WriteTarget; rest: string } | { error: 
   if (!word || word === "--") return { error: `say which channel after \`--to\`: ${hint}` };
   const id = /^<#([A-Z0-9]+)(?:\|[^>]*)?>$/.exec(word)?.[1] ?? word;
   const [target] = loopTargets([{ channel: id }]);
-  if (!target || target.channel !== id) return { error: `\`${word}\` is not a channel a script loop can post in (${hint}; no thread links, #names, people or DMs)` };
+  if (!target || target.channel !== id) return { error: `\`${word}\` is not a channel a script loop can post in (${hint}; no thread links, #names, people or direct messages)` };
   return { target, rest: value.slice(word.length).trim() };
 };
 
