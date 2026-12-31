@@ -230,10 +230,22 @@ export const staleFiles = (root: string, files: readonly RefFile[]): string[] =>
     })
     .map((f) => f.path);
 
+/** The one argument the CLI takes is `--check`; anything else is refused, so a typo never silently rewrites the files. */
+export const parseArgs = (args: readonly string[]): { check: boolean } | { error: string } => {
+  const unknown = args.filter((a) => a !== "--check");
+  if (unknown.length > 0) return { error: `gen-reference: unknown argument ${unknown.join(" ")} (usage: gen-reference.ts [--check])` };
+  return { check: args.includes("--check") };
+};
+
 if (import.meta.main) {
+  const parsed = parseArgs(process.argv.slice(2));
+  if ("error" in parsed) {
+    console.error(parsed.error);
+    process.exit(2);
+  }
   const root = resolve(import.meta.dir, "..");
   const files = await buildReference(root);
-  if (process.argv.includes("--check")) {
+  if (parsed.check) {
     const stale = staleFiles(root, files);
     if (stale.length > 0) {
       for (const p of stale) console.error(`gen-reference: ${p} is stale: run \`bun run gen:reference\` and commit the result.`);

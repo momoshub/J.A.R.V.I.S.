@@ -8,6 +8,7 @@ import {
   buildReference,
   defaultOf,
   envRows,
+  parseArgs,
   parseEnvComments,
   renderCommands,
   renderEnv,
@@ -86,6 +87,12 @@ describe("renderers", () => {
     const comments = parseEnvComments(source);
     const missing = Object.keys(envSchema.shape).filter((k) => !comments.get(k));
     expect(missing).toEqual([]);
+  });
+
+  test("the CLI takes --check or nothing; a typo is refused, never a silent rewrite (verify of #263)", () => {
+    expect(parseArgs([])).toEqual({ check: false });
+    expect(parseArgs(["--check"])).toEqual({ check: true });
+    expect(parseArgs(["--chek"])).toEqual({ error: "gen-reference: unknown argument --chek (usage: gen-reference.ts [--check])" });
   });
 
   test("defaults: required, unset, a value, and the home folder shown as ~", () => {
