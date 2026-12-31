@@ -17,7 +17,6 @@ import type { AdapterStore } from "../../infrastructure/adapter/adapterStore.ts"
 import type { AdapterRevisionRepo } from "../../infrastructure/db/adapterRevisionRepo.ts";
 import { asAgentCap, DEFAULT_REVIEW_AGENTS } from "../../domain/reviewPrompt.ts";
 import { mentionedId } from "../../domain/mentions.ts";
-import { type TotpPort } from "../totp.ts";
 import type { RunRegistry } from "../runRegistry.ts";
 import type { ThreadQueue } from "../threadQueue.ts";
 import type { ThreadSessionRepo } from "../../infrastructure/db/threadSessionRepo.ts";
@@ -220,8 +219,6 @@ export type CommandDeps = {
   noTools?: readonly string[];
   /** Where a finished review reports so the PR is followed for later rounds (application/reviewRounds.ts), and what `quick-review help` says about it. */
   reviewRounds?: Pick<ReviewRounds, "reviewed"> & { maxRounds?: () => number };
-  /** Shared 2FA setup keys, for the `2fa` command. */
-  totp?: TotpPort;
   /** In-flight turns, so `stop` can end one without waiting it out. */
   runs?: RunRegistry;
   /** What a thread's turns left running outside their own process, for `stop`. */

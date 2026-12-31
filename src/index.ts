@@ -24,7 +24,7 @@ import { startTimers } from "./application/timers.ts";
 import type { LateBound } from "./application/lateBound.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import { loadConfig, modelLabel, WORKER_TICKET_DIR } from "./config/env.ts";
 import { adoptDatabase } from "./infrastructure/db/location.ts";
 import { createThreadSessionRepo } from "./infrastructure/db/threadSessionRepo.ts";
@@ -32,12 +32,6 @@ import { createThreadBriefRepo } from "./infrastructure/db/threadBriefRepo.ts";
 import { createThreadQueue } from "./application/threadQueue.ts";
 import { RESTART_HOLD_NOTICE } from "./domain/selfUpdate.ts";
 import { createRestartCutter, createRunRegistry } from "./application/runRegistry.ts";
-import { createTotpRepo } from "./infrastructure/db/totpRepo.ts";
-import {
-  openTokenDatabase,
-  tokenDatabaseHasRows,
-} from "./infrastructure/db/tokenDatabase.ts";
-import { resolveTokenKey, runSecurity } from "./infrastructure/db/tokenKeyStore.ts";
 import { createAdapterReader } from "./application/adapterMemory.ts";
 import { createCommandLogRepo } from "./infrastructure/db/commandLogRepo.ts";
 import { sweepStatusMessages } from "./infrastructure/slack/statusMessage.ts";
@@ -207,30 +201,6 @@ const main = async () => {
     extraMcpServers: (settings.get(SETTING_KEYS.roleMcpServers) ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   });
   seedRoles({ repo: roleRepo, settings, clock: () => Date.now(), legacyPolicies: () => readLegacyPolicies(db), input: roleSeedInput });
-  // Separate database on purpose: the main one is committed, and the 2FA seeds
-  // must never be able to reach git. Encrypted under a key kept beside it.
-  adoptDatabase(config.tokenDatabasePath, config.tokenDatabaseMigrateFrom, { mode: 0o600, log: console.log });
-  const tokenDb = openTokenDatabase(config.tokenDatabasePath);
-  const tokenKeyOutcome = resolveTokenKey({
-    source: config.tokenKeySource,
-    keyPath: config.tokenKeyPath,
-    security: runSecurity,
-    service: config.tokenKeyKeychainService,
-    account: userInfo().username,
-    hasSealedRows: () => tokenDatabaseHasRows(tokenDb),
-  });
-  if (tokenKeyOutcome.kind === "key" && tokenKeyOutcome.note) console.log(`[token-key] ${tokenKeyOutcome.note}`);
-  // A locked Keychain must not take the bot down: without the key, the stores
-  // stay unwired and the commands already answer "no store" for them.
-  if (tokenKeyOutcome.kind === "unavailable") {
-    console.error(
-      `[token-key] WARNING: 2FA seeds are DISABLED until restart - ${tokenKeyOutcome.cause}`,
-    );
-  }
-  const tokenKey = tokenKeyOutcome.kind === "key" ? tokenKeyOutcome.key : undefined;
-  // Shared 2FA seeds: a seed is a credential, so it gets the credential database
-  // rather than the committed one.
-  const totp = tokenKey ? createTotpRepo(tokenDb, tokenKey) : undefined;
   // Activity log to the logs/ folder: every command (and message) is recorded,
   // failed commands additionally land in errors.log.
   const activity = createActivityLog(config.logDir);
@@ -887,8 +857,6 @@ const main = async () => {
     noTools: noTools(config.dbMcpServers),
     draft,
     toolPolicy,
-    // Shared 2FA seeds for the `2fa` command, sealed in the token database.
-    totp,
     // The dashboard API is loopback-only, so the brain can save a learning the
     // same way the dashboard does - offered to admins/owner conversations only.
     learnUrl: `http://127.0.0.1:${config.dashboardPort}/api/learnings`,

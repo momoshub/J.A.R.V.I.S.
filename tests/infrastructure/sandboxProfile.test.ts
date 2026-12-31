@@ -25,7 +25,7 @@ let repo = "";
 let work = "";
 
 /** The fake checkout's .env: a secret, and databases and a worker home somewhere other than the defaults. */
-const envText = (): string => `SLACK_BOT_TOKEN=SECRET\nDATABASE_PATH=~/.jarvis/data/bot.db\nTOKEN_DATABASE_PATH=${join(base, "elsewhere", "tok.db")}\nWORKER_HOME_DIR=~/.jarvis/wh\nDASHBOARD_SECRET_PATH=${join(base, "elsewhere", "dash-secret")}\n`;
+const envText = (): string => `SLACK_BOT_TOKEN=SECRET\nDATABASE_PATH=~/.jarvis/data/bot.db\nTOKEN_DATABASE_PATH=${join(base, "elsewhere", "tok.db")}\nTOKEN_KEY_PATH=${join(base, "elsewhere", "tok.key")}\nWORKER_HOME_DIR=~/.jarvis/wh\nDASHBOARD_SECRET_PATH=${join(base, "elsewhere", "dash-secret")}\n`;
 
 const write = (p: string, s: string): void => {
   mkdirSync(join(p, ".."), { recursive: true });
@@ -76,6 +76,7 @@ beforeAll(() => {
   write(join(home, ".jarvis/data/bot.db"), "DB\n");
   write(join(home, ".jarvis/data/bot.db-wal"), "WAL\n");
   write(join(base, "elsewhere", "tok.db"), "TOK\n");
+  write(join(base, "elsewhere", "tok.key"), "KEY\n");
   write(join(home, ".jarvis/keys/backup-age.key"), "AGE\n");
   write(join(home, ".jarvis/bin/offsite-backup.sh"), "#!/bin/sh\n");
   write(join(home, ".jarvis/briefs/brief.md"), "brief\n");
@@ -322,6 +323,10 @@ describe("sandbox profile (macOS)", () => {
       closed(`echo x >> "$HOME/.jarvis/data/bot.db"`);
       closed(`cat '${join(base, "elsewhere", "tok.db")}' >/dev/null`);
       closed(`cat "$HOME/.jarvis/keys/backup-age.key" >/dev/null`);
+    });
+    t("the removed token database's leftover files stay unreadable at a custom path until the owner deletes them", () => {
+      closed(`cat '${join(base, "elsewhere", "tok.db")}' >/dev/null`);
+      closed(`cat '${join(base, "elsewhere", "tok.key")}' >/dev/null`);
     });
     t("round 3: what launchd and the owner's sessions run later is not writable (~/.jarvis/bin, ~/.orca hooks, Homebrew, dotfiles)", () => {
       closed(`echo x >> "$HOME/.jarvis/bin/offsite-backup.sh"`);

@@ -177,8 +177,8 @@ export type SlackAdminPort = {
   ) => Promise<PostedRef | undefined>;
   /**
    * Post a message with buttons into a channel or thread, rather than a DM.
-   * Used where the ask belongs in the conversation it came from - asking someone
-   * for a 2FA setup key in the thread they ran the command in.
+   * Used where the ask belongs in the conversation it came from - a review-inbox
+   * ask, a CloudWatch confirm or a learning approval in its own thread.
    */
   postInteractive: (
     channel: string,

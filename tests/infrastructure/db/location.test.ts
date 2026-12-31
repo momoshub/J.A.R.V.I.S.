@@ -213,14 +213,6 @@ describe("adoptDatabase (the one-time migration)", () => {
     expect(lines).toEqual([`[db] to=${to} from=${from} -> migrated`, `[db] to=${to} from=${from} -> present`]);
   });
 
-  test("a credential database keeps owner-only permissions", () => {
-    const from = join(dir, "tokens-old.db");
-    const to = join(dir, "tokens.db");
-    liveDb(from).close();
-    expect(adoptDatabase(to, from, { mode: 0o600 })).toBe("migrated");
-    expect(statSync(to).mode & 0o777).toBe(0o600);
-  });
-
   test("the migrated file opens as the bot's database, schema and all", () => {
     const from = join(dir, "bot-old.db");
     const to = join(dir, "bot.db");
