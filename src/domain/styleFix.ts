@@ -60,7 +60,14 @@ export type StyleFixPart = {
   readonly continues?: boolean;
   /** The text is continued by a next part: its last word may be cut, so it is never lowercased. */
   readonly continued?: boolean;
+  /** The text starts inside a code fence opened by a previous part: everything up to its closing fence is code. */
+  readonly inFence?: boolean;
 };
+
+/** Whether text ends inside an open code fence (an odd number of fence markers, paired the way `FENCE_SPAN` pairs them). */
+export const endsInFence = (text: string): boolean => (text.match(/```/g)?.length ?? 0) % 2 === 1;
+
+const FENCE_OPEN = "```\n";
 
 export type StyleFix = (text: string, part?: StyleFixPart) => string;
 
@@ -98,7 +105,10 @@ const lowerStart = (line: string, masked: string, words: ReadonlySet<string>, at
   if (IDENTIFIER_NEXT.test(after)) return line;
   // Cut by a stream rollover: "The" may be the start of "Theodore".
   if (atEnd && after === "") return line;
-  return line.slice(0, lead) + line.charAt(lead).toLowerCase() + line.slice(lead + 1);
+  const lower = line.charAt(lead).toLowerCase();
+  // A capital whose lowercase is longer would shift the line: left for the detector.
+  if (lower.length !== 1) return line;
+  return line.slice(0, lead) + lower + line.slice(lead + 1);
 };
 
 /** Dashes and arrows in one run of unprotected text. */
@@ -148,23 +158,31 @@ export const styleFixer = (config: StyleFixConfig): StyleFix => {
   const rules = config.rules;
   if (rules.size === 0) return (text) => text;
   const words = new Set([...COMMON_WORDS, ...(config.words ?? []).map((w) => w.trim().toLowerCase()).filter(Boolean)]);
-  return (text, part = {}) => {
-    if (!text) return text;
-    const masked = maskOf(text);
+  /** One pass over every line that is not a quote, with the mask of the text as it is now. */
+  const eachLine = (text: string, fix: (line: string, masked: string, n: number, last: boolean) => string): string => {
+    const maskedLines = maskOf(text).split("\n");
     const lines = text.split("\n");
-    const maskedLines = masked.split("\n");
     return lines
       .map((line, n) => {
         const m = maskedLines[n] ?? "";
         // A quote is someone else's words: left exactly as written.
-        if (/^\s*>/.test(m)) return line;
-        const paragraphStart = !(n === 0 && part.continues);
-        const atEnd = n === lines.length - 1 && !!part.continued;
-        // Casing first: it changes one letter, never the length, so the mask still lines up for the rest.
-        const cased = rules.has("capital") && paragraphStart ? lowerStart(line, m, words, atEnd) : line;
-        return rules.has("dash") || rules.has("arrow") ? fixRuns(cased, m, rules, paragraphStart) : cased;
+        return /^\s*>/.test(m) ? line : fix(line, m, n, n === lines.length - 1);
       })
       .join("\n");
+  };
+  return (text, part = {}) => {
+    if (!text) return text;
+    // A part that starts inside a fence gets the opener back for the fix, so its code is held out like any other.
+    const lead = part.inFence ? FENCE_OPEN : "";
+    const first = lead ? 1 : 0;
+    const start = (n: number) => !(n === first && part.continues);
+    // Dashes and arrows first: a dash fixed at a line start ("— The") becomes a bullet the casing then sees,
+    // so one pass gives what a second would and the stored reply matches the posted one.
+    const runs = rules.has("dash") || rules.has("arrow") ? eachLine(lead + text, (line, m, n) => fixRuns(line, m, rules, start(n))) : lead + text;
+    const cased = rules.has("capital")
+      ? eachLine(runs, (line, m, n, last) => (start(n) ? lowerStart(line, m, words, last && !!part.continued) : line))
+      : runs;
+    return cased.slice(lead.length);
   };
 };
 

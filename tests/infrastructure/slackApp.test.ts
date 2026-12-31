@@ -617,6 +617,18 @@ describe("createHandler streaming truth table", () => {
       expect(texts[1]?.endsWith("\nthe end")).toBe(true);
     });
 
+    test("a code block cut by a rollover stays code in the part that holds its end", async () => {
+      // the cut knows nothing of fences: the second message starts inside the block the first one opened
+      const head = `The start\n\`\`\`\n${"a".repeat(9_990)}`;
+      const tail = ` ${"a".repeat(999)}\nIf x → y:\n    return a — b\n\`\`\`\nThe end — ok`;
+      const r = build({ llm: streamingLlm(head + tail, [{ type: "text", delta: head }, { type: "text", delta: tail }]), streamUpdates: true, styleFix });
+      await r.handle(r.msg("hi", "000.9"));
+      const texts = r.updates.map((u) => String(u.text));
+      expect(texts).toHaveLength(2);
+      expect(texts[0]?.startsWith("the start\n```\n")).toBe(true);
+      expect(texts[1]).toContain("If x → y:\n    return a — b\n```\nthe end - ok");
+    });
+
     test("no rule named: the reply goes out as written", async () => {
       const r = build({ llm: streamingLlm("The deploy — green"), streamUpdates: false, styleFix: styleFixer({ rules: new Set() }) });
       await r.handle(r.msg("hi", "100.9"));

@@ -9,7 +9,7 @@ import { commandLineOf } from "../../application/commands.ts";
 import { annotateGroups, annotateMentions, extractGroupIds, extractMentionIds } from "../../domain/mentions.ts";
 import { isTimeout } from "../../domain/threadSession.ts";
 import { toMrkdwn } from "../../domain/slackFormat.ts";
-import type { StyleFixPart } from "../../domain/styleFix.ts";
+import { endsInFence, type StyleFixPart } from "../../domain/styleFix.ts";
 import { MAX_BLOCKS, readableText, toBlockMessage } from "../../domain/blockKit.ts";
 import { formatBatchInput } from "../../domain/followGate.ts";
 import { collapsedBlocks } from "../../domain/collapseSteps.ts";
@@ -414,7 +414,9 @@ export const createHandler =
             // A rollover part may start or end mid-line: the fixer is told, so it never takes a cut word for a paragraph start.
             const continues = i > 0 && !(parts[i - 1]?.text.endsWith("\n") ?? true);
             const continued = i < parts.length - 1 && !part.text.endsWith("\n");
-            await updateTidy(part.ts, part.text, i === lastWithText, { continues, continued }).catch(fail);
+            // The cut knows nothing of fences: a part may start inside a code block the one before opened.
+            const inFence = endsInFence(parts.slice(0, i).map((p) => p.text).join(""));
+            await updateTidy(part.ts, part.text, i === lastWithText, { continues, continued, inFence }).catch(fail);
           }
         }
       } else if (replyText.trim() && !isSilenceNote(replyText)) {

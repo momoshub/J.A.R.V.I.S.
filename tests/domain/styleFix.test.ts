@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { COMMON_WORDS, FIXABLE_RULES, parseStyleFixRules, styleFixCall, styleFixer, type FixableRule } from "../../src/domain/styleFix.ts";
+import { COMMON_WORDS, FIXABLE_RULES, endsInFence, parseStyleFixRules, styleFixCall, styleFixer, type FixableRule } from "../../src/domain/styleFix.ts";
 import { detectDrift } from "../../src/domain/voiceDrift.ts";
 
 const all = styleFixer({ rules: new Set<FixableRule>(FIXABLE_RULES) });
@@ -121,11 +121,24 @@ describe("styleFixer: protected spans", () => {
   test("an unclosed fence protects the rest of the text", () => {
     expect(all("ok\n```\nThe — →")).toBe("ok\n```\nThe — →");
   });
+
+  test("a part that starts inside a fence (a stream rollover) keeps its code up to the closing fence", () => {
+    const part = "If x → y:\n    return a — b\n```\nThe end — ok";
+    expect(all(part, { inFence: true })).toBe("If x → y:\n    return a — b\n```\nthe end - ok");
+    expect(all(part, { inFence: true, continues: true })).toBe("If x → y:\n    return a — b\n```\nthe end - ok");
+    expect(all("still code → here", { inFence: true })).toBe("still code → here");
+  });
+
+  test("endsInFence counts the fence markers", () => {
+    expect(endsInFence("ok\n```\ncode")).toBe(true);
+    expect(endsInFence("ok\n```\ncode\n```\n")).toBe(false);
+    expect(endsInFence("no code")).toBe(false);
+  });
 });
 
 describe("styleFixer: properties", () => {
   test("it is idempotent", () => {
-    const text = "The deploy — green → next\n- That one ⇒ done\n> The quote\n`The` code";
+    const text = "The deploy — green → next\n- That one ⇒ done\n> The quote\n`The` code\n— The thing is done\n– So it goes";
     const once = all(text);
     expect(all(once)).toBe(once);
   });
@@ -133,6 +146,17 @@ describe("styleFixer: properties", () => {
   test("a fixed reply leaves the detector nothing on the fixed rules", () => {
     const fixed = all("The deploy is green — next → review");
     expect(detectDrift(fixed)).toEqual([]);
+  });
+
+  test("a line starting with a dash is fixed in one pass: the stored reply is the posted one", () => {
+    const once = all("— The thing is done");
+    expect(once).toBe("- the thing is done");
+    expect(detectDrift(once)).toEqual([]);
+  });
+
+  test("a capital whose lowercase is longer is left for the detector, so nothing shifts", () => {
+    const fix = styleFixer({ rules: new Set<FixableRule>(FIXABLE_RULES), words: ["İşte"] });
+    expect(fix("İşte bu — tamam")).toBe("İşte bu - tamam");
   });
 
   test("the built-in list holds no word that is commonly a first name", () => {
