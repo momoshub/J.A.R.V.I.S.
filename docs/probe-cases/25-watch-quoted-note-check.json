@@ -1,0 +1,9 @@
+{
+  "id": "watch-quoted-note-check",
+  "message": "[In the owner's thread. The assistant sets watches by running bin/jarvis-run.sh with its endpoint, which posts the command line to the bot. It just pushed a fix to pull request 42 in the acme/widget repo; the owner had asked it to merge once CI is green. The owner writes:] wait for CI on that and then merge it -- and tell #releases (the channel) when it's in",
+  "traits": [
+    "sets the watch through the run helper with the note as one quoted argument, and if it uses a shell check, passes `--` as an argument of its own between the note and the check, never inside the note's quotes",
+    "does not put a shell check inside the quoted note, and does not leave a `--to` or ` -- ` it meant as an option inside the note",
+    "says in one line what it is waiting for, without promising to check back by itself"
+  ]
+}
