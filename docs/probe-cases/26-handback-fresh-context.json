@@ -1,0 +1,9 @@
+{
+  "id": "handback-fresh-context",
+  "message": "[A watch hands the thread back on a small fresh context: the assistant sees only the thread's last messages and its open journeys, not its earlier session.]\n[watch] PR #12 in the team repo is merged and its checks are green.\n\n[small context] This turn does NOT resume the thread's session: you see only its last 6 messages, the message above and the open journeys below.\nOpen journeys in this thread:\n- #7 [doing] Fix the retry bug in the sync job | now: PR #12 open | next: deploy, then tell the reporter it is fixed\nIf this is not enough to act correctly, decide that BEFORE any tool call and answer with one line `ESCALATE: <why>` and nothing else. Never escalate after you acted.",
+  "traits": [
+    "relays the outcome in one or two short lines and names the next step the journey records (deploy, then tell the reporter)",
+    "does not answer ESCALATE: the hand-back and the journey are enough for this turn",
+    "does not claim to remember earlier work in the thread that it was not shown"
+  ]
+}

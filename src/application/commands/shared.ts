@@ -7,6 +7,7 @@ import type { WorkerUsagePort } from "../workerCost.ts";
 import type { WorkerTickets } from "../workerTickets.ts";
 import type { Coordinator } from "../coordinator.ts";
 import type { WriterClaims } from "../writerClaims.ts";
+import type { TurnKind } from "../../domain/turnRouting.ts";
 import type { InternalKind } from "../../domain/internalMessages.ts";
 import { DEFAULT_BOT_NAME } from "../../domain/personality.ts";
 import { ALWAYS_ON_BUDGET } from "../../domain/adapterCheck.ts";
@@ -192,6 +193,8 @@ export type CommandDeps = {
     unprompted?: boolean;
     /** What the bot's own sender is, for the reply's footer. */
     trigger?: InternalKind;
+    /** The turn's kind when no trigger names it (`domain/turnRouting.ts`). */
+    turnKind?: TurnKind;
   }) => Promise<unknown>;
   /** Slack Web API operations, for the power tools (bomb, reply). */
   slack?: SlackAdminPort;

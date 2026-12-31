@@ -24,6 +24,14 @@ export type UsageEntry = {
   readonly cacheWrite: number;
   readonly costUsd: number;
   readonly durationMs: number;
+  /** What started the turn (`domain/turnRouting.ts`): `person`, `watch`, `orca`, ...; "" for a run that is not a thread turn. */
+  readonly turnKind?: string;
+  /** How the turn's context was built: `resume`, `cold`, `fresh`, `rotated`; "" when not a thread turn. */
+  readonly contextMode?: string;
+  /** Per-call context tokens (`domain/contextSize.ts`): what the model re-read on each call of the run. */
+  readonly contextTokens?: number;
+  /** The run re-did a fresh turn on the full session because the fresh one asked for it. */
+  readonly escalated?: boolean;
 };
 
 /** One line of a breakdown: a person, or a command. */
@@ -78,9 +86,27 @@ export type UsageRepo = {
   byUser: (since: number, limit?: number) => UsageSlice[];
   /** Per command (`chat` included), dearest first. */
   byKind: (since: number, limit?: number) => UsageSlice[];
+  /**
+   * Per turn kind and context mode (`watch/fresh`, `person/resume`, ...), most prompt tokens first: what each kind of turn
+   * re-reads. Rows recorded before turn kinds were (or by a run that is not a thread turn) are left out.
+   */
+  byTurnKind: (since: number) => TurnKindSlice[];
   count: () => number;
   /** The newest run, of `kind` when given (`chat` is the main turn), for "the last turn ran on". Undefined: none recorded. */
   newest: (kind?: string) => UsageRun | undefined;
+};
+
+/** One turn kind and context mode's runs: how many, what they re-read in all and per call, how many were escalations. */
+export type TurnKindSlice = {
+  readonly turnKind: string;
+  readonly contextMode: string;
+  readonly runs: number;
+  /** input + cache read + cache write, summed: every prompt token the runs were handed. */
+  readonly promptTokens: number;
+  readonly outputTokens: number;
+  /** Mean per-call context over the runs that reported one. */
+  readonly avgContextTokens: number;
+  readonly escalated: number;
 };
 
 /** One recorded run, as the dashboard's Model card shows it. */
@@ -90,9 +116,23 @@ export const createUsageRepo = (db: DbClient): UsageRepo => {
   const insertStmt = db.query(
     `INSERT INTO llm_usage
        (slack_user_id, kind, channel_id, model, payer, input_tokens, output_tokens,
-        cache_read, cache_write, cost_usd, duration_ms, created_at)
+        cache_read, cache_write, cost_usd, duration_ms, created_at,
+        turn_kind, context_mode, context_tokens, escalated)
      VALUES ($slackUserId, $kind, $channelId, $model, $payer, $inputTokens, $outputTokens,
-        $cacheRead, $cacheWrite, $costUsd, $durationMs, $createdAt)`,
+        $cacheRead, $cacheWrite, $costUsd, $durationMs, $createdAt,
+        $turnKind, $contextMode, $contextTokens, $escalated)`,
+  );
+  const byTurnKindStmt = db.query<
+    { turn_kind: string; context_mode: string; runs: number; prompt: number; output: number; avg_ctx: number | null; escalated: number },
+    [number]
+  >(
+    `SELECT turn_kind, context_mode, COUNT(*) AS runs,
+       COALESCE(SUM(input_tokens + cache_read + cache_write), 0) AS prompt,
+       COALESCE(SUM(output_tokens), 0) AS output,
+       AVG(NULLIF(context_tokens, 0)) AS avg_ctx,
+       COALESCE(SUM(escalated), 0) AS escalated
+     FROM llm_usage WHERE created_at >= ? AND turn_kind != ''
+     GROUP BY turn_kind, context_mode ORDER BY prompt DESC`,
   );
   const totalsStmt = db.query<SliceRow, [number]>(
     `SELECT '' AS key, ${SUMS} FROM llm_usage WHERE created_at >= ?`,
@@ -129,6 +169,10 @@ export const createUsageRepo = (db: DbClient): UsageRepo => {
         $costUsd: entry.costUsd,
         $durationMs: entry.durationMs,
         $createdAt: createdAt,
+        $turnKind: entry.turnKind ?? "",
+        $contextMode: entry.contextMode ?? "",
+        $contextTokens: Math.max(0, Math.round(entry.contextTokens ?? 0)),
+        $escalated: entry.escalated ? 1 : 0,
       });
     },
     totals: (since) => {
@@ -139,6 +183,16 @@ export const createUsageRepo = (db: DbClient): UsageRepo => {
     },
     byUser: (since, limit = 20) => byUserStmt.all(since, Math.max(1, limit)).map(toSlice),
     byKind: (since, limit = 20) => byKindStmt.all(since, Math.max(1, limit)).map(toSlice),
+    byTurnKind: (since) =>
+      byTurnKindStmt.all(since).map((r) => ({
+        turnKind: r.turn_kind,
+        contextMode: r.context_mode,
+        runs: r.runs,
+        promptTokens: r.prompt,
+        outputTokens: r.output,
+        avgContextTokens: Math.round(r.avg_ctx ?? 0),
+        escalated: r.escalated,
+      })),
     count: () => countStmt.get()?.n ?? 0,
     newest: (kind) => {
       const r = kind === undefined ? newestStmt.get() : newestOfKindStmt.get(kind);

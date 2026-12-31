@@ -12,6 +12,7 @@
  */
 import type { FooterUsage } from "../domain/usageFooter.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
+import type { TurnKind } from "../domain/turnRouting.ts";
 import type { WatchGrant } from "../domain/writeTargets.ts";
 import { isSilenceNote } from "../domain/silence.ts";
 import { syntheticTs } from "../domain/slackLinks.ts";
@@ -44,6 +45,8 @@ export type TurnRequest = {
   inboxRowId?: number;
   /** What the bot's own sender is, for the reply's footer. */
   trigger?: InternalKind;
+  /** The turn's kind when no trigger names it (the background-cut hand-back: `background`), for turn routing. */
+  turnKind?: TurnKind;
   /** A fired watch the owner created in their own turn: where its turn may write (`domain/writeTargets.ts`). */
   watchGrant?: WatchGrant;
 };
@@ -67,7 +70,7 @@ export const createTurnRunner =
     /** The status message and stop button of a turn nobody typed; absent, it runs with neither. */
     turnStatus?: TurnStatusPort;
   }) =>
-  async ({ channelId, threadTs, slackUserId, text, keepSession, unprompted, loop, hold, reportRan, reportCut, inboxRowId, trigger, watchGrant }: TurnRequest) => {
+  async ({ channelId, threadTs, slackUserId, text, keepSession, unprompted, loop, hold, reportRan, reportCut, inboxRowId, trigger, turnKind, watchGrant }: TurnRequest) => {
     // Not for a loop's fire or a held turn: the caller decides whether anything is posted at all.
     const live = loop || hold ? undefined : d.turnStatus?.({ channelId, threadTs });
     // Whether the turn's steps go with it: only a reply that is really posted keeps them (collapsed to failures).
@@ -87,6 +90,7 @@ export const createTurnRunner =
         unprompted,
         ...(inboxRowId !== undefined ? { inboxRowId } : {}),
         trigger,
+        ...(turnKind ? { turnKind } : {}),
         ...(watchGrant ? { watchGrant } : {}),
         // A loop's fire runs on Sonnet; replies a person types in its DM thread are ordinary turns.
         model: loop ? d.loopModel() : undefined,

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { openDatabase, type DbClient } from "../../src/infrastructure/db/client.ts";
+import { migrate } from "../../src/infrastructure/db/schema.ts";
 import { createUsageRepo, type UsageEntry, type UsageRepo } from "../../src/infrastructure/db/usageRepo.ts";
 
 const run = (over: Partial<UsageEntry> = {}): UsageEntry => ({
@@ -84,5 +85,25 @@ describe("usageRepo", () => {
     expect(usage.newest()).toEqual({ model: "claude-haiku-4-5-20251001", kind: "gate", at: 30 });
     expect(usage.newest("chat")).toEqual({ model: "claude-sonnet-5-5", kind: "chat", at: 20 });
     expect(usage.newest("review")).toBeUndefined();
+  });
+
+  test("breaks prompt tokens down by turn kind and context mode, leaving out rows that are not thread turns", () => {
+    usage.add(run({ turnKind: "watch", contextMode: "fresh", contextTokens: 40_000, inputTokens: 0, cacheRead: 40_000, cacheWrite: 0 }), 1);
+    usage.add(run({ turnKind: "watch", contextMode: "fresh", contextTokens: 60_000, inputTokens: 0, cacheRead: 60_000, cacheWrite: 0 }), 2);
+    usage.add(run({ turnKind: "watch", contextMode: "resume", contextTokens: 150_000, inputTokens: 0, cacheRead: 300_000, cacheWrite: 0, escalated: true }), 3);
+    usage.add(run({ kind: "gate" }), 4);
+    expect(usage.byTurnKind(0)).toEqual([
+      { turnKind: "watch", contextMode: "resume", runs: 1, promptTokens: 300_000, outputTokens: 100, avgContextTokens: 150_000, escalated: 1 },
+      { turnKind: "watch", contextMode: "fresh", runs: 2, promptTokens: 100_000, outputTokens: 200, avgContextTokens: 50_000, escalated: 0 },
+    ]);
+    expect(usage.byTurnKind(5)).toEqual([]);
+  });
+
+  test("the turn routing migration is additive and reruns as a no-op", () => {
+    migrate(db);
+    const cols = (t: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+    expect(cols("llm_usage")).toEqual(expect.arrayContaining(["turn_kind", "context_mode", "context_tokens", "escalated"]));
+    expect(cols("thread_sessions")).toContain("ctx_tokens");
+    expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBeGreaterThanOrEqual(65);
   });
 });

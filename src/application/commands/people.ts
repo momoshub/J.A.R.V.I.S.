@@ -67,6 +67,7 @@ export const PEOPLE_COMMANDS: readonly CommandDef[] = [
         deps.usage.byKind(since, 15),
         windowMs,
         names,
+        deps.usage.byTurnKind(since),
       );
     },
   },
