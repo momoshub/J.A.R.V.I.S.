@@ -144,7 +144,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
     // The confirmation is for the brain, not the thread: it already says what
     // it is waiting for in its own words, and a second notice is just noise.
     quiet: true,
-    usage: "pr|checks|reply|url|worker|review <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--after <ts>] [--since <ms>] [--seen <state>] [--critical [--of <id>]] [--to <thread-link|#channel>]... <what to do> | <what to do> -- <shell check> | list | show <id> | cancel [<id>] | done <id>",
+    usage: "pr|checks|reply|url|worker|review <target> [--every 1m] [--until 45m|2h|30d] [--past-wait] [--after <ts>] [--since <ms>] [--seen <state>] [--critical [--of <id>]] [--to <thread-link|#channel>]... \"<what to do>\" | \"<what to do>\" -- <shell check> (nothing inside the quoted note is an option or the check) | list | show <id> | cancel [<id>] | done <id>",
     summary: "wait for a PR, CI, a reply (fires the moment it is posted, never on my own post; the poll is a 5 minute fallback), a url, an Orca worker, or a PR's review on GitHub (`review <pr-url>`: a decision, comments, a dismissed review, a new head or the merge; it asks a stale reviewer again once per head) (up to 30 days with --until), then carry on in this thread by itself; set in the owner's own turn, --to (or a link/channel in the request) lets it post, react and upload there when it fires; a watch that fired with such a grant and sets the next one passes on the same places or fewer (--to can only narrow); --critical (owner only) marks a watch that must never stop silently: if its fired turn fails or ends without setting the next one (`watch --critical --of <id> ...`) it is armed again (slower each time) and the owner is DMed once (held until quiet hours end); `watch done <id>` says a critical job is finished; the same job set again in the same thread folds into the one already waiting; `watch show <id>` reads one watch back",
     run: async ({ can, roles, deps, actor, args, rest, prefix, threadTs, channelId, ownerTurn, watchGrant }) => {
       if (!deps.watches) return "I have nowhere to keep a watch right now.";
@@ -242,7 +242,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         return "A watch belongs to a thread - run it in the one that should carry on.";
       }
       if (!parsed.ok) {
-        return `${parsed.error}. \`${prefix} watch pr <url> <what to do>\`, or \`${prefix} watch <what to do> -- <shell check>\``;
+        return `${parsed.error}. \`${prefix} watch pr <url> "<what to do>"\`, or \`${prefix} watch "<what to do>" -- <shell check>\``;
       }
       // A review watch writes to GitHub (it asks stale reviewers again, with this host's gh login): held to the shell-check bar.
       if (parsed.kind === "review" && !parsed.check && !can(PERM.shellWatch)) {
@@ -457,7 +457,10 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       }
       return check
         ? `⏳ watching: \`${check.slice(0, 80)}\`\nevery ${humanDuration(parsed.everyMs)}, giving up after ${humanDuration(parsed.deadlineMs)}. I will carry on ${where} by myself when it passes. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`
-        : `⏳ I will pick this up again in ${humanDuration(parsed.deadlineMs)}. (\`${prefix} watch cancel\`, #${w.id})${grantLine}`;
+        : `⏳ I will pick this up again in ${humanDuration(parsed.deadlineMs)}. (\`${prefix} watch cancel\`, #${w.id})${grantLine}${
+            // A quoted note keeps its ` -- ` (bug #116): say so, or a check passed inside the note is lost without a word.
+            parsed.note.includes(" -- ") ? `\nNothing is checked: the \` -- \` is inside the note. A shell check goes after a \`--\` of its own: \`${prefix} watch "<what to do>" -- <shell check>\`.` : ""
+          }`;
     },
   },
   {

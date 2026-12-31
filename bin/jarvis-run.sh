@@ -54,7 +54,39 @@ if [ "${1:-}" = "--show" ]; then
   fi
 fi
 
+# `"$*"` joins the words with spaces and the bot splits the line again, so the
+# caller's quoting is lost. For `watch` that turned a quoted note into options
+# and a shell check (bug #116): `watch pr <url> "post --to the thread -- then"`
+# read `--to the` as a write target and `then` as the check. So when the command
+# is the argument `watch` itself, every argument before the check's own `--`
+# argument that holds whitespace goes back in double quotes (`\` and `"`
+# escaped), which the watch parser keeps as one note word: a ` -- ` inside it is
+# part of the note, so the check must be its own `--` argument. Left as typed:
+# the check after `--`, an argument that starts with `--` (an option given with
+# its value, `"--every 5m"`), and a first argument that opens with a named wait
+# (`"pr <url>"`). Other commands do not read quotes and are joined as before.
 line="$*"
+if [ "$#" -gt 0 ] && [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" = "watch" ]; then
+  line=""
+  in_check=""
+  n=0
+  for a in "$@"; do
+    n=$((n + 1))
+    first_word=$(printf '%s' "${a%%[[:space:]]*}" | tr '[:upper:]' '[:lower:]')
+    if [ -z "$in_check" ] && [ "$a" = "--" ]; then
+      in_check=1
+    elif [ -n "$in_check" ] || [[ "$a" == --* ]]; then
+      :
+    elif [ "$n" -eq 2 ] && [[ "$first_word" =~ ^(pr|checks|reply|url|worker|review)$ ]]; then
+      :
+    elif [[ "$a" =~ [[:space:]] ]]; then
+      a=${a//\\/\\\\}
+      a=${a//\"/\\\"}
+      a="\"$a\""
+    fi
+    line="${line:+$line }$a"
+  done
+fi
 if [ -z "$line" ]; then
   echo "usage: jarvis-run.sh <endpoint> [--show] <command line...>" >&2
   exit 2

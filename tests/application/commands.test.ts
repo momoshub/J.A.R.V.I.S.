@@ -419,6 +419,25 @@ describe("dispatchCommand", () => {
     expect(await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch list")).toContain("<#C2>");
   });
 
+  test("a quoted watch note is one note through the command, and a check lost inside it is said out loud (bug #116)", async () => {
+    const deps = build();
+    const watches = createWatchRepo(db);
+    const pal = actor({ slackId: "U0PAL0011", role: "pal" });
+    deps.users.upsert(pal);
+    const run = (line: string) => dispatchCommand({ ...deps, watches }, pal, "C1", line, { threadTs: "9.9" });
+
+    // a pal has no shell watch: had the ` -- ` been the separator, this would be refused as a shell check
+    const pr = await run(`watch pr https://github.com/o/r/pull/9 "on green: post --to the thread (and merge) -- then close"`);
+    expect(pr).toContain("following it until it is merged or closed");
+    expect(pr).not.toContain("Nothing is checked");
+    expect(watches.waiting().at(-1)?.note).toBe("on green: post --to the thread (and merge) -- then close");
+
+    const timer = await run(`watch --until 30m "re-arm it -- gh pr checks 9 | grep -q pass"`);
+    expect(timer).toContain("pick this up again");
+    expect(timer).toContain("Nothing is checked: the ` -- ` is inside the note");
+    expect(await run("watch --until 30m look again")).not.toContain("Nothing is checked");
+  });
+
   test("watch pr builds its own predicate - no shell to invent", async () => {
     const deps = build();
     const watches = createWatchRepo(db);

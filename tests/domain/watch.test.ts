@@ -112,6 +112,114 @@ describe("parseWatchArgs", () => {
   });
 });
 
+describe("a quoted watch note is one word (bug #116)", () => {
+  const URL = "https://github.com/o/r/pull/7";
+  const note = (line: string): string | false => {
+    const a = parseWatchArgs(line);
+    return a.ok && a.note;
+  };
+
+  test("a quoted note holding --to is not a write target", () => {
+    const a = parseWatchArgs(`pr ${URL} "on green: post --to the thread"`);
+    expect(a.ok).toBe(true);
+    if (!a.ok) return;
+    expect(a.kind).toBe("pr");
+    expect(a.target).toBe(URL);
+    expect(a.note).toBe("on green: post --to the thread");
+    expect(a.to).toBeUndefined();
+    expect(a.check).toBe("");
+  });
+
+  test("a quoted note holding -- is not the check separator", () => {
+    const a = parseWatchArgs(`pr ${URL} "merge -- then close"`);
+    expect(a.ok && a.kind).toBe("pr");
+    expect(a.ok && a.check).toBe("");
+    expect(note(`pr ${URL} "merge -- then close"`)).toBe("merge -- then close");
+  });
+
+  test("a quoted note with round brackets never reaches the check", () => {
+    const a = parseWatchArgs(`pr ${URL} "post it (and merge)"`);
+    expect(a.ok && a.check).toBe("");
+    expect(a.ok && a.note).toBe("post it (and merge)");
+  });
+
+  test("the issue's line: --to, -- and brackets all inside the note", () => {
+    const a = parseWatchArgs(`pr ${URL} "on green: post --to the thread (and merge) -- then close"`);
+    expect(a.ok).toBe(true);
+    if (!a.ok) return;
+    expect(a.kind).toBe("pr");
+    expect(a.note).toBe("on green: post --to the thread (and merge) -- then close");
+    expect(a.to).toBeUndefined();
+    expect(a.check).toBe("");
+  });
+
+  test("all three in the note, with a real --to before it and a real -- check after it", () => {
+    const a = parseWatchArgs(
+      `--every 2m --to #ops "on green: post --to the thread (and merge) -- then close" -- gh pr view 7 --json state -q .state | grep -q "MERGED" -- x`,
+    );
+    expect(a.ok).toBe(true);
+    if (!a.ok) return;
+    expect(a.everyMs).toBe(120_000);
+    expect(a.to).toEqual(["#ops"]);
+    expect(a.note).toBe("on green: post --to the thread (and merge) -- then close");
+    // the check is taken as typed: its own quotes and ` -- ` stay
+    expect(a.check).toBe('gh pr view 7 --json state -q .state | grep -q "MERGED" -- x');
+  });
+
+  test("a quoted word is never a named wait or an option", () => {
+    const a = parseWatchArgs(`"pr" ${URL} is the one to watch`);
+    expect(a.ok && a.kind).toBeUndefined();
+    expect(note(`"pr" ${URL} is the one to watch`)).toBe(`pr ${URL} is the one to watch`);
+    const b = parseWatchArgs(`tell them "--every" is the flag`);
+    expect(b.ok && b.everyMs).toBe(DEFAULT_EVERY_MS);
+    expect(b.ok && b.note).toBe("tell them --every is the flag");
+  });
+
+  test("escaped quotes and backslashes inside a quoted note are unescaped", () => {
+    expect(note(String.raw`"say \"done\" at C:\\tmp -- x"`)).toBe(String.raw`say "done" at C:\tmp -- x`);
+  });
+
+  test("smart quotes typed in Slack count too", () => {
+    expect(note("pr 7 \u201cpost --to the thread -- then\u201d")).toBe("post --to the thread -- then");
+  });
+
+  test("a quote that never closes is plain text, as before", () => {
+    const a = parseWatchArgs(`say "hi to them -- test -f /tmp/x`);
+    expect(a.ok && a.note).toBe(`say "hi to them`);
+    expect(a.ok && a.check).toBe("test -f /tmp/x");
+    expect(note("don't merge yet")).toBe("don't merge yet");
+    expect(note(`say it"s fine`)).toBe(`say it"s fine`);
+  });
+
+  test("a quoted note that opens the line is not read as a leading `--`", () => {
+    expect(parseWatchArgs(`"--to the thread, then merge"`)).toMatchObject({ ok: true, note: "--to the thread, then merge", check: "" });
+    expect(parseWatchArgs(`"-- x" -- test -f /tmp/x`)).toMatchObject({ ok: true, note: "-- x", check: "test -f /tmp/x" });
+  });
+
+  test("a quoted note ending in -- is not a dangling separator", () => {
+    expect(parseWatchArgs(`do it "then --"`)).toMatchObject({ ok: true, note: "do it then --", check: "" });
+  });
+
+  test("an unclosed quote is plain words, so what is in it is read as before", () => {
+    const a = parseWatchArgs(`"post --to #ops now`);
+    expect(a.ok && a.to).toEqual(["#ops"]);
+    expect(a.ok && a.note).toBe(`"post now`);
+  });
+
+  test("unquoted lines keep their meaning", () => {
+    const a = parseWatchArgs("--to #ops post it -- test -f /tmp/x -- y");
+    expect(a.ok).toBe(true);
+    if (!a.ok) return;
+    expect(a.to).toEqual(["#ops"]);
+    expect(a.note).toBe("post it");
+    expect(a.check).toBe("test -f /tmp/x -- y");
+    expect(parseWatchArgs(`pr ${URL} merge it`).ok && parseWatchArgs(`pr ${URL} merge it`)).toMatchObject({ kind: "pr", target: URL, note: "merge it" });
+    // a separator needs plain spaces around it, as it always did
+    expect(parseWatchArgs("post it\t-- x").ok && parseWatchArgs("post it\t-- x")).toMatchObject({ check: "", note: "post it -- x" });
+    expect(parseWatchArgs(`do it "now" --`).ok).toBe(false);
+  });
+});
+
 describe("the messages a watch sends back", () => {
   test("ready tells it to carry on, not to start over", () => {
     const m = readyMessage("promote be US then SG", 600_000, "status\ncompleted");

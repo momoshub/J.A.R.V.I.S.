@@ -439,33 +439,95 @@ export type WatchArgs =
     }
   | { readonly ok: false; readonly error: string };
 
+/** One word of a watch line before its check; `quoted` = it was written in double quotes. */
+export type WatchToken = { readonly text: string; readonly quoted: boolean };
+
+const QUOTE_OPEN = new Set(['"', "\u201c"]);
+const QUOTE_CLOSE = new Set(['"', "\u201d"]);
+
 /**
- * `watch [--every 1m] [--until 45m] [--journey <id>] [--to <thread-link|#channel>]... [-- <shell predicate>] <what to do next>`
+ * Splits a watch line into the words before its check and the check itself (bug #116).
+ *
+ * A double-quoted part is ONE word, never an option, never a named wait and never the
+ * check separator: `"post --to the thread (and merge) -- then close"` is a note. A quote
+ * opens only at the start of a word and closes only at a quote that ends a word, with
+ * `\"` and `\\` unescaped inside (the run helper quotes that way); one that never closes
+ * is plain text, so `don't` or a lone `"` read as before. The check is the raw text after
+ * the FIRST unquoted ` -- ` (spaces on both sides, as it always was): never tokenized,
+ * and its own ` -- `, quotes and brackets stay untouched. Without quotes the words are
+ * the whitespace split they always were.
+ */
+export const splitWatchLine = (line: string): { readonly words: readonly WatchToken[]; readonly check: string; readonly dangling: boolean } => {
+  const s = line.trim();
+  const words: WatchToken[] = [];
+  let i = 0;
+  while (i < s.length) {
+    if (/\s/.test(s[i] ?? "")) {
+      i++;
+      continue;
+    }
+    if (QUOTE_OPEN.has(s[i] ?? "")) {
+      let inner = "";
+      let j = i + 1;
+      let closed = false;
+      while (j < s.length) {
+        const c = s[j] ?? "";
+        const next = s[j + 1] ?? "";
+        if (c === "\\" && (next === '"' || next === "\\")) {
+          inner += next;
+          j += 2;
+          continue;
+        }
+        if (QUOTE_CLOSE.has(c) && (next === "" || /\s/.test(next))) {
+          closed = true;
+          break;
+        }
+        inner += c;
+        j++;
+      }
+      if (closed) {
+        words.push({ text: inner, quoted: true });
+        i = j + 1;
+        continue;
+      }
+    }
+    let j = i;
+    while (j < s.length && !/\s/.test(s[j] ?? "")) j++;
+    const text = s.slice(i, j);
+    // The separator: a bare `--` with a plain space before it and a space (or the end) after.
+    if (text === "--" && s[i - 1] === " ") {
+      if (j >= s.length) return { words, check: "", dangling: true };
+      if (s[j] === " ") return { words, check: s.slice(j + 1).trim(), dangling: false };
+    }
+    words.push({ text, quoted: false });
+    i = j;
+  }
+  return { words, check: "", dangling: false };
+};
+
+/**
+ * `watch [--every 1m] [--until 45m] [--journey <id>] [--to <thread-link|#channel>]... "<what to do next>" [-- <shell predicate>]`
  *
  * The predicate is separated by `--` because it is a whole command line, quotes
- * and pipes and all, and anything else would mangle it.
+ * and pipes and all, and anything else would mangle it. The note may be written
+ * in double quotes, and then nothing in it is an option or the separator.
  */
 export const parseWatchArgs = (rest: string): WatchArgs => {
   let everyMs: number | undefined;
   let deadlineMs: number | undefined;
   let deadlineGiven = false;
-  let check = "";
 
-  let head = rest.trim();
+  const head = rest.trim();
   // A leading `--` means the predicate was given and the follow-up was not,
   // which is a watch with nothing to do when it comes good.
   if (head.startsWith("--") && !/^--(every|interval|until|for|timeout|to|journey|critical|of|after)\b/i.test(head)) {
     return { ok: false, error: "say what to do once it is ready" };
   }
-  const sep = head.indexOf(" -- ");
-  if (sep !== -1) {
-    check = head.slice(sep + 4).trim();
-    head = head.slice(0, sep).trim();
-  } else if (head.endsWith(" --")) {
-    return { ok: false, error: "nothing to check after `--`" };
-  }
-
-  const words = head.length ? head.split(/\s+/) : [];
+  const split = splitWatchLine(head);
+  if (split.dangling) return { ok: false, error: "nothing to check after `--`" };
+  const check = split.check;
+  const tokens = split.words;
+  const words = tokens.map((t) => t.text);
   const kept: string[] = [];
   let kind: BuiltinKind | undefined;
   let target: string | undefined;
@@ -481,6 +543,11 @@ export const parseWatchArgs = (rest: string): WatchArgs => {
   let since: number | undefined;
   let seen: string | undefined;
   for (let i = 0; i < words.length; i++) {
+    // A quoted word is the note's, whatever it says (bug #116).
+    if (tokens[i]?.quoted) {
+      if (words[i]) kept.push(words[i] ?? "");
+      continue;
+    }
     const w = (words[i] ?? "").toLowerCase();
     // A named wait is the FIRST word, and takes the next one as its target.
     // Anywhere else it is just a word in the note - "watch the pr" should not
