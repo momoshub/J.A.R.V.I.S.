@@ -72,6 +72,11 @@ export type ClaudeCliConfig = {
   };
   /** Model alias or id passed as --model (e.g. "opus"). Omitted when undefined. */
   model?: string;
+  /**
+   * The dashboard's default model (`default_model`), read once per run and laid between the policy's model and `model`.
+   * Undefined or a blank answer: `model`.
+   */
+  modelOverride?: () => string | undefined;
   /** Context size at which a session auto-compacts (see `autocompactWindowEnv`). 0 or undefined: the CLI's default. */
   autocompactTokens?: number;
   /** Pass --dangerously-skip-permissions for full tool access. Default true. */
@@ -547,12 +552,17 @@ const withOwnerDenials = (policy?: ToolPolicy): ToolPolicy => ({
 
 export const payerOf = (useHostLogin?: boolean): UsagePayer => (useHostLogin ? "host" : "bot");
 
-/** The model a turn is asked to run on: the policy's, else the adapter's. */
-const requestedModel = (config: ClaudeCliConfig, policy?: ToolPolicy): string | undefined => policy?.model ?? config.model;
+/**
+ * The model a turn is asked to run on: the policy's (role, channel, task), else the dashboard default, else the adapter's.
+ * Called once per run: `--model` and the usage record take this one value, so a save mid-run cannot make them disagree.
+ */
+const requestedModel = (config: ClaudeCliConfig, policy?: ToolPolicy): string | undefined =>
+  policy?.model ?? (config.modelOverride?.()?.trim() || undefined) ?? config.model;
 
 const buildArgs = (
   config: ClaudeCliConfig,
   stream: boolean,
+  model: string | undefined,
   policy?: ToolPolicy,
   session?: LlmSession,
 ): string[] => {
@@ -560,8 +570,7 @@ const buildArgs = (
     ? ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
     : ["-p", "--output-format", "json"];
   // A policy may name its own model - a cheaper one for roles whose chat does
-  // not warrant the expensive default.
-  const model = requestedModel(config, policy);
+  // not warrant the expensive default. Resolved by the caller (`requestedModel`).
   if (model) args.push("--model", model);
   if (policy?.effort) args.push("--effort", policy.effort);
   const agents = config.agents?.();
@@ -929,7 +938,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     const { system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
     const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const requested = requestedModel(config, policy);
+    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(procOut).text(),
       new Response(procErr).text(),
@@ -965,7 +975,6 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     } catch {
       throw new Error(`claude CLI returned non-JSON output: ${stdout.slice(0, 500)}`);
     }
-    const requested = requestedModel(config, policy);
     report(parsed as Record<string, unknown>, useHostLogin || !!ownerTicket, bill, requested);
     tell(onUsage, usageOf(parsed as Record<string, unknown>, requested));
     if (parsed.is_error || parsed.subtype !== "success") {
@@ -983,7 +992,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   const runStreamingOnce = async ({ system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
     const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const requested = requestedModel(config, policy);
+    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const stderrPromise = new Response(procErr).text();
 
     /**
@@ -1228,7 +1238,6 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
       } else if (e.type === "result") {
         // Recorded even when the run errored: a turn that burned nine minutes
         // and then failed cost exactly as much as one that worked.
-        const requested = requestedModel(config, policy);
         report(e, useHostLogin || !!ownerTicket, bill, requested);
         // Also handed to the renderer, which puts it under the reply.
         const u = usageOf(e, requested);

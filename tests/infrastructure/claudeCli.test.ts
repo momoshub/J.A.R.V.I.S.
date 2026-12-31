@@ -352,6 +352,46 @@ describe("createClaudeCliLlm", () => {
     expect(out).toBe("haiku");
   });
 
+  test("the dashboard default sits between the policy model and the adapter's, read per run", async () => {
+    // the fake answers with the value after --model, "none" without one
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\nR=none\nwhile [ $# -gt 0 ]; do if [ "$1" = "--model" ]; then R="$2"; fi; shift; done\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$R\\"}"`,
+    );
+    let stored: string | undefined;
+    const llm = createClaudeCliLlm({ binPath: bin, model: "opus", modelOverride: () => stored });
+    const ask = (model?: string) =>
+      llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }], policy: { skipPermissions: true, ...(model ? { model } : {}) } });
+    expect(await ask()).toBe("opus");
+    stored = "sonnet";
+    expect(await ask()).toBe("sonnet");
+    expect(await ask("haiku")).toBe("haiku");
+    stored = "  ";
+    expect(await ask()).toBe("opus");
+  });
+
+  test("the default is read once per run: --model and the usage record never disagree", async () => {
+    // the fake reports both models in modelUsage and echoes the --model it got
+    const bin = fakeBin(
+      `#!/usr/bin/env bash\ncat > /dev/null\nR=none\nwhile [ $# -gt 0 ]; do if [ "$1" = "--model" ]; then R="$2"; fi; shift; done\n` +
+        `echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$R\\",\\"total_cost_usd\\":0.1,\\"usage\\":{},\\"modelUsage\\":{\\"claude-haiku-4-5\\":{},\\"claude-sonnet-5-5\\":{}}}"`,
+    );
+    for (const traced of [false, true]) {
+      // each read answers differently: a second read would show up as haiku in the usage
+      const answers = ["sonnet", "haiku", "haiku"];
+      let reads = 0;
+      const models: string[] = [];
+      const llm = createClaudeCliLlm({
+        binPath: bin,
+        model: "opus",
+        modelOverride: () => answers[reads++],
+        onUsage: (u) => models.push(u.model),
+        ...(traced ? { onToolTrace: () => {} } : {}),
+      });
+      const out = await llm.complete({ system: "s", messages: [{ role: "user", content: "hi" }] });
+      expect([traced, out, reads, models]).toEqual([traced, "sonnet", 1, ["claude-sonnet-5-5"]]);
+    }
+  });
+
   test("a policy effort goes out as --effort, and nothing when unset", async () => {
     const bin = fakeBin(
       `#!/usr/bin/env bash\ncat > /dev/null\nARGS="$*"\nif [[ "$ARGS" == *"--effort xhigh"* ]]; then R="effort"; else R="none"; fi\necho "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"result\\":\\"$R\\"}"`,

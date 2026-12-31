@@ -16,7 +16,7 @@ import { UNSIGNED } from "../../domain/messageFooter.ts";
 import type { BotProfile } from "../../application/botProfile.ts";
 import type { SlackAdminPort } from "../../application/slackAdmin.ts";
 import type { DraftReply } from "../../application/draftReply.ts";
-import { createDashboardService, type MemoryAdapterPort, type Outcome } from "../../application/dashboard.ts";
+import { createDashboardService, type DashboardPorts, type MemoryAdapterPort, type Outcome } from "../../application/dashboard.ts";
 import type { Clock } from "../../application/ports.ts";
 import type { CommandLogRepo } from "../db/commandLogRepo.ts";
 import type { UsageRepo } from "../db/usageRepo.ts";
@@ -43,7 +43,8 @@ import type { ExecRequest, ExecResult } from "../../application/execProxy.ts";
 export type DashboardConfig = {
   port: number;
   ownerSlackId: string;
-  model: string;
+  /** The model label of the header; a function is read per request, so a Model card save shows without a restart. */
+  model: string | (() => string);
   commandPrefix: string;
   slashCommand: string;
   /** Directory of the built React app (index.html + assets). */
@@ -92,8 +93,10 @@ export type DashboardDeps = {
   draft?: DraftReply;
   /** Command execution audit log. */
   commandLog?: CommandLogRepo;
-  /** What each run of the model consumed, for the spend page. */
+  /** What each run of the model consumed, for the spend page and the Model card's last run. */
   usage?: UsageRepo;
+  /** The provider, env default and role pins behind the Model card. */
+  model?: DashboardPorts["model"];
   /** Activity aggregates for the overview charts. */
   /** Thread sessions, dropped with the turns they would replay when memory is cleared from the console. */
   threadSessions?: ThreadSessionRepo;
@@ -264,6 +267,7 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
     adapter: deps.adapter,
     commandLog: deps.commandLog,
     usage: deps.usage,
+    model: deps.model,
     kitViews: deps.kitViews,
     stats: deps.stats,
     threadSessions: deps.threadSessions,
@@ -327,7 +331,7 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
           return Response.json({
             botName: deps.profile().name,
             ownerSlackId: config.ownerSlackId,
-            model: config.model,
+            model: typeof config.model === "function" ? config.model() : config.model,
             commandPrefix: config.commandPrefix,
             slashCommand: config.slashCommand,
           });
@@ -349,6 +353,8 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
           return Response.json(app.identity());
         case "/api/tasks":
           return Response.json(app.tasks());
+        case "/api/model":
+          return Response.json(app.model());
         case "/api/commands":
           return Response.json(app.commands());
         case "/api/command-log":
@@ -478,6 +484,8 @@ export const createDashboard = (config: DashboardConfig, deps: DashboardDeps) =>
           }));
         case "/api/tasks":
           return reply(app.saveTask(body.id, body.model, body.effort));
+        case "/api/model":
+          return reply(app.saveModel(body.model));
         case "/api/prompt/reset":
           app.resetPrompt();
           return ok();

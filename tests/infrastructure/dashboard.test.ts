@@ -434,6 +434,39 @@ describe("dashboard mutations", () => {
     expect(settings.get("task_effort:quick-review")).toBeUndefined();
   });
 
+  test("the Model card: GET reads, POST saves and the header label follows without a restart", async () => {
+    const db = openDatabase(":memory:");
+    const settings = createSettingsRepo(db);
+    const users = createUserRepo(db);
+    const learnings = createLearningsRepo(db);
+    const dash = createDashboard(
+      { port: 0, ownerSlackId: OWNER, model: () => `claude-cli (${settings.get("default_model") || "opus"})`, distDir: "/nonexistent", commandPrefix: "//bot", slashCommand: "/bot", secret: SECRET },
+      {
+        users,
+        messages: createMessageRepo(db),
+        learnings,
+        learningApproval: { learnings, clock: () => 99, ownerSlackId: OWNER },
+        settings,
+        clock: () => 99,
+        profile: () => loadBotProfile(settings, { name: "TestBot", thinkingLabels: ["thinking..."] }),
+        model: { provider: "claude-cli", envDefault: "opus", rolePins: () => [] },
+      },
+    );
+    const label = async () => ((await (await dash.handle(api("/api/bootstrap"))).json()) as { model: string }).model;
+    expect(await label()).toBe("claude-cli (opus)");
+    expect((await dash.handle(postJson("/api/model", { model: "fable" }))).status).toBe(200);
+    expect(settings.get("default_model")).toBe("fable");
+    expect(await label()).toBe("claude-cli (fable)");
+    const card = (await (await dash.handle(api("/api/model"))).json()) as { default: string; effective: string };
+    expect(card).toMatchObject({ default: "fable", effective: "fable" });
+    expect((await dash.handle(postJson("/api/model", { model: "--model x" }))).status).toBe(400);
+    expect(settings.get("default_model")).toBe("fable");
+    // no secret: neither read nor written
+    expect((await dash.handle(bareJson("/api/model", { model: "haiku" }))).status).toBe(401);
+    expect((await dash.handle(bare("/api/model"))).status).toBe(401);
+    expect(settings.get("default_model")).toBe("fable");
+  });
+
   test("identity requires a name", async () => {
     const res = await build().dash.handle(postJson(`/api/identity`, { name: "  " }));
     expect(res.status).toBe(400);

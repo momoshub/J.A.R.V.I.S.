@@ -14,6 +14,11 @@ export const SETTING_KEYS = {
   roleMcpServers: "role_mcp_servers",
   /** JSON list of the permission ids already seeded into the built-in roles, so a new one is seeded once and a revoke sticks. */
   rolesSeededPerms: "roles_seeded_perms",
+  /**
+   * The main chat model chosen on the dashboard's Model card, read per run (`application/taskTuning.ts` `defaultModelOf`).
+   * Empty = `CLAUDE_MODEL`. A role, channel or `task_model:chat` model still wins over it. claude-cli only.
+   */
+  defaultModel: "default_model",
   /** The role a person gets when approved from an access request. Empty = the lowest-ranked role. */
   defaultRole: "default_role",
   executerTools: "executer_tools",
