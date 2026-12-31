@@ -54,7 +54,7 @@ describe("renderers", () => {
     expect(text).toContain("| `model` | `[a\\|b]` | pal | x \\| y | aliases: `status`; quiet for some args; destructive (the menu confirms) |");
   });
 
-  test("the comment above a key is its meaning; a key without one shares its group's; a blank line ends the group", () => {
+  test("the comment above a key is its meaning; a key without its own gets none, never a neighbour's", () => {
     const src = [
       "export const envSchema = z",
       "  .object({",
@@ -68,13 +68,24 @@ describe("renderers", () => {
       "    D: z",
       "      // inner comment is not D's",
       "      .string(),",
+      "    E: z.string(),",
       "  })",
     ].join("\n");
     const m = parseEnvComments(src);
     expect(m.get("A")).toBe("The first group.");
-    expect(m.get("B")).toBe("The first group.");
+    // B follows A's own comment: borrowing it gave real keys a false meaning (review of #263)
+    expect(m.get("B")).toBe("");
     expect(m.get("C")).toBe("");
     expect(m.get("D")).toBe("Own comment, e.g. this one goes on.");
+    expect(m.get("E")).toBe("");
+  });
+
+  test("every key of the real env.ts carries its own comment, so no row of env.md is empty", async () => {
+    const source = await Bun.file(new URL("../../src/config/env.ts", import.meta.url)).text();
+    const { envSchema } = await import("../../src/config/env.ts");
+    const comments = parseEnvComments(source);
+    const missing = Object.keys(envSchema.shape).filter((k) => !comments.get(k));
+    expect(missing).toEqual([]);
   });
 
   test("defaults: required, unset, a value, and the home folder shown as ~", () => {

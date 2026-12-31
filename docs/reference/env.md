@@ -2,7 +2,7 @@
 
 # Environment keys
 
-Every key of `envSchema` (`src/config/env.ts`), in schema order, with the default it takes when unset and the first sentence of the comment above it (a key with none of its own shares its group's). The comment in env.ts is the full meaning; `.env.example` is the annotated starting file.
+Every key of `envSchema` (`src/config/env.ts`), in schema order, with the default it takes when unset and the first sentence of the comment above it (every key carries its own). The comment in env.ts is the full meaning; `.env.example` is the annotated starting file.
 
 `~` is the home folder of the user the bot runs as. Required keys must be set or the bot refuses to start.
 
@@ -14,26 +14,26 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `SLACK_TRANSPORT` | `"socket"` | Where Slack traffic comes from. |
 | `INBOX_DATABASE_PATH` | `"data/inbox.db"` | The gateway's queue. |
 | `INBOX_KEEP_FINISHED_HOURS` | `48` | Inbox upkeep, run by the bot (never the gateway): finished rows are deleted this many hours after they finished (pending and running rows never are), then at most INBOX_VACUUM_PAGES free pages go back to the filesystem per pass, and the... |
-| `INBOX_MAINTAIN_EVERY_MIN` | `60` | Inbox upkeep, run by the bot (never the gateway): finished rows are deleted this many hours after they finished (pending and running rows never are), then at most INBOX_VACUUM_PAGES free pages go back to the filesystem per pass, and the... |
-| `INBOX_VACUUM_PAGES` | `2048` | Inbox upkeep, run by the bot (never the gateway): finished rows are deleted this many hours after they finished (pending and running rows never are), then at most INBOX_VACUUM_PAGES free pages go back to the filesystem per pass, and the... |
-| `INBOX_VACUUM_CONVERT_MAX_MB` | `64` | Inbox upkeep, run by the bot (never the gateway): finished rows are deleted this many hours after they finished (pending and running rows never are), then at most INBOX_VACUUM_PAGES free pages go back to the filesystem per pass, and the... |
+| `INBOX_MAINTAIN_EVERY_MIN` | `60` | Minutes between two inbox upkeep passes (see the comment above INBOX_KEEP_FINISHED_HOURS). |
+| `INBOX_VACUUM_PAGES` | `2048` | Most free pages one upkeep pass gives back to the filesystem (incremental vacuum). |
+| `INBOX_VACUUM_CONVERT_MAX_MB` | `64` | Live-data size (MB) under which an old inbox file gets its one full VACUUM to switch to incremental vacuum. |
 | `BOT_NAME` | `"Assistant"` | Bot identity defaults. |
 | `BOT_THINKING_LABEL` | unset | Labels for the status message header, separated by "\|" (the dashboard list wins once saved). |
 | `COMMAND_PREFIX` | `"//bot"` | Command interfaces. |
-| `SLASH_COMMAND` | `"/bot"` | Command interfaces. |
+| `SLASH_COMMAND` | `"/bot"` | The Slack slash command registered in the app. |
 | `LLM_PROVIDER` | `"claude-cli"` | Which brain powers the bot: the local Claude Code CLI (default) or the API. |
 | `CLAUDE_BIN` | `"claude"` | claude-cli provider |
 | `CLAUDE_MODEL` | `"opus"` | The default main chat model. |
 | `CLAUDE_MODEL_PAL` | `"haiku"` | Ordinary chat for the lowest role does not need the expensive model. |
 | `CLAUDE_AUTOCOMPACT_TOKENS` | `200000` | Context size at which a turn's session auto-compacts (default 200k, lower than the CLI's own ~370k on the 1M-context model: every turn re-reads the whole session from the prompt cache, so a shorter session is cheaper per turn). |
-| `CLAUDE_SKIP_PERMISSIONS` | `true` | Context size at which a turn's session auto-compacts (default 200k, lower than the CLI's own ~370k on the 1M-context model: every turn re-reads the whole session from the prompt cache, so a shorter session is cheaper per turn). |
+| `CLAUDE_SKIP_PERMISSIONS` | `true` | Default for a CLI call that carries no role policy; a turn always has one, and only the owner's turn skips permissions (every other role runs dontAsk with an allow-list). |
 | `SANDBOX_TOOLS` | unset | Allow-list of every role but the owner (comma list). |
-| `CLAUDE_CWD` | unset | Allow-list of every role but the owner (comma list). |
-| `CLAUDE_TIMEOUT_MS` | `120000` | Allow-list of every role but the owner (comma list). |
+| `CLAUDE_CWD` | unset | Working directory the CLI runs in. |
+| `CLAUDE_TIMEOUT_MS` | `120000` | Hard timeout of one reply (ms). |
 | `CLAUDE_RESULT_GRACE_MS` | `60000` | How long the CLI may live on after the model ended its turn before the turn settles without it (bug #62). |
 | `ORCA_TERMINAL_WORKTREE` | unset | Orca worktree (selector) the bot opens its own terminal in, the sender its turns orchestrate from. |
 | `ANTHROPIC_API_KEY` | unset | anthropic provider |
-| `ANTHROPIC_MODEL` | `"claude-opus-4-8"` | anthropic provider |
+| `ANTHROPIC_MODEL` | `"claude-opus-4-8"` | Model of the anthropic provider (LLM_PROVIDER=anthropic). |
 | `OWNER_SLACK_ID` | **required** | The Slack user id of the owner: the one role that is code, not data. |
 | `DASHBOARD_PORT` | `2001` | Loopback port of the admin dashboard and its JSON API. |
 | `DASHBOARD_ALLOWED_ORIGINS` | unset | Extra browser origins allowed to POST to the dashboard (comma separated), for when you reach it through a proxy/tunnel/port-forward. |
@@ -45,11 +45,11 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `COMMAND_TICKET_USES` | `50` | Commands one chat turn may trigger through the run helper. |
 | `LOG_DIR` | `"logs"` | Folder for the activity/error logs (one JSON line per event). |
 | `JARVIS_SOURCE_REPO` | unset | Set by the release supervisor (bin/jarvis-release.sh launch), never by hand: the bot then runs from an immutable per-commit folder, and these name the checkout the self-fix flow works on and the folder that holds the releases. |
-| `JARVIS_RELEASES_DIR` | unset | Set by the release supervisor (bin/jarvis-release.sh launch), never by hand: the bot then runs from an immutable per-commit folder, and these name the checkout the self-fix flow works on and the folder that holds the releases. |
+| `JARVIS_RELEASES_DIR` | unset | The folder that holds the per-commit releases (see JARVIS_SOURCE_REPO above). |
 | `DRAIN_NOTICE_CHANNEL` | unset | Channel that gets the one restart notice listing the waiting threads. |
 | `RESTART_TURN_BUDGET_MS` | `120000` | While a restart waits, new messages still run, but each turn on this budget (ms). |
 | `CONTEXT_WARN_TOKENS` | `250000` | Prompt tokens per API call past which a thread's reply suggests a fresh thread or a compaction (every call re-reads the whole session context). 0 = never. |
-| `OWNER_INTERRUPT` | `"on"` | Prompt tokens per API call past which a thread's reply suggests a fresh thread or a compaction (every call re-reads the whole session context). 0 = never. |
+| `OWNER_INTERRUPT` | `"on"` | on: the owner's message into a thread where the owner's turn is running stops that turn and resumes it with the message. off: the message queues behind it. |
 | `TURN_ROUTING` | `"off"` | Turn routing by kind (domain/turnRouting.ts). off (the default): every turn resumes its thread's session on the role's model, as before, and the other TURN_* keys are read but change nothing. on: the kinds in TURN_ROUTES run on their mod... |
 | `TURN_ROUTES` | `"watch=sonnet:fresh,background=sonnet:fresh"` | kind=model:context[:recent], comma separated. |
 | `TURN_FRESH_RECENT` | `6` | Thread messages a fresh turn sees (the hand-back included). |
@@ -66,19 +66,19 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `SELF_FIX` | unset | `off` (same reading) stops the bot from fixing itself on its own: no fix turn starts when a bug report is approved (a report is still filed and the owner told, with a note), and the coordinator's prod self-fix route is closed and the inn... |
 | `STYLE_FIX_RULES` | unset | The persona's mechanical voice rules, fixed in code on outgoing text before it is posted (`domain/styleFix.ts`): a comma list of `capital` (a paragraph starting with a capital), `dash` (em/en dashes) and `arrow` (Unicode arrows, as -> an... |
 | `STYLE_FIX_WORDS` | unset | Extra lowercase words (comma list) a paragraph may start with that `capital` lowers, on top of the built-in English function words: the common sentence starters of the instance's own language. |
-| `COORDINATOR_INTERVAL_MS` | `1800000` | Extra lowercase words (comma list) a paragraph may start with that `capital` lowers, on top of the built-in English function words: the common sentence starters of the instance's own language. |
+| `COORDINATOR_INTERVAL_MS` | `1800000` | Interval of the coordinator's tick (ms). 0 turns the tick off. |
 | `COORDINATOR_STALE_JOURNEY_MS` | `259200000` | An open journey untouched this long (ms) is stale and handed to the coordinator's turn. |
 | `COORDINATOR_PROD_REPING_MS` | `1800000` | A prod blocker nobody decided is put to the owner again after this long (ms). |
 | `COORDINATOR_QUIET_START_HOUR` | `22` | Quiet hours (no pings, prod blockers excepted; a critical watch's "it stopped" DM waits them out) as local hours, in the zone COORDINATOR_TZ_OFFSET_MIN names (minutes east of UTC; Asia/Ho_Chi_Minh is 420). |
-| `COORDINATOR_QUIET_END_HOUR` | `5` | Quiet hours (no pings, prod blockers excepted; a critical watch's "it stopped" DM waits them out) as local hours, in the zone COORDINATOR_TZ_OFFSET_MIN names (minutes east of UTC; Asia/Ho_Chi_Minh is 420). |
+| `COORDINATOR_QUIET_END_HOUR` | `5` | Local hour quiet hours end (see COORDINATOR_QUIET_START_HOUR). |
 | `COORDINATOR_LANG` | `"vi"` | The language of everything the coordinator writes to the owner: the digest, a blocker, and the lines its turn files (`vi` or `en`). |
-| `COORDINATOR_TZ_OFFSET_MIN` | `420` | The language of everything the coordinator writes to the owner: the digest, a blocker, and the lines its turn files (`vi` or `en`). |
+| `COORDINATOR_TZ_OFFSET_MIN` | `420` | The owner's time zone as minutes east of UTC, for quiet hours and the digest. |
 | `OFFLINE_ALARM_CHANNEL` | unset | Channel the offline alarm reports to: a notice armed on Slack's side that posts by itself if the host loses its connection, and is edited to "back online" when it returns. |
 | `SLASH_MIRROR_CHANNEL` | unset | Channel that gets the owner's copy of other people's slash commands (a header per run, the output in its thread). |
 | `GITHUB_APP_ID` | unset | GitHub App: people call the bot from an issue/PR (mention or label) and the answer is posted back there as the app. |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | `"~/.config/jarvis/github-app/private-key.pem"` | PEM private key of the app (RS256 JWT -> installation token). |
 | `GITHUB_APP_WEBHOOK_SECRET` | unset | Webhook secret. |
-| `GITHUB_APP_WEBHOOK_SECRET_PATH` | `"~/.config/jarvis/github-app/webhook-secret"` | Webhook secret. |
+| `GITHUB_APP_WEBHOOK_SECRET_PATH` | `"~/.config/jarvis/github-app/webhook-secret"` | File holding the webhook secret (GITHUB_APP_WEBHOOK_SECRET wins when both are set). |
 | `GITHUB_APP_PORT` | `2003` | Loopback port of the webhook listener (Tailscale Funnel proxies to it). |
 | `GITHUB_APP_SLUG` | `"jarvis"` | App slug: `@<slug>` in a comment calls it, `<slug>[bot]` is itself. |
 | `GITHUB_APP_ALLOWED_OWNERS` | `""` | The app is public, so it only acts for repositories owned by these accounts (comma separated). |
@@ -90,9 +90,9 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `TURN_SANDBOX_NETWORK` | `"jarvis-turn-net"` | The host-only (`--internal`) network the turn VMs join; created on first use. |
 | `TURN_SANDBOX_BROKER_PORT` | `2010` | The broker's port on that network's gateway address (not on loopback, not on the LAN). |
 | `TURN_SANDBOX_CPUS` | `2` | CPUs and memory of each turn VM, and where its per-session state lives (the container CLI path is CONTAINER_BIN). |
-| `TURN_SANDBOX_MEMORY` | `"2G"` | CPUs and memory of each turn VM, and where its per-session state lives (the container CLI path is CONTAINER_BIN). |
+| `TURN_SANDBOX_MEMORY` | `"2G"` | Memory of each turn VM (e.g. 2G). |
 | `TURN_SANDBOX_STATE_DIR` | `"~/.jarvis/container-state"` | Per-session Claude state of container turns (never the host's ~/.claude). |
-| `CONTAINER_BIN` | `"/opt/homebrew/bin/container"` | Per-session Claude state of container turns (never the host's ~/.claude). |
+| `CONTAINER_BIN` | `"/opt/homebrew/bin/container"` | Path of the container CLI that runs the turn VMs. |
 | `MERGE_GATE` | `"off"` | The bot's own merge gate (`merge-gate` action): when on, the bot merges a PR itself, with the app's credential, once checks, review and verify hold on the named sha, and `bin/merge-when-green.sh` holds only a ticket. |
 | `MERGE_GATE_REQUIRED_CHECKS` | `"checks,gitleaks"` | Checks that must be green on the head sha (comma list). |
 | `MERGE_GATE_ATTESTERS` | `""` | Accounts whose `[review round N]` / `[verify]` words count (comma list). |
@@ -100,16 +100,16 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `MERGE_GATE_ROLE_TICKETS` | `"off"` | Per-role tickets: `worker-ticket <repo> <dispatch\|pending> role:reviewer\|verifier` mints a comment-only ticket (one dispatch, one role, never a writer's) whose comments the bot stamps and audits. |
 | `ACCEPTED_BOT_IDS` | `""` | Slack bot ids (comma separated) whose messages are answered as the person they post for. |
 | `SELF_PR_AUTHOR` | unset | GitHub accounts for the bot's own PRs (gh CLI logins on this host): the author opens the PR and answers reviews, the reviewer posts the review comments, approves and merges. |
-| `SELF_PR_REVIEWER` | unset | GitHub accounts for the bot's own PRs (gh CLI logins on this host): the author opens the PR and answers reviews, the reviewer posts the review comments, approves and merges. |
+| `SELF_PR_REVIEWER` | unset | gh login that reviews, approves and merges the bot's own PRs (set with SELF_PR_AUTHOR, or neither). |
 | `REVIEW_ROUNDS_MAX` | `5` | Review rounds: a PR that had a quick review is followed, and a new head commit pushed to it gets the next round by itself (same thread, same asker's token). |
-| `REVIEW_ROUNDS_IDLE_DAYS` | `7` | Review rounds: a PR that had a quick review is followed, and a new head commit pushed to it gets the next round by itself (same thread, same asker's token). |
+| `REVIEW_ROUNDS_IDLE_DAYS` | `7` | Days without a push after which a reviewed PR is no longer followed. |
 | `DB_MCP_SERVERS` | unset | Local database MCP servers on this host (comma separated names as in `claude mcp list`, e.g. |
 | `EXECUTER_DB_MCP_SERVERS` | unset | The subset of DB_MCP_SERVERS the executer role may query. |
 | `WORKER_MCP_DENY` | unset | User-scope MCP servers (names as in `claude mcp list`) kept out of the Orca workers the bot starts. |
 | `WORKER_ROLE_MCP_DENY` | unset | Servers kept out of one role's workers on top of WORKER_MCP_DENY, as `reviewer=pg-prod,ch-ro;investigator=pg-prod` (roles: writer, reviewer, verifier, investigator, ui-tester). |
 | `WORKER_HOME_DIR` | unset | The shared worker home. |
 | `WHISPER_BIN` | unset | Voice messages (an audio clip with no text) are transcribed locally before their turn: ffmpeg converts to 16 kHz mono wav, whisper.cpp's whisper-cli transcribes it with the language auto-detected. |
-| `WHISPER_MODEL_PATH` | unset | Voice messages (an audio clip with no text) are transcribed locally before their turn: ffmpeg converts to 16 kHz mono wav, whisper.cpp's whisper-cli transcribes it with the language auto-detected. |
-| `FFMPEG_BIN` | unset | Voice messages (an audio clip with no text) are transcribed locally before their turn: ffmpeg converts to 16 kHz mono wav, whisper.cpp's whisper-cli transcribes it with the language auto-detected. |
-| `WHISPER_TIMEOUT_MS` | `120000` | Voice messages (an audio clip with no text) are transcribed locally before their turn: ffmpeg converts to 16 kHz mono wav, whisper.cpp's whisper-cli transcribes it with the language auto-detected. |
+| `WHISPER_MODEL_PATH` | unset | The whisper model file for voice clips (unset: the default model folder). |
+| `FFMPEG_BIN` | unset | The ffmpeg binary that converts voice clips for whisper (unset: the Homebrew path). |
+| `WHISPER_TIMEOUT_MS` | `120000` | Timeout of one voice-clip transcription (ms); past it the turn starts with a could-not-transcribe note. |
 | `TURN_ENV_PASSTHROUGH` | unset | Secret-shaped variable names (`*_TOKEN`, `*_SECRET`, `*_API_KEY`...) an agent turn may still inherit. |

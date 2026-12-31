@@ -94,6 +94,12 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("`INVARIANTS.md` when an invariant or the code that enforces it changes");
     expect(rules).toContain("`bun run gen:reference` when a command, an env key or the DB schema changes");
     expect(rules).toContain("change them only when the shape changes");
+    // the narrowed list never excuses a false line (review of #263): the same sentence is in AGENTS.md and INVARIANTS.md
+    expect(rules).toContain('Any line the change makes false is fixed in the same PR, wherever it is: a policy doc (`AGENTS.md`/`CLAUDE.md`, `SECURITY.md`, `INVARIANTS.md`), `README.md` and `ARCHITECTURE.md` included.');
+    expect(rules).not.toContain("these, and only these");
+    for (const doc of ["AGENTS.md", "INVARIANTS.md"]) {
+      expect(readFileSync(new URL(`../../${doc}`, import.meta.url), "utf8")).toContain("Any line the change makes false is fixed in the same PR, wherever it is");
+    }
     expect(rules).not.toContain("`ARCHITECTURE.md`, `README.md`, `.env.example`");
     expect(rules).toContain("no doc change: internal only");
     expect(rules).toContain("bin/judge-from-base.sh) probe-harness --path <file> --base-ref origin/main");

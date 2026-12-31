@@ -81,9 +81,10 @@ const firstSentence = (text: string): string => {
 };
 
 /**
- * The comment above each key of the schema object in env.ts. A key with no comment of its own takes the comment of
- * the group it sits in (keys with no blank line between them share the comment that opened the group); a blank line
- * ends a group. Only lines at the key's own indent count, so a comment inside a multi-line definition is skipped.
+ * The comment directly above each key of the schema object in env.ts. A key with no comment of its own gets an empty
+ * meaning, never a neighbour's: a comment above a run of keys cannot be told apart from the first key's own, so
+ * borrowing it gave keys a false meaning. Every key in env.ts carries its own line (a test checks it). Only lines at
+ * the key's own indent count, so a comment inside a multi-line definition is skipped.
  */
 export const parseEnvComments = (source: string): Map<string, string> => {
   const out = new Map<string, string>();
@@ -91,12 +92,10 @@ export const parseEnvComments = (source: string): Map<string, string> => {
   if (start < 0) return out;
   const lines = source.slice(start).split("\n");
   let pending: string[] = [];
-  let group = "";
   for (const line of lines.slice(1)) {
     if (/^ {2}\}\)/.test(line)) break;
     if (line.trim() === "") {
       pending = [];
-      group = "";
       continue;
     }
     const comment = /^ {4}\/\/ ?(.*)$/.exec(line);
@@ -106,9 +105,7 @@ export const parseEnvComments = (source: string): Map<string, string> => {
     }
     const key = /^ {4}([A-Z][A-Z0-9_]*):/.exec(line);
     if (key?.[1]) {
-      const own = pending.join(" ").trim();
-      if (own) group = own;
-      out.set(key[1], firstSentence(own || group));
+      out.set(key[1], firstSentence(pending.join(" ").trim()));
       pending = [];
     }
   }
@@ -137,7 +134,7 @@ export const renderEnv = (rows: readonly EnvRow[]): string =>
   page(
     "Environment keys",
     [
-      "Every key of `envSchema` (`src/config/env.ts`), in schema order, with the default it takes when unset and the first sentence of the comment above it (a key with none of its own shares its group's). The comment in env.ts is the full meaning; `.env.example` is the annotated starting file.",
+      "Every key of `envSchema` (`src/config/env.ts`), in schema order, with the default it takes when unset and the first sentence of the comment above it (every key carries its own). The comment in env.ts is the full meaning; `.env.example` is the annotated starting file.",
       "`~` is the home folder of the user the bot runs as. Required keys must be set or the bot refuses to start.",
     ],
     [
