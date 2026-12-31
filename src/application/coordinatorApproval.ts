@@ -13,7 +13,7 @@
  * names that person's thread and what to do there (a turn on approve, a plain
  * line on reject), and the row is marked handled so no tick repeats it.
  */
-import { EXTRA_REQUEST_MAX_AGE_MS, describeExtraTarget, storedExtraTarget, type ExtraTarget } from "../domain/extraWriteTarget.ts";
+import { describeExtraTarget, extraAskLive, storedExtraTarget, type ExtraTarget } from "../domain/extraWriteTarget.ts";
 import { coordinatorPressKind, hasSubject, settledBlockerText, unblockApprovedBrief, unblockRejectedText, type CoordinatorLang } from "../domain/coordinator.ts";
 import type { CoordinatorBlocker, CoordinatorRepo } from "../infrastructure/db/coordinatorRepo.ts";
 import { logAndIgnore } from "./ignoredError.ts";
@@ -85,7 +85,7 @@ export const decideCoordinatorPress = async (
     // Acted on here (marked handled above): the owner approved these exact bytes into this exact place, nothing more.
     if (!target || !b.postText || !b.channelId || !b.threadTs) return { kind: verdict, id: b.id };
     const where = describeExtraTarget(target);
-    const late = deps.clock() - b.createdAt > EXTRA_REQUEST_MAX_AGE_MS;
+    const late = !extraAskLive(b.createdAt, deps.clock());
     const notice = (text: string) => ({ channelId: b.channelId, threadTs: b.threadTs, text });
     if (verdict === "rejected") return { kind: "rejected", id: b.id, writeTarget: { notice: notice(`The owner said no to posting into ${where} (blocker #${b.id}). Nothing was posted.`) } };
     if (late) return { kind: "approved", id: b.id, writeTarget: { notice: notice(`The owner approved posting into ${where} more than a day after it was asked (blocker #${b.id}), so nothing was posted. Ask again if it still matters.`) } };

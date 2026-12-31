@@ -151,6 +151,22 @@ export type CoordinatorRepo = {
     b: { key: string; kind: BlockerKind; prod: boolean; text: string; subject?: BlockerSubject; writeTarget?: WriteTargetAsk },
     at: number,
   ) => CoordinatorBlocker;
+  /**
+   * The newest `write-target` ask from this watch thread into this place, read by the stored columns rather than the key, so
+   * rows written under an older key format are found too (bug #114). With `state`, the newest row in that state.
+   */
+  lastWriteTargetAsk: (
+    channelId: string,
+    threadTs: string,
+    targetChannel: string,
+    targetThread: string,
+    state?: CoordinatorBlocker["state"],
+  ) => CoordinatorBlocker | undefined;
+  /**
+   * Moves a settled row off its key (`<key>#<id>`) so the next `openBlocker` with that key opens a new row with a new id.
+   * Never reused in place: the owner's old DM buttons carry the old id. A no-op unless the row still holds `key`.
+   */
+  retireBlockerKey: (id: number, key: string) => void;
   /** How many unblock asks were opened since `at` (the daily cap). */
   unblocksSince: (at: number) => number;
   /** How many blockers of this kind were opened since `at` (a daily cap). */
@@ -218,6 +234,10 @@ export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
        plan = CASE WHEN coordinator_blockers.state = 'fixed' OR coordinator_blockers.for_user = '' THEN excluded.plan ELSE coordinator_blockers.plan END,
        state = CASE WHEN coordinator_blockers.state = 'fixed' THEN 'pending' ELSE coordinator_blockers.state END`,
   );
+  const lastWriteTargetStmt = db.query<BlockerRow, [string, string, string, string, string]>(
+    "SELECT * FROM coordinator_blockers WHERE kind = 'write-target' AND channel_id = ? AND thread_ts = ? AND target_channel = ? AND target_thread = ? AND (?5 = '' OR state = ?5) ORDER BY id DESC LIMIT 1",
+  );
+  const retireStmt = db.query("UPDATE coordinator_blockers SET key = key || '#' || id WHERE id = $id AND key = $key");
   const unblocksStmt = db.query<{ n: number }, [number]>(
     "SELECT COUNT(*) AS n FROM coordinator_blockers WHERE kind = 'unblock' AND created_at >= ?",
   );
@@ -282,6 +302,11 @@ export const createCoordinatorRepo = (db: DbClient): CoordinatorRepo => {
       });
       return toBlocker(byKeyStmt.get(b.key) as BlockerRow);
     },
+    lastWriteTargetAsk: (channelId, threadTs, targetChannel, targetThread, state) => {
+      const r = lastWriteTargetStmt.get(channelId, threadTs, targetChannel, targetThread, state ?? "");
+      return r ? toBlocker(r) : undefined;
+    },
+    retireBlockerKey: (id, key) => void retireStmt.run({ $id: id, $key: key }),
     unblocksSince: (at) => unblocksStmt.get(at)?.n ?? 0,
     openedSince: (kind, at) => openedSinceStmt.get(kind, at)?.n ?? 0,
     setNotice: (id, channel, ts) => void noticeStmt.run({ $id: id, $channel: channel, $ts: ts }),
