@@ -97,9 +97,13 @@ export type CommandDeps = {
   validateCheck?: (cmd: string) => Promise<string | undefined>;
   /** The command that runs `bin/orca-worker-wait.ts` (bun + script), for `watch worker`. */
   orcaWorkerWait?: readonly string[];
+  /** The command that runs `bin/pr-review-wait.ts` (bun + script), for `watch review`. */
+  prReviewWait?: readonly string[];
+  /** The command that runs `bin/pr-watch-wait.ts` (bun + script), for `watch pr`. */
+  prWatchWait?: readonly string[];
   /** Scoped GitHub App tickets for Orca workers, for `worker-ticket`. */
   workerTickets?: WorkerTickets;
-  /** `MERGE_GATE_ROLE_TICKETS`: `worker-ticket` may mint a verdict role (`role:reviewer|verifier|flow-auditor`). Absent = off. */
+  /** `MERGE_GATE_ROLE_TICKETS`: `worker-ticket` may mint a verdict role (`role:reviewer|verifier`). Absent = off. */
   roleTickets?: boolean;
   /** Measures what an Orca worker used, for `worker-cost`. */
   workerUsage?: WorkerUsagePort;
@@ -286,6 +290,11 @@ export type Context = {
    * `watch` re-arms from it: the new watch inherits the creator and a SUBSET of these targets, nothing the turn's text names, never more.
    */
   watchGrant?: WatchGrant;
+  /**
+   * Present only with `watchGrant`: the turn's run ticket the bridge redeemed, which the Slack ticket of every process of that turn
+   * carries as `turn`. `write-target` keys the turn's one extra post by it, so the grant reaches that turn's Slack calls only.
+   */
+  turnKey?: string;
   /** Names of the trivial commands. Handed in so a group never imports the registry back. */
   trivialCommands: readonly string[];
   /** The stored roles (or the seeded defaults) this command is judged against. */

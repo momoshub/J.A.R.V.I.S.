@@ -539,13 +539,6 @@ describe("the docs describe the merge gate and the steering list as the code has
     const text = readAgentDocs();
     for (const name of [".windsurf/", ".roo/", ".kiro/", ".junie/", ".gemini/", ".amazonq/", ".continue/", ".augment/", ".trae/", ".agent/", "CONVENTIONS.md", "output-styles/", "ADAPTER.md", "CARD.md", "SECURITY.md", "ARCHITECTURE.md"]) expect([name, text.includes(`\`${name}\``)]).toEqual([name, true]);
   });
-
-  test("the flow auditor's brief does not call prompt text, skills or dashboard code docs-only (src/domain/flowAudit.ts)", async () => {
-    const { readFileSync } = await import("node:fs");
-    const text = readFileSync("src/domain/flowAudit.ts", "utf8");
-    expect(text.includes("docs, prompt text, skills or dashboard only")).toBe(false);
-    expect(text.includes("plain doc files only")).toBe(true);
-  });
 });
 
 describe("a path with a space keeps its class (round 21, review 6099522684)", () => {
@@ -641,7 +634,7 @@ describe("judge files", () => {
 
 describe("SYSTEM_PROMPT_SOURCES keeps step with what personality.ts imports", () => {
   // modules the prompt builder imports whose text never reaches the prompt: types, ids, env names, action-id prefixes, helpers
-  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles", "ciGate", "journey", "lowRisk", "usageFooter", "watch", "workerTicket", "reminder", "tellPrompt", "workerUsage", "githubAppAction"];
+  const NOT_PROMPT_TEXT = ["types", "fences", "slackProxy", "slackLinks", "writeTargets", "acceptedBots", "cloudwatch", "bugReport", "reviewIdentity", "harvest", "learning", "loop", "workerRoles", "permissions", "roles", "ciGate", "journey", "lowRisk", "usageFooter", "watch", "workerTicket", "reminder", "tellPrompt", "workerUsage", "githubAppAction", "richTextFix"];
   const dir = join(import.meta.dir, "../../src/domain");
   const importsOf = (name: string): string[] =>
     [...readFileSync(join(dir, `${name}.ts`), "utf8").matchAll(/^\s*(?:import|export)\b[^;]*?from\s+"\.\/(\w+)\.ts"/gm)].map((m) => m[1]!);

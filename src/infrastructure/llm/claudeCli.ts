@@ -33,7 +33,7 @@ import type { ToolPolicy } from "../../domain/toolPolicy.ts";
 import { claudeAuthError } from "../../domain/threadSession.ts";
 import { runsOrcaWorkerStart } from "../../domain/threadBackground.ts";
 import { isNoiseTool, redactPaths, redactSecrets } from "../../domain/toolVisibility.ts";
-import { scrubSecretEnv } from "../../domain/turnEnv.ts";
+import { clearedTicketEnv, scrubSecretEnv } from "../../domain/turnEnv.ts";
 import { containerRunArgs, containerTurnEnv, safeStateKey, turnMounts, turnSandboxFor } from "../../domain/turnSandbox.ts";
 import { TURN_NAME_PREFIX, worktreeOf, type ContainerRuntime } from "../system/containerRuntime.ts";
 import { PIPE_RELEASE_MS, releasable, stopProcess, trackGroup } from "./killTree.ts";
@@ -72,6 +72,13 @@ export type ClaudeCliConfig = {
   };
   /** Model alias or id passed as --model (e.g. "opus"). Omitted when undefined. */
   model?: string;
+  /**
+   * The dashboard's default model (`default_model`), read once per run and laid between the policy's model and `model`.
+   * Undefined or a blank answer: `model`.
+   */
+  modelOverride?: () => string | undefined;
+  /** Context size at which a session auto-compacts (see `autocompactWindowEnv`). 0 or undefined: the CLI's default. */
+  autocompactTokens?: number;
   /** Pass --dangerously-skip-permissions for full tool access. Default true. */
   skipPermissions?: boolean;
   /** Working directory the CLI runs in (scopes tool access). */
@@ -545,12 +552,17 @@ const withOwnerDenials = (policy?: ToolPolicy): ToolPolicy => ({
 
 export const payerOf = (useHostLogin?: boolean): UsagePayer => (useHostLogin ? "host" : "bot");
 
-/** The model a turn is asked to run on: the policy's, else the adapter's. */
-const requestedModel = (config: ClaudeCliConfig, policy?: ToolPolicy): string | undefined => policy?.model ?? config.model;
+/**
+ * The model a turn is asked to run on: the policy's (role, channel, task), else the dashboard default, else the adapter's.
+ * Called once per run: `--model` and the usage record take this one value, so a save mid-run cannot make them disagree.
+ */
+const requestedModel = (config: ClaudeCliConfig, policy?: ToolPolicy): string | undefined =>
+  policy?.model ?? (config.modelOverride?.()?.trim() || undefined) ?? config.model;
 
 const buildArgs = (
   config: ClaudeCliConfig,
   stream: boolean,
+  model: string | undefined,
   policy?: ToolPolicy,
   session?: LlmSession,
 ): string[] => {
@@ -558,8 +570,7 @@ const buildArgs = (
     ? ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
     : ["-p", "--output-format", "json"];
   // A policy may name its own model - a cheaper one for roles whose chat does
-  // not warrant the expensive default.
-  const model = requestedModel(config, policy);
+  // not warrant the expensive default. Resolved by the caller (`requestedModel`).
   if (model) args.push("--model", model);
   if (policy?.effort) args.push("--effort", policy.effort);
   const agents = config.agents?.();
@@ -648,16 +659,18 @@ const spawnClaude = (
   // The environment the turn would have had: in the container only an allow-list of it crosses.
   const turnEnvFull: Record<string, string | undefined> = {
     ...hostLoginEnv(useHostLogin, config.envPassthrough, !!ownerTicket),
+    // A ticket is never borrowed from the parent (a turn, or a shell that inherited one): the spawn holds only what it is given below (bug #108).
+    ...clearedTicketEnv(),
+    ...autocompactWindowEnv(config.autocompactTokens),
     ...extraEnv,
     // A turn's proxy standing is its ticket (and its role), never a bare session: the wrapper must not mint one.
     ...(config.seatbelt ? { JARVIS_CLAUDE_BIN: config.binPath ?? "claude", SEATBELT_NO_SESSION: "1" } : {}),
     // What the `mcp` code-mode CLI needs to hold a call to the turn's role (full access, disallowed servers).
     ...turnMcpEnv({ skipPermissions: skipsPermissions(config, policy), disallowedTools: turnPolicy?.disallowedTools }),
-    // undefined removes one inherited from a parent turn: an owner ticket is never borrowed
+    // undefined removes one a caller's env set: the owner and Slack tickets (and the owner URL) come only from this spawn
     JARVIS_OWNER_TICKET: ownerTicket?.token,
-    ...(ownerTicket && config.ownerApiUrl ? { JARVIS_OWNER_API_URL: config.ownerApiUrl } : {}),
+    JARVIS_OWNER_API_URL: ownerTicket ? config.ownerApiUrl : undefined,
     ...(runTicket ? { JARVIS_RUN_TICKET: runTicket } : {}),
-    // undefined removes one inherited from a parent turn: a ticket is never borrowed
     JARVIS_SLACK_TICKET: slackTicket?.token,
     BOT_SESSION_ID: session?.id,
   };
@@ -836,6 +849,22 @@ const hostLoginEnv = (
   return env;
 };
 
+/** How far below its window the CLI (2.1.x) starts an auto-compaction; read from its bundle and checked against a real session. */
+const AUTOCOMPACT_BUFFER_TOKENS = 13_000;
+/** The CLI accepts a compaction window between these (it caps the value at the model's own window). */
+const AUTOCOMPACT_WINDOW_MIN = 100_000;
+const AUTOCOMPACT_WINDOW_MAX = 1_000_000;
+
+/**
+ * The env that makes a session auto-compact once it holds about `tokens`. The CLI takes a window, not a threshold
+ * (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), and compacts `AUTOCOMPACT_BUFFER_TOKENS` below it. For 0 or unset the variable is removed (undefined), so an inherited one never reaches the turn: the CLI's default.
+ */
+export const autocompactWindowEnv = (tokens: number | undefined): Record<string, string | undefined> => {
+  if (!tokens || tokens <= 0) return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined };
+  const window = Math.min(AUTOCOMPACT_WINDOW_MAX, Math.max(AUTOCOMPACT_WINDOW_MIN, Math.round(tokens) + AUTOCOMPACT_BUFFER_TOKENS));
+  return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) };
+};
+
 /** A result the CLI itself marks as a 401 - the one structured sign of a refused token. */
 const isRefusedResult = (r: Record<string, unknown> | undefined): boolean =>
   r?.is_error === true && r.api_error_status === 401;
@@ -909,7 +938,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     const { system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
     const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const requested = requestedModel(config, policy);
+    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(procOut).text(),
       new Response(procErr).text(),
@@ -945,7 +975,6 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     } catch {
       throw new Error(`claude CLI returned non-JSON output: ${stdout.slice(0, 500)}`);
     }
-    const requested = requestedModel(config, policy);
     report(parsed as Record<string, unknown>, useHostLogin || !!ownerTicket, bill, requested);
     tell(onUsage, usageOf(parsed as Record<string, unknown>, requested));
     if (parsed.is_error || parsed.subtype !== "success") {
@@ -963,7 +992,8 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   const runStreamingOnce = async ({ system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
     const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const requested = requestedModel(config, policy);
+    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
     const stderrPromise = new Response(procErr).text();
 
     /**
@@ -1208,7 +1238,6 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
       } else if (e.type === "result") {
         // Recorded even when the run errored: a turn that burned nine minutes
         // and then failed cost exactly as much as one that worked.
-        const requested = requestedModel(config, policy);
         report(e, useHostLogin || !!ownerTicket, bill, requested);
         // Also handed to the renderer, which puts it under the reply.
         const u = usageOf(e, requested);
@@ -1334,12 +1363,12 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     if (exitCode !== 0 && !answer) {
       throw new Error(`claude CLI exited with code ${exitCode}: ${(await stderr).trim() || "no output"}`);
     }
-    // Background work still listed when the CLI exited died with it. The CLI
-    // gives it a grace period after the answer (about ten minutes), then kills
-    // it - and nothing said so, so a long job just stopped and somebody had to
-    // ask "???" to find out. Say it in the reply itself: streamed if the
-    // message is still open, and in the returned text for a caller that posts
-    // or rewrites it.
+    // Background work still listed when the CLI exited died with it. The run
+    // settles `resultGraceMs` after the answer and stops the CLI (the CLI's own
+    // cap, about ten minutes, is only the upper bound) - and nothing said so,
+    // so a long job just stopped and somebody had to ask "???" to find out.
+    // Say it in the reply itself: streamed if the message is still open, and
+    // in the returned text for a caller that posts or rewrites it.
     const notice = backgroundTasks.length > 0 && !tellsCutOff ? backgroundCutOffNotice(backgroundTasks) : "";
     if (notice) emit({ type: "text", delta: `\n\n${notice}` });
     const finished = notice ? `${answer}\n\n${notice}` : answer;

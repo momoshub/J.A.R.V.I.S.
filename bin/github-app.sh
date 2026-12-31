@@ -25,7 +25,7 @@
 # (the bot's MERGE_GATE is off). Only a ticket that names merge-gate may ask;
 # bin/merge-when-green.sh is its caller.
 #
-# comment with a ROLE ticket (reviewer, verifier or flow-auditor: comment-only, minted by the
+# comment with a ROLE ticket (reviewer or verifier: comment-only, minted by the
 # bot with `worker-ticket <owner/repo> <dispatch> role:<r>`) is how a verdict is posted as the
 # app: --sha, the full head sha the verdict judged, is required, and the bot itself appends a
 # hidden stamp (role, ticket id, dispatch id, that sha) as the last line of the comment and
@@ -54,10 +54,14 @@
 # cherry-picked commit keeps its original author (add --reset-author to
 # change it).
 #
-# The ticket comes from JARVIS_RUN_TICKET in this process's environment (or, for
-# an Orca worker, from the file JARVIS_RUN_TICKET_FILE names), never from an
-# argument. The bot resolves it to whoever this turn runs as and only
-# acts if that person is an admin or the owner, or an executer for commits,
+# The ticket comes from the file JARVIS_RUN_TICKET_FILE names (an Orca worker's
+# own ticket), else from JARVIS_RUN_TICKET in this process's environment (a chat
+# turn's), never from an argument. The file wins whenever it is set: a worker's
+# shell can inherit the turn ticket of the coordinator that started it, and that
+# one dies with its turn. A file that is set but cannot be read, or holds no
+# ticket, is an error (exit 3), never a quiet fall back to JARVIS_RUN_TICKET.
+# The bot resolves it to whoever this turn runs as and only acts if that person
+# is an admin or the owner, or an executer for commits,
 # PR create/edit, comments, labels-add and reviewer requests (no push). The app's private key never
 # reaches the turn; the bot holds it. (For a plain answer on the issue a GitHub
 # call came from, github-app-comment.sh needs no role.)
@@ -75,13 +79,19 @@ if [ "$#" -lt 2 ]; then
   exit 2
 fi
 
-ticket=${JARVIS_RUN_TICKET:-}
+ticket=
 ticket_base=
 # An Orca worker is handed the PATH of a 0600 file holding its worker ticket,
 # never the token: the path is all a brief or spec ever contains. Line 2, if
 # present, is where the bot listens (a worker's shell has no DASHBOARD_PORT).
-if [ -z "$ticket" ] && [ -n "${JARVIS_RUN_TICKET_FILE:-}" ]; then
+# The file comes first: JARVIS_RUN_TICKET in a worker's shell is the turn ticket
+# it inherited from its coordinator, not its own (bug #106).
+if [ -n "${JARVIS_RUN_TICKET_FILE:-}" ]; then
   ticket=$(sed -n 1p "$JARVIS_RUN_TICKET_FILE" 2>/dev/null | tr -d '[:space:]')
+  if [ -z "$ticket" ]; then
+    echo "JARVIS_RUN_TICKET_FILE is set but holds no readable ticket ($JARVIS_RUN_TICKET_FILE) - I cannot act on GitHub here (unset it to use this turn's JARVIS_RUN_TICKET)" >&2
+    exit 3
+  fi
   ticket_base=$(sed -n 2p "$JARVIS_RUN_TICKET_FILE" 2>/dev/null | tr -d '[:space:]')
   # Only a loopback origin is followed: the ticket is sent there.
   # Digits only after the colon: a glob like [0-9]* would let
@@ -91,6 +101,8 @@ if [ -z "$ticket" ] && [ -n "${JARVIS_RUN_TICKET_FILE:-}" ]; then
     http://127.0.0.1:*) ;;
     *) ticket_base= ;;
   esac
+else
+  ticket=${JARVIS_RUN_TICKET:-}
 fi
 if [ -z "$ticket" ]; then
   echo "no ticket in this turn's environment - I cannot act on GitHub here" >&2

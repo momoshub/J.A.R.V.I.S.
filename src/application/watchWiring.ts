@@ -3,10 +3,13 @@ import { SIGNATURES, hostOffsetMin } from "../domain/messageFooter.ts";
 import { inQuietHours } from "../domain/coordinator.ts";
 import { commandPerm } from "../domain/permissions.ts";
 import { can as roleCan } from "../domain/roles.ts";
-import { createShellCheck } from "../infrastructure/system/shellCheck.ts";
+import { createShellCheck, type CheckEnv } from "../infrastructure/system/shellCheck.ts";
+import type { LoopGrant } from "../domain/writeTargets.ts";
 import { createOrcaCli, orcaTurnEnv } from "../infrastructure/system/orcaTerminal.ts";
 import { createOrcaQuestionRepo } from "../infrastructure/db/orcaQuestionRepo.ts";
 import { createWatcher } from "./watcher.ts";
+import { createStallGuard } from "./stallGuard.ts";
+import { OPEN_STATUSES } from "../domain/journey.ts";
 import { rearmWatch } from "./coordinator.ts";
 import { keepWorkerUsage } from "./workerCost.ts";
 import { releaseClaimsOnWorkerEnd } from "./writerClaims.ts";
@@ -54,12 +57,15 @@ export type WatchWiringDeps = {
   workerHome: string;
   fullCwd: string;
   watchCheck: ReturnType<typeof createShellCheck>;
-  readOnlySlackEnv: Parameters<typeof createShellCheck>[1];
+  /** A script run's Slack env; with a loop's grant (an owner-approved script loop with `--to`), it may post where that grant says. */
+  scriptSlackEnv: (grant?: LoopGrant) => CheckEnv;
   ciGate: ReturnType<typeof createCiGate>;
   backgroundWatch: ReturnType<typeof createBackgroundWatch>;
   loopApproval: LoopApprovalDeps;
   /** Built last of the shared state, because it starts the turns: `deps.runTurn` is read from it. */
   deps: RespondDeps;
+  /** `Coordinator.dayHome` when the coordinator is on: where a watch left in its day thread fires (bug #105). */
+  dayHome?: (channelId: string, threadTs: string) => Promise<string | undefined>;
   onDbError: (e: unknown) => void;
   tickFailed: (name: string) => (e: unknown) => void;
   late: LateBound;
@@ -89,11 +95,12 @@ export const createWatchWiring = ({
   workerHome,
   fullCwd,
   watchCheck,
-  readOnlySlackEnv,
+  scriptSlackEnv,
   ciGate,
   backgroundWatch,
   loopApproval,
   deps,
+  dayHome,
   onDbError,
   tickFailed,
   late,
@@ -116,9 +123,28 @@ export const createWatchWiring = ({
     log: (msg) => console.error(`[watch] ${msg}`),
     // A critical watch whose turn failed or left no successor is armed again, and the owner told once (held through quiet hours).
     rearm: (w, extra) => rearmWatch(watches, w, clock(), extra),
+    // A `watch pr` that fired on a change short of merged or closed follows the PR on, to the same deadline (bug #109). A critical
+    // one stands as its own `--of` successor, so the dead-man check does not re-arm a second copy.
+    follow: (w, check) =>
+      rearmWatch(watches, w, clock(), {
+        check,
+        deadlineAt: w.deadlineAt,
+        ...(w.critical ? { critical: true, successorOf: w.id, ...(w.alert ? { alerted: true } : {}) } : {}),
+      }),
+    // A row in the coordinator's day thread (a CI gate, a re-arm, one from before #105) fires in the day's real thread.
+    ...(dayHome ? { dayHome } : {}),
     tellOwner: async (text) =>
       !!(await slackAdmin.postDm(config.ownerSlackId, `<@${config.ownerSlackId}> ${text}`, SIGNATURES.watch)),
     quiet: () => inQuietHours(clock(), config.coordinator.tzOffsetMin, config.coordinator.quietStartHour, config.coordinator.quietEndHour),
+    // A worker, PR, CI or review hand-back that ended with the thread's journey open and nothing armed gets a 30m stall timer (bug #110).
+    stall: createStallGuard({
+      watches,
+      journeyOpenAt: (channel, thread) =>
+        (deps.journeys?.list({ statuses: OPEN_STATUSES }) ?? []).some((j) => j.channelId === channel && j.threadTs === thread),
+      clock,
+      prefix: config.commandPrefix,
+      log: (msg) => console.error(`[watch] ${msg}`),
+    }),
     // A `watch worker` that fired printed the worker's usage; keep it.
     onFired: (w, output) => {
       keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);
@@ -198,7 +224,9 @@ export const createWatchWiring = ({
     },
     permalink: (channel, ts) => slackAdmin.permalink?.(channel, ts) ?? Promise.resolve(undefined),
     // Unattended spend needs a role that can still start a loop: a demoted or removed creator's loops stop.
-    check: createShellCheck(fullCwd, readOnlySlackEnv),
+    // A script loop's run gets a read-only Slack ticket, or its loop grant when the owner approved write targets (bug #113).
+    check: (cmd, timeoutMs, grant) => createShellCheck(fullCwd, () => scriptSlackEnv(grant))(cmd, timeoutMs),
+    ownerSlackId: config.ownerSlackId,
     // Pending script loops nobody answered in 24h are deleted, restart or not.
     sweep: () => expirePendingLoops(loopApproval),
     mayRun: (id, script) => {

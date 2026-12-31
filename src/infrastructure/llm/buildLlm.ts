@@ -33,6 +33,8 @@ export const buildLlm = (
   agents?: () => Record<string, Record<string, unknown>>,
   slackTicket?: ClaudeCliConfig["slackTicket"],
   owner?: Pick<ClaudeCliConfig, "ownerTicket" | "ownerApiUrl" | "ownerFallbackLog">,
+  /** The dashboard's default model, read once per run (claude-cli only: the API provider keeps `ANTHROPIC_MODEL`). */
+  modelOverride?: ClaudeCliConfig["modelOverride"],
 ): LlmPort =>
   config.llmProvider === "claude-cli"
     ? createClaudeCliLlm({
@@ -56,6 +58,8 @@ export const buildLlm = (
             }
           : {}),
         model: config.claudeModel,
+        ...(modelOverride ? { modelOverride } : {}),
+        autocompactTokens: config.claudeAutocompactTokens,
         skipPermissions: config.claudeSkipPermissions,
         cwd,
         timeoutMs: config.claudeTimeoutMs,

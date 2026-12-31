@@ -12,6 +12,7 @@
  */
 import { unescapeSlack } from "./cloudwatch.ts";
 import { localMidnight, parseClock, parseSpan } from "./reminder.ts";
+import { MAX_LOOP_POSTS_PER_RUN, MAX_WRITE_TARGETS, loopTargets, type WriteTarget } from "./writeTargets.ts";
 
 /** Anything faster is a runaway, not a schedule. */
 export const MIN_INTERVAL_MS = 3_600_000;
@@ -83,10 +84,16 @@ export const escapeForSlack = (text: string): string =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** The lines of the approval DM that say what runs: a press counts only while the pressed message still shows them. */
-export const approvalCore = (schedule: string, command: string): readonly [string, string] => [
-  `schedule: ${schedule}`,
-  `\`\`\`${escapeForSlack(command.replaceAll("```", "'''"))}\`\`\``,
-];
+export const approvalCore = (schedule: string, command: string, targets: readonly WriteTarget[] = []): readonly string[] => {
+  const where = loopTargets(targets);
+  return [
+    `schedule: ${schedule}`,
+    `\`\`\`${escapeForSlack(command.replaceAll("```", "'''"))}\`\`\``,
+    // The channels the script may post in are part of what is approved (bug #113). Ids in code spans and a fixed end, so a list
+    // with one channel more is never matched by one with fewer, and a row whose targets differ from the DM cannot be approved.
+    ...(where.length ? [`posts to: ${where.map((t) => `\`${t.channel}\``).join(", ")} (top-level messages only)`] : []),
+  ];
+};
 
 /** The approval DM: the exact shell and schedule, so what is approved is what runs. */
 export const approvalText = (
@@ -95,28 +102,45 @@ export const approvalText = (
   command: string,
   ttlMs: number = PENDING_TTL_MS,
   name: string = "",
-): string =>
-  [
+  targets: readonly WriteTarget[] = [],
+): string => {
+  const core = approvalCore(schedule, command, targets);
+  const where = loopTargets(targets);
+  return [
     `🔐 I wrote a script loop (#${id}) and it needs your OK before it ever runs.`,
-    approvalCore(schedule, command)[0],
+    core[0],
+    // Where it may post sits above the command the turn wrote, next to the schedule.
+    ...(core[2]
+      ? [
+          core[2],
+          `Slack: it may post new top-level messages in ${where.map((t) => `<#${t.channel}>`).join(", ")} and nowhere else - no threads, no edits, no reactions, no uploads, no @channel/@here, at most ${MAX_LOOP_POSTS_PER_RUN} posts a run. I must already be a member of each channel.`,
+        ]
+      : ["Slack: read-only (it cannot post anywhere)."]),
     "command (runs as me, with no turn):",
-    approvalCore(schedule, command)[1],
+    core[1],
     ...(name ? [`name (chosen by the turn, not checked): ${name}`] : []),
     `Approve starts it, Reject deletes it. No answer in ${Math.round(ttlMs / 3_600_000)}h also deletes it.`,
   ].join("\n");
+};
 
+/**
+ * What the approval DM becomes once decided: the status line, then the same
+ * schedule line and command block the owner was asked about, so the DM keeps
+ * saying what was approved (or turned down) after its buttons are gone.
+ */
 export const settledLoopText = (
   kind: "approved" | "rejected" | "expired",
-  id: number,
+  loop: { readonly id: number; readonly schedule: string; readonly command: string; readonly name?: string },
   by?: string,
-  name: string = "",
 ): string => {
-  const ref = loopRef(id, name, "script loop");
-  return kind === "approved"
-    ? `✅ ${ref} approved${by ? ` by <@${by}>` : ""} - it runs on its schedule now`
-    : kind === "rejected"
-      ? `❌ ${ref} rejected${by ? ` by <@${by}>` : ""} - deleted`
-      : `⌛ ${ref} expired with no answer - deleted`;
+  const ref = loopRef(loop.id, loop.name ?? "", "script loop");
+  const status =
+    kind === "approved"
+      ? `✅ ${ref} approved${by ? ` by <@${by}>` : ""} - it runs on its schedule now`
+      : kind === "rejected"
+        ? `❌ ${ref} rejected${by ? ` by <@${by}>` : ""} - deleted`
+        : `⌛ ${ref} expired with no answer - deleted`;
+  return [status, ...(loop.command ? approvalCore(loop.schedule, loop.command) : [`schedule: ${loop.schedule}`])].join("\n");
 };
 
 export type Schedule =
@@ -158,6 +182,8 @@ export type ParsedLoop =
       readonly prompt: string;
       /** Script mode: the shell command, run with no turn. Empty in prompt mode. */
       readonly command: string;
+      /** Script mode: the whole channels (`--to`) its runs may post top-level messages in, once the owner approves. Empty otherwise. */
+      readonly targets: readonly WriteTarget[];
     }
   | { readonly ok: false; readonly error: string };
 
@@ -224,6 +250,23 @@ const readName = (tail: string): { name: string; rest: string } | { error: strin
   return { name: cleanName(word), rest: value.slice(word.length).trim() };
 };
 
+const TO_FLAG = /^--to(?:=|\s+|$)/;
+
+/**
+ * One `--to <channel>`: a channel mention (`<#C123>`, `<#C123|name>`) or a bare channel id, `C` or `G` only. A script loop posts
+ * top-level messages into whole channels, so a thread link, a `#name` (never resolved into a grant), a user or a DM is refused.
+ */
+const readTo = (tail: string): { target: WriteTarget; rest: string } | { error: string } => {
+  const value = tail.replace(TO_FLAG, "");
+  const word = /^\S+/.exec(value)?.[0];
+  const hint = "`--to` takes a channel: `<#C0TEAM00001>` or its id";
+  if (!word || word === "--") return { error: `say which channel after \`--to\`: ${hint}` };
+  const id = /^<#([A-Z0-9]+)(?:\|[^>]*)?>$/.exec(word)?.[1] ?? word;
+  const [target] = loopTargets([{ channel: id }]);
+  if (!target || target.channel !== id) return { error: `\`${word}\` is not a channel a script loop can post in (${hint}; no thread links, #names, people or direct messages)` };
+  return { target, rest: value.slice(word.length).trim() };
+};
+
 /**
  * `every monday 9am <prompt>`, `every day at 18:00 <prompt>`, `every 6h <prompt>`,
  * `every week <prompt>`; or, for a script, `every 15m -- <shell command>`. The
@@ -239,9 +282,31 @@ export const parseLoopArgs = (rest: string): ParsedLoop => {
   // The text after the schedule words, spacing and quoting intact.
   let tail = rest.trim();
   for (let i = 0; i < used; i++) tail = tail.replace(/^\S+\s*/, "");
-  const named = readName(tail);
-  if (named && "error" in named) return { ok: false, error: named.error };
-  const body = named ? named.rest : tail;
+  // `--name` and `--to` (repeatable) may sit in any order between the schedule and the body.
+  let name: string | undefined;
+  const targets: WriteTarget[] = [];
+  for (;;) {
+    if (NAME_FLAG.test(tail)) {
+      const named = readName(tail);
+      if (named && "error" in named) return { ok: false, error: named.error };
+      if (named) {
+        name = named.name;
+        tail = named.rest;
+      }
+      continue;
+    }
+    if (TO_FLAG.test(tail)) {
+      const to = readTo(tail);
+      if ("error" in to) return { ok: false, error: to.error };
+      if (!targets.some((t) => t.channel === to.target.channel)) targets.push(to.target);
+      if (targets.length > MAX_WRITE_TARGETS) return { ok: false, error: `a script loop may post in at most ${MAX_WRITE_TARGETS} channels` };
+      tail = to.rest;
+      continue;
+    }
+    break;
+  }
+  const named = name !== undefined ? { name } : undefined;
+  const body = tail;
   const script = /^--(\s|$)/.test(body);
   const min = script ? MIN_SCRIPT_INTERVAL_MS : MIN_INTERVAL_MS;
   if (schedule.kind === "interval" && schedule.everyMs < min) {
@@ -253,14 +318,15 @@ export const parseLoopArgs = (rest: string): ParsedLoop => {
     if (command.length > MAX_PROMPT_CHARS) {
       return { ok: false, error: `keep the command under ${MAX_PROMPT_CHARS} characters` };
     }
-    return { ok: true, schedule, name: named?.name || deriveName("", command), prompt: "", command };
+    return { ok: true, schedule, name: named?.name || deriveName("", command), prompt: "", command, targets };
   }
+  if (targets.length) return { ok: false, error: "`--to` is for a script loop only: a prompt loop reports to your DM" };
   const prompt = body.split(/\s+/).filter(Boolean).join(" ");
   if (!prompt) return { ok: false, error: "say what to do each time" };
   if (prompt.length > MAX_PROMPT_CHARS) {
     return { ok: false, error: `keep the prompt under ${MAX_PROMPT_CHARS} characters` };
   }
-  return { ok: true, schedule, name: named?.name || deriveName(prompt), prompt, command: "" };
+  return { ok: true, schedule, name: named?.name || deriveName(prompt), prompt, command: "", targets: [] };
 };
 
 /** Reads a stored schedule back; `undefined` for anything this did not write. */

@@ -57,6 +57,24 @@ describe("watch: who may give it somewhere to write", () => {
     ]);
   });
 
+  test("a job that posts in a #channel the watch cannot reach is set, with a warning naming it (bug #103)", async () => {
+    const deps = build();
+    deps.slack = {
+      ...deps.slack!,
+      listConversationPage: async () => ({ conversations: [{ id: "C0TEAM00004", name: "design-review", kind: "channel" }] }),
+    } as SlackAdminPort;
+    const watches = createWatchRepo(openDatabase(":memory:"));
+    const out = await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --until 30m if CI is green post the result in #design-review", asOwnerTurn());
+    expect(out).toContain("cannot write there");
+    expect(out).toContain("#design-review");
+    expect(watches.waiting()).toHaveLength(1);
+    const covered = await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --until 30m --to #design-review if CI is green post the result in #design-review", asOwnerTurn());
+    expect(covered).not.toContain("cannot write there");
+    // outside the owner's turn nothing is said: the turn could not add the target anyway
+    const plain = await dispatchCommand({ ...deps, watches }, actor(), "C1", "watch --until 30m post the result in #design-review", OWN_THREAD);
+    expect(plain).not.toContain("cannot write there");
+  });
+
   test("a bad --to, an unknown #name and too many targets are refused and nothing is stored", async () => {
     const deps = build();
     deps.slack = { ...deps.slack!, listConversationPage: async () => ({ conversations: [] }) } as SlackAdminPort;
@@ -215,8 +233,9 @@ describe("a watch re-armed from a turn a watch fired", () => {
   test("a watch turn with no grant, or a grant of someone else's, still gets nothing", async () => {
     const none = await rearm("watch --until 30m keep following", null);
     expect(none.watches.waiting()[0]).toMatchObject({ createdBy: "", writeTargets: [], parentWatchId: 0 });
+    // the owner's own grant with no targets is not "nothing": it keeps the creator (no place to write), see bug #103 below
     const empty = await rearm("watch --until 30m keep following", { ...PARENT, targets: [] });
-    expect(empty.watches.waiting()[0]).toMatchObject({ createdBy: "", writeTargets: [], parentWatchId: 0 });
+    expect(empty.watches.waiting()[0]).toMatchObject({ createdBy: OWNER, writeTargets: [], parentWatchId: 7 });
     const pal = actor({ slackId: "U0PAL000001", role: "pal" });
     const palCreator = await rearm("watch --until 30m keep following", { ...PARENT, createdBy: "U0PAL000001" }, pal);
     expect(palCreator.watches.waiting()[0]).toMatchObject({ createdBy: "", writeTargets: [], parentWatchId: 0 });
@@ -261,6 +280,30 @@ describe("a watch re-armed from a turn a watch fired", () => {
     const spent = await dispatchCommand(deps, actor(), "C1", "watch --until 1h keep following", fired({ ...PARENT, watchId: old.id }));
     expect(spent).toContain("has used its");
     expect(watches.waiting().filter((w) => w.parentWatchId === old.id)).toEqual([]);
+  });
+
+  test("an owner watch set with no --to keeps its creator down the chain: child and grandchild stay the owner's, with no targets (bug #103)", async () => {
+    const EMPTY: WatchGrant = { watchId: 7, createdBy: OWNER, targets: [] };
+    const { out, watches } = await rearm("watch --until 30m keep following", EMPTY);
+    expect(out).not.toContain("may post, react and upload");
+    const child = watches.waiting()[0]!;
+    expect(child).toMatchObject({ createdBy: OWNER, writeTargets: [], parentWatchId: 7 });
+    await dispatchCommand({ ...build(), watches }, actor(), "C1", "watch --until 30m and again", fired({ watchId: child.id, createdBy: child.createdBy, targets: child.writeTargets }));
+    expect(watches.waiting()[1]).toMatchObject({ createdBy: OWNER, writeTargets: [], parentWatchId: child.id });
+    // nothing is added: --to is still refused outside the (empty) grant
+    const wider = await dispatchCommand({ ...build(), watches }, actor(), "C1", "watch --to C0TEAM00002 --until 30m post there", fired(EMPTY));
+    expect(wider).toContain("can only narrow here");
+  });
+
+  test("an empty owner grant past the child cap re-arms plain instead of refusing", async () => {
+    const EMPTY: WatchGrant = { watchId: 7, createdBy: OWNER, targets: [] };
+    const { watches } = await rearm("watch --until 30m one", EMPTY);
+    const deps = { ...build(), watches };
+    for (let i = 0; i < 4; i++) await dispatchCommand(deps, actor(), "C1", `watch --until 30m more ${i}`, fired(EMPTY));
+    const sixth = await dispatchCommand(deps, actor(), "C1", "watch --until 30m one more", fired(EMPTY));
+    expect(sixth).toContain("pick this up again");
+    expect(watches.waiting().filter((w) => w.parentWatchId === 7)).toHaveLength(5);
+    expect(watches.waiting().at(-1)).toMatchObject({ createdBy: "", parentWatchId: 0 });
   });
 
   test("one fired watch hands its grant to only a few waiting children", async () => {
@@ -344,12 +387,20 @@ describe("a fired watch's turn", () => {
     expect(turns[0]?.text).toContain(TS);
   });
 
-  test("any other watch fires exactly as before: no grant, no extra text", async () => {
-    for (const over of [{}, { createdBy: OWNER, writeTargets: [] }, { writeTargets: [{ channel: "C0TEAM00001" }] }]) {
+  test("a watch with no creator fires exactly as before: no grant, no extra text", async () => {
+    for (const over of [{}, { writeTargets: [{ channel: "C0TEAM00001" }] }]) {
       const turns = await fire(over);
       expect(turns[0]?.watchGrant).toBeUndefined();
       expect(turns[0]?.text).not.toContain("write access");
+      expect(turns[0]?.text).not.toContain("write-target");
     }
+  });
+
+  test("an owner's watch with no targets carries an empty grant (it opens nothing) only so its turn can ask for one place", async () => {
+    const turns = await fire({ createdBy: OWNER, writeTargets: [] });
+    expect(turns[0]?.watchGrant).toEqual({ watchId: 1, createdBy: OWNER, targets: [] });
+    expect(turns[0]?.text).not.toContain("write access");
+    expect(turns[0]?.text).toContain("write-target");
   });
 });
 
@@ -558,5 +609,33 @@ describe("review-ping default channels", () => {
     expect((await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEST00001", text: "can you review?" } })).status).toBe(403);
     expect((await proxy.call({ ticket, method: "reactions.add", params: { channel: "C0TEST00001", timestamp: TS, name: "eyes" } })).status).toBe(403);
     expect(sent).toEqual(["https://slack.com/api/chat.postMessage", "https://slack.com/api/chat.postMessage"]);
+  });
+});
+
+describe("the hand-back of an owner's watch offers one extra place (write-target)", () => {
+  const fire = async (line: string, opts: Parameters<typeof dispatchCommand>[4]) => {
+    const watches = createWatchRepo(openDatabase(":memory:"));
+    await dispatchCommand({ ...build(), watches }, actor(), "C1", line, opts);
+    const turns: { watchGrant?: WatchGrant; text: string }[] = [];
+    let at = Date.now();
+    const watcher = createWatcher({ watches, clock: () => at, check: async () => ({ code: 0, output: "" }), runTurn: async (r) => void turns.push({ watchGrant: r.watchGrant, text: r.text }) });
+    at += 31 * 60_000;
+    await watcher.tick();
+    return turns;
+  };
+
+  test("an owner watch with no targets still hands its creator (empty targets) and the write-target line, but no grant note", async () => {
+    const [turn] = await fire("watch --until 30m ask for a review", asOwnerTurn());
+    expect(turn?.watchGrant).toEqual({ watchId: 1, createdBy: OWNER, targets: [] });
+    expect(turn?.text).toContain("write-target");
+    expect(turn?.text).not.toContain("was set in the owner's turn with write access");
+    // An empty grant opens nothing in the Slack proxy.
+    expect(slackTicketContext({ actor: OWNER, kind: "chat", channel: "C1", threadTs: "9.9", watchGrant: turn?.watchGrant }, "run-1", OWNER)?.grant).toBeUndefined();
+  });
+
+  test("a watch nobody owner-started hands no grant and no write-target line", async () => {
+    const [turn] = await fire("watch --until 30m ask for a review", { threadTs: "9.9" });
+    expect(turn?.watchGrant).toBeUndefined();
+    expect(turn?.text).not.toContain("write-target");
   });
 });

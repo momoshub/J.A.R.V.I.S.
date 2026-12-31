@@ -1,4 +1,3 @@
-import { FLOW_AUDIT_MARKER, flowAuditProblem } from "./flowAudit.ts";
 import { bodyHashOf, kindOf, parseStamp, ROLE_OF_KIND, stampMatches, type StampMarker, type VerdictKind, type VerdictStamp } from "./verdictStamp.ts";
 
 /**
@@ -25,11 +24,6 @@ import { bodyHashOf, kindOf, parseStamp, ROLE_OF_KIND, stampMatches, type StampM
  * carries the bot's role stamp (`domain/verdictStamp.ts`: role, ticket id, dispatch id and the head sha the worker declared) AND whose
  * stamp matches the audit row the bot wrote for that comment id: a human login, an unstamped app comment, a stamp typed by a writer, a
  * stamp on another sha, a verdict by the wrong role, an edited comment and a verdict from the writer's own dispatch never count.
- *
- * Behind `MERGE_GATE_FLOW_AUDIT` (default off) every PR, docs-only ones too, also
- * needs the latest `[flow-audit]` comment of an attester (the same account rule)
- * to be a well-formed `VERDICT: clean` whose `HEAD:` line is the head
- * (`domain/flowAudit.ts`): the audit of the review flow, not of the code.
  */
 
 import { isDocPath } from "./riskClass.ts";
@@ -75,9 +69,9 @@ export type GateInput = {
   /** The app's own login (`<slug>[bot]`). */
   botLogin: string;
   /**
-   * `MERGE_GATE_APP_VERDICTS`: a review, verify or flow-audit counts only as a role-stamped comment of the app (see the header), so a
+   * `MERGE_GATE_APP_VERDICTS`: a review or verify counts only as a role-stamped comment of the app (see the header), so a
    * human login (a person's token in a worker's hands) can never satisfy the gate, nor can a writer (it can comment as the app, but
-   * the bot stamps only a role ticket's comment). The attester list is then not used for the three verdicts. Absent = off; it needs
+   * the bot stamps only a role ticket's comment). The attester list is then not used for the two verdicts. Absent = off; it needs
    * per-role tickets (`MERGE_GATE_ROLE_TICKETS`), which is what makes a stamp unforgeable.
    */
   appVerdicts?: boolean;
@@ -85,8 +79,6 @@ export type GateInput = {
   stamps?: readonly VerdictStamp[];
   /** The dispatch of the writer that asked for the merge (its worker ticket's); a stamped verdict from that dispatch never counts. Absent for a turn's ticket. */
   writerDispatch?: string;
-  /** `MERGE_GATE_FLOW_AUDIT`: also require a clean `[flow-audit]` comment on the head. Absent = off. */
-  flowAudit?: boolean;
 };
 
 /** `merge` = go ahead; `pending` = not yet, ask again; `conflict` = merge the base in; `refused` = a real no. */
@@ -161,15 +153,7 @@ const verifyProblem = (input: GateInput): string | undefined => {
   return undefined;
 };
 
-const flowAuditCheck = (input: GateInput): string | undefined => {
-  if (input.attesters.length === 0) return "MERGE_GATE_ATTESTERS names no account, so nobody's flow audit counts";
-  const latest = [...input.comments].reverse().find((c) => c.body.trimStart().toLowerCase().startsWith(FLOW_AUDIT_MARKER) && counts(c, input));
-  if (!latest) return `no ${FLOW_AUDIT_MARKER} comment from a named attester (MERGE_GATE_ATTESTERS; never the PR author or the app)`;
-  if (latest.edited) return `the latest ${FLOW_AUDIT_MARKER} comment was edited after it was posted`;
-  return flowAuditProblem(latest.body, input.sha);
-};
-
-const VERDICT_WORDS = /^\s*(\[review round \d+\]|\[verify\]|\[flow-audit\])/i;
+const VERDICT_WORDS = /^\s*(\[review round \d+\]|\[verify\])/i;
 
 /**
  * With `appVerdicts`: every verdict-marked review or comment from a NAMED ATTESTER that is not a Bot, named once, so the
@@ -189,7 +173,7 @@ type Stamped = { kind: Exclude<VerdictKind, "other">; text: string; marker: Stam
 /**
  * With `appVerdicts`: the verdicts the bot stamped, and why anything else does not count. Only the app's own, unedited comments are
  * read; one counts when its marker parses and every field of it matches the bot's row for that comment id (`stamps`), and its kind
- * (`[review round N]`, `[verify]`, `[flow-audit]`) is the one its role may post. `problems` refuse the merge on their own: an edited
+ * (`[review round N]` and `[verify]`) is the one its role may post. `problems` refuse the merge on their own: an edited
  * verdict, a verdict from the writer's own dispatch, a dispatch that holds two roles.
  */
 const stampedVerdicts = (input: GateInput): { verdicts: Stamped[]; problems: string[]; unbacked: number } => {
@@ -253,7 +237,7 @@ const appVerdictProblem = (
       bestRound = round;
     }
   }
-  const what = { review: "`[review round N]` review", verify: "`[verify]` comment", "flow-audit": `${FLOW_AUDIT_MARKER} comment` }[kind];
+  const what = { review: "`[review round N]` review", verify: "`[verify]` comment" }[kind];
   if (!best) return { problem: missing(what, found.unbacked) };
   if (lc(best.marker.sha) !== lc(input.sha)) return { problem: `the latest ${what} was stamped on ${best.marker.sha.slice(0, 7)}, not the head ${input.sha.slice(0, 7)}` };
   const problem = check(best);
@@ -278,7 +262,6 @@ const appVerdictProblems = (input: GateInput, runtime: boolean): string[] => {
       }),
     );
   }
-  if (input.flowAudit) take(appVerdictProblem(input, found, "flow-audit", (v) => flowAuditProblem(v.text, input.sha)));
   // Defence in depth: the bot never gives two roles one dispatch, so two verdicts from one dispatch mean a doctored record.
   const byDispatch = new Map<string, Set<string>>();
   for (const v of judged) byDispatch.set(v.marker.dispatchId, (byDispatch.get(v.marker.dispatchId) ?? new Set()).add(v.kind));
@@ -311,7 +294,7 @@ export const evaluateGate = (input: GateInput): GateDecision => {
   if (input.appVerdicts) {
     // Role-stamped verdicts of the bot, from no attester list: the stamp is the identity. A named human's verdict words are refused outright.
     refused.push(...appVerdictProblems(input, runtime));
-    for (const h of humanVerdicts(input)) refused.push(`a review, verify or flow-audit was posted by ${h}, a human account: MERGE_GATE_APP_VERDICTS counts the bot's role-stamped comments only`);
+    for (const h of humanVerdicts(input)) refused.push(`a review or verify was posted by ${h}, a human account: MERGE_GATE_APP_VERDICTS counts the bot's role-stamped comments only`);
   } else {
     if (runtime && input.attesters.length === 0) refused.push("MERGE_GATE_ATTESTERS names no account, so nobody's review or verify counts for runtime code");
     else if (runtime) {
@@ -319,10 +302,6 @@ export const evaluateGate = (input: GateInput): GateDecision => {
       if (r) refused.push(r);
       const v = verifyProblem(input);
       if (v) refused.push(v);
-    }
-    if (input.flowAudit) {
-      const a = flowAuditCheck(input);
-      if (a) refused.push(a);
     }
   }
   if (refused.length > 0) return { decision: "refused", reasons: refused };

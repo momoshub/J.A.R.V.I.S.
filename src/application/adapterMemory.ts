@@ -10,6 +10,7 @@
  */
 import {
   type Adapter,
+  body,
   CHANNELS_DIR,
   isBlank,
   MANIFEST_FILE,
@@ -17,7 +18,9 @@ import {
   NOTES_FILE,
   PEOPLE_DIR,
   adapterRules,
+  withoutTitle,
 } from "../domain/adapter.ts";
+import { factWordings } from "../domain/learning.ts";
 import { ALWAYS_ON_BUDGET, type AdapterCheck, checkAdapterFiles } from "../domain/adapterCheck.ts";
 import type { AdapterStore } from "../infrastructure/adapter/adapterStore.ts";
 import type { AdapterRevisionRepo } from "../infrastructure/db/adapterRevisionRepo.ts";
@@ -211,6 +214,117 @@ export const factPaths = (deps: AdapterDeps, fact: string): string[] => {
   const held = (path: string): boolean =>
     (deps.store.files().get(path) ?? "").replace(/\r\n/g, "\n").split("\n").some((line) => line.trim() === bullet);
   return [NOTES_FILE, ...channelFiles(deps)].filter(held);
+};
+
+/**
+ * The fact a line holds, or undefined when it is not one `forgetFact` can drop:
+ * a bullet whose text writes back to exactly that line. The one parser behind the
+ * numbers `learnings` shows and the lines `resolveFact` matches, so they cannot drift.
+ */
+export const factOfLine = (line: string): string | undefined => {
+  const t = line.trim();
+  if (!t.startsWith("- ")) return undefined;
+  const fact = t.slice(2);
+  return fact.trim() !== "" && bulletOf(fact) === t ? fact : undefined;
+};
+
+const factsIn = (text: string): string[] =>
+  text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .flatMap((line) => {
+      const f = factOfLine(line);
+      return f === undefined ? [] : [f];
+    });
+
+/**
+ * The facts of the global notes, in file order: the Nth is the one `learnings`
+ * shows as `nN`. Read from the same text `learnings` renders (`load().notes`).
+ */
+export const listedFacts = (deps: AdapterDeps): string[] =>
+  factsIn(withoutTitle(body(deps.store.files().get(NOTES_FILE) ?? "")));
+
+/** Every distinct fact a forget can reach: the global notes first, then each channel note. */
+const reachableFacts = (deps: AdapterDeps): string[] => [
+  ...new Set([...listedFacts(deps), ...channelFiles(deps).flatMap((p) => factsIn(deps.store.files().get(p) ?? ""))]),
+];
+
+/**
+ * The list of facts each person was last shown, per store. A number means the
+ * line it pointed at when it was shown: `learn` puts the newest fact first, so
+ * any write in between shifts every number, and a stale number must be refused,
+ * never resolved against a list nobody saw. Process memory on purpose: after a
+ * restart a number is refused until the list is shown again.
+ */
+const shownLists = new WeakMap<AdapterStore, Map<string, readonly string[]>>();
+
+/** Record the list `learnings` just showed `viewer`. Nothing else records one: numbers come only from that list. */
+export const rememberShown = (deps: AdapterDeps, viewer: string, facts: readonly string[]): void => {
+  const lists = shownLists.get(deps.store) ?? new Map<string, readonly string[]>();
+  lists.set(viewer, [...facts]);
+  shownLists.set(deps.store, lists);
+};
+
+export const shownTo = (deps: AdapterDeps, viewer: string): readonly string[] | undefined =>
+  shownLists.get(deps.store)?.get(viewer);
+
+/** A fragment shorter than this never deletes on its own: it lists what it matches. */
+export const MIN_FRAGMENT = 3;
+
+export type FactMatch =
+  | { readonly kind: "one"; readonly fact: string }
+  /** Several facts match (or one, by a fragment too short to trust): nothing is deleted. */
+  | { readonly kind: "many"; readonly facts: readonly string[]; readonly short?: true }
+  | { readonly kind: "none" }
+  | { readonly kind: "out-of-range"; readonly count: number }
+  /** `nN` from someone who was never shown the list (or not since a restart). */
+  | { readonly kind: "unlisted" }
+  /** `nN` after the notes changed since the list was shown. */
+  | { readonly kind: "stale" }
+  /** A bare `N` or `#N`: the shape of a learning id, never read as a note number. */
+  | { readonly kind: "id"; readonly id: number };
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((f, i) => f === b[i]);
+
+/**
+ * Which fact a typed `forget` means.
+ *
+ * - `nN` (or `[N]`): the Nth fact of the list `learnings` last showed this person,
+ *   only while the notes still read that way.
+ * - a bare `N` or `#N` is refused: learning rows are `#N` in `learn pending`, the
+ *   approval notices and the audit DM, so a habit from there must not delete an
+ *   unrelated note. A quoted `"2024"` is a fragment.
+ * - otherwise a fact whose whole line it is wins (typed as Slack sent it or raw),
+ *   then a case-insensitive fragment over every reachable fact: one match is that
+ *   fact, several (or one, from a fragment under MIN_FRAGMENT) are listed.
+ */
+export const resolveFact = (deps: AdapterDeps, typed: string, shown?: readonly string[]): FactMatch => {
+  const raw = typed.trim();
+  const numbered = /^(?:n(\d+)|\[(\d+)\])$/i.exec(raw);
+  if (numbered) {
+    const n = Number(numbered[1] ?? numbered[2]);
+    if (shown === undefined) return { kind: "unlisted" };
+    if (!sameList(shown, listedFacts(deps))) return { kind: "stale" };
+    const fact = shown[n - 1];
+    return n >= 1 && fact !== undefined ? { kind: "one", fact } : { kind: "out-of-range", count: shown.length };
+  }
+  const id = /^#?(\d+)$/.exec(raw);
+  if (id) return { kind: "id", id: Number(id[1]) };
+
+  const quoted = /^["\u201c](.*)["\u201d]$/s.exec(raw);
+  const query = (quoted ? quoted[1] ?? "" : raw).trim();
+  if (!query) return { kind: "none" };
+  const wordings = factWordings(query);
+  const whole = wordings.find((w) => factPaths(deps, w).length > 0);
+  if (whole !== undefined) return { kind: "one", fact: whole.trim() };
+
+  const needles = wordings.map((w) => w.toLowerCase());
+  const hits = reachableFacts(deps).filter((f) => needles.some((n) => f.toLowerCase().includes(n)));
+  if (hits.length === 0) return { kind: "none" };
+  if (query.length < MIN_FRAGMENT) return { kind: "many", facts: hits, short: true };
+  const [only] = hits;
+  return hits.length === 1 && only !== undefined ? { kind: "one", fact: only } : { kind: "many", facts: hits };
 };
 
 /** Drop a fact from the global notes and every channel note that holds it, in one revision. */

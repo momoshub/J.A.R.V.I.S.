@@ -133,6 +133,8 @@ export const migrate = (db: Database): void => {
   migrateWatchReply(db);
   migratePlaygroundThreads(db);
   migrateWatchTimeouts(db);
+  migrateWriteTargetBlockers(db);
+  migrateLoopWriteTargets(db);
 };
 
 /**
@@ -1827,7 +1829,7 @@ const migrateWatchCritical = (db: Database): void => {
 /**
  * Migration v59: the audit row of every role-stamped verdict.
  *
- * A role ticket (reviewer, verifier, flow-auditor) comments through the bot, which appends a hidden marker to the body and writes
+ * A role ticket (reviewer, verifier) comments through the bot, which appends a hidden marker to the body and writes
  * one row here for the comment GitHub gave back. The merge gate counts a stamped verdict only when its marker matches the row of
  * that comment id (`domain/verdictStamp.ts`), so a marker typed by a writer finds no row.
  */
@@ -1909,4 +1911,34 @@ const migrateWatchTimeouts = (db: Database): void => {
     user_version: 0,
   };
   if (user_version < 62) db.exec("PRAGMA user_version = 62;");
+};
+
+/**
+ * Migration v63: a coordinator blocker of kind `write-target` (bug #100) stores the watch that asked, the one place it asked to
+ * post into and the exact text the owner's Approve posts there. Additive columns with defaults, so a rerun is a no-op.
+ */
+const migrateWriteTargetBlockers = (db: Database): void => {
+  const cols = db.query<{ name: string }, []>("PRAGMA table_info(coordinator_blockers)").all().map((c) => c.name);
+  if (!cols.includes("watch_id")) db.exec("ALTER TABLE coordinator_blockers ADD COLUMN watch_id INTEGER NOT NULL DEFAULT 0");
+  for (const col of ["target_channel", "target_thread", "post_text"]) {
+    if (!cols.includes(col)) db.exec(`ALTER TABLE coordinator_blockers ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+  }
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
+    user_version: 0,
+  };
+  if (user_version < 63) db.exec("PRAGMA user_version = 63;");
+};
+
+/**
+ * Migration v64: a script loop remembers the channels its runs may post in (bug #113). `write_targets` holds the whole channels
+ * named with `--to` when the loop was created, as JSON (`domain/writeTargets.ts`); they are shown on the owner's approval DM and
+ * never changed after the insert. Defaults to empty, so every existing loop keeps its read-only Slack ticket; a rerun is a no-op.
+ */
+const migrateLoopWriteTargets = (db: Database): void => {
+  const cols = db.query<{ name: string }, []>("PRAGMA table_info(loops)").all().map((c) => c.name);
+  if (!cols.includes("write_targets")) db.exec("ALTER TABLE loops ADD COLUMN write_targets TEXT NOT NULL DEFAULT ''");
+  const { user_version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
+    user_version: 0,
+  };
+  if (user_version < 64) db.exec("PRAGMA user_version = 64;");
 };

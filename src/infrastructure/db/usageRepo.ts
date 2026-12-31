@@ -79,7 +79,12 @@ export type UsageRepo = {
   /** Per command (`chat` included), dearest first. */
   byKind: (since: number, limit?: number) => UsageSlice[];
   count: () => number;
+  /** The newest run, of `kind` when given (`chat` is the main turn), for "the last turn ran on". Undefined: none recorded. */
+  newest: (kind?: string) => UsageRun | undefined;
 };
+
+/** One recorded run, as the dashboard's Model card shows it. */
+export type UsageRun = { readonly model: string; readonly kind: string; readonly at: number };
 
 export const createUsageRepo = (db: DbClient): UsageRepo => {
   const insertStmt = db.query(
@@ -101,6 +106,13 @@ export const createUsageRepo = (db: DbClient): UsageRepo => {
      WHERE created_at >= ? GROUP BY kind ORDER BY cost_usd DESC LIMIT ?`,
   );
   const countStmt = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM llm_usage");
+  // Ties on the same millisecond go to the later insert.
+  const newestStmt = db.query<{ model: string; kind: string; created_at: number }, []>(
+    "SELECT model, kind, created_at FROM llm_usage ORDER BY created_at DESC, id DESC LIMIT 1",
+  );
+  const newestOfKindStmt = db.query<{ model: string; kind: string; created_at: number }, [string]>(
+    "SELECT model, kind, created_at FROM llm_usage WHERE kind = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+  );
 
   return {
     add: (entry, createdAt) => {
@@ -128,5 +140,9 @@ export const createUsageRepo = (db: DbClient): UsageRepo => {
     byUser: (since, limit = 20) => byUserStmt.all(since, Math.max(1, limit)).map(toSlice),
     byKind: (since, limit = 20) => byKindStmt.all(since, Math.max(1, limit)).map(toSlice),
     count: () => countStmt.get()?.n ?? 0,
+    newest: (kind) => {
+      const r = kind === undefined ? newestStmt.get() : newestOfKindStmt.get(kind);
+      return r ? { model: r.model, kind: r.kind, at: r.created_at } : undefined;
+    },
   };
 };

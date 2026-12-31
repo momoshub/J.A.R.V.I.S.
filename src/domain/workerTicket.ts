@@ -62,7 +62,7 @@ export const DEFAULT_WORKER_ACTIONS: readonly WorkerGrant[] = ["pr-create", "com
  * grant `role:<r>` next to `comment`. A writer's ticket (pr-create, push, merge-gate ...) can never carry one, and a dispatch holds at most
  * one ticket when one of them has a role.
  */
-export const VERDICT_ROLES = ["reviewer", "verifier", "flow-auditor"] as const;
+export const VERDICT_ROLES = ["reviewer", "verifier"] as const;
 export type VerdictRole = (typeof VERDICT_ROLES)[number];
 export const ROLE_GRANT_PREFIX = "role:";
 export const roleGrant = (role: VerdictRole): string => `${ROLE_GRANT_PREFIX}${role}`;
@@ -183,7 +183,7 @@ const ttlOf = (
 
 /** The dispatch a `watch worker` line says is over (finished or died, not merely waiting). */
 export const endedWorkerOf = (output: string): string | undefined =>
-  output.match(/^orca worker (ctx_[A-Za-z0-9_-]+) (?:finished|died):/m)?.[1];
+  output.match(/^orca worker (ctx_[A-Za-z0-9_-]+) (?:finished|died|stalled):/m)?.[1];
 
 /**
  * `renew <id|ctx_...> [--ttl 3h]`, the words after `worker-ticket`. The TTL

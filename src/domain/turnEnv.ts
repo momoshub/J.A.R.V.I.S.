@@ -50,3 +50,23 @@ export const scrubSecretEnv = (
   }
   return { env: out, removed: removed.sort() };
 };
+
+/**
+ * Credentials a process is handed for its own run, and the loopback URLs that redeem them (bug #108). The spawn
+ * that owns one sets it; anything else must never inherit it: an owner ticket in a child of another turn, or in an
+ * Orca worker, is the owner's connector access in a process the owner did not start. Not secret-shaped by name
+ * (`scrubSecretEnv` keeps them), so they are named here, once, for every place that builds a child's environment.
+ */
+export const TURN_TICKET_ENV: readonly string[] = [
+  "JARVIS_RUN_TICKET",
+  "JARVIS_SLACK_TICKET",
+  "JARVIS_SLACK_API_URL",
+  "JARVIS_OWNER_TICKET",
+  "JARVIS_OWNER_API_URL",
+];
+
+/** Who the owner is: every turn has it from the bot's config, an Orca worker never needs it. */
+export const OWNER_IDENTITY_ENV: readonly string[] = ["OWNER_SLACK_ID"];
+
+/** Every `TURN_TICKET_ENV` name set to undefined: spread over an inherited environment, it removes them all. */
+export const clearedTicketEnv = (): Record<string, undefined> => Object.fromEntries(TURN_TICKET_ENV.map((name) => [name, undefined]));

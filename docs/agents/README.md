@@ -23,7 +23,7 @@ Keep every guide under the cap in `bin/check-docs-size.ts` (`bun run check:docs`
 | [`running-instance-ops.md`](running-instance-ops.md) | live DB outside git, CLI auth, session growth, commit rules for the instance |
 | [`sandbox-container.md`](sandbox-container.md) | Apple container sandbox, playground |
 | [`sandbox-seatbelt.md`](sandbox-seatbelt.md) | seatbelt profile, wrappers, holes and limits, prefix matching |
-| [`self-fix-and-review-flow.md`](self-fix-and-review-flow.md) | self-fix, risk-class routing, reviewer measurement, verifier, flow audit, probe gate, test lock |
+| [`self-fix-and-review-flow.md`](self-fix-and-review-flow.md) | self-fix, risk-class routing, reviewer measurement, verifier, probe gate, test lock |
 | [`self-update-restart.md`](self-update-restart.md) | self-update, restart helper, drain, launchd jobs |
 | [`slack-intake.md`](slack-intake.md) | gateway + inbox, watchdog, offline alarm, slash copy, Slack method allowlist, reactions |
 | [`streaming-output.md`](streaming-output.md) | reply stream, Block Kit, slack format, tool-step status, collapsed steps |
@@ -32,4 +32,5 @@ Keep every guide under the cap in `bin/check-docs-size.ts` (`bun run check:docs`
 | [`turn-environment.md`](turn-environment.md) | no secret in the turn env, ticketed Slack, credential gap, tool-use tests |
 | [`turn-lifecycle.md`](turn-lifecycle.md) | turn timeouts, stop, thread queue, sessions, detached writers, background work |
 | [`usage-and-cost.md`](usage-and-cost.md) | llm_usage recording and Orca worker cost |
-| [`watches-loops-reminders.md`](watches-loops-reminders.md) | watch, critical watch, named waits, worker watch, reminders, loops |
+| [`watches-loops-reminders.md`](watches-loops-reminders.md) | watch, critical watch, named waits, reminders, loops |
+| [`worker-and-pr-watches.md`](worker-and-pr-watches.md) | worker watch, review watch, pr watch (every change until merged or closed) |

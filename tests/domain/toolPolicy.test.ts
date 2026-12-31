@@ -15,6 +15,7 @@ import {
   mayUseOrca,
   NOTION_MCP_SERVER,
   noTools,
+  ORCA_APP_LAUNCH_DENY,
   ORCA_DENY,
   PAL_TOOLS,
   sandboxDisallow,
@@ -636,5 +637,46 @@ describe("sandboxed shell: one plain command per call", () => {
   test("chaining two allowed commands is the only compound form that passes", () => {
     expect(bashAllowed(PAL_TOOLS, "gh pr view 1 && gh pr view 2")).toBe(true);
     expect(bashAllowed(PAL_TOOLS, "cd /x && gh pr view 1")).toBe(false);
+  });
+});
+
+describe("starting the Orca app (bug #108)", () => {
+  // A rough model of how a `Bash(...)` rule reads a command: `*` is any text, the rest is literal.
+  const matches = (rule: string, command: string): boolean => {
+    const body = rule.replace(/^Bash\((.*)\)$/, "$1");
+    const re = body.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+    return new RegExp(`^${re}$`).test(command);
+  };
+  const denied = (command: string): boolean => ORCA_APP_LAUNCH_DENY.some((rule) => matches(rule, command));
+
+  test("is denied to every role, the owner included", () => {
+    for (const role of ["owner", "admin", "executer", "pal"] as const) {
+      const disallowed = toolPolicyFor(role, opts).disallowedTools ?? [];
+      for (const rule of ORCA_APP_LAUNCH_DENY) expect(disallowed).toContain(rule);
+    }
+    // the Orca CLI grant lifts ORCA_DENY, never this
+    const granted = toolPolicyFor("executer", { ...opts, roles: bookWith((r) => (r.name === "executer" ? { ...r, grants: [...r.grants, "tools:orca"] } : r)) });
+    expect(granted.disallowedTools).not.toContain("Bash(orca:*)");
+    for (const rule of ORCA_APP_LAUNCH_DENY) expect(granted.disallowedTools).toContain(rule);
+  });
+
+  test("the usual forms are refused, the clean launcher and ordinary text are not", () => {
+    for (const cmd of [
+      "open -a Orca",
+      "open -a /Applications/Orca.app",
+      "open -g -a Orca",
+      "/usr/bin/open -na Orca",
+      "env FOO=1 open -a Orca",
+      "cd /tmp && open /Applications/Orca.app",
+      "open -b com.example.orca",
+      "/Applications/Orca.app/Contents/MacOS/Orca &",
+    ]) expect(denied(cmd)).toBe(true);
+    for (const cmd of [
+      "/repo/bin/orca-clean-launch.sh",
+      '"$BOT_ORCA_LAUNCH"',
+      "orca orchestration worker-start --run r --spec-file b.md",
+      'git commit -m "keep the PR open while the Orca worker reviews"',
+      "osascript -e 'quit app \"Orca\"'",
+    ]) expect(denied(cmd)).toBe(false);
   });
 });

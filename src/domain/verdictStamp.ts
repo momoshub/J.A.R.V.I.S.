@@ -1,7 +1,7 @@
 /**
  * Role-stamped verdicts: the one way a verdict can come from the GitHub App with an identity a writer cannot forge.
  *
- * A reviewer, verifier or flow auditor holds a role ticket (`domain/workerTicket.ts`, minted by the bot): comment-only and bound to one
+ * A reviewer or verifier holds a role ticket (`domain/workerTicket.ts`, minted by the bot): comment-only and bound to one
  * dispatch. When it comments through the bot, the BOT appends a hidden marker as the last line of the body (role, ticket id, dispatch id
  * and the head sha the worker declared) and writes an audit row for the comment it got back (`verdict_stamps`). The merge gate
  * (`domain/mergeGate.ts`, behind `MERGE_GATE_APP_VERDICTS`) counts a verdict only when its comment carries a marker AND the bot's row for
@@ -12,13 +12,12 @@ import { createHash } from "node:crypto";
 import { VERDICT_ROLES, type VerdictRole } from "./workerTicket.ts";
 
 /** What a comment's opening words say it is. `other` is a comment with no verdict words. */
-export type VerdictKind = "review" | "verify" | "flow-audit" | "other";
+export type VerdictKind = "review" | "verify" | "other";
 
 /** The role that may post each kind of verdict. */
 export const ROLE_OF_KIND: Readonly<Record<Exclude<VerdictKind, "other">, VerdictRole>> = {
   review: "reviewer",
   verify: "verifier",
-  "flow-audit": "flow-auditor",
 };
 
 /** What the bot recorded for one stamped comment. */
@@ -89,7 +88,6 @@ export const unstamped = (body: string): { text: string; problem?: string } => {
 export const kindOf = (text: string): VerdictKind => {
   if (/^\s*\[review round \d+\]/i.test(text)) return "review";
   if (/^\s*\[verify\]/i.test(text)) return "verify";
-  if (/^\s*\[flow-audit\]/i.test(text)) return "flow-audit";
   return "other";
 };
 

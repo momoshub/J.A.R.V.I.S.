@@ -44,6 +44,7 @@ import { JOURNEY_COMMANDS } from "./commands/journeys.ts";
 import { BUG_REPORT_COMMANDS } from "./commands/bugReport.ts";
 import { COORDINATOR_COMMANDS } from "./commands/coordinator.ts";
 import { UNBLOCK_COMMANDS } from "./commands/unblock.ts";
+import { WRITE_TARGET_COMMANDS } from "./commands/writeTarget.ts";
 import { CLAIM_COMMANDS } from "./commands/claims.ts";
 import { ERRANDS_COMMANDS } from "./commands/errands.ts";
 import { REVIEW_COMMANDS, runReview } from "./commands/review.ts";
@@ -134,6 +135,7 @@ export const COMMANDS: readonly CommandDef[] = [
   ...BUG_REPORT_COMMANDS,
   ...COORDINATOR_COMMANDS,
   ...UNBLOCK_COMMANDS,
+  ...WRITE_TARGET_COMMANDS,
   ...CLAIM_COMMANDS,
   ...ERRANDS_COMMANDS,
   ...REVIEW_COMMANDS,
@@ -261,6 +263,8 @@ export type DispatchOptions = {
   firedByWatch?: boolean;
   /** Set with `firedByWatch`, from the same ticket, when that watch carried a grant: `watch` lets a re-armed watch inherit it, as a subset (see `CommandCtx.watchGrant`). */
   watchGrant?: WatchGrant;
+  /** Set with `watchGrant`, by the run bridge only: the turn ticket it redeemed (see `CommandCtx.turnKey`). */
+  turnKey?: string;
 };
 
 /** Run a command line (e.g. "add @U1 admin") on behalf of `actor`. */
@@ -397,7 +401,7 @@ export const dispatchCommand = async (
       reply: opts.reply,
       fromBrainRun: opts.fromBrainRun === true,
       ...(opts.fromBrainRun === true && opts.ownerTurn ? { ownerTurn: opts.ownerTurn } : {}),
-      ...(opts.fromBrainRun === true && opts.firedByWatch === true && opts.watchGrant ? { watchGrant: opts.watchGrant } : {}),
+      ...(opts.fromBrainRun === true && opts.firedByWatch === true && opts.watchGrant ? { watchGrant: opts.watchGrant, ...(opts.turnKey ? { turnKey: opts.turnKey } : {}) } : {}),
       trivialCommands: TRIVIAL_COMMANDS,
       roles: book,
       catalogue: deps.roleCatalogue?.() ?? permissionCatalogue({ commands: listCommandInfo(), mcpServers: ["notion", "datadog"] }),

@@ -31,7 +31,7 @@ export const router = createBrowserRouter([
       </div>
     ),
     children: [
-      { index: true, loader: overview.loader, element: <overview.OverviewPage /> },
+      { index: true, loader: overview.loader, action: overview.action, element: <overview.OverviewPage /> },
       { path: "users", loader: users.loader, action: users.action, element: <users.UsersPage /> },
       { path: "roles", loader: roles.loader, action: roles.action, element: <roles.RolesPage /> },
       { path: "learnings", loader: memory.loader, action: memory.action, element: <memory.LearningsPage /> },

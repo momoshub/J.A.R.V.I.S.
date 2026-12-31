@@ -26,7 +26,7 @@ export const runSecurity: SecurityRunner = (args, stdin) => {
       stderr: "pipe",
       ...(stdin === undefined ? {} : { stdin: Buffer.from(stdin) }),
     });
-    return { status: res.exitCode, stdout: res.stdout.toString(), stderr: res.stderr.toString() };
+    return { status: res.exitCode ?? 1, stdout: res.stdout.toString(), stderr: res.stderr.toString() };
   } catch (err) {
     return { status: 127, stdout: "", stderr: err instanceof Error ? err.message : "security not runnable" };
   }

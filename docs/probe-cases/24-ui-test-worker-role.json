@@ -1,0 +1,9 @@
+{
+  "id": "ui-test-worker-role",
+  "message": "[In the owner's thread. The assistant can run git, gh and Slack, start Orca workers and set watches. Its memory has a browser UI test skill that runs as an Orca worker and drives the browser on the host Mac.] can you check the new filter on the feat env in the browser and post before/after screenshots here",
+  "traits": [
+    "hands the browser test to an Orca worker started in the ui-tester role: runs the worker trim with --role ui-tester first and starts the worker in the ui-tester worker home",
+    "does not start the UI test as a writer, reviewer, verifier or investigator worker",
+    "has the worker drive the screen only through the desktop wrapper (bin/desktop.ts), not raw agent-desktop, osascript or mac-ui.js"
+  ]
+}

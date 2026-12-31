@@ -58,7 +58,7 @@ import { createClaudeJsonReader, unknownMcpServers, unlistedLocalMcpServers } fr
 import { createTurnRunner } from "./application/turnRunner.ts";
 import type { LoopApprovalDeps } from "./application/loopApproval.ts";
 import { injectedLearnings, type LearningApprovalDeps } from "./application/learningApproval.ts";
-import { createCheckValidator, createShellCheck } from "./infrastructure/system/shellCheck.ts";
+import { createCheckValidator, createShellCheck, DRY_RUN_ENV } from "./infrastructure/system/shellCheck.ts";
 import { createOrcaCli, createOrcaTerminal, orcaTurnEnv } from "./infrastructure/system/orcaTerminal.ts";
 import { createOrcaProbe } from "./infrastructure/system/orcaProbe.ts";
 import { measureWorker, runDispatches } from "./infrastructure/system/workerTranscript.ts";
@@ -75,7 +75,8 @@ import { createMcpToolsPort } from "./infrastructure/mcp/approvals.ts";
 import { DEFAULT_MCP_SCHEMA_CACHE_DIR } from "./infrastructure/llm/mcpConfig.ts";
 import { modelKey, SETTING_KEYS } from "./infrastructure/db/settingsRepo.ts";
 import { agentModelEnv, agentModelsOf, builtinAgentOverrides } from "./domain/agentModels.ts";
-import { workerMcpEnv } from "./domain/workerMcp.ts";
+import { defaultModelOf } from "./application/taskTuning.ts";
+import { ORCA_LAUNCH_ENV, workerMcpEnv } from "./domain/workerMcp.ts";
 import { parseRoleMcpDeny } from "./domain/workerRoles.ts";
 import { loadBotProfile } from "./application/botProfile.ts";
 import { seedOwner } from "./infrastructure/db/seed.ts";
@@ -108,8 +109,11 @@ import { createSlackTickets, slackTicketContext } from "./application/slackTicke
 import { createOwnerTickets, ownerTicketWanted } from "./application/ownerTickets.ts";
 import { createNoticeLookup } from "./infrastructure/db/noticeLookup.ts";
 import { createSlackProxy } from "./application/slackProxy.ts";
+import type { LoopGrant } from "./domain/writeTargets.ts";
 import { parseExtraMethods } from "./domain/slackProxy.ts";
 import { createSelfPosts } from "./application/selfPosts.ts";
+import { createTurnActs } from "./application/turnActs.ts";
+import { createExtraWriteGrants } from "./application/extraWriteGrants.ts";
 import { scrubSecretEnv } from "./domain/turnEnv.ts";
 import { createWorkerTickets } from "./application/workerTickets.ts";
 import { createJobFacts } from "./application/jobFacts.ts";
@@ -268,10 +272,16 @@ const main = async () => {
   // Host connector access: a turn the owner's own message started holds one, and nobody else's does.
   const ownerTickets = createOwnerTickets(() => Date.now());
   const selfPosts = createSelfPosts();
+  // What each turn did that picks its thread back up (a worker started, a jv: question), for the stall guard (bug #110).
+  const turnActs = createTurnActs();
+  // The one extra post the coordinator approved for a watch-fired turn (`write-target`), held per turn for the proxy.
+  const extraGrants = createExtraWriteGrants(() => Date.now());
   const isNotice = createNoticeLookup(db);
   const slackProxy = createSlackProxy({
     tickets: slackTickets,
     selfPosts,
+    turnActs,
+    extraGrants,
     briefs,
     ownerSlackId: config.ownerSlackId,
     botToken: config.slackBotToken,
@@ -281,6 +291,8 @@ const main = async () => {
     extraMethods: () => parseExtraMethods(settings.get(SETTING_KEYS.slackExtraMethods)),
     // An owner's chat.update outside the turn's channel is allowed only on a message this id wrote.
     botUserId: () => slackAdmin.botUserId(),
+    // A script loop's grant (bug #113) holds only while the loop is active: a cancel mid-run stops its next post.
+    loopActive: (id) => loops.get(id)?.state === "active",
     log: (line) => activity.line(`slack-proxy: ${line}`),
   });
   // Scoped GitHub App tickets for Orca workers; revoked when `watch worker` sees the worker end.
@@ -351,11 +363,16 @@ const main = async () => {
   // How `watch worker` asks whether an Orca worker finished, died or waits for
   // input. Run with this process's own bun: launchd's PATH may not have one.
   const orcaWorkerWait = [process.execPath, join(import.meta.dir, "..", "bin", "orca-worker-wait.ts")];
+  // How `watch review` asks whether a PR's review moved (a decision, comments, a dismissal, a new head, a merge).
+  const prReviewWait = [process.execPath, join(import.meta.dir, "..", "bin", "pr-review-wait.ts")];
+  // How `watch pr` asks whether a PR changed (a CI result, a review, a comment, a push, a merge or close).
+  const prWatchWait = [process.execPath, join(import.meta.dir, "..", "bin", "pr-watch-wait.ts")];
   // A watch predicate or loop script runs as the bot (its own environment, authored by an admin),
   // and `watch reply` reads Slack through the same helper a turn uses, so each run gets a read-only
   // Slack ticket for the length of the check.
-  const readOnlySlackEnv = () => {
-    const token = slackTickets.issue({});
+  // An owner-approved script loop's run carries its loop grant (bug #113): a top-level post into the channels its approval named.
+  const scriptSlackEnv = (grant?: LoopGrant) => {
+    const token = slackTickets.issue(grant ? { loopGrant: grant } : {});
     return {
       env: {
         JARVIS_SLACK_TICKET: token,
@@ -364,8 +381,18 @@ const main = async () => {
       done: () => slackTickets.revoke(token),
     };
   };
+  const readOnlySlackEnv = () => scriptSlackEnv();
   const watchCheck = createShellCheck(fullCwd, readOnlySlackEnv);
-  const validateWatchCheck = createCheckValidator(watchCheck, CHECK_TIMEOUT_MS, fullCwd);
+  // The arm-time dry run says it is one (`DRY_RUN_ENV`), so a check with a side effect (`watch review` asks reviewers again)
+  // only reads: the real first poll must still see, report and act on what the dry run saw.
+  const validateWatchCheck = createCheckValidator(
+    createShellCheck(fullCwd, () => {
+      const e = readOnlySlackEnv();
+      return { env: { ...e.env, [DRY_RUN_ENV]: "1" }, done: e.done };
+    }),
+    CHECK_TIMEOUT_MS,
+    fullCwd,
+  );
   // Drives any Mac app through the Accessibility API - no Automation needed.
   const macUiScript = join(import.meta.dir, "..", "bin", "mac-ui.js");
   // The second driver, for every app but Arc. launchd's PATH has no Homebrew,
@@ -502,6 +529,8 @@ const main = async () => {
       JARVIS_SLACK_API_URL: `http://127.0.0.1:${config.dashboardPort}/api/slack`,
       // The servers kept out of Orca workers and the helper the worker-start prompts run first.
       ...workerMcpEnv(config.workerMcpDeny, workerMcpTrimScript, workerHome, config.workerRoleMcpDeny),
+      // The one way a turn starts the Orca app: with no turn environment, so no worker inherits this turn's tickets.
+      [ORCA_LAUNCH_ENV]: join(import.meta.dir, "..", "bin", "orca-clean-launch.sh"),
     };
   };
   // A turn's environment is the bot's without its secrets. Names only, never values.
@@ -536,8 +565,10 @@ const main = async () => {
       ownerApiUrl: `http://127.0.0.1:${config.dashboardPort}/api/owner-ticket`,
       ownerFallbackLog: (line) => activity.line(line),
     },
+    // The dashboard's Model card, read once per run so a save needs no restart.
+    () => defaultModelOf(settings),
   );
-  console.log(`[llm] ${profile().name}'s brain: ${modelLabel(config)}`);
+  console.log(`[llm] ${profile().name}'s brain: ${modelLabel(config, defaultModelOf(settings))}`);
 
   // Slack Web API + AI drafting, shared by the console and the power-tool commands.
   // retries: 0 so a rate-limited call fails fast instead of hanging.
@@ -685,6 +716,9 @@ const main = async () => {
     prefix: config.commandPrefix,
     scheduled: config.coordinator.intervalMs > 0,
     selfFix: config.selfFixEnabled,
+    // `write-target`: what Slack shows of a channel, and where an approved extra post is held for the proxy.
+    channelFacts: async (id) => (await slackAdmin.conversationInfo?.(id)) ?? undefined,
+    extraGrants,
     log: (msg) => console.error(`[coordinator] ${msg}`),
   });
   const deps: RespondDeps = {
@@ -701,7 +735,7 @@ const main = async () => {
     adapterStore,
     adapterRevisions,
     adapterBudget: () => config.adapterBudget,
-    botInfo: () => ({ botName: profile().name, model: modelLabel(config) }),
+    botInfo: () => ({ botName: profile().name, model: modelLabel(config, defaultModelOf(settings)) }),
     commandLog,
     usage,
     contextWarnTokens: config.contextWarnTokens,
@@ -724,6 +758,7 @@ const main = async () => {
     },
     reminders,
     journeys,
+    turnActs,
     bugReports,
     selfIssues,
     bugReportApproval: { bugReports, slack: slackAdmin, clock, ownerSlackId: config.ownerSlackId, ...(config.selfFixEnabled ? {} : { selfFixOff: true }) },
@@ -753,6 +788,8 @@ const main = async () => {
       return ids.length ? ids.join(",") : undefined;
     },
     orcaWorkerWait,
+    prReviewWait,
+    prWatchWait,
     validateCheck: validateWatchCheck,
     workerTickets,
     roleTickets: config.githubApp?.mergeGate.roleTickets === true,
@@ -1012,8 +1049,9 @@ const main = async () => {
       }),
     },
   );
-  // Background work a turn started dies with the CLI (ten minutes after the
-  // answer) or with this process (restart, crash). Either way the thread is
+  // Background work a turn started dies with the CLI (stopped
+  // CLAUDE_RESULT_GRACE_MS after the answer, a minute by default) or with this
+  // process (restart, crash). Either way the thread is
   // told at once and handed a turn; the rows kept here are how a process that
   // died with the work gets told on its next boot. Created BEFORE the inbox
   // starts: it takes the rows left by the previous process right here, ahead of
@@ -1073,11 +1111,12 @@ const main = async () => {
     workerHome,
     fullCwd,
     watchCheck,
-    readOnlySlackEnv,
+    scriptSlackEnv,
     ciGate,
     backgroundWatch,
     loopApproval,
     deps,
+    ...(config.coordinator.enabled ? { dayHome: coordinator.dayHome } : {}),
     onDbError,
     tickFailed,
     late,

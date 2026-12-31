@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { openDatabase, type DbClient } from "../../src/infrastructure/db/client.ts";
 import { createLoopRepo, type LoopRepo } from "../../src/infrastructure/db/loopRepo.ts";
-import { createLoopRunner, loopReplyOf, type LoopTurnRequest } from "../../src/application/loops.ts";
+import { createLoopRunner, loopReplyOf, scriptLoopGrant, type LoopTurnRequest } from "../../src/application/loops.ts";
+import type { LoopGrant } from "../../src/domain/writeTargets.ts";
 import { dispatchCommand } from "../../src/application/commands.ts";
 import { respond, type RespondDeps } from "../../src/application/respond.ts";
 import type { CommandDeps } from "../../src/application/commands/shared.ts";
@@ -9,7 +10,7 @@ import type { CheckResult } from "../../src/application/watcher.ts";
 import { createCommandLogRepo } from "../../src/infrastructure/db/commandLogRepo.ts";
 import { decideLoop, expirePendingLoops, type LoopApprovalDeps } from "../../src/application/loopApproval.ts";
 import { migrate } from "../../src/infrastructure/db/schema.ts";
-import { approvalText, loopRef, LOOP_APPROVE_ACTION, LOOP_REJECT_ACTION, PENDING_TTL_MS } from "../../src/domain/loop.ts";
+import { approvalCore, approvalText, loopRef, LOOP_APPROVE_ACTION, LOOP_REJECT_ACTION, PENDING_TTL_MS } from "../../src/domain/loop.ts";
 import { actor, build, db as fixtureDb, OWNER, slackCalls } from "./commandsFixture.ts";
 
 let db: DbClient;
@@ -25,6 +26,8 @@ let reply: string | undefined;
 let anchored = false;
 let adopted: { from: { channel: string; ts: string }; to?: { channel: string; ts: string } }[];
 let check: CheckResult = { code: 0, output: "" };
+/** The Slack grant each script run was handed (undefined = a read-only ticket). */
+let grants: (LoopGrant | undefined)[] = [];
 
 const HOUR = 3_600_000;
 
@@ -33,7 +36,7 @@ const link = async (channel: string, ts: string): Promise<string | undefined> =>
   `https://team.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
 
 const runner = (
-  over: { repo?: LoopRepo; mayRun?: (id: string, script: boolean) => boolean; noCheck?: boolean; turnFails?: boolean; permalink?: typeof link } = {},
+  over: { repo?: LoopRepo; mayRun?: (id: string, script: boolean) => boolean; noCheck?: boolean; turnFails?: boolean; permalink?: typeof link; ownerSlackId?: string } = {},
 ) =>
   createLoopRunner({
     loops: over.repo ?? loops,
@@ -55,11 +58,13 @@ const runner = (
     },
     check: over.noCheck
       ? undefined
-      : async (cmd) => {
+      : async (cmd, _timeout, grant) => {
           ran.push(cmd);
+          grants.push(grant);
           return check;
         },
     mayRun: over.mayRun,
+    ownerSlackId: over.ownerSlackId,
     permalink: over.permalink,
   });
 
@@ -93,9 +98,12 @@ beforeEach(() => {
   adopted = [];
   anchored = false;
   check = { code: 0, output: "" };
+  grants = [];
 });
 
-const shownOf = (row: { id: number; schedule: string; command?: string | null }): string[] => [approvalText(row.id, row.schedule, row.command ?? "")];
+const shownOf = (row: { id: number; schedule: string; command?: string | null; writeTargets?: readonly { channel: string }[] }): string[] => [
+  approvalText(row.id, row.schedule, row.command ?? "", PENDING_TTL_MS, "", row.writeTargets ?? []),
+];
 
 describe("loop runner: prompt mode", () => {
   test("nothing fires before it is due", async () => {
@@ -421,6 +429,61 @@ describe("loop runner: script mode", () => {
   });
 });
 
+describe("loop runner: an approved script loop's Slack grant (bug #113)", () => {
+  const TEAM = [{ channel: "C0TEAM00002" }];
+  const script = (over: Partial<Parameters<LoopRepo["add"]>[0]> = {}) =>
+    add({ prompt: "", command: "./notify.sh", schedule: "every 5m", nextAt: now + 5 * 60_000, createdBy: OWNER, writeTargets: TEAM, ...over });
+
+  test("the owner's active script loop runs with a grant for exactly its approved channels", async () => {
+    const l = script();
+    now += 10 * 60_000;
+    await runner({ ownerSlackId: OWNER }).tick();
+    await flush();
+    expect(ran).toEqual(["./notify.sh"]);
+    expect(grants).toEqual([{ loopId: l.id, createdBy: OWNER, targets: TEAM }]);
+  });
+
+  test("no targets, another creator, a pending row or no owner configured: read-only, as before", async () => {
+    script({ writeTargets: [] });
+    // a creator who is not the owner (mayRun would stop it; the grant is refused on its own anyway)
+    script({ createdBy: "U0ADMIN0001" });
+    now += 10 * 60_000;
+    await runner({ ownerSlackId: OWNER, mayRun: () => true }).tick();
+    await flush();
+    expect(ran).toHaveLength(2);
+    expect(grants).toEqual([undefined, undefined]);
+    grants = [];
+    script();
+    now += 10 * 60_000;
+    await runner({ mayRun: () => true }).tick();
+    await flush();
+    expect(grants.every((g) => g === undefined)).toBe(true);
+  });
+
+  test("the grant is read from the row at fire time: cancelled between due and fire, the run is read-only", async () => {
+    const l = script();
+    now += 10 * 60_000;
+    // The tick saw it due and active; by the time the script starts, the owner has cancelled it.
+    const repo: LoopRepo = { ...loops, get: (id) => { const r = loops.get(id); return r ? { ...r, state: "cancelled" } : r; } };
+    await runner({ repo, ownerSlackId: OWNER }).tick();
+    await flush();
+    expect(ran).toEqual(["./notify.sh"]);
+    expect(grants).toEqual([undefined]);
+    expect(l.id).toBeGreaterThan(0);
+  });
+
+  test("scriptLoopGrant: only an active script loop the owner created, with targets", () => {
+    const base = script();
+    expect(scriptLoopGrant(base, OWNER)).toEqual({ loopId: base.id, createdBy: OWNER, targets: TEAM });
+    expect(scriptLoopGrant({ ...base, state: "pending" }, OWNER)).toBeUndefined();
+    expect(scriptLoopGrant({ ...base, state: "cancelled" }, OWNER)).toBeUndefined();
+    expect(scriptLoopGrant({ ...base, command: "" }, OWNER)).toBeUndefined();
+    expect(scriptLoopGrant({ ...base, createdBy: "U0ADMIN0001" }, OWNER)).toBeUndefined();
+    expect(scriptLoopGrant(base, "")).toBeUndefined();
+    expect(scriptLoopGrant({ ...base, writeTargets: [] }, OWNER)).toBeUndefined();
+  });
+});
+
 describe("loop command", () => {
   const ADMIN = actor({ slackId: "U0ADMIN0001", role: "admin" });
   const OWNER_ACTOR = actor();
@@ -504,6 +567,24 @@ describe("loop command", () => {
     expect(dm.text).toContain("every 15m");
     expect(slackCalls.buttons).toEqual([`${LOOP_APPROVE_ACTION}:${row.id}`, `${LOOP_REJECT_ACTION}:${row.id}`]);
     expect(row.noticeTs).not.toBe("");
+  });
+
+  test("a script loop with --to stores its channels and the approval DM shows exactly them", async () => {
+    const m = mk();
+    const out = await dispatchCommand(m.deps, OWNER_ACTOR, "C1", "loop every monday 12:00 --name \"On-call\" --to <#C0TEAM00002|oncall> -- ./notify.sh", { fromBrainRun: true });
+    expect(out).toContain("PENDING");
+    const row = m.l.pending()[0]!;
+    expect(row.writeTargets).toEqual([{ channel: "C0TEAM00002" }]);
+    const dm = slackCalls.posts.at(-1)!;
+    expect(dm.text).toContain("posts to: `C0TEAM00002` (top-level messages only)");
+    expect(dm.text).toContain("<#C0TEAM00002>");
+  });
+
+  test("an admin's prompt loop cannot take --to, and stores nothing", async () => {
+    const { deps, l } = mk();
+    const out = await dispatchCommand(deps, ADMIN, "C1", "loop every 1h --to C0TEAM00002 check the board");
+    expect(out).toContain("script loop only");
+    expect(l.liveBy(ADMIN.slackId)).toHaveLength(0);
   });
 
   test("a turn's prompt loop is unchanged: active at once, no buttons", async () => {
@@ -725,6 +806,31 @@ describe("loop command", () => {
       expect(await decideLoop(m.loopApproval, { ...base, channel: row.noticeChannel, messageTs: row.noticeTs, shown: [posted] })).toEqual({ kind: "approved", id: row.id });
     });
 
+    test("the targets are part of what is approved: a row whose channels differ from the DM cannot be approved", async () => {
+      const m = mk();
+      const row = await propose(m, "loop every 15m --to C0TEAM00002 -- ./notify.sh");
+      const posted = slackCalls.posts.filter((p) => p.text.includes(`#${row.id}`)).at(-1)?.text ?? "";
+      expect(posted).toContain("`C0TEAM00002`");
+      // The stored channels changed after the DM went out (one more channel): the DM no longer shows what would run.
+      fixtureDb.query("UPDATE loops SET write_targets = ? WHERE id = ?").run(JSON.stringify([{ channel: "C0TEAM00002" }, { channel: "C0OTHER0001" }]), row.id);
+      const base = { slackUserId: OWNER, actionId: LOOP_APPROVE_ACTION, value: String(row.id), channel: row.noticeChannel, messageTs: row.noticeTs };
+      expect(await decideLoop(m.loopApproval, { ...base, shown: [posted] })).toEqual({ kind: "forged" });
+      // And a DM rewritten to show no channels at all does not approve a row that has some.
+      expect(await decideLoop(m.loopApproval, { ...base, shown: [approvalText(row.id, row.schedule, row.command)] })).toEqual({ kind: "forged" });
+      expect(m.l.get(row.id)?.state).toBe("pending");
+      // Put back as the DM showed: the press goes through, and the active row runs with that grant.
+      fixtureDb.query("UPDATE loops SET write_targets = ? WHERE id = ?").run(JSON.stringify([{ channel: "C0TEAM00002" }]), row.id);
+      expect(await decideLoop(m.loopApproval, { ...base, shown: [posted] })).toEqual({ kind: "approved", id: row.id });
+      const after = m.l.get(row.id)!;
+      now = after.nextAt + 1;
+      ran = [];
+      grants = [];
+      await runner({ repo: m.l, ownerSlackId: OWNER }).tick();
+      await flush();
+      expect(ran).toEqual(["./notify.sh"]);
+      expect(grants).toEqual([{ loopId: row.id, createdBy: OWNER, targets: [{ channel: "C0TEAM00002" }] }]);
+    });
+
     test("a pending loop never runs, even when its time has come", async () => {
       const m = mk();
       const row = await propose(m);
@@ -757,6 +863,31 @@ describe("loop command", () => {
       await runner({ repo: m.l }).tick();
       await flush();
       expect(ran).toEqual(["./sync.sh"]);
+    });
+
+    test("the settled DM still shows the schedule and the command after approve, reject or expiry (bug #112)", async () => {
+      const keeps = (row: { schedule: string; command: string }) => {
+        const text = slackCalls.settled.at(-1)?.text ?? "";
+        for (const line of approvalCore(row.schedule, row.command)) expect(text).toContain(line);
+      };
+      const a = mk();
+      const approved = await propose(a);
+      await press(a, approved.id, LOOP_APPROVE_ACTION);
+      expect(slackCalls.settled.at(-1)?.text).toContain("approved");
+      keeps(approved);
+
+      const r = mk();
+      const rejected = await propose(r);
+      await press(r, rejected.id, LOOP_REJECT_ACTION);
+      expect(slackCalls.settled.at(-1)?.text).toContain("rejected");
+      keeps(rejected);
+
+      const e = mk();
+      const expired = await propose(e);
+      e.clock.now = 42 + PENDING_TTL_MS;
+      await expirePendingLoops(e.loopApproval);
+      expect(slackCalls.settled.at(-1)?.text).toContain("expired");
+      keeps(expired);
     });
 
     describe("a named script loop's notices carry the name", () => {
@@ -916,6 +1047,35 @@ describe("loop names in storage", () => {
     repo.settle(l.id, "cancelled", 3);
     expect(repo.rename(l.id, "late", 4)).toBe(false);
     expect(repo.rename(404, "x", 4)).toBe(false);
+  });
+});
+
+describe("loop write targets in storage (migration v64)", () => {
+  test("an old database gets the column empty, its script loops read with no targets, and new ones keep theirs", () => {
+    const old = openDatabase(":memory:");
+    old.exec("ALTER TABLE loops DROP COLUMN write_targets");
+    old.exec(
+      `INSERT INTO loops (channel_id, thread_ts, created_by, name, schedule, prompt, command, next_at, created_at, updated_at)
+       VALUES ('C1', '1.1', 'U0OWNER0001', 'sync', 'every 1h', '', './sync.sh', 5, 1, 1)`,
+    );
+    old.exec("PRAGMA user_version = 63");
+    migrate(old);
+    migrate(old);
+    expect(old.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBeGreaterThanOrEqual(64);
+    const repo = createLoopRepo(old);
+    expect(repo.get(1)?.writeTargets).toEqual([]);
+    const l = repo.add({ channelId: "C1", threadTs: "", createdBy: "U1", schedule: "every 1h", prompt: "", command: "./x", nextAt: 9, writeTargets: [{ channel: "C0TEAM00002" }] }, 1);
+    expect(repo.get(l.id)?.writeTargets).toEqual([{ channel: "C0TEAM00002" }]);
+  });
+
+  test("a hand-edited row cannot name a thread, a DM or a user: only whole channels are read back", () => {
+    const repo = createLoopRepo(db);
+    const l = add({ prompt: "", command: "./x" });
+    db.query("UPDATE loops SET write_targets = ? WHERE id = ?").run(
+      JSON.stringify([{ channel: "C0TEAM00002", threadTs: "1787122692.303399" }, { channel: "U0USER00001" }, { channel: "D0USER00001" }, { channel: "C0TEAM00003" }, { channel: "C0TEAM00004", ping: true }]),
+      l.id,
+    );
+    expect(repo.get(l.id)?.writeTargets).toEqual([{ channel: "C0TEAM00003" }]);
   });
 });
 

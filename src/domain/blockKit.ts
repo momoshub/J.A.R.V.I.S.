@@ -14,6 +14,7 @@
  * as an ordinary code block, because a malformed table is still information and
  * a silent hole in the reply is not.
  */
+import { fixRichTextBlocks } from "./richTextFix.ts";
 import { fixGroupMentionsInText, toSlackMarkdown } from "./slackFormat.ts";
 
 export type Block = { type: string } & Record<string, unknown>;
@@ -51,7 +52,8 @@ const textField = (b: Block, key: string): unknown => {
  */
 export const normalizeBlocks = (blocks: readonly Block[]): Block[] => {
   const out: Block[] = [];
-  for (const b of blocks) {
+  // a rich_text block is not mrkdwn: raw markup in its text elements is rewritten into elements (`domain/richTextFix.ts`)
+  for (const b of fixRichTextBlocks(blocks)) {
     if (b.type === "table" && Array.isArray(b.rows)) {
       const rows = b.rows.map((row: unknown) =>
         Array.isArray(row)

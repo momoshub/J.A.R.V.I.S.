@@ -90,7 +90,7 @@ export const PEOPLE_COMMANDS: readonly CommandDef[] = [
     aliases: ["wticket"],
     // The `command:worker-ticket` grant (admin and up as seeded). The minter's own `github:*` grants are re-checked on every redeem, so a ticket can never carry more than its minter holds.
     minRole: "admin",
-    usage: "<owner/repo> <ctx_...|pending> [push|labels-add|reviewers-request|merge-gate ... | role:reviewer|role:verifier|role:flow-auditor] [--ttl 3h] | bind <id> <ctx_...> | revoke <id|ctx_...> | renew <id|ctx_...> [--ttl 3h]",
+    usage: "<owner/repo> <ctx_...|pending> [push|labels-add|reviewers-request|merge-gate ... | role:reviewer|role:verifier] [--ttl 3h] | bind <id> <ctx_...> | revoke <id|ctx_...> | renew <id|ctx_...> [--ttl 3h]",
     summary: "mint a scoped GitHub App ticket for an Orca worker (one repo, the default writer actions pr-create/comment/pr-edit/git-commit plus any opt-ins named, hours, revoked when it ends; `renew` extends one, 24h at most; `role:<r>` is a comment-only verdict ticket whose comments the bot stamps)",
     // The token goes back to the brain and nowhere else.
     quiet: true,

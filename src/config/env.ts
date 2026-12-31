@@ -88,10 +88,17 @@ const schema = z
 
     // claude-cli provider
     CLAUDE_BIN: z.string().default("claude"),
-    // The default; a task can pin its own model and `--effort` on the dashboard Tasks page (`domain/taskTuning.ts`).
+    // The default main chat model. The dashboard's Model card overrides it live (setting `default_model`, no restart);
+    // a role, channel or task model still wins, and a task can pin its own model and `--effort` on the Tasks page (`domain/taskTuning.ts`).
     CLAUDE_MODEL: z.string().default("opus"),
     // Ordinary chat for the lowest role does not need the expensive model.
     CLAUDE_MODEL_PAL: z.string().default("haiku"),
+    // Context size at which a turn's session auto-compacts (default 200k, lower than the CLI's own ~370k on the 1M-context model: every turn re-reads
+    // the whole session from the prompt cache, so a shorter session is cheaper per turn). The CLI has no "compact at N tokens" knob, only a
+    // window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), and it compacts 13k tokens below it, so the bot passes N + 13000
+    // (never above the model's own window). 0 leaves the CLI default.
+    // a blank line in .env (`CLAUDE_AUTOCOMPACT_TOKENS=`) is the default, not 0 (z.coerce turns "" into 0)
+    CLAUDE_AUTOCOMPACT_TOKENS: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().int().min(0).max(1_000_000).default(200_000)),
     CLAUDE_SKIP_PERMISSIONS: boolFromString(true),
     // Allow-list of every role but the owner (comma list). Empty: the built-in read-only default.
     SANDBOX_TOOLS: z.string().optional(),
@@ -307,18 +314,14 @@ const schema = z
     // Empty: nobody's do, so no runtime PR merges (the repo is public: "anyone
     // but the author" would let any GitHub user vouch).
     MERGE_GATE_ATTESTERS: z.string().default(""),
-    // With the gate on, also require the full-flow audit: a `[flow-audit]` comment
-    // from an attester, `HEAD:` = the head sha, last line `VERDICT: clean`
-    // (`bun bin/flow-audit-brief.ts`). Off (the default): merging is unchanged.
-    MERGE_GATE_FLOW_AUDIT: z.enum(["on", "off"]).default("off"),
-    // Verdicts (review, verify, flow-audit) count only as the app's role-stamped
+    // Verdicts (review, verify) count only as the app's role-stamped
     // comments: the stamp (role, ticket id, dispatch, head sha) is written by the bot
     // for a role ticket and must match the bot's own audit row, so a human login, an
     // unstamped app comment or a writer's comment never counts, and the writer's own
-    // dispatch never judges its PR. Replaces the attester list for those three
+    // dispatch never judges its PR. Replaces the attester list for those two
     // verdicts. Refuses to start unless MERGE_GATE_ROLE_TICKETS=on.
     MERGE_GATE_APP_VERDICTS: z.enum(["on", "off"]).default("off"),
-    // Per-role tickets: `worker-ticket <repo> <dispatch|pending> role:reviewer|verifier|flow-auditor`
+    // Per-role tickets: `worker-ticket <repo> <dispatch|pending> role:reviewer|verifier`
     // mints a comment-only ticket (one dispatch, one role, never a writer's) whose comments
     // the bot stamps and audits. Off (the default): no role can be minted or used. Turn it on
     // before MERGE_GATE_APP_VERDICTS (the README says when).
@@ -365,10 +368,11 @@ const schema = z
     WORKER_MCP_DENY: z.string().optional(),
     // Servers kept out of one role's workers on top of WORKER_MCP_DENY, as
     // `reviewer=pg-prod,ch-ro;investigator=pg-prod` (roles: writer, reviewer,
-    // verifier, investigator). Each role starts in its own folder
+    // verifier, investigator, ui-tester). Each role starts in its own folder
     // ($BOT_WORKER_HOME-<role>) whose settings also carry the role's tool rules
     // (a reviewer or investigator cannot edit, push or merge, a writer cannot merge
-    // by hand), written by the same bin/worker-mcp-trim.ts --role <role>.
+    // by hand, a ui-tester is read-only and drives the screen only through
+    // bin/desktop.ts), written by the same bin/worker-mcp-trim.ts --role <role>.
     WORKER_ROLE_MCP_DENY: z.string().optional(),
     // The shared worker home. Each role's Orca workers start in <it>-<role>
     // (`--worktree path:<it>-<role>`), a folder next to it, so the exclusion above and
@@ -418,6 +422,7 @@ export type AppConfig = {
   claudeBin: string;
   claudeModel: string;
   claudeModelPal: string;
+  claudeAutocompactTokens: number;
   claudeSkipPermissions: boolean;
   /** `SANDBOX_TOOLS`: replaces the default read-only allow-list of non-owner roles. */
   sandboxTools: string[];
@@ -483,7 +488,7 @@ export type AppConfig = {
     slug: string;
     allowedOwners: string[];
     label: string;
-    mergeGate: { enabled: boolean; requiredChecks: string[]; attesters: string[]; flowAudit: boolean; appVerdicts: boolean; roleTickets: boolean };
+    mergeGate: { enabled: boolean; requiredChecks: string[]; attesters: string[]; appVerdicts: boolean; roleTickets: boolean };
   };
   /** Who opens the bot's own PRs and who reviews and merges them; unset is one account. */
   selfPrAccounts?: SelfPrAccounts;
@@ -512,10 +517,13 @@ export type AppConfig = {
   whisperTimeoutMs: number;
 };
 
-/** A short human label for the active model, shown on the dashboard. */
-export const modelLabel = (config: AppConfig): string =>
+/**
+ * A short human label for the active model, shown on the dashboard. `override` is the dashboard's default model
+ * (`default_model`), which replaces `CLAUDE_MODEL` for claude-cli; the API provider ignores it.
+ */
+export const modelLabel = (config: AppConfig, override?: string): string =>
   config.llmProvider === "claude-cli"
-    ? `claude-cli (${config.claudeModel})`
+    ? `claude-cli (${override || config.claudeModel})`
     : config.anthropicModel;
 
 /** Parse `source` (defaults to `process.env`) into a validated config. */
@@ -540,6 +548,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     claudeBin: env.CLAUDE_BIN,
     claudeModel: env.CLAUDE_MODEL,
     claudeModelPal: env.CLAUDE_MODEL_PAL,
+    claudeAutocompactTokens: env.CLAUDE_AUTOCOMPACT_TOKENS,
     claudeSkipPermissions: env.CLAUDE_SKIP_PERMISSIONS,
     sandboxTools: parseList(env.SANDBOX_TOOLS),
     claudeCwd: env.CLAUDE_CWD,
@@ -622,7 +631,6 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
         enabled: env.MERGE_GATE === "on",
         requiredChecks: parseGateList(env.MERGE_GATE_REQUIRED_CHECKS, DEFAULT_REQUIRED_CHECKS),
         attesters: parseGateList(env.MERGE_GATE_ATTESTERS),
-        flowAudit: env.MERGE_GATE_FLOW_AUDIT === "on",
         appVerdicts: env.MERGE_GATE_APP_VERDICTS === "on",
         roleTickets: env.MERGE_GATE_ROLE_TICKETS === "on",
       },

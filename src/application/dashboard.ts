@@ -23,7 +23,8 @@ import { cleanIds, CHANNEL_ID, USER_ID, userLabel } from "../domain/slackNames.t
 import type { NameResolver } from "./nameResolver.ts";
 import { KIT_MODAL_PREFIX, viewProblem, type KitView } from "../domain/kitEvents.ts";
 import { SETTING_KEYS, taskEffortKey, taskModelKey } from "../infrastructure/db/settingsRepo.ts";
-import { asEffort, asTaskId, EFFORT_LEVELS, MODEL_PATTERN, TASKS } from "../domain/taskTuning.ts";
+import { asEffort, asTaskId, EFFORT_LEVELS, MODEL_PATTERN, modelOptions, TASKS } from "../domain/taskTuning.ts";
+import { defaultModelOf } from "./taskTuning.ts";
 import { listCommandInfo } from "./commands.ts";
 import type { BotProfile } from "./botProfile.ts";
 import type { Clock } from "./ports.ts";
@@ -174,6 +175,17 @@ export type DashboardPorts = {
     readonly totals: (since: number) => unknown;
     readonly byUser: (since: number, limit?: number) => readonly { readonly key: string }[];
     readonly byKind: (since: number, limit?: number) => readonly unknown[];
+    /** The newest recorded run, of `kind` when given, for the Model card's "last turn ran on". */
+    readonly newest?: (kind?: string) => { readonly model: string; readonly kind: string; readonly at: number } | undefined;
+  };
+  /** The main chat model the overview's Model card shows and sets. Absent: read as claude-cli with no env default known. */
+  readonly model?: {
+    /** claude-cli takes the dashboard default; the API provider keeps `ANTHROPIC_MODEL`. */
+    readonly provider: "claude-cli" | "anthropic";
+    /** `CLAUDE_MODEL`, or `ANTHROPIC_MODEL` for the API provider. */
+    readonly envDefault: string;
+    /** Each role whose turns name their own model (a `model:<role>` setting, `CLAUDE_MODEL_PAL` for pal): it wins over the default. */
+    readonly rolePins: () => readonly { readonly role: string; readonly model: string }[];
   };
   readonly kitViews?: { readonly save: (view: KitView, at: number) => string };
   /** The workspace's members, cached, for the Users page's search. Absent: no search, paste an id. */
@@ -664,9 +676,53 @@ export const createDashboardService = (p: DashboardPorts) => {
 
   resetPrompt: () => p.settings.remove(SETTING_KEYS.systemPrompt),
 
-  /** Each task with the model and effort pinned for it ("" = not set: today's behaviour), and the effort levels a select offers. */
+  /**
+   * The overview's Model card: the stored default ("" = `CLAUDE_MODEL`), what an unpinned chat turn runs on now, what
+   * pins a model above the default (the `chat` task, roles, channels: each wins over it, so a save is never silently moot),
+   * and what the newest main turn and the newest run of any kind really ran on.
+   */
+  model: () => {
+    const provider = p.model?.provider ?? "claude-cli";
+    const envDefault = p.model?.envDefault ?? "";
+    const override = provider === "claude-cli" ? defaultModelOf(p.settings) : undefined;
+    return {
+      provider,
+      editable: provider === "claude-cli",
+      default: p.settings.get(SETTING_KEYS.defaultModel)?.trim() ?? "",
+      envDefault,
+      effective: override ?? envDefault,
+      options: modelOptions(),
+      pins: {
+        chatTask: p.settings.get(taskModelKey("chat"))?.trim() ?? "",
+        roles: p.model?.rolePins() ?? [],
+        channels: p.settings.list().filter((r) => r.key.startsWith("model:channel:") && r.value.trim()).length,
+      },
+      lastChat: p.usage?.newest?.("chat") ?? null,
+      lastRun: p.usage?.newest?.() ?? null,
+    };
+  },
+
+  /**
+   * The default main chat model. A blank value clears it back to `CLAUDE_MODEL`; a value that is not a string, or not a
+   * plain alias or id, is refused and nothing is stored. claude-cli only: with `LLM_PROVIDER=anthropic` it is refused.
+   */
+  saveModel: (modelIn: unknown): Outcome<null> => {
+    if ((p.model?.provider ?? "claude-cli") !== "claude-cli") {
+      return refuse("The default model applies to the claude-cli provider only; LLM_PROVIDER=anthropic runs on ANTHROPIC_MODEL");
+    }
+    // Only a string: a missing or malformed body must not clear the default, and 42 or true is not a model.
+    if (typeof modelIn !== "string") return refuse("Send the model as a string (blank clears it)");
+    const model = modelIn.trim();
+    if (model && !MODEL_PATTERN.test(model)) return refuse("That is not a model alias or id");
+    if (model) p.settings.set(SETTING_KEYS.defaultModel, model);
+    else p.settings.remove(SETTING_KEYS.defaultModel);
+    return done(null);
+  },
+
+  /** Each task with the model and effort pinned for it ("" = not set: today's behaviour), and what the selects offer. */
   tasks: () => ({
     efforts: EFFORT_LEVELS,
+    models: modelOptions(),
     tasks: TASKS.map((t) => ({
       id: t.id,
       summary: t.summary,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { asEffort, asTaskId, EFFORT_LEVELS, MODEL_PATTERN, TASKS, withTuning } from "../../src/domain/taskTuning.ts";
-import { tuningOf } from "../../src/application/taskTuning.ts";
+import { asEffort, asTaskId, EFFORT_LEVELS, KNOWN_MODEL_IDS, MODEL_ALIASES, MODEL_PATTERN, modelOptions, TASKS, withTuning } from "../../src/domain/taskTuning.ts";
+import { defaultModelOf, tuningOf } from "../../src/application/taskTuning.ts";
 
 describe("taskTuning", () => {
   test("efforts are exactly what the claude CLI accepts; anything else is unset", () => {
@@ -19,6 +19,19 @@ describe("taskTuning", () => {
   test("a model is one plain token", () => {
     for (const ok of ["opus", "claude-opus-5-5", "claude-sonnet-5-5[1m]"]) expect(MODEL_PATTERN.test(ok)).toBe(true);
     for (const bad of ["", "--x", "a b", "a;b", "-m"]) expect(MODEL_PATTERN.test(bad)).toBe(false);
+  });
+
+  test("every model the select offers is one MODEL_PATTERN accepts, and the served pattern is that pattern", () => {
+    for (const m of [...MODEL_ALIASES, ...KNOWN_MODEL_IDS]) expect([m, MODEL_PATTERN.test(m)]).toEqual([m, true]);
+    expect(MODEL_ALIASES).toContain("fable");
+    expect(new RegExp(modelOptions().pattern).source).toBe(MODEL_PATTERN.source);
+  });
+
+  test("defaultModelOf reads the dashboard default, a blank or a flag-looking value counting as unset", () => {
+    expect(defaultModelOf({ get: (k) => (k === "default_model" ? " sonnet " : undefined) })).toBe("sonnet");
+    expect(defaultModelOf({ get: () => "   " })).toBeUndefined();
+    expect(defaultModelOf({ get: () => "--dangerously-skip-permissions" })).toBeUndefined();
+    expect(defaultModelOf(undefined)).toBeUndefined();
   });
 
   test("withTuning lays only the set fields over the policy", () => {

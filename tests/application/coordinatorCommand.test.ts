@@ -1,27 +1,30 @@
 import { describe, expect, test } from "bun:test";
 import { dispatchCommand, listCommandInfo, type CommandDeps } from "../../src/application/commands.ts";
-import type { BlockerInput, Coordinator } from "../../src/application/coordinator.ts";
+import type { BlockerInput, Coordinator, WriteTargetInput } from "../../src/application/coordinator.ts";
 import { seededBook } from "../../src/domain/roleSeed.ts";
 import { OWNER, actor, build } from "./commandsFixture.ts";
 
 const setup = () => {
   const calls: string[] = [];
   const blockers: BlockerInput[] = [];
+  const writeTargets: WriteTargetInput[] = [];
   const coordinator: Coordinator = {
     tick: async () => {},
     blocker: async (i) => (blockers.push(i), "raised"),
+    writeTarget: async (i) => (writeTargets.push(i), "asked"),
     act: async (l) => void calls.push(`act:${l}`),
     fixed: async (k, l) => (calls.push(`fixed:${k}:${l}`), k !== "not-granted"),
     stopRearm: (d) => void calls.push(`stop-rearm:${d}`),
     status: () => "status text",
     chat: async () => false,
+    dayHome: async () => undefined,
   };
   const deps: CommandDeps = {
     ...build(),
     coordinator,
     roles: seededBook({ commands: listCommandInfo().map((c) => ({ name: c.name, minRole: c.minRole })) }),
   };
-  return { deps, calls, blockers };
+  return { deps, calls, blockers, writeTargets };
 };
 
 const run = (deps: CommandDeps, line: string, who = actor()) => dispatchCommand(deps, who, "D1", line, { fromBrainRun: true });
@@ -162,3 +165,41 @@ describe("unblock command", () => {
   });
 });
 
+
+describe("write-target from a watch-fired turn", () => {
+  const TEXT = "<@U0PAL00001> could you review https://github.com/acme/widget/pull/42?";
+  const grant = { watchId: 7, createdBy: OWNER, targets: [] };
+  const line = `write-target <#C0TEAM00002|team-web> --purpose review "${TEXT}"`;
+  const fired = { fromBrainRun: true, firedByWatch: true, watchGrant: grant, turnKey: "turn-1", threadTs: "1.1" } as const;
+
+  test("runs in a watch-fired turn and hands the coordinator the turn, the watch and the exact text", async () => {
+    const { deps, writeTargets } = setup();
+    expect(await dispatchCommand(deps, actor(), "C0DEV00001", line, fired)).toBe("asked");
+    expect(writeTargets).toEqual([
+      { turnKey: "turn-1", grant, target: { channel: "C0TEAM00002" }, purpose: "review", text: TEXT, channelId: "C0DEV00001", threadTs: "1.1" },
+    ]);
+  });
+
+  test("the owner-only `coordinator` stays refused in that same turn", async () => {
+    const { deps, blockers, calls } = setup();
+    const answer = await dispatchCommand(deps, actor(), "C0DEV00001", 'coordinator act "x"', fired);
+    expect(answer).toContain("owner-only");
+    expect(calls).toHaveLength(0);
+    expect(blockers).toHaveLength(0);
+  });
+
+  test("refused outside a watch-fired turn, for a watch someone else set, or typed by hand", async () => {
+    const { deps, writeTargets } = setup();
+    expect(await dispatchCommand(deps, actor(), "C0DEV00001", line, { fromBrainRun: true })).toContain("only for a turn a watch the owner set has fired");
+    expect(await dispatchCommand(deps, actor(), "C0DEV00001", line, { ...fired, watchGrant: { ...grant, createdBy: "U0OTHER0001" } })).toContain("only for a turn");
+    expect(await dispatchCommand(deps, actor(), "C0DEV00001", line, { ...fired, turnKey: undefined })).toContain("only for a turn");
+    expect(await dispatchCommand(deps, actor(), "C0DEV00001", line, { firedByWatch: true, watchGrant: grant, turnKey: "turn-1" })).toContain("internal");
+    expect(writeTargets).toHaveLength(0);
+  });
+
+  test("a bad line asks nothing", async () => {
+    const { deps, writeTargets } = setup();
+    expect(await dispatchCommand(deps, actor(), "C0DEV00001", `write-target #team-web --purpose review "${TEXT}"`, fired)).toContain("Nothing was asked");
+    expect(writeTargets).toHaveLength(0);
+  });
+});

@@ -16,7 +16,7 @@
  *
  * Tickets live in memory; a restart ends every turn anyway.
  */
-import type { WatchGrant } from "../domain/writeTargets.ts";
+import type { LoopGrant, WatchGrant } from "../domain/writeTargets.ts";
 import type { BillingContext, Clock } from "./ports.ts";
 
 /** Longer than any turn the bot allows, so a long investigation keeps its Slack access. */
@@ -49,6 +49,11 @@ export type SlackTicketContext = {
    * `files.completeUploadExternal` into its named targets, logged with the watch id. Not the owner bit and never both.
    */
   grant?: WatchGrant;
+  /**
+   * An owner-approved script loop's run (no turn, no channel): a top-level `chat.postMessage` into the channels its approval DM
+   * showed, and nothing else (`loopGrantAllows`, bug #113). Only ever on a channel-less ticket minted by the loop runner's shell.
+   */
+  loopGrant?: LoopGrant;
 };
 
 /**
@@ -81,9 +86,15 @@ export type SlackTickets = {
   redeem: (token: string) => SlackTicketResult;
   /** End it now; a ticket that is already gone is fine. */
   revoke: (token: string) => void;
+  /**
+   * Count one loop-grant post on this ticket (one ticket is one script run, bug #113): true while it has made fewer than `max`.
+   * Kept on the ticket itself, looked up the way `redeem` does, so the count dies with the ticket and no spelling of the token
+   * starts a second one.
+   */
+  takeLoopPost: (token: string, max: number) => boolean;
 };
 
-type Entry = SlackTicketContext & { expiresAt: number; used: number };
+type Entry = SlackTicketContext & { expiresAt: number; used: number; loopPosts?: number };
 
 export const createSlackTickets = (
   clock: Clock,
@@ -121,10 +132,19 @@ export const createSlackTickets = (
           ...(entry.turn ? { turn: entry.turn } : {}),
           ...(entry.owner ? { owner: true } : {}),
           ...(entry.grant ? { grant: entry.grant } : {}),
+          ...(entry.loopGrant ? { loopGrant: entry.loopGrant } : {}),
         },
         left: calls - entry.used,
       };
     },
     revoke: (token) => void live.delete(token),
+    takeLoopPost: (token, max) => {
+      const entry = live.get(token.trim());
+      if (!entry || entry.expiresAt <= clock()) return false;
+      const posts = entry.loopPosts ?? 0;
+      if (posts >= max) return false;
+      entry.loopPosts = posts + 1;
+      return true;
+    },
   };
 };

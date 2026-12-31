@@ -10,7 +10,6 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 const OLD = "b".repeat(40);
 const TTL = 3 * 60 * 60_000;
 const BOT = "jarvis[bot]";
-const AUDIT = (sha: string) => `[flow-audit]\nHEAD: ${sha}\n| 1 | x | ${sha.slice(0, 7)} | SUPPORTED |\nVERDICT: clean`;
 
 const world = () => {
   const rig = ticketRig(() => 1000);
@@ -54,7 +53,7 @@ const world = () => {
     slug: "jarvis",
     roleTickets: true,
     stamps: { add: (s) => void stamps.push(s), ofPr: (repo, number) => stamps.filter((s) => s.repo === repo && s.number === number) },
-    mergeGate: { enabled: true, requiredChecks: ["checks", "gitleaks"], attesters: ["kai-at-momos"], appVerdicts: true, flowAudit: true },
+    mergeGate: { enabled: true, requiredChecks: ["checks", "gitleaks"], attesters: ["kai-at-momos"], appVerdicts: true },
   });
   const ticket = (actionsOf: string[], dispatch: string): string => {
     const { token, id } = rig.mint({ actor: "U0ADMIN0001", channel: "C1", repo: "o/r", actions: actionsOf as never, ttlMs: TTL });
@@ -72,19 +71,18 @@ const REVIEW = "[review round 1]\nok\nVERDICT: clean";
 const VERIFY = `[verify] ${SHA}\nVERDICT: verified`;
 
 describe("role-stamped verdicts end to end (MERGE_GATE_APP_VERDICTS on)", () => {
-  test("reviewer, verifier and flow auditor each post through their role ticket; the writer's merge-gate then merges", async () => {
+  test("reviewer and verifier each post through their role ticket; the writer's merge-gate then merges", async () => {
     const w = world();
     await w.post(w.role("reviewer", "ctx_rev"), REVIEW);
     await w.post(w.role("verifier", "ctx_ver"), VERIFY);
-    await w.post(w.role("flow-auditor", "ctx_aud"), AUDIT(SHA));
     expect(await w.merge(w.writer())).toMatchObject({ github: { decision: "merged" } });
     expect(w.puts).toEqual(["repos/o/r/pulls/3/merge"]);
   });
 
-  test("red first: the writer's own ticket posts all three verdicts as the app, and the gate refuses every one", async () => {
+  test("red first: the writer's own ticket posts both verdicts as the app, and the gate refuses every one", async () => {
     const w = world();
     const writer = w.writer();
-    for (const body of [REVIEW, VERIFY, AUDIT(SHA)]) await w.actions.run({ ticket: writer, action: "comment", repo: "o/r", number: 3, body });
+    for (const body of [REVIEW, VERIFY]) await w.actions.run({ ticket: writer, action: "comment", repo: "o/r", number: 3, body });
     const out = (await w.merge(writer)).github as { decision: string; reasons: string[] };
     expect(out.decision).toBe("refused");
     expect(out.reasons.join("\n")).toContain("stamped by the bot");
@@ -102,7 +100,6 @@ describe("role-stamped verdicts end to end (MERGE_GATE_APP_VERDICTS on)", () => 
     const w = world();
     await w.post(w.role("reviewer", "ctx_rev"), REVIEW, OLD);
     await w.post(w.role("verifier", "ctx_ver"), VERIFY);
-    await w.post(w.role("flow-auditor", "ctx_aud"), AUDIT(SHA));
     const out = (await w.merge(w.writer())).github as { decision: string; reasons: string[] };
     expect(out.decision).toBe("refused");
     expect(out.reasons.join("\n")).toContain(`was stamped on ${OLD.slice(0, 7)}`);
@@ -111,7 +108,6 @@ describe("role-stamped verdicts end to end (MERGE_GATE_APP_VERDICTS on)", () => 
   test("a human login's verdict, even a named attester's, does not count", async () => {
     const w = world();
     await w.post(w.role("verifier", "ctx_ver"), VERIFY);
-    await w.post(w.role("flow-auditor", "ctx_aud"), AUDIT(SHA));
     w.comments.push({ id: 900, user: { login: "kai-at-momos", type: "User" }, body: REVIEW, created_at: "t", updated_at: "t" });
     const out = (await w.merge(w.writer())).github as { decision: string; reasons: string[] };
     expect(out.decision).toBe("refused");

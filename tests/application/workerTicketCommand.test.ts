@@ -239,12 +239,12 @@ describe("the worker-ticket command: verdict roles", () => {
   test("pending, then bind: the bind enforces one role per dispatch too", async () => {
     const { rig, deps } = setup(true);
     await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r ctx_r3 role:reviewer", brain);
-    const out = await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r pending role:flow-auditor", brain);
+    const out = await dispatchCommand(deps, admin(), "C1", "worker-ticket o/r pending role:verifier", brain);
     const id = out.match(/Worker ticket (\w{8})/)?.[1] ?? "";
     expect(rig.files.size).toBe(2);
     expect(await dispatchCommand(deps, admin(), "C1", `worker-ticket bind ${id} ctx_r3`, brain)).toContain("already holds a worker ticket");
     expect(await dispatchCommand(deps, admin(), "C1", `worker-ticket bind ${id} ctx_a3`, brain)).toContain("bound to ctx_a3");
     const token = rig.tokenOf(id);
-    expect(rig.tickets.redeem(token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: true, role: "flow-auditor", dispatchId: "ctx_a3" });
+    expect(rig.tickets.redeem(token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: true, role: "verifier", dispatchId: "ctx_a3" });
   });
 });

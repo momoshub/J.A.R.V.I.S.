@@ -9,7 +9,8 @@
  * ran every click they were given.
  *
  * So every action that can move focus or type goes through `bin/desktop.ts`,
- * which takes a desktop-wide lock keyed on the session (`BOT_SESSION_ID`).
+ * which takes a desktop-wide lock keyed on the session (`desktopHolder`: `BOT_SESSION_ID`, or an Orca
+ * worker's own session).
  * A second session is refused with who holds it, and waits on `free` with a
  * watch rather than opening another window. Reading the screen (a tree, a
  * snapshot, a screenshot) needs no lock: it moves nothing.
@@ -35,6 +36,19 @@ export type DesktopLock = {
 export type LockDecision =
   | { readonly kind: "take"; readonly lock: DesktopLock }
   | { readonly kind: "busy"; readonly lock: DesktopLock };
+
+/**
+ * Who holds the lock for this process: the bot session (`BOT_SESSION_ID`), else the Orca agent session of a worker
+ * (`ORCA_AGENT_SESSION_ID`, then `ORCA_TERMINAL_HANDLE`), else `anonymous`. A worker home blanks `BOT_SESSION_ID`
+ * (`WORKER_BLANKED_ENV`): a worker that kept the id its terminal inherited from a bot turn would hold, and walk
+ * through, that turn's lock, and with no fallback every worker would share the one `anonymous` holder (bug #115).
+ */
+export const desktopHolder = (env: Readonly<Record<string, string | undefined>>): string => {
+  if (env.BOT_SESSION_ID) return env.BOT_SESSION_ID;
+  if (env.ORCA_AGENT_SESSION_ID) return `orca:${env.ORCA_AGENT_SESSION_ID}`;
+  if (env.ORCA_TERMINAL_HANDLE) return `orca-terminal:${env.ORCA_TERMINAL_HANDLE}`;
+  return "anonymous";
+};
 
 /** Idle time after which a holder's lock no longer counts. */
 export const DESKTOP_LOCK_TTL_MS = 5 * 60_000;

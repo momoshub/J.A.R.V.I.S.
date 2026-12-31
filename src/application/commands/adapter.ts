@@ -1,10 +1,10 @@
 /** The adapter: skills and rules kept in the DB. */
 
-import { factWordings } from "../../domain/learning.ts";
 import { refinePrompt } from "../../domain/refinePrompt.ts";
 import { adapterRules, isBlank } from "../../domain/adapter.ts";
 import { ALWAYS_ON_BUDGET, describeCheck } from "../../domain/adapterCheck.ts";
-import { adapterStatus, commitAdapter, factPaths, forgetFactEverywhere, migrateLearnings, revertAdapter } from "../adapterMemory.ts";
+import { adapterStatus, commitAdapter, migrateLearnings, revertAdapter } from "../adapterMemory.ts";
+import { FORGET_ARG, forgetByQuery } from "../forgetNote.ts";
 import { tunedPolicy } from "../taskTuning.ts";
 import { type CommandDef, adapterDepsOf, botNameOf } from "./shared.ts";
 
@@ -16,7 +16,7 @@ export const ADAPTER_COMMANDS: readonly CommandDef[] = [
     name: "adapter",
     aliases: ["memory"],
     minRole: "admin",
-    usage: "[status|check|history|refine [note]|revert <id>|forget <fact>|export|import <dir>|migrate]",
+    usage: `[status|check|history|refine [note]|revert <id>|forget ${FORGET_ARG}|export|import <dir>|migrate]`,
     summary: "inspect and curate what I remember (`revert <id>` rolls back to that revision: everything after it is undone)",
     // Bookkeeping the brain runs for itself (export, import, status...) is
     // plumbing: posted into the thread it was just noise between replies.
@@ -63,16 +63,8 @@ export const ADAPTER_COMMANDS: readonly CommandDef[] = [
         // into erasing what the bot was taught).
         if (ctx.fromBrainRun) return "Forgetting a fact is a typed line, not something a turn runs for itself.";
         const fact = rest.slice(rest.toLowerCase().indexOf("forget") + "forget".length).trim();
-        if (!fact) return `Which fact? \`${prefix} adapter forget <the fact, as written in my notes>\` (see \`${prefix} learnings\`)`;
-        // Slack escaped what was typed, the store may hold it either way.
-        const stored = factWordings(fact).find((w) => factPaths(a, w).length > 0);
-        if (stored === undefined) {
-          return "I have no note that says exactly that. Copy the line from `learnings`, without the leading dash.";
-        }
-        const result = forgetFactEverywhere(a, stored, actor.slackId);
-        return result.ok
-          ? `Forgotten${result.revision ? ` (revision #${result.revision})` : ""}.\n\n${adapterStatus(a)}`
-          : `Could not forget it:\n${result.violations.map((v) => `- ${v}`).join("\n")}`;
+        if (!fact) return `Which fact? \`${prefix} adapter forget ${FORGET_ARG}\` (see \`${prefix} learnings\`)`;
+        return forgetByQuery(a, fact, actor.slackId, prefix);
       }
 
       if (sub === "migrate") {
@@ -117,7 +109,7 @@ export const ADAPTER_COMMANDS: readonly CommandDef[] = [
       }
 
       if (sub !== "refine")
-        return `Which one? \`${prefix} adapter [status|check|history|refine|revert <id>|forget <fact>|export|import <dir>|migrate]\``;
+        return `Which one? \`${prefix} adapter [status|check|history|refine|revert <id>|forget <nN|words>|export|import <dir>|migrate]\``;
 
       if (!deps.llm) return "My brain is not wired up right now.";
       const note = rest.slice(rest.toLowerCase().indexOf("refine") + "refine".length).trim();

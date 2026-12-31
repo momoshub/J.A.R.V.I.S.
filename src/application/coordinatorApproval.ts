@@ -13,6 +13,7 @@
  * names that person's thread and what to do there (a turn on approve, a plain
  * line on reject), and the row is marked handled so no tick repeats it.
  */
+import { describeExtraTarget, extraAskLive, storedExtraTarget, type ExtraTarget } from "../domain/extraWriteTarget.ts";
 import { coordinatorPressKind, hasSubject, settledBlockerText, unblockApprovedBrief, unblockRejectedText, type CoordinatorLang } from "../domain/coordinator.ts";
 import type { CoordinatorBlocker, CoordinatorRepo } from "../infrastructure/db/coordinatorRepo.ts";
 import { logAndIgnore } from "./ignoredError.ts";
@@ -32,14 +33,23 @@ export type CoordinatorApprovalDeps = {
   onApproved?: () => void;
 };
 
+/**
+ * A `write-target` blocker decided at the press: the exact stored text to post into the stored place (an Approve within
+ * `EXTRA_REQUEST_MAX_AGE_MS`), and the one line for the watch's own thread either way. Code posts both, no model turn.
+ */
+export type WriteTargetOutcome = {
+  readonly post?: { readonly target: ExtraTarget; readonly text: string };
+  readonly notice: { readonly channelId: string; readonly threadTs: string; readonly text: string };
+};
+
 export type CoordinatorPressOutcome =
   | { readonly kind: "unknown" }
   | { readonly kind: "refused"; readonly why: "not-owner" | "wrong-message"; readonly id: number }
   | { readonly kind: "decided"; readonly id: number; readonly state: CoordinatorBlocker["state"] }
   /** `unblock`: set for a blocker about another person; the owner's approval carries on in their thread with this brief. */
-  | { readonly kind: "approved"; readonly id: number; readonly unblock?: { readonly channelId: string; readonly threadTs: string; readonly brief: string } }
+  | { readonly kind: "approved"; readonly id: number; readonly unblock?: { readonly channelId: string; readonly threadTs: string; readonly brief: string }; readonly writeTarget?: WriteTargetOutcome }
   /** `unblock`: the line to post in the stuck person's thread. */
-  | { readonly kind: "rejected"; readonly id: number; readonly unblock?: { readonly channelId: string; readonly threadTs: string; readonly notice: string } };
+  | { readonly kind: "rejected"; readonly id: number; readonly unblock?: { readonly channelId: string; readonly threadTs: string; readonly notice: string }; readonly writeTarget?: WriteTargetOutcome };
 
 export const decideCoordinatorPress = async (
   deps: CoordinatorApprovalDeps,
@@ -57,6 +67,8 @@ export const decideCoordinatorPress = async (
   if (b.state !== "pending") return { kind: "decided", id: b.id, state: b.state };
   const verdict = pressed === "approve" ? "approved" : "rejected";
   if (!deps.repo.decide(b.id, verdict, deps.clock())) return { kind: "decided", id: b.id, state: b.state };
+  // Handled in the same synchronous step as the decision, before any await: it is acted on at this press and never by a tick.
+  if (b.kind === "write-target") deps.repo.markHandled(b.id, deps.clock());
   await deps.slack
     ?.settleInteractive(b.noticeChannel, b.noticeTs, settledBlockerText(deps.name, b, verdict, press.slackUserId, deps.lang), deps.name)
     .catch(logAndIgnore("coordinator blocker settle"));
@@ -67,6 +79,17 @@ export const decideCoordinatorPress = async (
     return verdict === "approved"
       ? { kind: "approved", id: b.id, unblock: { ...where, brief: unblockApprovedBrief(b) } }
       : { kind: "rejected", id: b.id, unblock: { ...where, notice: unblockRejectedText(b) } };
+  }
+  const target = b.kind === "write-target" ? storedExtraTarget(b.targetChannel, b.targetThread) : undefined;
+  if (b.kind === "write-target") {
+    // Acted on here (marked handled above): the owner approved these exact bytes into this exact place, nothing more.
+    if (!target || !b.postText || !b.channelId || !b.threadTs) return { kind: verdict, id: b.id };
+    const where = describeExtraTarget(target);
+    const late = !extraAskLive(b.createdAt, deps.clock());
+    const notice = (text: string) => ({ channelId: b.channelId, threadTs: b.threadTs, text });
+    if (verdict === "rejected") return { kind: "rejected", id: b.id, writeTarget: { notice: notice(`The owner said no to posting into ${where} (blocker #${b.id}). Nothing was posted.`) } };
+    if (late) return { kind: "approved", id: b.id, writeTarget: { notice: notice(`The owner approved posting into ${where} more than a day after it was asked (blocker #${b.id}), so nothing was posted. Ask again if it still matters.`) } };
+    return { kind: "approved", id: b.id, writeTarget: { post: { target, text: b.postText }, notice: notice(`The owner approved it: posted the message into ${where} (blocker #${b.id}).`) } };
   }
   if (verdict === "approved") deps.onApproved?.();
   return { kind: verdict, id: b.id };

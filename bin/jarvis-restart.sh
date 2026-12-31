@@ -25,7 +25,8 @@
 # While it waits it takes no new work (messages queue in the inbox), and past
 # 15 minutes it exits anyway; the turns it cut are picked up again after.
 #
-# Typecheck and tests both have to pass. Restarting into code that does not
+# Typecheck and tests both have to pass. A test run killed by a signal (exit 128+N) is logged as killed, not
+# failed, and retried once; anything else non-zero refuses. Restarting into code that does not
 # compile means crash-looping every fifteen seconds with no way back from Slack.
 # The dashboard bundle (web/dist) is rebuilt too: it is not committed and the
 # bot serves it as built, so a stale one breaks every page whose API changed.
@@ -167,11 +168,47 @@ if ! bun run typecheck; then
   exit 1
 fi
 
+# A full run killed by a signal is not a red build (bug #101): another session cleaned up "its" stale tests
+# with `pkill -f "bun test"` and hit this run, which waited in the test-lock under the same name. bun exits
+# 128+N when a signal ends it (the test-lock preload's handlers exit 129/130/143 the same way), so only such
+# an exit is told apart and retried once, queuing under the test-lock again. Any exit below 128 is a real
+# failure and refuses at once, with or without a test summary: a crash or a test that calls process.exit is
+# not to be retried into a restart.
+tests_out=$(mktemp "${TMPDIR:-/tmp}/jarvis-restart-tests.XXXXXX") || { echo "REFUSING TO RESTART: cannot create a temp file for the test output" >&2; exit 1; }
+run_tests() {
+  bun test 2>&1 | tee "$tests_out"
+  return "${PIPESTATUS[0]}"
+}
 echo "== tests (queues behind any other full bun test on this host, see bunfig.toml)"
-if ! bun test; then
+attempt=1
+while :; do
+  run_tests
+  rc=$?
+  [ "$rc" -eq 0 ] && break
+  if [ "$rc" -ge 128 ]; then
+    echo "== test run was killed (signal $((rc - 128))), not a test failure (exit $rc; attempt $attempt)" >&2
+    if [ "$attempt" -lt 2 ]; then
+      attempt=2
+      echo "== tests, retry once (queues under the test-lock again)"
+      continue
+    fi
+    rm -f "$tests_out"
+    echo "REFUSING TO RESTART: the test run was killed twice (signal $((rc - 128))), no test failed; find what is killing it (a pkill/killall by name?) and run this again" >&2
+    exit 1
+  fi
+  if grep -q '^\[test-lock\] gave up' "$tests_out"; then
+    rm -f "$tests_out"
+    echo "REFUSING TO RESTART: could not get the test lock (another full bun test held it past the timeout), no test result" >&2
+    exit 1
+  fi
+  if ! grep -Eq '^Ran [0-9]+ tests? across' "$tests_out"; then
+    echo "test run ended without a test summary (exit $rc): counted as a failure" >&2
+  fi
+  rm -f "$tests_out"
   echo "REFUSING TO RESTART: tests failed" >&2
   exit 1
-fi
+done
+rm -f "$tests_out"
 
 if [ "${1:-}" = "--check-only" ]; then
   echo "== dashboard build (throwaway, --check-only)"

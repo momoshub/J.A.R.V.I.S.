@@ -19,6 +19,7 @@
  */
 import {
   capReachedMessage,
+  expiryReason,
   gaveUpMessage,
   hitMaxCap,
   currentCheck,
@@ -34,17 +35,24 @@ import {
   criticalTimeoutEveryMs,
   CRITICAL_TIMEOUT_ALERT_AT,
   isCheckTimeout,
+  MAX_DEADLINE_MS,
   criticalNote,
   heldAlert,
   readHeldAlert,
   type CriticalLapse,
   type WatchState,
+  withPrState,
 } from "../domain/watch.ts";
+import { firedPrWatch } from "../domain/prWatch.ts";
+import { extensionOf, renewedDeadlineAt, respawnsOf, withEstimate } from "../domain/estimateWatch.ts";
 import { decodeGate, type GateSpec } from "../domain/ciGate.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import { languageNote, threadLanguage } from "../domain/threadLanguage.ts";
 import { grantNote, type WatchGrant } from "../domain/writeTargets.ts";
+import { extraTargetNote } from "../domain/extraWriteTarget.ts";
+import { isDayThread } from "../domain/journey.ts";
+import { guardedKind, type TurnActs } from "../domain/stallGuard.ts";
 import type { Clock } from "./ports.ts";
 import { logAndIgnore } from "./ignoredError.ts";
 
@@ -55,6 +63,21 @@ export type CheckResult = {
   readonly output: string;
   /** Set when the check is broken: it could not be run, timed out, exited 127, or exited 2 and up (its first stderr line). */
   readonly error?: string;
+};
+
+/** How a hand-back turn ended: it failed (why), a restart cut it, or it ran (and what it did, when the turn could say). */
+export type TurnEnd = { readonly failed?: string; readonly cut?: boolean; readonly ran?: boolean; readonly acts?: TurnActs };
+
+/** What the turn runner answered with `reportCut`, read loosely: anything else counts as a turn that ran, its acts unknown. */
+const turnEndOf = (r: unknown): TurnEnd => {
+  if (typeof r !== "object" || r === null) return { ran: true };
+  const o = r as { cut?: unknown; ran?: unknown; acts?: unknown };
+  if (o.cut === true) return { cut: true };
+  const acts = o.acts as Partial<TurnActs> | undefined;
+  return {
+    ran: o.ran !== false,
+    ...(acts && typeof acts === "object" ? { acts: { workerStarted: acts.workerStarted === true, buttons: acts.buttons === true } } : {}),
+  };
 };
 
 /**
@@ -120,6 +143,23 @@ export type WatcherDeps = {
    * owner is still told.
    */
   rearm?: (w: Watch, extra: { everyMs: number; critical: true; alerted: true }) => number;
+  /**
+   * A `watch pr` that fired on a change short of merged or closed is followed by the next one, armed here before its turn starts
+   * (bug #109): same job and thread, the SAME deadline (the chain never outlives the watch that was set), the check moved on to
+   * the state just handed back. Returns the new id. Absent: the turn is told to arm it itself.
+   */
+  follow?: (w: Watch, check: string) => number;
+  /**
+   * The real thread for a row left in the coordinator's made-up day thread (bug #105): today's digest, posted early as an anchor
+   * when there is none yet (`coordinator.dayHome`). Such a row is moved there before it says anything or hands a turn back, so its
+   * turn is not posted top-level in the DM. Absent, or no answer: the row carries on where it is, as before.
+   */
+  dayHome?: (channelId: string, threadTs: string) => Promise<string | undefined>;
+  /**
+   * The stall guard (bug #110, `application/stallGuard.ts`): called when the turn a fired worker, PR, CI or review watch handed
+   * back is over, after a critical watch's own guard. Absent: nothing is judged. A throw is logged and goes no further.
+   */
+  stall?: (w: Watch, end: TurnEnd) => unknown;
   /** DM the owner (tagged). False or a throw means it did not go, and it is tried again on a later tick. */
   tellOwner?: (text: string) => Promise<boolean>;
   /** Whether it is quiet hours for the owner now: the tag (the DM) is held until they end. Absent: never. */
@@ -204,7 +244,31 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
   // The row is settled before the turn starts, so the turn itself is never
   // awaited: a hand-back can run for half an hour, and a tick held on it left
   // every other due watch unchecked for just as long (#190 held #191 that way).
-  const handBack = (w: Watch, text: string, onEnd?: (end: { failed?: string; cut?: boolean }) => void): void => {
+  // A day thread is a session key, not a Slack message: a row still in one (set before #105, or by a path with no home then, such as
+  // a CI gate or a re-arm) is moved to the day's real thread first, with every other waiting row there. Never throws.
+  const homed = async (w: Watch): Promise<Watch> => {
+    if (!deps.dayHome || !isDayThread(w.threadTs)) return w;
+    try {
+      const ts = await deps.dayHome(w.channelId, w.threadTs);
+      if (!ts) {
+        log(`watch ${w.id} is in a day thread with no real thread to move to; it stays there`);
+        return w;
+      }
+      deps.watches.rebind(w.channelId, w.threadTs, ts);
+      log(`watch ${w.id}: moved out of the day thread into ${ts}`);
+      return { ...w, threadTs: ts };
+    } catch (e) {
+      log(`watch ${w.id}: could not find its day's thread: ${e instanceof Error ? e.message : String(e)}`);
+      return w;
+    }
+  };
+
+  // `followId`: the successor the watcher armed itself (a `watch pr` follow-up), which the critical note must name instead of asking for one.
+  const handBack = (w: Watch, text: string, onEnd?: (end: TurnEnd) => void, followId?: number): void =>
+    // Only a day-thread row waits for its home; any other starts at once, as before.
+    deps.dayHome && isDayThread(w.threadTs) ? void homed(w).then((h) => handBackIn(h, text, onEnd, followId)) : handBackIn(w, text, onEnd, followId);
+
+  const handBackIn = (w: Watch, text: string, onEnd?: (end: TurnEnd) => void, followId?: number): void => {
     // The turn is the point of the watch, so losing it is worth a word in
     // the thread rather than only a line in the log.
     const lost = (e: unknown): Promise<void> => {
@@ -218,9 +282,11 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
         .catch(logAndIgnore("watch resume-failed notice"))
         .finally(() => onEnd?.({ failed: msg || "turn failed" }));
     };
-    // Only a watch the owner created in their own turn, and only when it named somewhere to write.
-    const grant: WatchGrant | undefined =
-      w.createdBy && w.writeTargets.length > 0 ? { watchId: w.id, createdBy: w.createdBy, targets: w.writeTargets } : undefined;
+    // Only a watch the owner created in their own turn. With no targets it opens nothing in the Slack proxy (`slackTicketContext`
+    // needs one); it lets the turn ask for one extra place (`write-target`, bug #100), and a re-arm from it keeps the creator
+    // with no targets, so the next turn can still ask (bug #103).
+    const grant: WatchGrant | undefined = w.createdBy ? { watchId: w.id, createdBy: w.createdBy, targets: w.writeTargets } : undefined;
+    const handNote = grant ? `${grant.targets.length > 0 ? `\n\n${grantNote(w.id, grant.targets)}` : ""}\n\n${extraTargetNote(w.id)}` : "";
     const start = (note: string): void => {
       try {
         void deps
@@ -228,7 +294,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
             channelId: w.channelId,
             threadTs: w.threadTs,
             slackUserId: w.slackUserId,
-            text: `${grant ? `${text}\n\n${grantNote(w.id, grant.targets)}` : text}${onEnd ? `\n\n${criticalNote(w.id)}` : ""}\n\n${note}`,
+            text: `${text}${handNote}${onEnd && w.critical ? `\n\n${criticalNote(w.id, followId)}` : ""}\n\n${note}`,
             ...(grant ? { watchGrant: grant } : {}),
             // The session that set the watch holds the job; a restart in between
             // (shipping a feature, say) must not hand it to a cold turn.
@@ -238,7 +304,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
             trigger: "watch",
             ...(onEnd ? { reportCut: true } : {}),
           })
-          .then((r) => onEnd?.({ cut: typeof r === "object" && r !== null && (r as { cut?: unknown }).cut === true }), lost);
+          .then((r) => onEnd?.(turnEndOf(r)), lost);
       } catch (e) {
         void lost(e);
       }
@@ -291,7 +357,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
    * A turn a restart cut is run again by the next process, so it is not judged here. A watch that expired, or whose check kept
    * failing, is not guarded: re-arming those would loop a broken or never-ready watch forever (the hand-back turn reports them).
    */
-  const guardCritical = (w: Watch, end: { failed?: string; cut?: boolean }): void => {
+  const guardCritical = (w: Watch, end: TurnEnd): void => {
     try {
       if (end.cut) return;
       const row = deps.watches.get(w.id);
@@ -336,9 +402,27 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     else if (!alert.startsWith("held:")) deps.watches.setAlert(w.id, heldAlert("check-recovered", true));
   };
 
-  /** What a hand-back reports to: a critical watch's dead-man check, run when its turn is over. */
-  const onTurnEnd = (w: Watch): ((end: { failed?: string; cut?: boolean }) => void) | undefined =>
-    w.critical ? (end) => guardCritical(w, end) : undefined;
+  /** The stall guard, which never throws into the turn's promise chain. */
+  const guardStall = (w: Watch, end: TurnEnd): void => {
+    try {
+      deps.stall?.(w, end);
+    } catch (e) {
+      log(`watch ${w.id}: stall guard failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  /**
+   * What a hand-back reports to when its turn is over: a critical watch's dead-man check, then the stall guard for a worker,
+   * PR, CI or review watch. Undefined when neither applies, so the turn is started exactly as before.
+   */
+  const onTurnEnd = (w: Watch): ((end: TurnEnd) => void) | undefined => {
+    const stall = deps.stall && guardedKind(w.check) ? true : false;
+    if (!w.critical && !stall) return undefined;
+    return (end) => {
+      if (w.critical) guardCritical(w, end);
+      if (stall) guardStall(w, end);
+    };
+  };
 
   const finish = (w: Watch, state: WatchState, text: string, error?: string): void => {
     deps.watches.settle(w.id, state, deps.clock(), error);
@@ -369,7 +453,27 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     return true;
   };
 
-  const one = async (w: Watch): Promise<void> => {
+  /**
+   * The follow-up of a `watch pr` that fired on a change short of merged or closed, armed before the turn starts so the turn is
+   * told its id; undefined when the PR ended, the deadline is spent, or nothing could be armed.
+   */
+  const followPr = (w: Watch, output: string, now: number): number | undefined => {
+    const fired = firedPrWatch(output);
+    if (!fired || "ended" in fired || !deps.follow || now >= w.deadlineAt) return undefined;
+    const check = withPrState(w.check, fired.since, fired.seen);
+    if (!check) return undefined;
+    try {
+      const id = deps.follow(w, check);
+      log(`watch ${w.id} (pr) fired on a change; following as #${id}`);
+      return id;
+    } catch (e) {
+      log(`watch ${w.id} (pr): could not arm its follow-up: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+  };
+
+  const one = async (row: Watch): Promise<void> => {
+    const w = await homed(row);
     const now = deps.clock();
     const waited = now - w.createdAt;
 
@@ -472,15 +576,28 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
 
     if (res.code === 0) {
+      // An estimation watch that found its worker alive and moving is armed again with the new estimate, and says nothing:
+      // only a change of state (dead, respawned, done, gave up) is worth the thread's attention.
+      const next = extensionOf(res.output);
+      if (next) {
+        // The look after this one must find the watch alive: the deadline moves out with it, bounded by the 30-day cap.
+        deps.watches.setCheck(w.id, withEstimate(w.check, next), now + w.everyMs, renewedDeadlineAt(w.deadlineAt, next.dueAt, w.createdAt, MAX_DEADLINE_MS), now);
+        log(`watch ${w.id}: worker alive with progress, estimate renewed to ${Math.round(next.estimateMs / 60_000)}m`);
+        return;
+      }
       // Lost to an event that fired it first: that one handed the thread its turn, this sighting says nothing.
       if (!settleFired(w, res.output)) return;
       // A dead worker is said at once, in one line: its hand-back turn queues
       // behind whatever the thread is doing and may be a long way off.
       const death = workerDeath(res.output);
+      // The successor's watch inherits the job's respawn count from here, so the cap never rests on the model passing it.
+      const done = respawnsOf(res.output);
+      if (death && done !== undefined) deps.watches.noteRespawn(w.id, done + 1, now);
       if (death && deps.say) {
         await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
       }
-      handBack(w, readyMessage(w.note, waited, res.output), onTurnEnd(w));
+      const followId = followPr(w, res.output, now);
+      handBack(w, readyMessage(w.note, waited, res.output, followId, w.critical), onTurnEnd(w), followId);
       return;
     }
 
@@ -490,7 +607,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       finish(
         w,
         "expired",
-        hitMaxCap(w) ? capReachedMessage(w.id, w.note, waited) : gaveUpMessage(w.note, waited, "it never became ready"),
+        hitMaxCap(w) ? capReachedMessage(w.id, w.note, waited) : gaveUpMessage(w.note, waited, expiryReason(w.check)),
       );
       return;
     }

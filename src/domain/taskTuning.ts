@@ -1,7 +1,8 @@
 /**
  * Model and effort per task. A task is one kind of brain turn the bot starts itself (the default chat turn, a review, an
  * errand). Each can pin a model and a thinking effort from the dashboard; a task with nothing set runs as it always did:
- * the role/channel/adapter model and whatever effort the claude CLI defaults to. Orca workers are not tasks here.
+ * the role/channel model, else the dashboard's default model (`default_model`), else `CLAUDE_MODEL`, and whatever effort the
+ * claude CLI defaults to. Orca workers are not tasks here.
  */
 import type { ToolPolicy } from "./toolPolicy.ts";
 
@@ -29,6 +30,14 @@ export const asTaskId = (v: unknown): TaskId | undefined => TASKS.find((t) => t.
 
 /** A model alias or id as `--model` takes it: one token, no flag-looking or whitespace input. */
 export const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/;
+
+/** The aliases `claude --model` takes for the latest model of a family (`claude --help` names fable, opus and sonnet). */
+export const MODEL_ALIASES = ["opus", "sonnet", "haiku", "fable"] as const;
+/** Full model ids offered in the dashboard's model select. Anything else matching `MODEL_PATTERN` is typed in as a custom id. */
+export const KNOWN_MODEL_IDS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001"] as const;
+
+/** What a model select offers, as the dashboard API serves it: the web app takes the pattern from here, never its own copy. */
+export const modelOptions = () => ({ aliases: MODEL_ALIASES, ids: KNOWN_MODEL_IDS, pattern: MODEL_PATTERN.source });
 
 export type TaskTuning = { model?: string; effort?: Effort };
 

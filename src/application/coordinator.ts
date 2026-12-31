@@ -17,6 +17,21 @@
  * turn, which may message people); prod blockers and edits do not wait.
  */
 import {
+  EXTRA_GRANT_TTL_MS,
+  MAX_TEXT_LINKS,
+  describeExtraTarget,
+  extraAskLive,
+  extraBlockerKey,
+  priorExtraAsk,
+  linkedChannels,
+  routeExtraTarget,
+  type ChannelFacts,
+  type ExtraTarget,
+  type WriteTargetPurpose,
+} from "../domain/extraWriteTarget.ts";
+import { coveredBy, explicitTargets, type WatchGrant } from "../domain/writeTargets.ts";
+import type { ExtraWriteGrants } from "./extraWriteGrants.ts";
+import {
   DAY_MS,
   HOUR_MS,
   DEFAULT_PROD_REPING_MS,
@@ -72,7 +87,7 @@ import { claimFindings, findingLine, holderLine, RELEASE_WHY, type ClaimFacts } 
 import { WORKER_TTL_DEFAULT_MS } from "../domain/workerTicket.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
 import type { JourneyRepo } from "../infrastructure/db/journeyRepo.ts";
-import type { CoordinatorBlocker, CoordinatorRepo } from "../infrastructure/db/coordinatorRepo.ts";
+import type { CoordinatorBlocker, CoordinatorRepo, WriteTargetAsk } from "../infrastructure/db/coordinatorRepo.ts";
 import { DAY_THREAD_SUFFIX, isDayThread } from "../domain/journey.ts";
 import type { ActiveThread, EndedThread } from "../infrastructure/db/messageRepo.ts";
 import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
@@ -90,18 +105,31 @@ export const rearmWatch = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
-  /** A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already accounted for. */
-  extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
+  /**
+   * A critical watch armed again after its turn failed: how often it polls, that it stays critical and that its owner DM is already
+   * accounted for. A `watch pr` follow-up (bug #109): its moved-on check, the deadline of the watch that fired, and for a critical
+   * one the `--of` it stands as.
+   */
+  extra?: RearmExtra,
 ): number => {
   const made = armAgain(watches, w, now, extra);
   return made.id;
+};
+
+type RearmExtra = {
+  readonly everyMs?: number;
+  readonly critical?: boolean;
+  readonly alerted?: boolean;
+  readonly check?: string;
+  readonly deadlineAt?: number;
+  readonly successorOf?: number;
 };
 
 const armAgain = (
   watches: Pick<WatchRepo, "get" | "waiting" | "add">,
   w: Watch,
   now: number,
-  extra?: { readonly everyMs?: number; readonly critical?: boolean; readonly alerted?: boolean },
+  extra?: RearmExtra,
 ): { readonly id: number } => {
   let root = w;
   for (let hops = 0; root.parentWatchId && hops < 100; hops++) root = watches.get(root.parentWatchId) ?? root;
@@ -115,12 +143,13 @@ const armAgain = (
         slackUserId: w.slackUserId,
         note: w.note,
         // A reply watch armed again starts after the message that fired it, not at the moment it was first set.
-        check: w.replyAfter ? withAfterTs(w.check, w.replyAfter) : w.check,
+        check: extra?.check ?? (w.replyAfter ? withAfterTs(w.check, w.replyAfter) : w.check),
         ...(w.replyChannel ? { replyChannel: w.replyChannel, replyRoot: w.replyRoot, replyFrom: w.replyFrom, replyAfter: w.replyAfter } : {}),
         everyMs: extra?.everyMs ?? w.everyMs,
-        deadlineAt: plan.deadlineAt,
+        deadlineAt: extra?.deadlineAt ?? plan.deadlineAt,
         createdAt: now,
         ...(extra?.critical ? { critical: true } : {}),
+        ...(extra?.successorOf ? { successorOf: extra.successorOf } : {}),
         ...(extra?.alerted ? { alerted: true } : {}),
         ...(plan.grant ? { createdBy: w.createdBy, writeTargets: w.writeTargets, parentWatchId: w.id } : {}),
       },
@@ -229,6 +258,10 @@ export type CoordinatorDeps = {
   readonly scheduled?: boolean;
   /** False (`SELF_FIX=off`): the prod `self-fix` route is closed, so an urgent low-risk prod blocker is put to the owner like any other. */
   readonly selfFix?: boolean;
+  /** What Slack shows about a channel (kind, name, shared, archived, member), for `writeTarget`. Absent or undefined: unreadable, never public. */
+  readonly channelFacts?: (channel: string) => Promise<ChannelFacts | undefined>;
+  /** Where an approved extra post of a watch-fired turn is held for the Slack proxy. Absent: nothing is approved in code, all go to the owner. */
+  readonly extraGrants?: ExtraWriteGrants;
   readonly log?: (msg: string) => void;
 };
 
@@ -239,13 +272,40 @@ export type BlockerInput = {
   readonly facts: BlockerFacts;
   /** Who is stuck, when it is a person other than the owner (the kind is then `unblock`). */
   readonly subject?: BlockerSubject;
+  /** Kind `write-target`: the watch, the place and the exact text an owner's Approve posts. */
+  readonly writeTarget?: WriteTargetAsk;
 };
+
+/** A watch-fired turn asks to post once somewhere its watch was not set to write (`write-target`, bug #100). */
+export type WriteTargetInput = {
+  /** The turn's run ticket: the grant reaches that turn's Slack calls only. */
+  readonly turnKey: string;
+  readonly grant: WatchGrant;
+  readonly target: ExtraTarget;
+  readonly purpose: WriteTargetPurpose;
+  readonly text: string;
+  /** The watch's own thread, where the turn runs. */
+  readonly channelId: string;
+  readonly threadTs: string;
+};
+
+/** Owner asks about extra posts within a day, so a looping watch cannot flood the DM. */
+export const MAX_WRITE_TARGET_ASKS_PER_DAY = 10;
+
+/**
+ * The marks (`coordinator_actions`, kept for good) of an extra post approved in code: one per watch ever, and one per watch THREAD
+ * per day, because a watch that keeps following re-arms as a new watch (a new id) in the same thread.
+ */
+const WRITE_TARGET_MARK = "write-target";
+const WRITE_TARGET_THREAD_MARK = "write-target-thread";
 
 export type Coordinator = {
   /** One tick. Never throws, never overlaps itself. */
   tick: () => Promise<void>;
   /** A turn reports a wall; code routes it. The string is what the turn is told. */
   blocker: (input: BlockerInput) => Promise<string>;
+  /** A watch-fired turn's one extra post: approved in code (a one-use grant for that turn) or put to the owner. The string is what the turn is told. */
+  writeTarget: (input: WriteTargetInput) => Promise<string>;
   /** A line in today's digest. */
   act: (line: string) => Promise<void>;
   /** A prod item fixed under the self-fix rule: the digest line and one direct DM line. False (nothing posted) when no self-fix was granted for that key. */
@@ -259,6 +319,13 @@ export type Coordinator = {
    * DM. True when it took the message (a turn ran, or failed and said so); false when the message is for the normal bot.
    */
   chat: (m: OwnerMessage) => Promise<boolean>;
+  /**
+   * The real Slack thread for something set in the coordinator's made-up day thread (`dayThreadTs`), which is a session key and
+   * no message (bug #105): a watch homed there posted top-level in the owner's DM when it fired. The answer is today's digest
+   * message; when there is none yet (the first digest post waits out quiet hours) it is posted now, empty, and becomes the
+   * digest. Undefined for any other thread or channel, or when Slack refused the post.
+   */
+  dayHome: (channelId: string, threadTs: string) => Promise<string | undefined>;
 };
 
 const ref = (kind: string, id: string | number): string => `${kind}:${id}`;
@@ -269,6 +336,11 @@ const STOP_REARM_MARK = "rearm-stop";
 export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   const log = deps.log ?? (() => {});
   const words = wordsOf(deps.name, deps.lang);
+  /** Why a write-target ask that waited past the day its Approve could post is closed as the same thread asks again (bug #114). */
+  const staleAskClosed =
+    deps.lang === "en"
+      ? "closed: it waited more than a day, and the same thread asked again in a newer message"
+      : "đã đóng: việc này chờ quá một ngày, và cùng thread đó đã hỏi lại ở một tin mới hơn";
   const staleMs = deps.staleJourneyMs ?? DEFAULT_STALE_JOURNEY_MS;
   const repingMs = deps.repingMs ?? DEFAULT_PROD_REPING_MS;
   let running = false;
@@ -288,7 +360,10 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   const rendered = new Map<string, string>();
 
   /** One digest message per day, edited in place; the first post waits out quiet hours. */
+  // The day's digest posted early as the home of a day-thread watch (`dayHome`); a refresh waits for it so the day gets one message.
+  let anchoring: Promise<string | undefined> | undefined;
   const refreshDigest = async (): Promise<void> => {
+    if (anchoring) await anchoring.catch(() => undefined);
     // Yesterday's too: a line held through the night is posted with its own day, not lost to the rollover.
     for (const day of [dayAt(deps.clock() - DAY_MS), today()]) {
       const lines = deps.repo.lines(day);
@@ -352,6 +427,11 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
   /** A pending blocker the coordinator fixed itself: closed, and the message that asked is settled so nobody presses it. */
   const closeAsked = async (b: CoordinatorBlocker, why: string): Promise<void> => {
     if (!deps.repo.close(b.id, deps.clock())) return;
+    await settleClosed(b, why);
+  };
+
+  /** The owner's DM of a row just closed loses its buttons and says why; one digest line. */
+  const settleClosed = async (b: CoordinatorBlocker, why: string): Promise<void> => {
     if (b.noticeChannel && b.noticeTs) {
       await deps.slack
         .settleInteractive(b.noticeChannel, b.noticeTs, words.closedAsked(b.id, b.kind, b.text, why), deps.name)
@@ -379,6 +459,22 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     return `held: ${why[route.why]}`;
   };
 
+  /** What a watch-fired turn whose extra post was put to the owner is told. It never posts it itself. */
+  const writeTargetReply = async (b: CoordinatorBlocker, route: BlockerRoute): Promise<string> => {
+    const tail = "Do not post it yourself and do not ask the owner in the thread: their Approve posts exactly that text there, their Reject is told in this thread.";
+    if (route.route === "raise" || route.route === "approve" || route.route === "self-fix") {
+      if (await raise(b)) return `put to the owner (blocker #${b.id}). ${tail}`;
+      return `the owner could not be reached just now; it is tried again soon (blocker #${b.id}). ${tail}`;
+    }
+    const why: Record<typeof route.why, string> = {
+      "already-raised": `the owner was already asked about exactly this (blocker #${b.id}).`,
+      decided: `the owner already decided it (${b.state}).`,
+      "not-due": `the owner was just asked (blocker #${b.id}).`,
+      "quiet-hours": `held for quiet hours; the owner is asked when they end (blocker #${b.id}).`,
+    };
+    return `held: ${why[route.why]} ${tail}`;
+  };
+
   const blockerOnce = async (input: BlockerInput): Promise<string> => {
     const key = cleanKey(input.key);
     const text = digestLine(input.text);
@@ -400,8 +496,15 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     if (input.subject && !prior && deps.repo.unblocksSince(now - DAY_MS) >= MAX_UNBLOCKS_PER_DAY) {
       return "The owner has been asked to unblock people the most times in a day, so this one was not sent. Tell the person to ask the owner directly.";
     }
-    const b = deps.repo.openBlocker({ key, kind: input.subject ? "unblock" : input.kind, prod: input.facts.prod, text, ...(input.subject ? { subject: input.subject } : {}) }, now);
+    if (input.writeTarget && !prior && deps.repo.openedSince("write-target", now - DAY_MS) >= MAX_WRITE_TARGET_ASKS_PER_DAY) {
+      return "refused: the owner has been asked about extra posts the most times in a day, so this one was not sent. Do not post it; say in this thread in one line that it waits for the owner.";
+    }
+    const b = deps.repo.openBlocker(
+      { key, kind: input.subject ? "unblock" : input.kind, prod: input.facts.prod, text, ...(input.subject ? { subject: input.subject } : {}), ...(input.writeTarget ? { writeTarget: input.writeTarget } : {}) },
+      now,
+    );
     if (input.subject) return unblockReply(b, route);
+    if (input.writeTarget) return writeTargetReply(b, route);
     if (route.route === "approve") {
       // Decided here, in code, from the facts and the sentence: never from anything a person wrote. It is handled on the spot
       // (the turn that asked is told below), so the next tick does not hand it over as one the owner approved.
@@ -424,6 +527,101 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       "quiet-hours": "held for quiet hours; it is put to the owner when they end. Leave it.",
     };
     return `held: ${why[route.why]}`;
+  };
+
+  const writeTarget = async (input: WriteTargetInput): Promise<string> => {
+    const grants = deps.extraGrants;
+    const { turnKey, grant, target, purpose } = input;
+    const text = input.text.trim();
+    // One ask per turn, taken in one synchronous step before any await: a parallel second ask loses here.
+    if (grants && !grants.reserve(turnKey)) return "refused: this turn already asked for its one extra place. Nothing changed.";
+    let settled = false;
+    try {
+      if (target.channel === input.channelId && (!target.threadTs || target.threadTs === input.threadTs)) {
+        return "that is where this turn already writes: post there as usual. Nothing was asked.";
+      }
+      if (!target.threadTs ? explicitTargets(grant.targets).some((t) => t.channel === target.channel && !t.threadTs) : coveredBy(grant.targets, { channel: target.channel, threadTs: target.threadTs })) {
+        return `watch #${grant.watchId} was already set to write there: post as usual. Nothing was asked.`;
+      }
+      const facts = deps.channelFacts ?? (async () => undefined);
+      const linked = linkedChannels(text);
+      const [targetInfo, source, linkedInfo] = await Promise.all([
+        facts(target.channel).catch(() => undefined),
+        facts(input.channelId).catch(() => undefined),
+        Promise.all(linked.slice(0, MAX_TEXT_LINKS).map(async (channel) => ({ channel, info: await facts(channel).catch(() => undefined) }))),
+      ]);
+      const where = describeExtraTarget(target);
+      // What the owner already said about this thread posting there (bug #114), read after the awaits and acted on in the same
+      // synchronous run, before anything is approved in code or asked: a Reject binds the code's own approval too.
+      const now = deps.clock();
+      const cols = [input.channelId, input.threadTs, target.channel, target.threadTs ?? ""] as const;
+      const latest = deps.repo.lastWriteTargetAsk(...cols);
+      const refusal = deps.repo.lastWriteTargetAsk(...cols, "rejected");
+      const earlier = priorExtraAsk(refusal, latest, now);
+      const leave = "Do not post it yourself and do not ask the owner in the thread.";
+      if (earlier !== "ask") settled = true;
+      if (earlier === "refused") {
+        return `refused: the owner already said no to posting into ${where} from this thread (blocker #${refusal?.id}). Do not post it, do not ask again and do not ask the owner in the thread; say in this thread in one line that the owner declined it.`;
+      }
+      if (earlier === "pending") {
+        return latest?.lastRaisedAt
+          ? `held: the owner was already asked about posting into ${where} from this thread (blocker #${latest.id}); they are not asked twice. ${leave}`
+          : `held: an ask about posting into ${where} from this thread already waits to be put to the owner (blocker #${latest?.id}); it is not asked twice. ${leave}`;
+      }
+      if (earlier === "approved") return `held: the owner approved a post into ${where} from this thread less than a day ago (blocker #${latest?.id}) and it was posted. Do not post again. ${leave}`;
+      // Asks from this thread into this place that waited past the point their Approve could post are closed (the DM loses its
+      // buttons): only the new one stays open to the owner.
+      const stale: CoordinatorBlocker[] = [];
+      for (let p = deps.repo.lastWriteTargetAsk(...cols, "pending"); p && !extraAskLive(p.createdAt, now) && deps.repo.close(p.id, now); p = deps.repo.lastWriteTargetAsk(...cols, "pending")) {
+        stale.push(p);
+      }
+      const closing = Promise.all(stale.map((p) => settleClosed(p, staleAskClosed)));
+      // Read after the awaits and marked in the same synchronous run below: one approval per watch ever, and per watch thread a day.
+      const threadRef = `${input.channelId}:${input.threadTs}`;
+      const threadAt = deps.repo.lastMark(WRITE_TARGET_THREAD_MARK, threadRef);
+      const watchUsed = deps.repo.lastMark(WRITE_TARGET_MARK, String(grant.watchId)) !== undefined || (threadAt !== undefined && deps.clock() - threadAt < DAY_MS);
+      const route = grants
+        ? routeExtraTarget({
+            purpose,
+            text,
+            target,
+            source,
+            targetInfo,
+            linked: linked.length > MAX_TEXT_LINKS ? [...linkedInfo, ...linked.slice(MAX_TEXT_LINKS).map((channel) => ({ channel, info: undefined }))] : linkedInfo,
+            watchUsed,
+          })
+        : ({ route: "owner", why: "I cannot hold an approval for this turn" } as const);
+      const what = purpose === "review" ? "a review request" : "a progress update";
+      if (route.route === "approve" && grants) {
+        deps.repo.mark(WRITE_TARGET_MARK, String(grant.watchId), deps.clock());
+        deps.repo.mark(WRITE_TARGET_THREAD_MARK, threadRef, deps.clock());
+        grants.grant(turnKey, { watchId: grant.watchId, target, text });
+        settled = true;
+        await closing;
+        await act(`watch #${grant.watchId}'s turn may post once into ${where}: ${what}, approved by me (public channel, not prod, ordinary post)`);
+        return `approved by me: post EXACTLY the text you gave, once, with \`chat.postMessage\` into ${where} (${target.threadTs ? `\`thread_ts\` ${target.threadTs}` : "top level, no \`thread_ts\`"}; \`channel\`, \`text\`${target.threadTs ? " and \`thread_ts\`" : ""} only, no blocks), within ${Math.round(EXTRA_GRANT_TTL_MS / 60_000)} minutes. Any other text, place, method or a second post is refused. The owner sees it in the digest.`;
+      }
+      const why = route.route === "owner" ? route.why : "";
+      settled = true;
+      // One row per watch thread and place: an older row under the key (a stale Reject, an Approve, a closed ask) is moved aside
+      // so this ask is a new row with a new id, since the owner's old DM buttons carry the old id and must never post this text.
+      const key = cleanKey(extraBlockerKey({ channelId: input.channelId, threadTs: input.threadTs }, target));
+      const holder = deps.repo.blockerByKey(key);
+      if (holder) deps.repo.retireBlockerKey(holder.id, key);
+      const asked = blocker({
+        key,
+        kind: "write-target",
+        text: `watch #${grant.watchId}'s turn asks to post ${what} once into ${where}. Not approved by me: ${why}.`,
+        // Never prod (that would re-ask forever) and never low-risk: the owner decides, once, and quiet hours hold it.
+        facts: { prod: false, incident: false, customerImpact: false, reversible: false, dataWrite: false, schemaChange: false, secretOrIam: false, beyondRole: false, ownerDecision: true },
+        writeTarget: { watchId: grant.watchId, targetChannel: target.channel, targetThread: target.threadTs ?? "", postText: text, channelId: input.channelId, threadTs: input.threadTs },
+      });
+      await closing;
+      return await asked;
+    } finally {
+      // Refused before anything was granted or asked: the turn may ask again (a typo in the place, say).
+      if (!settled) grants?.cancel(turnKey);
+    }
   };
 
   /**
@@ -650,7 +848,8 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
     const approved = deps.repo.approvedUnhandled();
     for (const b of approved) {
       // An approved unblock was acted on at the press, in the stuck person's thread (and marked handled): never go ahead "as the owner" on it here.
-      if (hasSubject(b)) continue;
+      // Nor a watch's extra post: the press posts exactly the stored text; a turn told to "go ahead as them" would post it again, with the owner's reach.
+      if (hasSubject(b) || b.kind === "write-target") continue;
       picture.approvedBlockers.push({ ref: `blocker #${b.id} (${b.kind})`, line: `${b.text} - the owner approved: go ahead as them` });
     }
 
@@ -727,6 +926,33 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
    * do not hold it: the owner is awake if they are writing. Its closing reply is posted here, in the thread the owner wrote in,
    * signed with the name; the turn itself posts nothing.
    */
+  const dayHome = async (channelId: string, threadTs: string): Promise<string | undefined> => {
+    if (!isDayThread(threadTs) || channelId !== (await ownerDm())) return undefined;
+    const day = today();
+    const where = deps.repo.digest(day);
+    if (where?.channel === channelId) return where.ts;
+    // One post however many watches ask at once: they all wait on the same one. Cleared once settled, and only if it is still
+    // this one, so a throw before its first await cannot leave a rejected promise behind for every later ask.
+    if (!anchoring) {
+      const run = (async () => {
+        const text = renderDigest(deps.name, day, [], deps.offsetMinutes(), deps.repo.pending().length, deps.lang);
+        const posted = await deps.slack.postDm(deps.ownerSlackId, text, deps.name);
+        if (!posted) return undefined;
+        deps.repo.setDigest(day, posted.channel, posted.ts);
+        deps.repo.addPost(posted.channel, posted.ts, "digest", deps.clock());
+        return posted.ts;
+      })();
+      anchoring = run;
+      void run.catch(() => undefined).finally(() => {
+        if (anchoring === run) anchoring = undefined;
+      });
+    }
+    return anchoring.catch((e: unknown) => {
+      log(`no home for a day-thread watch: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    });
+  };
+
   const chat = async (m: OwnerMessage): Promise<boolean> => {
     if (m.userId !== deps.ownerSlackId || !m.text.trim()) return false;
     let under: CoordinatorPostKind | "name" | "called" | undefined = deps.repo.postKind(m.channelId, m.threadTs);
@@ -805,11 +1031,13 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       }
     },
     blocker,
+    writeTarget,
     act,
     fixed,
     stopRearm: (dispatchId) => deps.repo.mark(STOP_REARM_MARK, dispatchId, deps.clock()),
     status,
     chat,
+    dayHome,
   };
 };
 

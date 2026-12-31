@@ -141,6 +141,34 @@ describe("revokeOnWorkerEnd (the watcher's onFired)", () => {
     expect(revokeOnWorkerEnd(tickets, "")(watch, "orca worker ctx_w1 finished: x")).toBe(0);
     expect(tickets.redeem(token, call).ok).toBe(true);
   });
+
+  test("several plain tickets on one dispatch: a later bind keeps the earlier ones, a wait for input keeps all, the end revokes all (bug #107)", () => {
+    const { t, tickets, token, id, mint } = setup();
+    expect(tickets.bind(id, "U0ADMIN0001", "ctx_w1")).toEqual({ ok: true });
+    t.now += 20 * 60_000;
+    const second = mint({ ...grant, repo: "o/other" });
+    const third = mint(grant);
+    expect(tickets.bind(second.id, "U0ADMIN0001", "ctx_w1")).toEqual({ ok: true });
+    expect(tickets.bind(third.id, "U0ADMIN0001", "ctx_w1")).toEqual({ ok: true });
+    expect(tickets.redeem(token, call).ok).toBe(true);
+    expect(tickets.redeem(second.token, { action: "pr-create", repo: "o/other" }).ok).toBe(true);
+    expect(tickets.redeem(third.token, call).ok).toBe(true);
+
+    // ask/reply: the watch fires `waiting` twice, the tickets live on
+    for (let i = 0; i < 2; i++) expect(revokeOnWorkerEnd(tickets, helper)(watch, "orca worker ctx_w1 waiting: input")).toBe(0);
+    expect(tickets.redeem(token, call).ok).toBe(true);
+    expect(tickets.redeem(third.token, call).ok).toBe(true);
+
+    expect(revokeOnWorkerEnd(tickets, helper)(watch, "orca worker ctx_w1 finished: outcome failed")).toBe(3);
+    for (const tk of [token, third.token]) expect(tickets.redeem(tk, call)).toMatchObject({ ok: false, reason: "revoked" });
+    expect(tickets.redeem(second.token, { action: "pr-create", repo: "o/other" })).toMatchObject({ ok: false, reason: "revoked" });
+  });
+
+  test("a stalled worker (stopped by the estimation watch) loses its tickets too", () => {
+    const { tickets, token } = live();
+    expect(revokeOnWorkerEnd(tickets, helper)(watch, "orca worker ctx_w1 stalled: stopped")).toBe(1);
+    expect(tickets.redeem(token, call)).toMatchObject({ ok: false, reason: "revoked" });
+  });
 });
 
 describe("persistence and ending", () => {
@@ -352,7 +380,7 @@ describe("renewal", () => {
 });
 
 describe("role tickets", () => {
-  const role = (r: "reviewer" | "verifier" | "flow-auditor") => ({ ...grant, actions: ["comment", `role:${r}`] as never, });
+  const role = (r: "reviewer" | "verifier") => ({ ...grant, actions: ["comment", `role:${r}`] as never, });
 
   test("a role ticket redeems for comment only, names its role, and nothing else on the repo", () => {
     const { rig, tickets } = setup();
@@ -384,7 +412,7 @@ describe("role tickets", () => {
     expect(tickets.bind(writer.id, "U0ADMIN0001", "ctx_r1")).toMatchObject({ ok: false, error: expect.stringContaining("holds a verdict role ticket") });
     // and the other way round: a role never joins a writer's dispatch
     expect(tickets.bind(writer.id, "U0ADMIN0001", "ctx_w9")).toEqual({ ok: true });
-    const c = rig.mint(role("flow-auditor"));
+    const c = rig.mint(role("verifier"));
     expect(tickets.bind(c.id, "U0ADMIN0001", "ctx_w9")).toMatchObject({ ok: false });
     // a role ticket on a dispatch of its own is fine, and the refused ones stay unusable
     expect(tickets.redeem(b.token, { action: "comment", repo: "o/r" })).toMatchObject({ ok: false, reason: "pending" });
