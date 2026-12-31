@@ -90,6 +90,11 @@ export type WatchGate = {
   stop: (spec: GateSpec, w: Watch, why: "deadline" | "errors") => Promise<void>;
 };
 
+/** How often the watcher looks again at a row the job engine owns: only to hand it back to the shell if the flag goes off. */
+export const OWNED_RECHECK_MS = 5 * 60_000;
+/** How long past its deadline an owned row may stay waiting before the watcher ends it itself (the engine is not ticking). */
+export const OWNED_BACKSTOP_MS = 15 * 60_000;
+
 export type WatcherDeps = {
   watches: WatchRepo;
   clock: Clock;
@@ -114,6 +119,11 @@ export type WatcherDeps = {
   }) => Promise<unknown>;
   /** Runs the rows that guard a PR's CI; without it such a row is settled failed. */
   gate?: WatchGate;
+  /**
+   * Rows something else looks at (the job engine, `JOB_ENGINE=on`, owns `watch worker`): their check is not run here, the
+   * engine hands what it saw to {@link Watcher.deliver}. The deadline and the setter's rights are still kept here. Absent: none.
+   */
+  owns?: (w: Watch) => boolean;
   /**
    * The thread's recent human messages, oldest first, so the hand-back can say
    * what language to answer in. Absent or failing: the turn is only told to
@@ -203,6 +213,18 @@ export type Watcher = {
    * watch had already ended. `output` is what the check would have printed.
    */
   fireNow: (w: Watch, output: string) => boolean;
+  /**
+   * What an exit-0 check printed, from whoever looked instead of the poll (the job engine): exactly the poll's own exit-0 path,
+   * so an estimate extension re-arms silently and an event settles through `claim` (one hand-back, however often it is
+   * delivered). `"fired"` when this call handed the thread its turn, `"extended"` when it re-armed an estimate, `"dropped"`
+   * when the row was no longer waiting, had already fired, or its setter may no longer run it.
+   */
+  deliver: (w: Watch, output: string) => Promise<"fired" | "extended" | "dropped">;
+  /**
+   * End a waiting row the job engine gave up on, with the poll's own words: `expired` at its deadline, `failed` after its looks
+   * kept failing (`reason`). Conditional on the row still waiting, so it never overwrites a claim; true when this call ended it.
+   */
+  giveUp: (w: Watch, state: "expired" | "failed", reason: string) => boolean;
 };
 
 /**
@@ -424,8 +446,14 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     };
   };
 
-  const finish = (w: Watch, state: WatchState, text: string, error?: string): void => {
-    deps.watches.settle(w.id, state, deps.clock(), error);
+  /** Settle and hand back; `onlyIfWaiting` settles only a row still waiting (false, and nothing said, when it had ended). */
+  const finish = (w: Watch, state: WatchState, text: string, error?: string, onlyIfWaiting = false): boolean => {
+    if (onlyIfWaiting) {
+      if (!deps.watches.settleWaiting(w.id, state, deps.clock(), error)) {
+        log(`watch ${w.id} had already ended; not settling it ${state}`);
+        return false;
+      }
+    } else deps.watches.settle(w.id, state, deps.clock(), error);
     // A critical watch that stops here (expired, the 30-day cap, a check that kept failing) is not re-armed - that would loop a
     // broken or never-ready watch - but it must not vanish: the hand-back turn and its thread line need the very network that may
     // be down, so the owner is owed one DM, sent by the next tick (held for quiet hours, retried until it goes). A re-armed copy owes it too:
@@ -433,6 +461,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     if (state !== "fired" && w.critical && deps.tellOwner) deps.watches.setAlert(w.id, heldAlert("gave-up", false));
     // A plain timer is the one watch `finish` settles as fired: its deadline IS the event, so its turn is guarded like any fired watch's.
     handBack(w, text, state === "fired" ? onTurnEnd(w) : undefined);
+    return true;
   };
 
   /**
@@ -470,6 +499,34 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       log(`watch ${w.id} (pr): could not arm its follow-up: ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
     }
+  };
+
+  /** The poll's exit-0 path, shared with {@link Watcher.deliver}: an estimate extension re-arms, anything else settles and hands back. */
+  const exitZero = async (w: Watch, output: string, now: number): Promise<"fired" | "extended" | "dropped"> => {
+    const waited = now - w.createdAt;
+    // An estimation watch that found its worker alive and moving is armed again with the new estimate, and says nothing:
+    // only a change of state (dead, respawned, done, gave up) is worth the thread's attention.
+    const next = extensionOf(output);
+    if (next) {
+      // The look after this one must find the watch alive: the deadline moves out with it, bounded by the 30-day cap.
+      deps.watches.setCheck(w.id, withEstimate(w.check, next), now + w.everyMs, renewedDeadlineAt(w.deadlineAt, next.dueAt, w.createdAt, MAX_DEADLINE_MS), now);
+      log(`watch ${w.id}: worker alive with progress, estimate renewed to ${Math.round(next.estimateMs / 60_000)}m`);
+      return "extended";
+    }
+    // Lost to an event that fired it first: that one handed the thread its turn, this sighting says nothing.
+    if (!settleFired(w, output)) return "dropped";
+    // A dead worker is said at once, in one line: its hand-back turn queues
+    // behind whatever the thread is doing and may be a long way off.
+    const death = workerDeath(output);
+    // The successor's watch inherits the job's respawn count from here, so the cap never rests on the model passing it.
+    const done = respawnsOf(output);
+    if (death && done !== undefined) deps.watches.noteRespawn(w.id, done + 1, now);
+    if (death && deps.say) {
+      await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
+    }
+    const followId = followPr(w, output, now);
+    handBack(w, readyMessage(w.note, waited, output, followId, w.critical), onTurnEnd(w), followId);
+    return "fired";
   };
 
   const one = async (row: Watch): Promise<void> => {
@@ -526,6 +583,19 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       return;
     }
 
+    // Owned by the job engine (JOB_ENGINE=on): it looks, delivers and judges the deadline after its own look, so here the
+    // row is only looked at again every OWNED_RECHECK_MS (taking no poll slot meanwhile, and picked up by the shell within
+    // that if the flag is turned off). A backstop past the deadline ends it in case the engine is not ticking; that settle
+    // is conditional, so it can never overwrite an engine claim.
+    if (deps.owns?.(w)) {
+      if (now >= w.deadlineAt + OWNED_BACKSTOP_MS) {
+        finish(w, "expired", hitMaxCap(w) ? capReachedMessage(w.id, w.note, waited) : gaveUpMessage(w.note, waited, expiryReason(w.check)), undefined, true);
+        return;
+      }
+      deps.watches.reschedule(w.id, Math.min(now + OWNED_RECHECK_MS, w.deadlineAt + OWNED_BACKSTOP_MS), now);
+      return;
+    }
+
     const startedAt = deps.clock();
     const res = await deps.check(currentCheck(w.check), CHECK_TIMEOUT_MS);
     log(describeCheck(w, res, deps.clock() - startedAt));
@@ -576,28 +646,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
     }
 
     if (res.code === 0) {
-      // An estimation watch that found its worker alive and moving is armed again with the new estimate, and says nothing:
-      // only a change of state (dead, respawned, done, gave up) is worth the thread's attention.
-      const next = extensionOf(res.output);
-      if (next) {
-        // The look after this one must find the watch alive: the deadline moves out with it, bounded by the 30-day cap.
-        deps.watches.setCheck(w.id, withEstimate(w.check, next), now + w.everyMs, renewedDeadlineAt(w.deadlineAt, next.dueAt, w.createdAt, MAX_DEADLINE_MS), now);
-        log(`watch ${w.id}: worker alive with progress, estimate renewed to ${Math.round(next.estimateMs / 60_000)}m`);
-        return;
-      }
-      // Lost to an event that fired it first: that one handed the thread its turn, this sighting says nothing.
-      if (!settleFired(w, res.output)) return;
-      // A dead worker is said at once, in one line: its hand-back turn queues
-      // behind whatever the thread is doing and may be a long way off.
-      const death = workerDeath(res.output);
-      // The successor's watch inherits the job's respawn count from here, so the cap never rests on the model passing it.
-      const done = respawnsOf(res.output);
-      if (death && done !== undefined) deps.watches.noteRespawn(w.id, done + 1, now);
-      if (death && deps.say) {
-        await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
-      }
-      const followId = followPr(w, res.output, now);
-      handBack(w, readyMessage(w.note, waited, res.output, followId, w.critical), onTurnEnd(w), followId);
+      await exitZero(w, res.output, now);
       return;
     }
 
@@ -623,6 +672,26 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       if (!settleFired(w, output)) return false;
       handBack(w, readyMessage(w.note, deps.clock() - w.createdAt, output), onTurnEnd(w));
       return true;
+    },
+    giveUp: (row, state, reason) => {
+      const live = deps.watches.get(row.id);
+      if (live?.state !== "waiting") return false;
+      const waited = deps.clock() - live.createdAt;
+      const text =
+        state === "expired"
+          ? hitMaxCap(live)
+            ? capReachedMessage(live.id, live.note, waited)
+            : gaveUpMessage(live.note, waited, expiryReason(live.check))
+          : gaveUpMessage(live.note, waited, `the check kept failing to run (${reason})`);
+      return finish(live, state, text, state === "failed" ? reason : undefined, true);
+    },
+    deliver: async (row, output) => {
+      const live = deps.watches.get(row.id);
+      if (live?.state !== "waiting") return "dropped";
+      if (deps.mayRun && !deps.mayRun(live.slackUserId)) return "dropped";
+      const w = await homed(live);
+      if (deps.watches.get(w.id)?.state !== "waiting") return "dropped";
+      return exitZero(w, output, deps.clock());
     },
     tick: async () => {
       if (running) return;

@@ -181,6 +181,13 @@ export type WatchRepo = {
    * that thread starts after it.
    */
   claim: (id: number, at: number, seenTs?: string) => boolean;
+  /** {@link WatchRepo.settle}, but only a row still waiting: false when something else ended it first (the job engine's give-up). */
+  settleWaiting: (id: number, state: WatchState, at: number, error?: string) => boolean;
+  /**
+   * Swap a waiting row's check only if it is still `from` (a compare-and-set): the job engine following a hand-on must not
+   * overwrite an arm folded into the row while it looked. The next look is due at once.
+   */
+  swapCheck: (id: number, from: string, to: string, at: number) => boolean;
 };
 
 export const createWatchRepo = (db: DbClient): WatchRepo => {
@@ -224,6 +231,12 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
   );
   const cancelStmt = db.query(
     "UPDATE watches SET state = 'cancelled', updated_at = $at WHERE id = $id AND state = 'waiting'",
+  );
+  const settleWaitingStmt = db.query(
+    "UPDATE watches SET state = $state, updated_at = $at, last_error = COALESCE($error, last_error) WHERE id = $id AND state = 'waiting'",
+  );
+  const swapCheckStmt = db.query(
+    "UPDATE watches SET check_cmd = $to, next_at = $at, errors = 0, timeouts = 0, updated_at = $at WHERE id = $id AND state = 'waiting' AND check_cmd = $from",
   );
   const cancelThreadStmt = db.query(
     "UPDATE watches SET state = 'cancelled', updated_at = $at WHERE channel_id = $channelId AND thread_ts = $threadTs AND state = 'waiting'",
@@ -359,6 +372,9 @@ export const createWatchRepo = (db: DbClient): WatchRepo => {
     settle: (id, state, at, error) =>
       void settleStmt.run({ $id: id, $state: state, $at: at, $error: error?.slice(0, 300) ?? null }),
     cancel: (id, at) => cancelStmt.run({ $id: id, $at: at }).changes > 0,
+    settleWaiting: (id, state, at, error) =>
+      settleWaitingStmt.run({ $id: id, $state: state, $at: at, $error: error?.slice(0, 300) ?? null }).changes > 0,
+    swapCheck: (id, from, to, at) => swapCheckStmt.run({ $id: id, $from: from, $to: to, $at: at }).changes > 0,
     cancelThread: (channelId, threadTs, at) =>
       Number(cancelThreadStmt.run({ $channelId: channelId, $threadTs: threadTs, $at: at }).changes),
   };

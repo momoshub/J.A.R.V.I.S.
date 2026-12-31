@@ -23,6 +23,7 @@ import type { RunRegistry } from "./runRegistry.ts";
 import type { createCoordinator } from "./coordinator.ts";
 import type { createCommandTickets } from "./commandTickets.ts";
 import type { createWatcher } from "./watcher.ts";
+import type { createJobEngine } from "./jobEngine.ts";
 import type { createLoopRunner } from "./loops.ts";
 import type { createReminderSender } from "./reminders.ts";
 import type { createInnerChild } from "./innerChild.ts";
@@ -67,6 +68,8 @@ export type TimersDeps = {
   stuckWorkProbe: ReturnType<typeof createStuckWorkProbe>;
   coordinator: ReturnType<typeof createCoordinator>;
   watcher: ReturnType<typeof createWatcher>;
+  /** The durable job engine (`JOB_ENGINE=on`); undefined when off. */
+  jobEngine?: ReturnType<typeof createJobEngine> | undefined;
   loopRunner: ReturnType<typeof createLoopRunner>;
   reminderSender: ReturnType<typeof createReminderSender>;
   orcaBridge: ReturnType<typeof createOrcaQuestionBridge> | undefined;
@@ -111,6 +114,7 @@ export const startTimers = ({
   stuckWorkProbe,
   coordinator,
   watcher,
+  jobEngine,
   loopRunner,
   reminderSender,
   orcaBridge,
@@ -135,6 +139,7 @@ export const startTimers = ({
     // requests stay on their rows, and the next process carries on with them.
     if (isDraining()) return;
     void watcher.tick().catch(tickFailed("watch"));
+    void jobEngine?.tick().catch(tickFailed("jobs"));
     void loopRunner.tick().catch(tickFailed("loop"));
     void innerChild.tick().catch(tickFailed("inner-child"));
     void learningHarvest.tick().catch(tickFailed("harvest"));

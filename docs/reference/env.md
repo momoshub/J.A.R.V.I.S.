@@ -50,6 +50,7 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `RESTART_TURN_BUDGET_MS` | `120000` | While a restart waits, new messages still run, but each turn on this budget (ms). |
 | `CONTEXT_WARN_TOKENS` | `250000` | Prompt tokens per API call past which a thread's reply suggests a fresh thread or a compaction (every call re-reads the whole session context). 0 = never. |
 | `OWNER_INTERRUPT` | `"on"` | on: the owner's message into a thread where the owner's turn is running stops that turn and resumes it with the message. off: the message queues behind it. |
+| `JOB_ENGINE` | `"off"` | The durable job engine (issue #261, step 1). off (the default): `watch worker` rows are polled by their shell check, exactly as before. on: the engine adopts them, looks at each worker once per dispatch in-process, follows a hand-on to a... |
 | `TURN_ROUTING` | `"off"` | Turn routing by kind (domain/turnRouting.ts). off (the default): every turn resumes its thread's session on the role's model, as before, and the other TURN_* keys are read but change nothing. on: the kinds in TURN_ROUTES run on their mod... |
 | `TURN_ROUTES` | `"watch=sonnet:fresh,background=sonnet:fresh"` | kind=model:context[:recent], comma separated. |
 | `TURN_FRESH_RECENT` | `6` | Thread messages a fresh turn sees (the hand-back included). |

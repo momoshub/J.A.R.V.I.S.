@@ -8,6 +8,9 @@ import type { LoopGrant } from "../domain/writeTargets.ts";
 import { createOrcaCli, orcaTurnEnv } from "../infrastructure/system/orcaTerminal.ts";
 import { createOrcaQuestionRepo } from "../infrastructure/db/orcaQuestionRepo.ts";
 import { createWatcher } from "./watcher.ts";
+import { createJobEngine } from "./jobEngine.ts";
+import { createJobRepo } from "../infrastructure/db/jobRepo.ts";
+import { lookAtWorker, realWorkerLookDeps } from "../infrastructure/system/orcaWorkerLook.ts";
 import { createStallGuard } from "./stallGuard.ts";
 import { OPEN_STATUSES } from "../domain/journey.ts";
 import { rearmWatch } from "./coordinator.ts";
@@ -105,10 +108,24 @@ export const createWatchWiring = ({
   tickFailed,
   late,
 }: WatchWiringDeps) => {
+  // The durable job engine (JOB_ENGINE=on, issue #261 step 1): it owns the `watch worker` rows it adopted, and the watcher
+  // leaves their checks alone. Off: no engine, no `owns`, and nothing reads or writes the jobs tables.
+  const jobs = config.jobEngine ? createJobRepo(db) : undefined;
+  // What the watcher does when a worker watch fires: keep its usage, revoke its tickets, release its claims.
+  const onWorkerEnd = (w: { readonly check: string }, output: string): void => {
+    keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);
+    // A worker that finished or died keeps no GitHub App ticket.
+    const n = revokeOnWorkerEnd(workerTickets, orcaWorkerWait[1] ?? "")(w, output);
+    if (n > 0) console.error(`[worker-ticket] revoked ${n} on worker end`);
+    // ... and holds no job claim either.
+    const freed = releaseClaimsOnWorkerEnd(writerClaims, orcaWorkerWait[1] ?? "")(w, output);
+    if (freed > 0) console.error(`[claim] released ${freed} on worker end`);
+  };
   // The thing that actually waits. It polls outside every turn and session, so
   // a thread waiting on a build is not a thread that has stopped working - and
   // a turn that said it would carry on afterwards now does.
   const watcher = createWatcher({
+    ...(jobs ? { owns: (w: { readonly id: number }) => jobs.owns(w.id) } : {}),
     watches,
     clock,
     check: watchCheck,
@@ -146,17 +163,22 @@ export const createWatchWiring = ({
       log: (msg) => console.error(`[watch] ${msg}`),
     }),
     // A `watch worker` that fired printed the worker's usage; keep it.
-    onFired: (w, output) => {
-      keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);
-      // A worker that finished or died keeps no GitHub App ticket.
-      const n = revokeOnWorkerEnd(workerTickets, orcaWorkerWait[1] ?? "")(w, output);
-      if (n > 0) console.error(`[worker-ticket] revoked ${n} on worker end`);
-      // ... and holds no job claim either.
-      const freed = releaseClaimsOnWorkerEnd(writerClaims, orcaWorkerWait[1] ?? "")(w, output);
-      if (freed > 0) console.error(`[claim] released ${freed} on worker end`);
-    },
+    onFired: onWorkerEnd,
     onError: onDbError,
   });
+  const orcaBin = process.env.ORCA_BIN || "orca";
+  const jobEngine = jobs
+    ? createJobEngine({
+        jobs,
+        watches,
+        watcher,
+        lookDeps: (id) => realWorkerLookDeps(id, orcaBin),
+        look: (id, args, lookDeps, shown) => lookAtWorker(id, args, lookDeps, shown),
+        onEarlierEnd: onWorkerEnd,
+        clock,
+        log: (msg) => console.error(`[jobs] ${msg}`),
+      })
+    : undefined;
   const bootRecover = setTimeout(() => {
     void backgroundWatch
       .recover()
@@ -238,5 +260,5 @@ export const createWatchWiring = ({
     log: (msg) => console.error(`[loop] ${msg}`),
     onError: onDbError,
   });
-  return { watcher, orcaQuestionRepo, orcaBridge, reminderSender, loopRunner };
+  return { watcher, jobEngine, orcaQuestionRepo, orcaBridge, reminderSender, loopRunner };
 };
