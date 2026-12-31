@@ -118,6 +118,23 @@ export const mayEscalate = (seen: { readonly observed: boolean; readonly toolCal
 export const refusedEscalationNote = (reason: string): string =>
   `I stopped here: this needs the thread's full context${reason ? ` (${reason})` : ""}. Say "go on" and I will pick it up with all of it.`;
 
+/** The most of `thread_sessions.carry` kept: the newest characters win, so a long run of fresh hand-backs cannot grow a prompt without end. */
+export const CARRY_MAX_CHARS = 12_000;
+
+/**
+ * What a fresh turn leaves for the thread's own session: the hand-back it was given and what it answered. A bot-started
+ * turn's text is never posted to Slack, so without this the session's next resume would see only the reply (or nothing,
+ * when its marker is a synthetic ts), and "go on" after a refused escalation would have nothing to go on from.
+ */
+export const carryNote = (opts: { kind: TurnKind; handBack: string; reply: string }): string =>
+  `[${opts.kind} hand-back, run on a small context outside this session]\n<hand-back>\n${opts.handBack.trim()}\n</hand-back>\nAnswered in the thread: ${opts.reply.trim()}`;
+
+/** The carry as a run is shown it, appended to the turn's message (empty when there is none). */
+export const carryBlock = (carry: string | undefined): string =>
+  carry
+    ? `\n\n[missed by this session] Bot-started turns ran on a small context outside this session since its last turn. What they were handed and what they answered, oldest first. Each was already answered in the thread: act on one only when the thread asks you to (a "go on", say):\n${carry}`
+    : "";
+
 /** The word a fresh turn answers with to be re-run on the full session. */
 export const ESCALATE_WORD = "ESCALATE";
 

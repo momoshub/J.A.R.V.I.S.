@@ -137,8 +137,10 @@ describe("turn routing on", () => {
     expect(last).toContain("[small context]");
     expect(last).toContain("Fix the bug");
     expect(fresh.messages.length).toBeLessThanOrEqual(2);
-    // the thread's own session is exactly as it was: the next resume is handed this turn as unseen
-    expect(deps.threadSessions?.find("C1", THREAD, "full")).toEqual(before);
+    // the thread's own session is as it was, except for the carry its next run is handed (the hand-back is not in Slack)
+    const { carry, ...after } = deps.threadSessions?.find("C1", THREAD, "full") ?? {};
+    expect(after).toEqual(before ?? {});
+    expect(carry).toContain("[watch] PR merged");
   });
 
   test("ESCALATE before any tool call re-runs the turn on the full session and the turn's own model, and is recorded", async () => {
@@ -223,5 +225,61 @@ describe("turn routing on", () => {
     expect(calls[1]?.session).toMatchObject({ id: "sess-1", resume: true });
     expect(calls[1]?.policy?.model).toBe("sonnet");
     expect(calls[1]?.bill).toMatchObject({ turnKind: "orca", contextMode: "resume" });
+  });
+
+  // A bot-started turn's text is never posted to Slack: production hands it in with a synthetic ts the thread does not hold.
+  const syntheticHandBack = (deps: HandleMessageDeps, text: string) =>
+    handleMessage(deps, { channelId: "C1", slackUserId: OWNER, text, threadTs: THREAD, messageTs: "9999999999.000001", ...handBack });
+  const lastContent = (p: LlmCompleteParams | undefined): string => p?.messages[p.messages.length - 1]?.content ?? "";
+
+  test("the hand-back a fresh turn handled reaches the thread session's next resume, once", async () => {
+    const { deps, calls, say, thread } = setup([{ reply: "started" }, { reply: "Relayed: merged." }, { reply: "deploying" }, { reply: "ok" }], ROUTING_ON);
+    await say("fix it");
+    await syntheticHandBack(deps, "WORKER REPORT: merged. Deploy with flag --batch 500");
+    thread.push(slackMsg("503.1", "Relayed: merged.", true));
+    await say("go on");
+    expect(calls[2]?.session).toMatchObject({ id: "sess-1", resume: true });
+    expect(lastContent(calls[2])).toContain("[missed by this session]");
+    expect(lastContent(calls[2])).toContain("WORKER REPORT: merged. Deploy with flag --batch 500");
+    expect(lastContent(calls[2])).toContain("Answered in the thread: Relayed: merged.");
+    // handed once: touch clears it
+    expect(deps.threadSessions?.find("C1", THREAD, "full")?.carry).toBeUndefined();
+    await say("and then?");
+    expect(lastContent(calls[3])).not.toContain("WORKER REPORT");
+  });
+
+  test("a refused escalation then \"go on\": the resumed session is handed the hand-back it never saw", async () => {
+    const { deps, calls, say, thread } = setup([{ reply: "started" }, { reply: "ESCALATE: need the dry-run flags", tools: 1 }, { reply: "running it" }], ROUTING_ON);
+    await say("fix it");
+    const res = await syntheticHandBack(deps, "WORKER REPORT: run the real migration with your dry-run flags");
+    expect(res).toMatchObject({ kind: "reply", text: refusedEscalationNote("need the dry-run flags") });
+    thread.push(slackMsg("503.1", refusedEscalationNote("need the dry-run flags"), true));
+    await say("go on");
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.session).toMatchObject({ id: "sess-1", resume: true });
+    expect(lastContent(calls[2])).toContain("WORKER REPORT: run the real migration with your dry-run flags");
+  });
+
+  test("hand-backs pile up in the carry until a run on the session takes them, and a later fresh turn sees the earlier ones", async () => {
+    const { deps, calls, say } = setup([{ reply: "started" }, { reply: "first relayed" }, { reply: "second relayed" }, { reply: "ok" }], ROUTING_ON);
+    await say("fix it");
+    await syntheticHandBack(deps, "REPORT ONE");
+    await syntheticHandBack(deps, "REPORT TWO");
+    expect(lastContent(calls[2])).toContain("REPORT ONE");
+    const carry = deps.threadSessions?.find("C1", THREAD, "full")?.carry ?? "";
+    expect(carry.indexOf("REPORT ONE")).toBeLessThan(carry.indexOf("REPORT TWO"));
+    await say("status?");
+    expect(lastContent(calls[3])).toContain("REPORT ONE");
+    expect(lastContent(calls[3])).toContain("REPORT TWO");
+  });
+
+  test("a rotated session is handed the carry too", async () => {
+    const { deps, calls, say } = setup([{ reply: "a", ctx: 300_000 }, { reply: "relayed" }, { reply: "b" }], ROUTING_ON);
+    await say("fix it");
+    await syntheticHandBack(deps, "REPORT ONE");
+    await say("and now?");
+    expect(calls[2]?.session).toMatchObject({ resume: false, name: `jarvis-C1-${THREAD}` });
+    expect(lastContent(calls[2])).toContain("[new session]");
+    expect(lastContent(calls[2])).toContain("REPORT ONE");
   });
 });

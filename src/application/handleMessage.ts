@@ -88,6 +88,9 @@ import { targetsNamedIn, type WatchGrant } from "../domain/writeTargets.ts";
 import { contextNotice, contextTokens, overContextLimit, turnCostNote } from "../domain/contextSize.ts";
 import { OPEN_STATUSES } from "../domain/journey.ts";
 import {
+  CARRY_MAX_CHARS,
+  carryBlock,
+  carryNote,
   escalationRequest,
   freshContextBlock,
   mayEscalate,
@@ -909,7 +912,7 @@ const runTurn = async (
   if (route.context === "fresh" && inbound.threadTs) {
     const seen = { observed: false, toolCalls: 0 };
     const recent = route.recent ?? routing.freshRecent;
-    const state = freshContextBlock({ journeys: threadJourneys(), mode: "fresh", shown: Math.min(recent, history.length), prefix });
+    const state = `${freshContextBlock({ journeys: threadJourneys(), mode: "fresh", shown: Math.min(recent, history.length), prefix })}${carryBlock(found?.carry)}`;
     const answer = await deps.llm.complete({
       ...base,
       policy: routedPolicy,
@@ -940,6 +943,10 @@ const runTurn = async (
       console.log(`[route] ${turnKind} turn in ${inbound.channelId}/${inbound.threadTs} asked to escalate after ${seen.toolCalls} tool call(s)${seen.observed ? "" : " (unobserved)"}: not re-run`);
       freshReply = refusedEscalationNote(ask);
     }
+    // The hand-back's text is not in Slack: leave it, and what was answered, for the thread session's next run (`carryNote`).
+    if (freshReply !== undefined && key && found) {
+      sessions?.addCarry(key.channelId, key.threadTs, tier, carryNote({ kind: turnKind, handBack: text, reply: freshReply }), CARRY_MAX_CHARS);
+    }
   }
   const mode: ContextMode = bound ? "resume" : rotated ? "rotated" : "cold";
   // The run on the thread's own session: an escalation runs on the turn's own model, a resume route on its routed one.
@@ -948,7 +955,10 @@ const runTurn = async (
     policy: escalated ? policy : routedPolicy,
     bill: { ...base.bill, turnKind, contextMode: mode, ...(escalated ? { escalated: true as const } : {}) },
   };
-  const rotatedState = rotated ? freshContextBlock({ journeys: threadJourneys(), mode: "rotated", shown: Math.min(window, history.length), prefix }) : undefined;
+  // What the session missed while fresh turns ran outside it rides on every run on it (resume, cold, rotated); `touch` clears it.
+  const sessionState =
+    [rotated ? freshContextBlock({ journeys: threadJourneys(), mode: "rotated", shown: Math.min(window, history.length), prefix }) : "", carryBlock(found?.carry)].join("") ||
+    undefined;
   let raw: string;
   if (freshReply !== undefined) {
     raw = freshReply;
@@ -964,7 +974,7 @@ const runTurn = async (
       if (bound && !carriesText(turns)) turns = await ownText();
       raw = await run({
         ...onSession,
-        messages: await decorated(turns, !bound, rotatedState),
+        messages: await decorated(turns, !bound, sessionState),
         ...(key ? { session: { id: sessionId, resume: resumed, name } } : {}),
       });
     } catch (err) {
@@ -972,7 +982,7 @@ const runTurn = async (
       const plain = bound && isEmptyResume(err) ? await ownText() : [];
       if (bound && plain.length > 0) {
         console.log(`[session] ${sessionId} refused a bare resume, resuming it with the turn's text: ${err instanceof Error ? err.message : String(err)}`);
-        raw = await run({ ...onSession, messages: await decorated(plain, false), session: { id: sessionId, resume: true, name } });
+        raw = await run({ ...onSession, messages: await decorated(plain, false, sessionState), session: { id: sessionId, resume: true, name } });
       } else {
         // The CLI prunes its own history and a database outlives the machine it was
         // written on, so a session that will not resume is expected, not an error to
@@ -984,7 +994,7 @@ const runTurn = async (
         raw = await run({
           ...onSession,
           bill: { ...onSession.bill, contextMode: "cold" },
-          messages: withTurnContext(withBriefs(await named(cold()), true)),
+          messages: await decorated(cold(), true, sessionState),
           session: { id: sessionId, resume: false, name },
         });
       }

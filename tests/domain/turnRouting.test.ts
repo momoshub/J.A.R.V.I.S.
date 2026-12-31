@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  carryBlock,
+  carryNote,
   DEFAULT_TURN_ROUTES,
   escalationRequest,
   freshContextBlock,
@@ -125,5 +127,16 @@ describe("freshContextBlock", () => {
     expect(block).toContain("[new session]");
     expect(block).toContain("No open journey");
     expect(block).not.toContain("ESCALATE");
+  });
+});
+
+describe("carry", () => {
+  test("a note holds the hand-back and the answer; the block is empty without one", () => {
+    const note = carryNote({ kind: "watch", handBack: "  REPORT: merged  ", reply: "Relayed. " });
+    expect(note).toBe("[watch hand-back, run on a small context outside this session]\n<hand-back>\nREPORT: merged\n</hand-back>\nAnswered in the thread: Relayed.");
+    expect(carryBlock(undefined)).toBe("");
+    expect(carryBlock("")).toBe("");
+    expect(carryBlock(note)).toContain("[missed by this session]");
+    expect(carryBlock(note)).toEndWith(note);
   });
 });
