@@ -51,6 +51,8 @@ import type { SkillDraftApprovalDeps } from "./learningHarvest.ts";
 import type { LoopRepo } from "../infrastructure/db/loopRepo.ts";
 import type { WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import { cancelWatchesOnWorkerStop } from "./watcher.ts";
+import type { TurnActsRecorder } from "./turnActs.ts";
+import type { TurnActs } from "../domain/stallGuard.ts";
 import type { FollowRepo } from "../infrastructure/db/followRepo.ts";
 import type { MuteRepo } from "../infrastructure/db/muteRepo.ts";
 import type { AccessRequestRepo } from "../infrastructure/db/accessRequestRepo.ts";
@@ -133,6 +135,8 @@ export type HandleMessageDeps = {
   reminders?: ReminderRepo;
   /** The bot's own record of its work, for the `journey` command. */
   journeys?: JourneyRepo;
+  /** What each turn did that picks its thread back up (a worker started, a `jv:` question), for the stall guard. */
+  turnActs?: TurnActsRecorder;
   /** The coordinator, the owner's housekeeping coordinator, for the internal `coordinator` command. */
   coordinator?: Coordinator;
   coordinatorName?: string;
@@ -423,8 +427,9 @@ export type HandleResult =
    * line in its footer as a live one. `trigger` is what started the turn when
    * it was an internal message (watch, loop, nudge, ...), for the footer.
    * `turn` is the turn's run ticket, the key of what it posted itself.
+   * `acts` is what the turn did that picks its thread back up (a worker started, a `jv:` question), for the stall guard.
    */
-  | { kind: "reply"; text: string; by?: string; usage?: LlmUsage; trigger?: InternalKind; turn?: string; contextNotice?: string }
+  | { kind: "reply"; text: string; by?: string; usage?: LlmUsage; trigger?: InternalKind; turn?: string; contextNotice?: string; acts?: TurnActs }
   | { kind: "denied"; text: string }
   /** `cut`: a restart cut it at its budget, so the next process runs the message again (not a message nobody answers). */
   | { kind: "ignored"; cut?: true };
@@ -465,6 +470,15 @@ const relayToLinkedThreads = (deps: HandleMessageDeps, inbound: InboundMessage, 
   } catch (e) {
     console.error(`[relay] could not relay a message to its linked threads: ${e instanceof Error ? e.message : String(e)}`);
   }
+};
+
+/** The turn's shell observer: a `worker-stop` cancels that worker's watches first, a `worker-start` is noted for the stall guard. */
+const onTurnCommand = (deps: HandleMessageDeps, runTicket: string | undefined): ((command: string) => void) => {
+  const cancel = deps.watches ? cancelWatchesOnWorkerStop(deps.watches, deps.clock, (m) => console.log(`[watch] ${m}`)) : undefined;
+  return (command) => {
+    cancel?.(command);
+    deps.turnActs?.noteCommand(runTicket, command);
+  };
 };
 
 /**
@@ -788,7 +802,8 @@ const runTurn = async (
     },
     // A worker this turn stops on purpose is not a death: its watches end
     // before the shell runs the stop - in every turn, a sinkless hand-back too.
-    ...(deps.watches ? { onBashCommand: cancelWatchesOnWorkerStop(deps.watches, deps.clock, (m) => console.log(`[watch] ${m}`)) } : {}),
+    // A worker it starts is noted for the stall guard (`turnActs`).
+    ...(deps.watches || deps.turnActs ? { onBashCommand: onTurnCommand(deps, runTicket) } : {}),
     // Background work this turn leaves running dies with the CLI; the thread is
     // told when it does, by whoever keeps the list.
     ...(bgWatch && bgThread
@@ -889,7 +904,9 @@ const runTurn = async (
       notice = contextNotice(usage, limit);
     }
   }
-  return { kind: "reply", text: safeReply, ...(notice ? { contextNotice: notice } : {}), ...(usage ? { usage } : {}), ...(inbound.trigger ? { trigger: inbound.trigger } : {}), ...(runTicket ? { turn: runTicket } : {}) };
+  // Read only by a hand-back's stall guard; taken here so the record never outlives the turn.
+  const acts = runTicket && deps.turnActs ? deps.turnActs.take(runTicket) : undefined;
+  return { kind: "reply", text: safeReply, ...(notice ? { contextNotice: notice } : {}), ...(usage ? { usage } : {}), ...(inbound.trigger ? { trigger: inbound.trigger } : {}), ...(runTicket ? { turn: runTicket } : {}), ...(acts ? { acts } : {}) };
 };
 
 /**

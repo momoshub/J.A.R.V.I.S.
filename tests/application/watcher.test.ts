@@ -8,6 +8,7 @@ import {
   describeCheck,
   OWNER_DM_TIMEOUT_MS,
   type CheckResult,
+  type TurnEnd,
   type Watcher,
 } from "../../src/application/watcher.ts";
 import { MAX_CONSECUTIVE_ERRORS, MAX_DEADLINE_MS } from "../../src/domain/watch.ts";
@@ -1364,6 +1365,49 @@ describe("describeCheck: one debuggable line per check", () => {
       for (let i = 0; i < MAX_CONSECUTIVE_ERRORS; i++) await lap(w);
       expect(watches.get(1)?.state).toBe("failed");
       expect(owner).toHaveLength(0);
+    });
+  });
+
+  describe("stall guard", () => {
+    const PR_CHECK = "gh pr view 'https://github.com/acme/app/pull/12' --json state -q .state | grep -qx MERGED";
+
+    /** Fires the due watch once with `stall` wired; answers what the guard was called with. */
+    const fire = async (answer: unknown) => {
+      const calls: { id: number; end: TurnEnd }[] = [];
+      const reportCut: (boolean | undefined)[] = [];
+      const w = createWatcher({
+        watches,
+        clock: () => now,
+        check: async () => ({ code: 0, output: "MERGED" }),
+        runTurn: async (r) => (reportCut.push(r.reportCut), answer as undefined),
+        say: async () => {},
+        stall: (row, end) => void calls.push({ id: row.id, end }),
+      });
+      now += EVERY;
+      await w.tick();
+      await new Promise((r) => setTimeout(r, 20));
+      return { calls, reportCut };
+    };
+
+    test("a guarded hand-back asks for the turn's end and hands it to the guard", async () => {
+      add({ check: PR_CHECK });
+      const { calls, reportCut } = await fire({ text: "", ran: true, acts: { workerStarted: false, buttons: true } });
+      expect(reportCut).toEqual([true]);
+      expect(calls).toEqual([{ id: 1, end: { ran: true, acts: { workerStarted: false, buttons: true } } }]);
+    });
+
+    test("a cut or ignored turn reaches the guard as such", async () => {
+      add({ check: PR_CHECK });
+      expect((await fire({ text: "", cut: true })).calls[0]?.end).toEqual({ cut: true });
+      add({ check: PR_CHECK });
+      expect((await fire({ text: "", ran: false })).calls[0]?.end).toEqual({ ran: false });
+    });
+
+    test("an unguarded watch (a hand-written check) never calls the guard", async () => {
+      add();
+      const { calls, reportCut } = await fire({ text: "", ran: true });
+      expect(calls).toHaveLength(0);
+      expect(reportCut).toEqual([undefined]);
     });
   });
 });

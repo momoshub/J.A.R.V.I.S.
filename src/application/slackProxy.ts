@@ -21,6 +21,7 @@ import { fixGroupMentionsInCall } from "../domain/slackFormat.ts";
 import { RELAY_TTL_MS, postedNote, uploadedNote } from "../domain/threadBrief.ts";
 import type { ThreadBriefRepo } from "../infrastructure/db/threadBriefRepo.ts";
 import type { SelfPosts } from "./selfPosts.ts";
+import type { TurnActsRecorder } from "./turnActs.ts";
 import type { ExtraWriteGrants } from "./extraWriteGrants.ts";
 import type { SlackTickets, SlackTicketRefusal } from "./slackTickets.ts";
 
@@ -44,6 +45,8 @@ export type SlackProxyDeps = {
   extraGrants?: ExtraWriteGrants;
   /** Where a turn's successful posts into its own thread are noted, so the turn's closing reply can be dropped. */
   selfPosts?: SelfPosts;
+  /** Where a turn's `jv:` question posted into its own thread is noted, for the stall guard (`application/turnActs.ts`). */
+  turnActs?: TurnActsRecorder;
   /** The methods the owner added beyond the built-in lists (`slack-methods`), read per call so a change applies at once. */
   extraMethods?: () => ExtraSlackMethods;
   /**
@@ -329,6 +332,8 @@ export const createSlackProxy = (deps: SlackProxyDeps): SlackProxy => {
         // noted per turn, only what Slack accepted, and only into the turn's own thread (an owner's post in another channel is not)
         if (res.ok && checked.method === "files.completeUploadExternal" && resolved.ctx.turn) deps.selfPosts?.noteUpload(resolved.ctx.turn);
         if (res.ok && checked.method.startsWith("chat.") && resolved.ctx.turn && !checked.ownMessageIn && !checked.crossChannel) {
+          // only a question in the turn's own thread: its press comes back here
+          if (!notPosted(text) && !!resolved.ctx.threadTs && sendParams.thread_ts === resolved.ctx.threadTs) deps.turnActs?.notePost(resolved.ctx.turn, sendParams);
           const landed = deps.selfPosts?.record(resolved.ctx.turn, resolved.ctx.threadTs, { method: checked.method, params: sendParams, answer: text });
           if (landed) return { status: res.status, body: withSelfPostNote(text) };
         }

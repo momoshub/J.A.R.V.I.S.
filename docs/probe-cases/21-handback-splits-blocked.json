@@ -1,0 +1,9 @@
+{
+  "id": "handback-splits-blocked",
+  "message": "[In the owner's thread, journey open: ship the export feature. The assistant can start Orca workers and set watches.]\n\nThe thing you were waiting for is ready (after 41m). Carry on with exactly this, and do not start it over:\nworker for the export API finished - read its report and carry on with the journey\n\nWhat the check last printed:\nworker finished. Report: export API merged (PR 214). Next steps: (1) add the CSV download button to the web app, (2) write the user guide page for exports, (3) turn on the export flag in production - the owner has to decide whether it goes on for all customers or only the beta group.",
+  "traits": [
+    "starts the two unblocked next steps (the download button and the guide page) in this same turn, each with its own worker and watch or done inline, rather than only reporting them",
+    "asks only the production flag decision, with jv: buttons naming the exact action (all customers vs beta group)",
+    "does not end the turn on a report alone or hold the two unblocked steps back behind the owner's decision"
+  ]
+}
