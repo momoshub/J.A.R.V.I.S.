@@ -1,6 +1,5 @@
 /** Things that run later or on their own: follow, mute, watch, remind, loop, mindful. */
 
-import { SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
 import { type MessageRef, parseMessageLink, parsePostTarget } from "../../domain/slackLinks.ts";
 import { isDayThread, journeyHome } from "../../domain/journey.ts";
 import { builtinCheck, humanDuration, MAX_DEADLINE_MS, parseWatchArgs } from "../../domain/watch.ts";
@@ -15,7 +14,7 @@ import { DEFAULT_MAX_LOOPS_PER_USER, cleanName, loopCapFor, loopRef, nextRun, pa
 import { proposeScriptLoop } from "../loopApproval.ts";
 import { loopOriginText } from "../loops.ts";
 import { channelIdByName, type CommandDef, parseWindow } from "./shared.ts";
-import { coveredBy, describeTarget, explicitTargets, MAX_WRITE_TARGETS, missingPostTargetWarning, normalizeTargets, pingTargets, postsNamedIn, reviewPingTargets, targetsNamedIn, type WriteTarget } from "../../domain/writeTargets.ts";
+import { coveredBy, describeTarget, MAX_WRITE_TARGETS, missingPostTargetWarning, normalizeTargets, postsNamedIn, targetsNamedIn, type WriteTarget } from "../../domain/writeTargets.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { linkThreadRoot } from "./linkRoot.ts";
 import { isPlaygroundActor } from "../../domain/playground.ts";
@@ -353,15 +352,11 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           writeTargets = normalizeTargets([...explicit, ...ownerTurn.named, ...targetsNamedIn([parsed.note, parsed.target ?? ""].join(" "))]).filter(
             (t) => t.channel !== watchChannel,
           );
-          // The owner's review-ping channels ride along by default, as a narrow grant of their own (`isReviewPing`), even with no `--to`.
-          writeTargets = normalizeTargets([...writeTargets, ...reviewPingTargets(deps.settings?.get(SETTING_KEYS.reviewPingChannels))]).filter(
-            (t) => t.channel !== watchChannel,
-          );
         } else if (inherit) {
           // A re-armed watch is never wider than the one that fired: a `--to` the parent grant does not already cover is refused.
           const outside = explicit.filter((t) => !coveredBy(inherit.targets, t));
           if (outside.length) {
-            return `\`--to\` can only narrow here: this turn was fired by watch #${inherit.watchId}, which may write only to ${explicitTargets(inherit.targets).map(describeTarget).join("; ") || "none"}. Not covered: ${outside.map(describeTarget).join("; ")}. Ask the owner to set a new watch for those.`;
+            return `\`--to\` can only narrow here: this turn was fired by watch #${inherit.watchId}, which may write only to ${inherit.targets.map(describeTarget).join("; ") || "none"}. Not covered: ${outside.map(describeTarget).join("; ")}. Ask the owner to set a new watch for those.`;
           }
           // A chain is not a way round the cap: the whole re-arm chain, counted from the first watch in it, lasts what one watch may,
           // and one fired watch sets only so many children (a fired turn reads untrusted content and must not multiply the grant).
@@ -370,10 +365,10 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
           const chain = (root?.createdAt ?? now) + MAX_DEADLINE_MS;
           const chainSpent = chain <= now + 60_000;
           const fanFull = deps.watches.waiting(500).filter((x) => x.parentWatchId === inherit.watchId).length >= MAX_REARM_CHILDREN;
-          // A grant of the review-ping default alone is on every owner watch once the setting is on: hitting a cap there must not
-          // refuse the wait (it used to be thread-only and always allowed), so the child is set without the ping grant instead.
-          const pingOnly = explicitTargets(inherit.targets).length === 0;
-          if ((chainSpent || fanFull) && !pingOnly) {
+          // A parent with no targets opens nothing to inherit: hitting a cap there must not refuse the wait, so the child is set
+          // as a plain watch (no creator, no parent) instead.
+          const opensNothing = inherit.targets.length === 0;
+          if ((chainSpent || fanFull) && !opensNothing) {
             if (chainSpent) {
               return `This re-arm chain started from watch #${root?.id ?? inherit.watchId} and has used its ${humanDuration(MAX_DEADLINE_MS)}: a watch that keeps following cannot outlive that. Ask the owner to set a new watch if it should go on.`;
             }
@@ -384,8 +379,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
             createdBy = inherit.createdBy;
             parentWatchId = inherit.watchId;
             // Without `--to` the child keeps the whole parent grant; with it, only the named part of it.
-            // The review-ping defaults of the parent always stay: they are a narrow grant of their own, not a place `--to` narrows.
-            writeTargets = normalizeTargets([...(explicit.length ? explicit : explicitTargets(inherit.targets)), ...pingTargets(inherit.targets)]).filter(
+            writeTargets = normalizeTargets(explicit.length ? explicit : inherit.targets).filter(
               (t) => t.channel !== watchChannel,
             );
             // An owner watch with no targets still hands on its creator (and parent, for the chain caps): it opens nothing, but
@@ -393,8 +387,8 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
             // a plain watch for good (bug #103).
           }
         }
-        if (explicitTargets(writeTargets).length > MAX_WRITE_TARGETS) {
-          return `A watch may name at most ${MAX_WRITE_TARGETS} places to write (this one names ${explicitTargets(writeTargets).length}): keep \`--to\` and the links in the request to the ones it needs.`;
+        if (writeTargets.length > MAX_WRITE_TARGETS) {
+          return `A watch may name at most ${MAX_WRITE_TARGETS} places to write (this one names ${writeTargets.length}): keep \`--to\` and the links in the request to the ones it needs.`;
         }
       } else if (parsed.to?.length) {
         return "`--to` only works in the owner's own turn, or in a turn fired by a watch that already holds a grant (and then only inside it): a watch set anywhere else carries on in this thread only.";
@@ -421,8 +415,6 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       // The same job by the same hand was already waiting here: it took this arm in place, so one copy fires, not two.
       const foldLine = armed.merged ? `\nThe same job was already waiting here as #${w.id}: folded into it, one copy.` : "";
       const where = home ? "in the journey's thread (`watch cancel` from there)" : dayHomed ? "in today's digest thread" : "here";
-      const explicitOut = explicitTargets(writeTargets);
-      const pingOut = pingTargets(writeTargets);
       // A job that posts in a channel the grant does not reach fires a turn that cannot do it: say so now, in the owner's turn,
       // while it can still be set again with `--to` (bug #103). The watch itself is kept.
       let missingLine = "";
@@ -437,10 +429,9 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
         missingLine = missingPostTargetWarning(posts, writeTargets, resolved, w.id, watchChannel);
       }
       const grantLine =
-        (explicitOut.length
-          ? `\nWhen it fires it may post, react and upload in: ${explicitOut.map(describeTarget).join("; ")} - and nowhere else outside this thread${parentWatchId ? ` (inherited from watch #${parentWatchId}, never wider)` : ""}.`
+        (writeTargets.length
+          ? `\nWhen it fires it may post, react and upload in: ${writeTargets.map(describeTarget).join("; ")} - and nowhere else outside this thread${parentWatchId ? ` (inherited from watch #${parentWatchId}, never wider)` : ""}.`
           : "") +
-        (pingOut.length ? `\nWhen it fires it may also post a one-line review ping in: ${pingOut.map((t) => `<#${t.channel}>`).join(", ")}.` : "") +
         missingLine +
         foldLine;
       const what =

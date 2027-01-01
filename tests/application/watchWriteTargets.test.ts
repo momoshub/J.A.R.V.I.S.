@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { dispatchCommand } from "../../src/application/commands.ts";
-import { createSettingsRepo, SETTING_KEYS } from "../../src/infrastructure/db/settingsRepo.ts";
+import { createSettingsRepo } from "../../src/infrastructure/db/settingsRepo.ts";
 import { createWatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
 import { openDatabase } from "../../src/infrastructure/db/client.ts";
 import { createWatcher } from "../../src/application/watcher.ts";
@@ -515,81 +515,17 @@ describe("watch --critical and watch done", () => {
   });
 });
 
-describe("review-ping default channels", () => {
-  const PING = { channel: "C0TEST00001", ping: true as const };
-  const withPing = () => {
+describe("no default review-ping channel (bug #119): a watch posts only where --to named", () => {
+  const FORMER = "C0TEST00001";
+  const line = `<@${OWNER}> review https://github.com/acme/app/pull/9`;
+  // The old setting row may still sit in the settings table: nothing reads it any more.
+  const withOldRow = () => {
     const deps = build();
     const settings = createSettingsRepo(db);
-    settings.set(SETTING_KEYS.reviewPingChannels, "C0TEST00001");
+    settings.set("review_ping_channels", FORMER);
     return { ...deps, settings, watches: createWatchRepo(db) };
   };
-
-  test("a watch set in the owner's turn carries them with no --to, and a thread-only watch is now a grant", async () => {
-    const deps = withPing();
-    const out = await dispatchCommand(deps, actor(), "C1", "watch --until 30m ping the owner for review", asOwnerTurn());
-    expect(out).toContain("one-line review ping");
-    const w = deps.watches.waiting().at(-1);
-    expect(w?.createdBy).toBe(OWNER);
-    expect(w?.writeTargets).toEqual([PING]);
-  });
-
-  test("explicit --to targets keep their place beside the default, and the watch's own channel needs none", async () => {
-    const deps = withPing();
-    await dispatchCommand(deps, actor(), "C1", `watch --until 30m --to ${THREAD} post it`, asOwnerTurn());
-    expect(deps.watches.waiting().at(-1)?.writeTargets).toEqual([{ channel: "C0TEAM00001", threadTs: TS }, PING]);
-    await dispatchCommand(deps, actor(), "C0TEST00001", "watch --until 30m post it", asOwnerTurn());
-    expect(deps.watches.waiting().at(-1)?.writeTargets).toEqual([]);
-  });
-
-  test("an empty setting changes nothing, and a turn nobody owner-started gets no default", async () => {
-    const empty = { ...build(), watches: createWatchRepo(db) };
-    await dispatchCommand(empty, actor(), "C1", "watch --until 30m wait", asOwnerTurn());
-    expect(empty.watches.waiting().at(-1)?.writeTargets).toEqual([]);
-    const deps = withPing();
-    await dispatchCommand(deps, actor(), "C1", "watch --until 30m wait", { threadTs: "9.9", fromBrainRun: true });
-    expect(deps.watches.waiting().at(-1)?.createdBy).toBe("");
-    expect(deps.watches.waiting().at(-1)?.writeTargets).toEqual([]);
-  });
-
-  test("a watch fired with only the default re-arms with it, and --to cannot be widened by it", async () => {
-    const deps = withPing();
-    const grant: WatchGrant = { watchId: 3, createdBy: OWNER, targets: [PING] };
-    const fired = { threadTs: "9.9", fromBrainRun: true, firedByWatch: true, watchGrant: grant };
-    await dispatchCommand(deps, actor(), "C1", "watch --until 30m again", fired);
-    expect(deps.watches.waiting().at(-1)?.writeTargets).toEqual([PING]);
-    const refused = await dispatchCommand(deps, actor(), "C1", "watch --until 30m --to C0TEST00001 again", fired);
-    expect(refused).toContain("can only narrow");
-  });
-
-  test("a ping-only parent never refuses a re-arm: past the child cap the child is set thread-only, while an explicit grant still refuses", async () => {
-    const deps = withPing();
-    const grant: WatchGrant = { watchId: 1, createdBy: OWNER, targets: [PING] };
-    const parent = deps.watches.add(
-      { channelId: "C1", threadTs: "9.9", slackUserId: OWNER, note: "p", check: "", everyMs: 60_000, deadlineAt: Date.now() + 3_600_000, createdAt: Date.now(), createdBy: OWNER, writeTargets: [PING], parentWatchId: 0 },
-      Date.now(),
-    );
-    const fired = { threadTs: "9.9", fromBrainRun: true, firedByWatch: true, watchGrant: { ...grant, watchId: parent.id } };
-    for (let i = 0; i < 7; i++) {
-      const out = await dispatchCommand(deps, actor(), "C1", `watch --until 30m child ${i}`, fired);
-      expect(out).not.toContain("already set");
-    }
-    const all = deps.watches.waiting(500).filter((w) => w.id !== parent.id && w.note.startsWith("child"));
-    expect(all).toHaveLength(7);
-    expect(all.slice(0, 5).every((w) => w.parentWatchId === parent.id && w.writeTargets.length === 1)).toBe(true);
-    expect(all.slice(5).every((w) => w.createdBy === "" && w.writeTargets.length === 0)).toBe(true);
-    const explicitParent = { ...grant, watchId: parent.id, targets: [{ channel: "C0TEAM00002" }, PING] };
-    for (let i = 0; i < 5; i++) await dispatchCommand(deps, actor(), "C1", `watch --until 30m x${i}`, { ...fired, watchGrant: explicitParent });
-    expect(await dispatchCommand(deps, actor(), "C1", "watch --until 30m x6", { ...fired, watchGrant: explicitParent })).toContain("already set");
-  });
-
-  test("the confirmation does not claim react or upload for a ping-only watch", async () => {
-    const deps = withPing();
-    const out = await dispatchCommand(deps, actor(), "C1", "watch --until 30m wait", asOwnerTurn());
-    expect(out).toContain("one-line review ping");
-    expect(out).not.toContain("react and upload");
-  });
-
-  test("through the proxy: one review line goes out, anything else in that channel is refused", async () => {
+  const proxyFor = (targets: WatchGrant["targets"]) => {
     const sent: string[] = [];
     const tickets = createSlackTickets(() => 0);
     const proxy = createSlackProxy({
@@ -598,17 +534,63 @@ describe("review-ping default channels", () => {
       log: () => {},
       fetchFn: (async (url: string | URL | Request) => {
         sent.push(String(url));
-        return Response.json({ ok: true, ts: "5.5", channel: "C0TEST00001" });
+        return Response.json({ ok: true, ts: "5.5", channel: FORMER });
       }) as typeof fetch,
     });
-    const grant: WatchGrant = { watchId: 5, createdBy: OWNER, targets: [PING] };
+    const grant: WatchGrant = { watchId: 5, createdBy: OWNER, targets };
     const ticket = tickets.issue(slackTicketContext({ actor: OWNER, kind: "chat", channel: "C1", threadTs: "9.9", watchGrant: grant }, "run-1", OWNER)!);
-    const text = `<@${OWNER}> review https://github.com/acme/app/pull/9`;
-    expect((await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEST00001", text } })).status).toBe(200);
-    expect((await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEST00001", thread_ts: "none", text } })).status).toBe(200);
-    expect((await proxy.call({ ticket, method: "chat.postMessage", params: { channel: "C0TEST00001", text: "can you review?" } })).status).toBe(403);
-    expect((await proxy.call({ ticket, method: "reactions.add", params: { channel: "C0TEST00001", timestamp: TS, name: "eyes" } })).status).toBe(403);
-    expect(sent).toEqual(["https://slack.com/api/chat.postMessage", "https://slack.com/api/chat.postMessage"]);
+    return { sent, post: (params: Record<string, string>) => proxy.call({ ticket, method: "chat.postMessage", params }) };
+  };
+
+  test("a watch with no --to carries no target for a former ping channel, and the review line into it is refused", async () => {
+    const deps = withOldRow();
+    const out = await dispatchCommand(deps, actor(), "C1", "watch --until 30m ping the owner for review", asOwnerTurn());
+    expect(out).not.toContain("review ping");
+    const w = deps.watches.waiting().at(-1);
+    expect(w?.createdBy).toBe(OWNER);
+    expect(w?.writeTargets).toEqual([]);
+    const { sent, post } = proxyFor(w?.writeTargets ?? []);
+    expect((await post({ channel: FORMER, text: line })).status).toBe(403);
+    expect(sent).toEqual([]);
+  });
+
+  test("--to <channel> still works: any text, top level or a thread", async () => {
+    const deps = withOldRow();
+    const out = await dispatchCommand(deps, actor(), "C1", `watch --until 30m --to ${FORMER} post the review line`, asOwnerTurn());
+    expect(out).toContain("react and upload");
+    const w = deps.watches.waiting().at(-1);
+    expect(w?.writeTargets).toEqual([{ channel: FORMER }]);
+    const { sent, post } = proxyFor(w?.writeTargets ?? []);
+    expect((await post({ channel: FORMER, text: line })).status).toBe(200);
+    expect((await post({ channel: FORMER, text: "can you review?", thread_ts: TS })).status).toBe(200);
+    expect(sent).toHaveLength(2);
+  });
+
+  test("an old stored row with a ping entry loses it when read back, and a re-arm does not carry it", async () => {
+    const deps = withOldRow();
+    await dispatchCommand(deps, actor(), "C1", "watch --until 30m --to C0TEAM00002 old one", asOwnerTurn());
+    const w = deps.watches.waiting().at(-1)!;
+    db.run("UPDATE watches SET write_targets = ? WHERE id = ?", [`[{"channel":"C0TEAM00002"},{"channel":"${FORMER}","ping":true}]`, w.id]);
+    const stored = deps.watches.get(w.id);
+    expect(stored?.writeTargets).toEqual([{ channel: "C0TEAM00002" }]);
+    const fired = { threadTs: "9.9", fromBrainRun: true, firedByWatch: true, watchGrant: { watchId: w.id, createdBy: OWNER, targets: stored?.writeTargets ?? [] } };
+    await dispatchCommand(deps, actor(), "C1", "watch --until 30m again", fired);
+    expect(deps.watches.waiting().at(-1)?.writeTargets).toEqual([{ channel: "C0TEAM00002" }]);
+    expect(await dispatchCommand(deps, actor(), "C1", `watch --until 30m --to ${FORMER} again`, fired)).toContain("can only narrow");
+  });
+
+  test("a parent with no targets never refuses a re-arm: past the child cap the child is a plain watch", async () => {
+    const deps = withOldRow();
+    const parent = deps.watches.add(
+      { channelId: "C1", threadTs: "9.9", slackUserId: OWNER, note: "p", check: "", everyMs: 60_000, deadlineAt: Date.now() + 3_600_000, createdAt: Date.now(), createdBy: OWNER, writeTargets: [], parentWatchId: 0 },
+      Date.now(),
+    );
+    const fired = { threadTs: "9.9", fromBrainRun: true, firedByWatch: true, watchGrant: { watchId: parent.id, createdBy: OWNER, targets: [] } };
+    for (let i = 0; i < 7; i++) expect(await dispatchCommand(deps, actor(), "C1", `watch --until 30m child ${i}`, fired)).not.toContain("already set");
+    const all = deps.watches.waiting(500).filter((w) => w.id !== parent.id && w.note.startsWith("child"));
+    expect(all).toHaveLength(7);
+    expect(all.slice(0, 5).every((w) => w.parentWatchId === parent.id && w.writeTargets.length === 0)).toBe(true);
+    expect(all.slice(5).every((w) => w.createdBy === "" && w.parentWatchId === 0)).toBe(true);
   });
 });
 
