@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModelCatalog, SOURCE_RETRY_MS, type ModelCatalogDeps, type ModelCatalogStore } from "../../src/application/modelCatalog.ts";
@@ -178,6 +178,22 @@ describe("a refresh", () => {
     await c.tick();
     expect(probes).toHaveLength(after);
     version = "2.2.0";
+    await c.tick();
+    expect(probes.length).toBeGreaterThan(after);
+  });
+
+  test("a new CLI on which one alias keeps failing is asked at once, then only daily", async () => {
+    const c = build();
+    await c.tick();
+    version = "2.2.0";
+    refuse.add("haiku");
+    now += HOUR;
+    await c.tick();
+    const after = probes.length;
+    now += HOUR;
+    await c.tick();
+    expect(probes).toHaveLength(after);
+    now += 24 * HOUR;
     await c.tick();
     expect(probes.length).toBeGreaterThan(after);
   });
@@ -360,6 +376,19 @@ process.exit(refused ? 1 : 0);
     const home = join(mkdtempSync(join(tmpdir(), "catalog-home-")), "worker-home");
     createWorkerModelsPublisher(home)(modelEnvOf(agentModelsOf(() => undefined), c));
     expect(JSON.parse(readFileSync(`${home}-models.json`, "utf8"))).toMatchObject({ BOT_REVIEWER_MODEL: "claude-opus-9-1", BOT_WORKER_MODEL: "claude-sonnet-5-5" });
+  });
+
+  test("a link planted at the worker models file or its temp name is not followed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "catalog-link-"));
+    const home = join(dir, "worker-home");
+    const mine = join(dir, "owners-file");
+    writeFileSync(mine, "keep");
+    for (const name of [`${home}-models.json`, `${home}-models.json.tmp`]) symlinkSync(mine, name);
+    createWorkerModelsPublisher(home)({ BOT_WORKER_MODEL: "sonnet" });
+    expect(readFileSync(mine, "utf8")).toBe("keep");
+    expect(lstatSync(`${home}-models.json`).isSymbolicLink()).toBe(false);
+    expect(readFileSync(`${home}-models.json`, "utf8")).toContain("sonnet");
+    expect(readdirSync(dir).sort()).toEqual(["owners-file", "worker-home-models.json", "worker-home-models.json.tmp"]);
   });
 });
 

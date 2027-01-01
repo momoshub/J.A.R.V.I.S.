@@ -79,6 +79,9 @@ export const createModelCatalog = (deps: ModelCatalogDeps) => {
   const defaults = (): ModelDefaults => ({ ...Object.fromEntries(rows().map((r) => [r.family, r.id])), ...operator });
   const isOperators = (family: string): boolean => Object.hasOwn(operator, family);
 
+  /** The CLI version last asked about its aliases, whether or not all of them answered. */
+  let askedVersion = "";
+
   /** Ask the CLI what its aliases mean. Returns the errors; a move it finds needs no probe, the CLI just ran on it. */
   const askCli = async (moves: ModelMove[]): Promise<string[]> => {
     const errors: string[] = [];
@@ -134,6 +137,7 @@ export const createModelCatalog = (deps: ModelCatalogDeps) => {
       return "";
     });
     if (version && version !== cliVersion) {
+      askedVersion = version;
       const failed = await askCli(moves);
       errors.push(...failed);
       if (failed.length === 0) cliVersion = version;
@@ -176,7 +180,8 @@ export const createModelCatalog = (deps: ModelCatalogDeps) => {
     if (clock() - s.triedAt >= wait) return true;
     // A CLI that updated itself may mean a newer model by the same alias: do not hold it back for a day.
     const version = await deps.cliVersion().catch(logAndIgnore("claude --version", ""));
-    return !!version && !!s.cliVersion && version !== s.cliVersion;
+    // Once: an alias that keeps failing on it waits for the normal interval.
+    return !!version && !!s.cliVersion && version !== s.cliVersion && version !== askedVersion;
   };
 
   return {

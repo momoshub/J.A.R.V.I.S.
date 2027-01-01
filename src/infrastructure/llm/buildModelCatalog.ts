@@ -1,5 +1,6 @@
 /** Wires the model catalog: its source, its one-run probe through the same CLI adapter every turn uses, and the file workers read their models from. */
-import { renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import type { AppConfig } from "../../config/env.ts";
 import { logAndIgnore } from "../../application/ignoredError.ts";
 import { createModelCatalog, type ModelCatalog, type ModelCatalogStore } from "../../application/modelCatalog.ts";
@@ -61,18 +62,23 @@ const cliVersionOf = (bin: string) => async (): Promise<string> => {
   return out.trim().split("\n")[0]?.slice(0, 100) ?? "";
 };
 
-/** Writes the worker models file when its text changed; through a rename, so a worker start never reads half of it. */
+/**
+ * Writes the worker models file when its text changed; through a rename, so a worker start never reads half of it. The temp file
+ * is created exclusively (`wx` follows no link) under a name nobody can guess: a planted symlink must not carry this write elsewhere.
+ */
 export const createWorkerModelsPublisher = (workerHome: string): ((env: Readonly<Record<string, string | undefined>>) => void) => {
   const file = workerModelsFile(workerHome);
   let last = "";
   return (env) => {
     const text = renderWorkerModels(env);
     if (text === last) return;
+    const temp = `${file}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(`${file}.tmp`, text);
-      renameSync(`${file}.tmp`, file);
+      writeFileSync(temp, text, { flag: "wx" });
+      renameSync(temp, file);
       last = text;
     } catch (e) {
+      rmSync(temp, { force: true });
       logAndIgnore("write the worker models file")(e);
     }
   };
