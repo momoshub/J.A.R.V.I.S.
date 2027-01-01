@@ -7,7 +7,7 @@
  * thinking label, `STATUS_LABEL` when it is empty), then one top-level `task_card` per step (Slack draws the progress look), rewritten
  * as the turn goes, then deleted - or collapsed to its failures - when the turn
  * ends, with a small `context` footer after the last card: while it runs, what the turn is processing (a person's
- * message, or the part of the bot that started it: `processing message from watch…`) and the step count; once it has
+ * message, or the part of the bot that started it, as an icon after a fixed prefix: `↭ » 🕰️`) and the step count; once it has
  * failed, the failure count. Every step card carries content: `details` (what the step does, the command /
  * path / query / url in code style), `output` (a short clipped result and the log
  * line) and `sources` (urls). There is no `plan` block:
@@ -50,9 +50,22 @@ export const turnSourceOf = (m: { readonly trigger?: InternalKind; readonly turn
   }
 };
 
-/** The processing line of the footer: plain for a person's message and for an unknown source. */
-export const processingLine = (source?: TurnSource): string =>
-  source && source !== "person" ? `processing message from ${source}…` : "processing message…";
+/** The footer's icon per source: a `Record`, so a new `TurnSource` without an icon fails typecheck. */
+export const SOURCE_ICONS: Readonly<Record<TurnSource, string>> = {
+  person: "💬",
+  orca: "🫍",
+  worker: "👨🏼‍🌾",
+  watch: "🕰️",
+  loop: "➿",
+  tell: "🗣️",
+  nudge: "🔔",
+};
+
+/** The fixed prefix of the footer's processing line, before the source icon. */
+export const PROCESSING_PREFIX = "↭ »";
+
+/** The processing line of the footer: the prefix and the source's icon (a person's for an unknown source): `↭ » 🕰️`. */
+export const processingLine = (source?: TurnSource): string => `${PROCESSING_PREFIX} ${SOURCE_ICONS[source ?? "person"]}`;
 
 export type StatusStep = {
   readonly id: string;
@@ -265,7 +278,7 @@ const stepsLabel = (n: number): string => `${n} step${n === 1 ? "" : "s"}`;
 /**
  * The running message: every step in progress (up to a cap) and the latest
  * finished ones, oldest first, then the footer line: what the turn is processing (`source`) and the step count
- * (`processing message from watch… · 18 steps, showing 13`; the processing line alone while there is no step).
+ * (`↭ » 💬 · 18 steps, showing 13`; the processing line alone while there is no step).
  * `thinking` is the placeholder a silent turn shows (one running task), gone with the first step.
  */
 export const renderStatus = (steps: readonly StatusStep[], thinking?: string, label?: string, source?: TurnSource): StatusView => {

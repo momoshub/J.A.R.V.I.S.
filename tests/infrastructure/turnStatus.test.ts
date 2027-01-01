@@ -60,10 +60,10 @@ describe("createBotTurnStatus", () => {
   test("the footer says what started the turn, from the runner's source down to the posted blocks", async () => {
     const footerOf = (args: Record<string, unknown> | undefined): unknown => (args?.blocks as { type: string; elements?: { text: string }[] }[] | undefined)?.at(-1)?.elements?.[0]?.text;
     for (const [req, line] of [
-      [{ trigger: "watch" as const, worker: true }, "processing message from worker… · 1 step"],
-      [{ trigger: "orca" as const }, "processing message from orca… · 1 step"],
-      [{ trigger: "watch" as const }, "processing message from watch… · 1 step"],
-      [{}, "processing message… · 1 step"],
+      [{ trigger: "watch" as const, worker: true }, "↭ » 👨🏼‍🌾 · 1 step"],
+      [{ trigger: "orca" as const }, "↭ » 🫍 · 1 step"],
+      [{ trigger: "watch" as const }, "↭ » 🕰️ · 1 step"],
+      [{}, "↭ » 💬 · 1 step"],
     ] as const) {
       const slack = fakeClient();
       const runTurn = createTurnRunner({
