@@ -16,7 +16,7 @@
  * is deleted or collapsed, so a process that dies mid-turn leaves a row the
  * next boot sweeps (`sweepStatusMessages`).
  */
-import { finalStatus, renderStatus, type StatusStep, type StatusView } from "../../domain/statusSteps.ts";
+import { finalStatus, renderStatus, type StatusStep, type StatusView, type TurnSource } from "../../domain/statusSteps.ts";
 
 /** The three Slack calls the message needs; the app binds them to a client and channel. */
 export type StatusApi = {
@@ -43,6 +43,8 @@ export type StatusMessageOptions = {
   deleteDelayMs?: number;
   /** The header card's title: the dashboard's thinking label. Empty or absent falls back to `STATUS_LABEL`. */
   label?: () => string;
+  /** What started the turn, for the footer's processing line; absent reads as plain `processing message…`. */
+  source?: TurnSource;
   /** Retries after a failed send. The final write gets `FINAL_RETRIES`. */
   retries?: number;
 };
@@ -121,7 +123,7 @@ export const createStatusMessage = (opts: StatusMessageOptions): StatusMessage =
   // never as a second card under a differently picked header.
   const view = (): StatusView => {
     const head = opts.label?.();
-    return renderStatus([...steps.values()], thinkingLabel ? head : undefined, head);
+    return renderStatus([...steps.values()], thinkingLabel ? head : undefined, head, opts.source);
   };
   /** Nothing worth a message yet: no step and no placeholder. */
   const empty = (): boolean => steps.size === 0 && !thinkingLabel;

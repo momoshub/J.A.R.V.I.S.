@@ -6,7 +6,9 @@
  * message of their own: a header `task_card` (title only: the dashboard's
  * thinking label, `STATUS_LABEL` when it is empty), then one top-level `task_card` per step (Slack draws the progress look), rewritten
  * as the turn goes, then deleted - or collapsed to its failures - when the turn
- * ends, with the step count in a small `context` block after the last card. Every step card carries content: `details` (what the step does, the command /
+ * ends, with a small `context` footer after the last card: while it runs, what the turn is processing (a person's
+ * message, or the part of the bot that started it: `processing message from watch…`) and the step count; once it has
+ * failed, the failure count. Every step card carries content: `details` (what the step does, the command /
  * path / query / url in code style), `output` (a short clipped result and the log
  * line) and `sources` (urls). There is no `plan` block:
  * Slack folds a plan, which hid the tool names, and refuses more than one per
@@ -16,9 +18,41 @@
  */
 import type { Block } from "./blockKit.ts";
 import { collapseSteps, type FinishedStep } from "./collapseSteps.ts";
+import type { InternalKind } from "./internalMessages.ts";
+import type { TurnKind } from "./turnRouting.ts";
 import { redactPaths, redactSecrets } from "./toolVisibility.ts";
 
 export type StepState = "in_progress" | "complete" | "error";
+
+/**
+ * What started the turn a status message belongs to: a person's message, or the part of the bot that started it
+ * (`worker` is a `watch worker` hand-back, `watch` any other watch firing or hand-back, `orca` an Orca worker's
+ * question, `loop` a loop or scheduled turn, `tell` a message from another thread, `nudge` a sweep's nudge).
+ */
+export type TurnSource = "person" | "orca" | "worker" | "watch" | "loop" | "tell" | "nudge";
+
+/**
+ * The source of a bot-started turn, from what its sender named: its `trigger`, or the routing kind when no trigger
+ * names it (a background-cut hand-back is a watch's). `worker` is set by the watcher on a `watch worker` row, since the
+ * trigger alone says only `watch`. Anything else (a brief, nothing at all) is unknown: undefined.
+ */
+export const turnSourceOf = (m: { readonly trigger?: InternalKind; readonly turnKind?: TurnKind; readonly worker?: boolean }): TurnSource | undefined => {
+  if (m.worker) return "worker";
+  switch (m.trigger) {
+    case "watch":
+    case "orca":
+    case "loop":
+    case "tell":
+    case "nudge":
+      return m.trigger;
+    default:
+      return m.turnKind === "background" ? "watch" : undefined;
+  }
+};
+
+/** The processing line of the footer: plain for a person's message and for an unknown source. */
+export const processingLine = (source?: TurnSource): string =>
+  source && source !== "person" ? `processing message from ${source}…` : "processing message…";
 
 export type StatusStep = {
   readonly id: string;
@@ -223,23 +257,25 @@ const cards = (header: Block, steps: readonly StatusStep[], count?: string): Blo
 const headerCard = (label: string | undefined, status: StepState): Block =>
   card("status_header", clip(label?.trim() || STATUS_LABEL, STATUS_TITLE_CHARS), status);
 
-/** The count line after the last card. */
+/** The footer line after the last card: the processing line and the step count while running, the failures once done. */
 const countLine = (text: string): Block => ({ type: "context", elements: [{ type: "plain_text", text: clip(text, STATUS_TITLE_CHARS) }] });
 
 const stepsLabel = (n: number): string => `${n} step${n === 1 ? "" : "s"}`;
 
 /**
  * The running message: every step in progress (up to a cap) and the latest
- * finished ones, oldest first, with the hidden count in the header line.
+ * finished ones, oldest first, then the footer line: what the turn is processing (`source`) and the step count
+ * (`processing message from watch… · 18 steps, showing 13`; the processing line alone while there is no step).
  * `thinking` is the placeholder a silent turn shows (one running task), gone with the first step.
  */
-export const renderStatus = (steps: readonly StatusStep[], thinking?: string, label?: string): StatusView => {
+export const renderStatus = (steps: readonly StatusStep[], thinking?: string, label?: string, source?: TurnSource): StatusView => {
+  const processing = processingLine(source);
   if (steps.length === 0) {
     const head = label?.trim() || STATUS_LABEL;
     const wait = thinking?.trim() || head;
     // The placeholder is a task of its own only when it says more than the header does.
     const tasks: StatusStep[] = wait === head ? [] : [{ id: "thinking", title: clip(wait, STATUS_TITLE_CHARS), state: "in_progress" }];
-    return { text: `🔧 ${head}`, blocks: cards(headerCard(head, "in_progress"), tasks) };
+    return { text: `🔧 ${head}`, blocks: cards(headerCard(head, "in_progress"), tasks, processing) };
   }
   const running = steps.filter((s) => s.state === "in_progress");
   const finished = steps.filter((s) => s.state !== "in_progress");
@@ -249,7 +285,7 @@ export const renderStatus = (steps: readonly StatusStep[], thinking?: string, la
   const head = label?.trim() || STATUS_LABEL;
   const count = stepsLabel(steps.length);
   const line = shown.length < steps.length ? `${count}, showing ${shown.length}` : count;
-  return { text: `🔧 ${head} ${count}`, blocks: cards(headerCard(head, "in_progress"), shown, line) };
+  return { text: `🔧 ${head} ${count}`, blocks: cards(headerCard(head, "in_progress"), shown, `${processing} · ${line}`) };
 };
 
 /**

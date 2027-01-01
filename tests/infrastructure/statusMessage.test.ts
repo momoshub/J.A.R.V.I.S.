@@ -50,7 +50,7 @@ describe("the status message while the turn runs", () => {
     m.step({ id: "a", title: "Reading a file", state: "complete" });
     await Bun.sleep(80);
     expect(f.calls.map((c) => c.op)).toEqual(["post", "update"]);
-    expect(f.calls[1]?.text).toBe("Burning token…\ncomplete: Reading a file\n1 step");
+    expect(f.calls[1]?.text).toBe("Burning token…\ncomplete: Reading a file\nprocessing message… · 1 step");
     await m.end();
     await m.idle();
   });
@@ -78,7 +78,7 @@ describe("the status message while the turn runs", () => {
     const m = createStatusMessage({ api: f.api, ...FAST, label: () => "Cooking…" });
     m.step({ id: "a", title: "A", state: "error" });
     await Bun.sleep(15);
-    expect(f.calls[0]?.text).toBe("Cooking…\nerror: A\n1 step");
+    expect(f.calls[0]?.text).toBe("Cooking…\nerror: A\nprocessing message… · 1 step");
     await m.end();
     await m.idle();
     expect(f.calls.at(-1)?.text).toBe("Cooking…\nerror: A\n🔧 1 steps, 1 failed");
@@ -116,7 +116,9 @@ describe("the status message while the turn runs", () => {
     m.thinking("something else");
     await Bun.sleep(40);
     expect(f.calls).toHaveLength(1);
-    expect(f.calls[0]?.text.split("\n")).toHaveLength(1);
+    // the header and the footer's processing line, no placeholder card
+    expect(f.calls[0]?.text.split("\n")).toHaveLength(2);
+    expect(f.calls[0]?.text.split("\n")[1]).toBe("processing message…");
     await m.end();
     await m.idle();
   });
@@ -163,7 +165,7 @@ describe("the status message while the turn runs", () => {
     m.step({ id: "a", title: "A", state: "complete" });
     await Bun.sleep(200);
     expect(limited).toBe(2);
-    expect(f.calls.filter((c) => c.op === "update").at(-1)?.text).toBe("Burning token…\ncomplete: A\n1 step");
+    expect(f.calls.filter((c) => c.op === "update").at(-1)?.text).toBe("Burning token…\ncomplete: A\nprocessing message… · 1 step");
     await m.end();
     await m.idle();
   });
@@ -184,15 +186,28 @@ describe("the status message while the turn runs", () => {
     await m.idle();
   });
 
+  test("the source given reaches the footer, placeholder and running view alike", async () => {
+    const f = fake();
+    const m = createStatusMessage({ api: f.api, ...FAST, source: "orca" });
+    m.thinking("working on it...");
+    await Bun.sleep(15);
+    expect(f.calls[0]).toMatchObject({ op: "post", text: "Burning token…\nprocessing message from orca…" });
+    m.step({ id: "a", title: "A", state: "in_progress" });
+    await Bun.sleep(80);
+    expect(f.calls.at(-1)).toMatchObject({ op: "update", text: "Burning token…\nin_progress: A\nprocessing message from orca… · 1 step" });
+    await m.end();
+    await m.idle();
+  });
+
   test("the thinking line is posted as the header alone, then replaced by the first step", async () => {
     const f = fake();
     const m = createStatusMessage({ api: f.api, ...FAST });
     m.thinking("working on it...");
     await Bun.sleep(15);
-    expect(f.calls[0]).toMatchObject({ op: "post", text: "Burning token…" });
+    expect(f.calls[0]).toMatchObject({ op: "post", text: "Burning token…\nprocessing message…" });
     m.step({ id: "a", title: "A", state: "in_progress" });
     await Bun.sleep(80);
-    expect(f.calls.at(-1)).toMatchObject({ op: "update", text: "Burning token…\nin_progress: A\n1 step" });
+    expect(f.calls.at(-1)).toMatchObject({ op: "update", text: "Burning token…\nin_progress: A\nprocessing message… · 1 step" });
     await m.end();
     await m.idle();
   });

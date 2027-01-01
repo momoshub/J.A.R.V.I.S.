@@ -57,6 +57,31 @@ describe("createBotTurnStatus", () => {
     await live.end({ discard: true });
   });
 
+  test("the footer says what started the turn, from the runner's source down to the posted blocks", async () => {
+    const footerOf = (args: Record<string, unknown> | undefined): unknown => (args?.blocks as { type: string; elements?: { text: string }[] }[] | undefined)?.at(-1)?.elements?.[0]?.text;
+    for (const [req, line] of [
+      [{ trigger: "watch" as const, worker: true }, "processing message from worker… · 1 step"],
+      [{ trigger: "orca" as const }, "processing message from orca… · 1 step"],
+      [{ trigger: "watch" as const }, "processing message from watch… · 1 step"],
+      [{}, "processing message… · 1 step"],
+    ] as const) {
+      const slack = fakeClient();
+      const runTurn = createTurnRunner({
+        respond: async (_inbound, sink) => {
+          sink?.({ type: "tool", id: "t1", title: "Run: 🏃 Checking the queue", status: "in_progress" });
+          await tick();
+          return { kind: "ignored" };
+        },
+        post: async () => {},
+        clock: () => 1_000,
+        loopModel: () => undefined,
+        turnStatus: port(slack.client),
+      });
+      await runTurn({ channelId: "C1", threadTs: "100.1", slackUserId: OWNER, text: "x", unprompted: true, ...req });
+      expect(footerOf(slack.of("chat.postMessage")[0]?.args)).toBe(line);
+    }
+  });
+
   test("the answer's text is never shown: no message, no stream, no processing", async () => {
     const slack = fakeClient();
     const live = port(slack.client)({ channelId: "C1", threadTs: "100.1" })!;

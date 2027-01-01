@@ -114,6 +114,8 @@ export const createHandler =
           channelId: msg.channelId,
           ...(msg.threadTs ? { threadTs: msg.threadTs } : {}),
           label: pickLabel,
+          // A message that reached the handler is a person's (or another bot's post in the thread): plain `processing message…`.
+          source: "person",
           ...(deps.statusMessages ? { statusMessages: deps.statusMessages } : {}),
           ...(config.statusDeleteDelayMs !== undefined ? { deleteDelayMs: config.statusDeleteDelayMs } : {}),
           ...(config.statusMinIntervalMs !== undefined ? { minIntervalMs: config.statusMinIntervalMs } : {}),

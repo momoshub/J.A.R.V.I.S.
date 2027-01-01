@@ -14,6 +14,7 @@ import type { FooterUsage } from "../domain/usageFooter.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import type { TurnKind } from "../domain/turnRouting.ts";
 import type { WatchGrant } from "../domain/writeTargets.ts";
+import { turnSourceOf, type TurnSource } from "../domain/statusSteps.ts";
 import { isSilenceNote } from "../domain/silence.ts";
 import { syntheticTs } from "../domain/slackLinks.ts";
 import type { HandleResult, InboundMessage } from "./handleMessage.ts";
@@ -49,6 +50,8 @@ export type TurnRequest = {
   turnKind?: TurnKind;
   /** A fired watch the owner created in their own turn: where its turn may write (`domain/writeTargets.ts`). */
   watchGrant?: WatchGrant;
+  /** A `watch worker` hand-back (set by the watcher): its status message says `processing message from worker…`. */
+  worker?: boolean;
 };
 
 /**
@@ -56,7 +59,7 @@ export type TurnRequest = {
  * its text) and `end` lands the final state and puts the session back to idle. `discard`: the turn posted no reply
  * (stopped, silent, failed), so its steps go with it, failures too. Undefined when there is nowhere to show it.
  */
-export type TurnStatusPort = (where: { channelId: string; threadTs: string }) =>
+export type TurnStatusPort = (where: { channelId: string; threadTs: string; source?: TurnSource }) =>
   | { sink: LlmStreamSink; end: (opts: { discard: boolean }) => Promise<void> }
   | undefined;
 
@@ -70,9 +73,11 @@ export const createTurnRunner =
     /** The status message and stop button of a turn nobody typed; absent, it runs with neither. */
     turnStatus?: TurnStatusPort;
   }) =>
-  async ({ channelId, threadTs, slackUserId, text, keepSession, unprompted, loop, hold, reportRan, reportCut, inboxRowId, trigger, turnKind, watchGrant }: TurnRequest) => {
+  async ({ channelId, threadTs, slackUserId, text, keepSession, unprompted, loop, hold, reportRan, reportCut, inboxRowId, trigger, turnKind, watchGrant, worker }: TurnRequest) => {
     // Not for a loop's fire or a held turn: the caller decides whether anything is posted at all.
-    const live = loop || hold ? undefined : d.turnStatus?.({ channelId, threadTs });
+    // The footer says what started it (`processing message from watch…`), from what the sender named.
+    const source = turnSourceOf({ trigger, turnKind, worker });
+    const live = loop || hold ? undefined : d.turnStatus?.({ channelId, threadTs, ...(source ? { source } : {}) });
     // Whether the turn's steps go with it: only a reply that is really posted keeps them (collapsed to failures).
     // Deliberately true on a throw too: the failure is logged and reported elsewhere, and a status message left
     // standing in the thread with no answer under it reads as a turn still running.
