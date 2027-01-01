@@ -230,10 +230,25 @@ export const staleFiles = (root: string, files: readonly RefFile[]): string[] =>
     })
     .map((f) => f.path);
 
+export const USAGE = "usage: bun bin/gen-reference.ts [--check]\n  (no argument) write docs/reference/\n  --check       fail when a checked-in page is stale";
+
+/** What the command line asks for. Anything but nothing or `--check` is an error: a typo like `--chek` used to write the pages instead of checking them. */
+export const parseArgs = (args: readonly string[]): { readonly mode: "write" | "check" } | { readonly error: string } => {
+  if (args.length === 0) return { mode: "write" };
+  if (args.length === 1 && args[0] === "--check") return { mode: "check" };
+  const unknown = args.find((a) => a !== "--check") ?? args[1] ?? "";
+  return { error: `gen-reference: unknown argument ${JSON.stringify(unknown)}` };
+};
+
 if (import.meta.main) {
+  const parsed = parseArgs(process.argv.slice(2));
+  if ("error" in parsed) {
+    console.error(`${parsed.error}\n${USAGE}`);
+    process.exit(2);
+  }
   const root = resolve(import.meta.dir, "..");
   const files = await buildReference(root);
-  if (process.argv.includes("--check")) {
+  if (parsed.mode === "check") {
     const stale = staleFiles(root, files);
     if (stale.length > 0) {
       for (const p of stale) console.error(`gen-reference: ${p} is stale: run \`bun run gen:reference\` and commit the result.`);
