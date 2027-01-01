@@ -6,7 +6,7 @@ What the migrations build on an empty database: the bot's (`migrate` in `src/inf
 
 ## Bot database (`DATABASE_PATH`)
 
-`PRAGMA user_version` = 65; 54 tables.
+`PRAGMA user_version` = 66; 56 tables.
 
 ### `access_request_notices`
 
@@ -284,6 +284,39 @@ Indexes: `idx_github_app_deliveries_state`
 | `installation_id` | INTEGER | yes |  |  |
 | `comments` | INTEGER | yes | `0` |  |
 | `created_at` | INTEGER | yes |  |  |
+
+### `job_events`
+
+| Column | Type | Not null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER |  |  | 1 |
+| `job_id` | INTEGER | yes |  |  |
+| `event_key` | TEXT | yes |  |  |
+| `kind` | TEXT | yes |  |  |
+| `body` | TEXT | yes | `''` |  |
+| `seen_check` | TEXT | yes | `''` |  |
+| `created_at` | INTEGER | yes |  |  |
+| `applied_at` | INTEGER |  |  |  |
+
+Indexes: `idx_job_events_pending`
+
+### `jobs`
+
+| Column | Type | Not null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER |  |  | 1 |
+| `kind` | TEXT | yes |  |  |
+| `watch_id` | INTEGER | yes |  |  |
+| `subject` | TEXT | yes | `''` |  |
+| `step` | TEXT | yes | `'wait-for-event'` |  |
+| `payload` | TEXT | yes | `'{}'` |  |
+| `next_at` | INTEGER | yes | `0` |  |
+| `errors` | INTEGER | yes | `0` |  |
+| `last_error` | TEXT | yes | `''` |  |
+| `created_at` | INTEGER | yes |  |  |
+| `updated_at` | INTEGER | yes |  |  |
+
+Indexes: `idx_jobs_step_next`
 
 ### `journey_events`
 

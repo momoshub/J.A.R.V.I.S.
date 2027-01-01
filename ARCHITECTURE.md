@@ -30,7 +30,8 @@ The bot runs as two processes on one host, a Slack gateway and the bot itself, j
   |       LlmPort: claude CLI, one --resume session per thread,           |
   |       tool policy per role, stream.ts -> live Slack reply             |
   |                                                                       |
-  |  timers, outside every turn: watcher, reminders, loops, reviewInbox,  |
+  |  timers, outside every turn: watcher (+ jobEngine), reminders, loops, |
+  |    reviewInbox,                                                       |
   |    orcaQuestions, offlineAlarm, stuckSweeper, idleReaper,             |
   |    stalePromiseSweep, coordinator                                     |
   |                                                                       |
@@ -48,7 +49,7 @@ The bot runs as two processes on one host, a Slack gateway and the bot itself, j
 - **Gateway / bot split.** The gateway only holds the Slack socket and writes every envelope to the inbox; the bot reads it through a Bolt receiver, so restarting the bot never drops Slack. With `SLACK_TRANSPORT=socket` the bot holds the socket itself. Guide: [`slack-intake.md`](docs/agents/slack-intake.md).
 - **A turn** is one `claude` CLI run on the thread's resumed session, with a role's tool policy and no secret in its environment; it reaches Slack, commands and the GitHub App only through ticketed loopback routes. Guides: [`turn-lifecycle.md`](docs/agents/turn-lifecycle.md), [`turn-environment.md`](docs/agents/turn-environment.md), [`streaming-output.md`](docs/agents/streaming-output.md).
 - **Commands** come from one registry ([`docs/reference/commands.md`](docs/reference/commands.md)), reached by slash, message prefix, the brain's run bridge or the dashboard, all through `dispatchCommand` and its role gate. Guide: [`commands.md`](docs/agents/commands.md).
-- **Timers** do the waiting (watches, reminders, loops, sweeps) without a model; a ready watch hands its thread a fresh turn. Guides: [`watches-loops-reminders.md`](docs/agents/watches-loops-reminders.md), [`coordinator-journeys.md`](docs/agents/coordinator-journeys.md).
+- **Timers** do the waiting (watches, reminders, loops, sweeps) without a model; a ready watch hands its thread a fresh turn. With `JOB_ENGINE=on` the durable job engine (`application/jobEngine.ts`, tables `jobs`/`job_events`) owns `watch worker` rows: one look per dispatch, events deduped by key, a hand-on followed (issue #261 step 1). Guides: [`worker-and-pr-watches.md`](docs/agents/worker-and-pr-watches.md), [`watches-loops-reminders.md`](docs/agents/watches-loops-reminders.md), [`coordinator-journeys.md`](docs/agents/coordinator-journeys.md).
 - **Workers.** Long work (writing a PR, reviewing, verifying) is handed to Orca workers with their own role home and scoped ticket. Guides: [`orca-workers.md`](docs/agents/orca-workers.md), [`github-app-and-worker-tickets.md`](docs/agents/github-app-and-worker-tickets.md), [`self-fix-and-review-flow.md`](docs/agents/self-fix-and-review-flow.md).
 - **State.** The databases live outside the checkout ([`docs/reference/schema.md`](docs/reference/schema.md)); the bot runs from an exported release, so code is released and state is not. Guides: [`running-instance-ops.md`](docs/agents/running-instance-ops.md), [`self-update-restart.md`](docs/agents/self-update-restart.md).
 

@@ -1081,7 +1081,7 @@ const main = async () => {
     console.log(`[ui] ${line}`);
   });
 
-  const { watcher, orcaQuestionRepo, orcaBridge, reminderSender, loopRunner } = createWatchWiring({
+  const { watcher, jobEngine, orcaQuestionRepo, orcaBridge, reminderSender, loopRunner } = createWatchWiring({
     config,
     clock,
     db,
@@ -1268,6 +1268,7 @@ const main = async () => {
     stuckWorkProbe,
     coordinator,
     watcher,
+    jobEngine,
     loopRunner,
     reminderSender,
     orcaBridge,

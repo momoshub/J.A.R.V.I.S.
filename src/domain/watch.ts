@@ -299,6 +299,28 @@ const helperOf = (check: string): Helper | undefined => {
   return undefined;
 };
 
+const unquote = (token: string): string => token.slice(1, -1).replaceAll(`'\\''`, "'");
+const WORKER_FLAG = /^--(?:past-wait(?:=\d*)?|est(?:-[a-z]+)?=[^\s]*|respawns=\d+)$/;
+
+/**
+ * The dispatch and flags of a `watch worker` check, read exactly as {@link builtinCheck} writes one (the same matcher
+ * {@link watchJobKey} folds by): undefined for anything else, a hand-written shell that mentions the script included.
+ */
+export const workerCheckOf = (check: string): { readonly dispatchId: string; readonly args: readonly string[] } | undefined => {
+  const h = helperOf(check);
+  if (h?.kind !== "worker") return undefined;
+  const [, , id, ...rest] = h.tokens.map(unquote);
+  if (!id || !/^ctx_[A-Za-z0-9_-]+$/.test(id) || !rest.every((a) => WORKER_FLAG.test(a))) return undefined;
+  return { dispatchId: id, args: rest };
+};
+
+/** The same `watch worker` check pointed at another dispatch (a hand-on followed), its flags kept; undefined when it is not one. */
+export const withWorkerDispatch = (check: string, dispatchId: string): string | undefined => {
+  if (!workerCheckOf(check) || !/^ctx_[A-Za-z0-9_-]+$/.test(dispatchId)) return undefined;
+  const tokens = check.split(" ");
+  return [...tokens.slice(0, 2), shellQuote(dispatchId), ...tokens.slice(3)].join(" ");
+};
+
 const replaceQuoted = (check: string, index: number, value: string): string => {
   const quoted = [...check.matchAll(QUOTED)];
   const hit = quoted[index];

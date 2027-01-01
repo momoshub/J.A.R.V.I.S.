@@ -202,6 +202,10 @@ export const envSchema = z
     CONTEXT_WARN_TOKENS: z.coerce.number().int().nonnegative().default(DEFAULT_CONTEXT_WARN_TOKENS),
     // on: the owner's message into a thread where the owner's turn is running stops that turn and resumes it with the message. off: the message queues behind it.
     OWNER_INTERRUPT: z.enum(["on", "off"]).default("on"),
+    // The durable job engine (issue #261, step 1). off (the default): `watch worker` rows are polled by their shell check,
+    // exactly as before. on: the engine adopts them, looks at each worker once per dispatch in-process, follows a hand-on to
+    // a follow-up dispatch, and hands the thread its turn through the watcher's own path. Switchable either way mid-wait.
+    JOB_ENGINE: z.enum(["on", "off"]).default("off"),
     // Turn routing by kind (domain/turnRouting.ts). off (the default): every turn resumes its thread's session on the
     // role's model, as before, and the other TURN_* keys are read but change nothing. on: the kinds in TURN_ROUTES run
     // on their model and context (a hand-back on a small fresh context, re-run on the full session when it says
@@ -529,6 +533,8 @@ export type AppConfig = {
   turnRouting: TurnRouting;
   /** The owner's message ends the thread's running turn so it is read at once (`OWNER_INTERRUPT`, default on). */
   ownerInterrupt: boolean;
+  /** The durable job engine owns `watch worker` rows (`JOB_ENGINE`, default off: the shell check polls them as before). */
+  jobEngine: boolean;
   /** Idle-worker reaper: sweep interval (0 = off), idle threshold, log-only mode. */
   orcaReap: { intervalMs: number; idleMs: number; dryRun: boolean };
   /** The seatbelt (`SEATBELT=on`): every turn is started through `bin/sandboxed-claude.sh`, and the proxy checks sessions signed with `secretPath`. */
@@ -658,6 +664,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
       sessionBudgetTokens: env.TURN_SESSION_BUDGET_TOKENS,
     },
     ownerInterrupt: env.OWNER_INTERRUPT === "on",
+    jobEngine: env.JOB_ENGINE === "on",
     orcaReap: { intervalMs: env.ORCA_REAP_INTERVAL_MS, idleMs: env.ORCA_REAP_IDLE_MS, dryRun: env.ORCA_REAP_DRY_RUN },
     stalePromise: {
       intervalMs: env.STALE_PROMISE_INTERVAL_MS,
