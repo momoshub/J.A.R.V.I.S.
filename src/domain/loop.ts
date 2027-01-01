@@ -20,8 +20,16 @@ export const MIN_INTERVAL_MS = 3_600_000;
 export const MIN_SCRIPT_INTERVAL_MS = 300_000;
 /** Where "every monday" lands when no hour was said. */
 export const DEFAULT_LOOP_MINUTES = 9 * 60;
-/** Active loops one person may own. */
-export const MAX_LOOPS_PER_USER = 10;
+/** Live loops one person may own, unless `LOOP_MAX_PER_USER` says otherwise. The owner has no cap. */
+export const DEFAULT_MAX_LOOPS_PER_USER = 10;
+
+/**
+ * How many live loops `slackId` may hold: `undefined` is no cap. Only the owner
+ * (`OWNER_SLACK_ID`, matched exactly, so the playground's derived actor id is
+ * capped like anyone else) is uncapped; everyone else gets `cap`.
+ */
+export const loopCapFor = (slackId: string, ownerSlackId: string | undefined, cap: number): number | undefined =>
+  ownerSlackId && slackId === ownerSlackId ? undefined : cap;
 export const MAX_PROMPT_CHARS = 2000;
 /** A name is a label in a DM header, not a description. */
 export const MAX_NAME_CHARS = 40;
@@ -146,10 +154,16 @@ export const settledLoopText = (
 export type Schedule =
   | { readonly kind: "interval"; readonly everyMs: number }
   | { readonly kind: "daily"; readonly minutes: number }
-  | { readonly kind: "weekly"; readonly weekday: number; readonly minutes: number };
+  | { readonly kind: "weekly"; readonly weekday: number; readonly minutes: number }
+  /** Monday to Friday, in the host's clock. */
+  | { readonly kind: "weekdays"; readonly minutes: number }
+  /** Saturday and Sunday, in the host's clock. */
+  | { readonly kind: "weekend"; readonly minutes: number };
 
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+/** The days (0 = Sunday) a day-set schedule fires on. */
+const DAY_SETS: Readonly<Record<"weekdays" | "weekend", readonly number[]>> = { weekdays: [1, 2, 3, 4, 5], weekend: [0, 6] };
 
 /** `mon`, `mondays`, `Monday` -> 1. */
 const weekdayOf = (word: string): number | undefined => {
@@ -166,6 +180,8 @@ const clockText = (minutes: number): string => `${pad(Math.floor(minutes / 60))}
 export const scheduleText = (s: Schedule): string => {
   if (s.kind === "daily") return `every day at ${clockText(s.minutes)}`;
   if (s.kind === "weekly") return `every ${WEEKDAYS[s.weekday]} at ${clockText(s.minutes)}`;
+  if (s.kind === "weekdays") return `every weekday at ${clockText(s.minutes)}`;
+  if (s.kind === "weekend") return `every weekend at ${clockText(s.minutes)}`;
   const mins = Math.round(s.everyMs / 60_000);
   if (mins % 1440 === 0) return `every ${mins / 1440}d`;
   if (mins % 60 === 0) return `every ${mins / 60}h`;
@@ -187,7 +203,7 @@ export type ParsedLoop =
     }
   | { readonly ok: false; readonly error: string };
 
-const USAGE = "say how often - `every monday 9am`, `every day at 18:00`, `every 6h` or `every week`";
+const USAGE = "say how often - `every monday 9am`, `every weekday at 13:00`, `every day at 18:00`, `every 6h` or `every week`";
 
 /** The schedule prefix of `words` and how many words it used, or nothing. */
 const readSchedule = (words: readonly string[]): { schedule: Schedule; used: number } | undefined => {
@@ -210,6 +226,10 @@ const readSchedule = (words: readonly string[]): { schedule: Schedule; used: num
   if (head === "day" || head === "daily") {
     const c = clockAfter();
     schedule = c === undefined ? { kind: "interval", everyMs: DAY_MS } : { kind: "daily", minutes: c };
+  } else if (head === "weekday" || head === "weekdays") {
+    schedule = { kind: "weekdays", minutes: clockAfter() ?? DEFAULT_LOOP_MINUTES };
+  } else if (head === "weekend" || head === "weekends") {
+    schedule = { kind: "weekend", minutes: clockAfter() ?? DEFAULT_LOOP_MINUTES };
   } else if (head === "week" || head === "weekly") {
     schedule = { kind: "interval", everyMs: 7 * DAY_MS };
   } else if (day !== undefined) {
@@ -268,7 +288,7 @@ const readTo = (tail: string): { target: WriteTarget; rest: string } | { error: 
 };
 
 /**
- * `every monday 9am <prompt>`, `every day at 18:00 <prompt>`, `every 6h <prompt>`,
+ * `every monday 9am <prompt>`, `every weekday at 13:00 <prompt>`, `every day at 18:00 <prompt>`, `every 6h <prompt>`,
  * `every week <prompt>`; or, for a script, `every 15m -- <shell command>`. The
  * schedule is the shortest prefix that reads as one; everything after it is
  * the prompt (or command), verbatim. A name may sit between the two:
@@ -346,9 +366,18 @@ export const nextRun = (s: Schedule, after: number, offsetMin: number): number =
     return today > after ? today : today + DAY_MS;
   }
   const dow = new Date(midnight + offsetMin * 60_000).getUTCDay();
-  const ahead = (s.weekday - dow + 7) % 7;
-  const at = midnight + ahead * DAY_MS + s.minutes * 60_000;
-  return at > after ? at : at + 7 * DAY_MS;
+  if (s.kind === "weekly") {
+    const ahead = (s.weekday - dow + 7) % 7;
+    const at = midnight + ahead * DAY_MS + s.minutes * 60_000;
+    return at > after ? at : at + 7 * DAY_MS;
+  }
+  // A day set: today's slot if it is still ahead and today is in the set, else the first later day that is.
+  // Every set is non-empty, so this ends within a week (Friday after the slot -> Monday).
+  const days = DAY_SETS[s.kind];
+  const slot = (d: number): number => midnight + d * DAY_MS + s.minutes * 60_000;
+  let d = 0;
+  while (slot(d) <= after || !days.includes((dow + d) % 7)) d++;
+  return slot(d);
 };
 
 /**

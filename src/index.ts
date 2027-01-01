@@ -761,6 +761,7 @@ const main = async () => {
     },
     loops,
     loopApproval,
+    loopMaxPerUser: config.loopMaxPerUser,
     learningApproval,
     slackWaitScript,
     // the bot's user id and bot id, comma separated: either one marks a post as its own

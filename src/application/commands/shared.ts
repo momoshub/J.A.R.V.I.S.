@@ -245,6 +245,8 @@ export type CommandDeps = {
   briefs?: ThreadBriefRepo;
   clock: Clock;
   ownerSlackId: string;
+  /** `LOOP_MAX_PER_USER`: live loops one person other than the owner may hold. Absent: `DEFAULT_MAX_LOOPS_PER_USER`. */
+  loopMaxPerUser?: number;
 };
 
 /** Public metadata for one command, for the dashboard. */

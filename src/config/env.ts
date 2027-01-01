@@ -180,6 +180,9 @@ export const envSchema = z
     // work (deleting a thread's messages, reacting to a batch) finishes, or it
     // becomes pressure to work around the audited path.
     COMMAND_TICKET_USES: z.coerce.number().int().positive().default(50),
+    // Live loops (`loop`, pending script loops included) one person may hold.
+    // The owner (OWNER_SLACK_ID) has no cap; everyone else stops at this many.
+    LOOP_MAX_PER_USER: z.coerce.number().int().min(1).max(1000).default(10),
     // Folder for the activity/error logs (one JSON line per event).
     LOG_DIR: z.string().default("logs"),
     // Set by the release supervisor (bin/jarvis-release.sh launch), never by hand:
@@ -526,6 +529,8 @@ export type AppConfig = {
   adapterBudget: number;
   /** Commands one turn may trigger through the run helper. */
   commandTicketUses: number;
+  /** Live loops one person other than the owner may hold. */
+  loopMaxPerUser: number;
   logDir: string;
   sourceRepo?: string;
   releasesDir?: string;
@@ -658,6 +663,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     adapterPath: env.ADAPTER_PATH,
     adapterBudget: env.ADAPTER_BUDGET,
     commandTicketUses: env.COMMAND_TICKET_USES,
+    loopMaxPerUser: env.LOOP_MAX_PER_USER,
     logDir: env.LOG_DIR,
     sourceRepo: env.JARVIS_SOURCE_REPO,
     releasesDir: env.JARVIS_RELEASES_DIR,

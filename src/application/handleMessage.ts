@@ -188,6 +188,8 @@ export type HandleMessageDeps = {
   loops?: LoopRepo;
   /** Owner approval of a script loop a turn wrote, and its Approve / Reject buttons. */
   loopApproval?: LoopApprovalDeps;
+  /** `LOOP_MAX_PER_USER`, for the `loop` command (see `CommandDeps`). */
+  loopMaxPerUser?: number;
   /** Owner approval of a learning that is not the owner's own typing, and its Approve / Reject buttons. */
   learningApproval?: LearningApprovalDeps;
   /** Dispatched Orca tasks with no live worker and quiet PRs on the bot's own repo, for `mindful`. */

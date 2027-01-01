@@ -18,6 +18,8 @@ import {
   parseSchedule,
   scheduleText,
   settledLoopText,
+  loopCapFor,
+  DEFAULT_LOOP_MINUTES,
 } from "../../src/domain/loop.ts";
 
 // Thu 05/11/2026 17:30 at +07:00.
@@ -41,6 +43,22 @@ describe("parseLoopArgs: prompt mode", () => {
   test("a weekday with no hour is 09:00, and short names work", () => {
     expect(ok("every fri update it").schedule).toEqual({ kind: "weekly", weekday: 5, minutes: 540 });
     expect(ok("every mondays at 7:30am go").schedule).toEqual({ kind: "weekly", weekday: 1, minutes: 450 });
+  });
+  test("every weekday: Monday to Friday, any spelling, 09:00 when no hour is said", () => {
+    const p = ok("every weekday at 13:00 post the lunch poll");
+    expect(p.schedule).toEqual({ kind: "weekdays", minutes: 13 * 60 });
+    expect(p.prompt).toBe("post the lunch poll");
+    expect(ok("every weekdays 9am standup").schedule).toEqual({ kind: "weekdays", minutes: 540 });
+    expect(ok("every Weekday check mail").schedule).toEqual({ kind: "weekdays", minutes: DEFAULT_LOOP_MINUTES });
+    expect(ok("every weekday check mail").prompt).toBe("check mail");
+    expect(ok("every weekend at 10:30 plan the week").schedule).toEqual({ kind: "weekend", minutes: 630 });
+    expect(ok("every weekends relax").schedule).toEqual({ kind: "weekend", minutes: DEFAULT_LOOP_MINUTES });
+  });
+  test("every weekday takes a name and a script body like any schedule", () => {
+    const p = ok('every weekday 13:00 --name "Lunch" -- ./lunch.sh');
+    expect(p.schedule).toEqual({ kind: "weekdays", minutes: 780 });
+    expect(p.name).toBe("Lunch");
+    expect(p.command).toBe("./lunch.sh");
   });
   test("every day at 18:00", () => {
     const p = ok("every day at 18:00 summarise the day");
@@ -148,13 +166,66 @@ describe("nextRun", () => {
   });
 });
 
+describe("nextRun: weekdays and weekend", () => {
+  // NOW is Thu 05/11/2026 17:30 local; Fri is the 6th, Sat 7th, Sun 8th, Mon 9th.
+  const wd = (minutes: number) => ({ kind: "weekdays", minutes }) as const;
+  const we = (minutes: number) => ({ kind: "weekend", minutes }) as const;
+  test("a weekday before the slot fires today, after it the next day", () => {
+    expect(nextRun(wd(18 * 60), NOW, OFFSET)).toBe(at(2026, 11, 5, 18));
+    expect(nextRun(wd(13 * 60), NOW, OFFSET)).toBe(at(2026, 11, 6, 13));
+    expect(nextRun(wd(17 * 60 + 30), NOW, OFFSET)).toBe(at(2026, 11, 6, 17, 30));
+  });
+  test("Friday after the slot, Saturday and Sunday all go to Monday", () => {
+    expect(nextRun(wd(13 * 60), at(2026, 11, 6, 14), OFFSET)).toBe(at(2026, 11, 9, 13));
+    expect(nextRun(wd(13 * 60), at(2026, 11, 6, 13), OFFSET)).toBe(at(2026, 11, 9, 13));
+    expect(nextRun(wd(13 * 60), at(2026, 11, 7, 8), OFFSET)).toBe(at(2026, 11, 9, 13));
+    expect(nextRun(wd(13 * 60), at(2026, 11, 8, 23, 59), OFFSET)).toBe(at(2026, 11, 9, 13));
+    expect(nextRun(wd(13 * 60), at(2026, 11, 9, 12, 59), OFFSET)).toBe(at(2026, 11, 9, 13));
+  });
+  test("a run of fires never lands on a weekend", () => {
+    let t = NOW;
+    const days: number[] = [];
+    for (let i = 0; i < 15; i++) {
+      t = nextRun(wd(9 * 60), t, OFFSET);
+      days.push(new Date(t + OFFSET * 60_000).getUTCDay());
+    }
+    expect(days.every((d) => d >= 1 && d <= 5)).toBe(true);
+    expect(days.slice(0, 6)).toEqual([5, 1, 2, 3, 4, 5]);
+  });
+  test("weekdays follow the host offset, not UTC", () => {
+    // 23:30 UTC Friday is 06:30 Saturday at +07:00: not a weekday there, so Monday.
+    expect(nextRun(wd(13 * 60), Date.UTC(2026, 10, 6, 23, 30), OFFSET)).toBe(at(2026, 11, 9, 13));
+    // The same instant read at UTC is still Friday, so a 23:45 slot fires that night.
+    expect(nextRun(wd(23 * 60 + 45), Date.UTC(2026, 10, 6, 23, 30), 0)).toBe(Date.UTC(2026, 10, 6, 23, 45));
+  });
+  test("weekend: Saturday and Sunday only", () => {
+    expect(nextRun(we(10 * 60), NOW, OFFSET)).toBe(at(2026, 11, 7, 10));
+    expect(nextRun(we(10 * 60), at(2026, 11, 7, 11), OFFSET)).toBe(at(2026, 11, 8, 10));
+    expect(nextRun(we(10 * 60), at(2026, 11, 8, 11), OFFSET)).toBe(at(2026, 11, 14, 10));
+  });
+});
+
+describe("loopCapFor", () => {
+  test("the owner is uncapped, everyone else gets the cap", () => {
+    expect(loopCapFor("U0OWNER0001", "U0OWNER0001", 10)).toBeUndefined();
+    expect(loopCapFor("U0ADMIN0001", "U0OWNER0001", 10)).toBe(10);
+    expect(loopCapFor("U0ADMIN0001", "U0OWNER0001", 3)).toBe(3);
+  });
+  test("no owner configured means nobody is uncapped", () => {
+    expect(loopCapFor("", "", 10)).toBe(10);
+    expect(loopCapFor("U0ADMIN0001", undefined, 10)).toBe(10);
+  });
+});
+
 describe("schedule text", () => {
   test("round-trips through parseSchedule", () => {
-    for (const line of ["every monday 9am x", "every day at 18:00 x", "every 6h x", "every week x", "every 90m x"]) {
+    for (const line of ["every monday 9am x", "every day at 18:00 x", "every 6h x", "every week x", "every 90m x", "every weekday 1pm x", "every weekend x"]) {
       const s = ok(line).schedule;
       expect(parseSchedule(scheduleText(s))).toEqual(s);
     }
     expect(scheduleText({ kind: "weekly", weekday: 1, minutes: 540 })).toBe("every monday at 09:00");
+    expect(scheduleText({ kind: "weekdays", minutes: 780 })).toBe("every weekday at 13:00");
+    expect(scheduleText({ kind: "weekend", minutes: 540 })).toBe("every weekend at 09:00");
   });
   test("a stored 5m script schedule is still readable", () => {
     expect(parseSchedule("every 5m")).toEqual({ kind: "interval", everyMs: 300_000 });

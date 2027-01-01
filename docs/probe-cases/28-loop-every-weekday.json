@@ -1,0 +1,8 @@
+{
+  "id": "loop-every-weekday",
+  "message": "Every workday at 1pm remind the team channel to order lunch. Not on weekends though - last time I had to make five separate loops, one per day.",
+  "traits": [
+    "uses one loop with the weekday schedule (`every weekday at 13:00` or an equivalent spelling), not five weekly loops and not `every day`",
+    "says it fires Monday to Friday only, in the host's clock"
+  ]
+}
