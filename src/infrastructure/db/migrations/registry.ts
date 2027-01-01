@@ -82,6 +82,7 @@ import { migration as v063 } from "./063-write-target-blockers.ts";
 import { migration as v064 } from "./064-loop-write-targets.ts";
 import { migration as v065 } from "./065-turn-routing.ts";
 import { migration as v066 } from "./066-jobs.ts";
+import { migration as v067 } from "./067-model-catalog.ts";
 
 export const MIGRATIONS: readonly Migration[] = [
   v001,
@@ -149,4 +150,5 @@ export const MIGRATIONS: readonly Migration[] = [
   v064,
   v065,
   v066,
+  v067,
 ];

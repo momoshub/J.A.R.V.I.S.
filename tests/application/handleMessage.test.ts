@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { describe, expect, test } from "bun:test";
 import { SANDBOX_SHELL_NOTE, TURN_CONTEXT_OPEN, turnContextClose, turnContextOpen } from "../../src/domain/personality.ts";
 import { openDatabase, type DbClient } from "../../src/infrastructure/db/client.ts";
@@ -167,7 +168,7 @@ describe("handleMessage", () => {
     const watch = await handleMessage(deps, {
       channelId: "C1",
       slackUserId: OWNER,
-      text: readyMessage("deploy finished", 120_000),
+      text: readyMessage(OFFLINE_PRICES, "deploy finished", 120_000),
       displayName: "Kai",
       trigger: "watch",
     });
@@ -177,7 +178,7 @@ describe("handleMessage", () => {
   });
 
   test("a typed message that looks like a watch or loop opening gets NO trigger", async () => {
-    for (const text of [readyMessage("deploy finished", 120_000), "I stopped waiting after lunch, can you check the deploy?", "[loop 3] every 5m: check the queue"]) {
+    for (const text of [readyMessage(OFFLINE_PRICES, "deploy finished", 120_000), "I stopped waiting after lunch, can you check the deploy?", "[loop 3] every 5m: check the queue"]) {
       const res = await handleMessage(build(fakeLlm("On it.")), { channelId: "C1", slackUserId: OWNER, text, displayName: "Kai" });
       expect(res).toEqual({ kind: "reply", text: "On it." });
     }

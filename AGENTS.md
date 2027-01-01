@@ -77,6 +77,7 @@ Verifying a PR (a separate verifier, never the writer; what to run and what evid
 | [`docs/agents/investigation-cloudwatch.md`](docs/agents/investigation-cloudwatch.md) | when you touch the `investigate` command, Datadog-style log lookups or the guarded CloudWatch Logs path. |
 | [`docs/agents/mcp.md`](docs/agents/mcp.md) | when you touch which MCP servers a turn loads, the lazy proxy, tool approvals, the `mcp` CLI or Datadog / Notion wiring. |
 | [`docs/agents/memory-adapter.md`](docs/agents/memory-adapter.md) | when you touch the memory adapter, what the bot learns, its always-on budget or its revisions. |
+| [`docs/agents/model-catalog.md`](docs/agents/model-catalog.md) | when you touch what a model alias means, model ids or list prices. |
 | [`docs/agents/orca-workers.md`](docs/agents/orca-workers.md) | when you touch how the bot starts, supervises, costs or reaps Orca workers, or how a worker's question comes back to its thread. |
 | [`docs/agents/prompt-and-guides.md`](docs/agents/prompt-and-guides.md) | when you edit the system prompt, a prompt guide or the session fingerprint. |
 | [`docs/agents/reviews.md`](docs/agents/reviews.md) | when you touch `quick-review`, the review inbox, review policy, review rounds or the reviews that start by themselves. |

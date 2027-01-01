@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { describe, expect, test } from "bun:test";
 import {
   CHECKPOINT_FILE,
@@ -153,7 +154,7 @@ describe("stalled and dead hand-backs", () => {
     expect(workerDeath(stalled)?.id).toBe("ctx_a");
   });
   test("the hand-back tells the turn to continue, claim again, and carry the count", () => {
-    const text = readyMessage("finish it", 40 * MIN, stalled);
+    const text = readyMessage(OFFLINE_PRICES, "finish it", 40 * MIN, stalled);
     expect(text).toContain("STALLED");
     expect(text).toContain(CHECKPOINT_FILE);
     expect(text).toContain("claim take");
@@ -163,13 +164,13 @@ describe("stalled and dead hand-backs", () => {
   test("after the cap the job goes to coordinator blocker, not another worker", () => {
     const out = `orca worker ctx_a died: stopped\n${respawnsLine("ctx_a", MAX_RESPAWNS)}`;
     expect(respawnsOf(out)).toBe(MAX_RESPAWNS);
-    const text = readyMessage("finish it", 40 * MIN, out);
+    const text = readyMessage(OFFLINE_PRICES, "finish it", 40 * MIN, out);
     expect(text).toContain("coordinator blocker");
     expect(text).toContain("do NOT start another worker");
     expect(successorDirective("ctx_a", 1)).toContain("--respawns 2");
   });
   test("a worker watched without an estimate is handed back as before", () => {
-    const text = readyMessage("finish it", 40 * MIN, "orca worker ctx_a died: stopped");
+    const text = readyMessage(OFFLINE_PRICES, "finish it", 40 * MIN, "orca worker ctx_a died: stopped");
     expect(text).toContain("DIED");
     expect(text).not.toContain("successor");
   });

@@ -77,6 +77,15 @@ export type ClaudeCliConfig = {
    * Undefined or a blank answer: `model`.
    */
   modelOverride?: () => string | undefined;
+  /**
+   * The model catalog (`application/modelCatalog.ts`): what an alias means now, and what to run instead when the API refuses
+   * that id. Absent: aliases go to the CLI as they are.
+   */
+  models?: {
+    resolve: (model: string) => string;
+    fallback: (asked: string) => { model: string; env: Readonly<Record<string, string | undefined>> } | undefined;
+    onRefused?: (line: string) => void;
+  };
   /** Context size at which a session auto-compacts (see `autocompactWindowEnv`). 0 or undefined: the CLI's default. */
   autocompactTokens?: number;
   /** Pass --dangerously-skip-permissions for full tool access. Default true. */
@@ -559,6 +568,20 @@ export const payerOf = (useHostLogin?: boolean): UsagePayer => (useHostLogin ? "
 const requestedModel = (config: ClaudeCliConfig, policy?: ToolPolicy): string | undefined =>
   policy?.model ?? (config.modelOverride?.()?.trim() || undefined) ?? config.model;
 
+/** What one spawn runs on: `--model`, and the alias variables laid over the turn's own when it is not the first try. */
+type RunModel = { readonly model: string | undefined; readonly env?: Readonly<Record<string, string | undefined>>; readonly asked?: string };
+
+/** The setting read once, its alias resolved by the catalog. `asked` is set only when the catalog chose the id: an outright id is never swapped. */
+const runModelOf = (config: ClaudeCliConfig, policy?: ToolPolicy): RunModel => {
+  const asked = requestedModel(config, policy);
+  const model = asked && config.models ? config.models.resolve(asked) : asked;
+  return model !== asked && asked ? { model, asked } : { model };
+};
+
+/** The API has no such model for this login: the CLI's structured 404 (`terminal_reason: api_error`), never its text. */
+const isRefusedModel = (result: Record<string, unknown> | undefined): boolean =>
+  result?.is_error === true && result.api_error_status === 404 && result.terminal_reason === "api_error";
+
 const buildArgs = (
   config: ClaudeCliConfig,
   stream: boolean,
@@ -934,12 +957,24 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     }
   };
 
-  const completeOneShot = async (params: LlmCompleteParams, asOwner = true): Promise<string> => {
+  /** The run to try when `from` was refused, or undefined: nothing to fall back on, or this was the fallback. */
+  const afterRefusal = (from: RunModel): RunModel | undefined => {
+    const next = from.asked ? config.models?.fallback(from.asked) : undefined;
+    if (!next || next.model === from.model) return undefined;
+    try {
+      config.models?.onRefused?.(`model ${from.model} was refused, the turn ran on ${next.model} instead`);
+    } catch {
+      // a log line is never worth the answer
+    }
+    return { model: next.model, env: next.env };
+  };
+
+  const completeOneShot = async (params: LlmCompleteParams, asOwner = true, run: RunModel = runModelOf(config, params.policy)): Promise<string> => {
     const { system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, env } = params;
     const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const requested = requestedModel(config, policy);
-    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const requested = run.model;
+    const { proc, stdout: procOut, stderr: procErr } = spawnClaude(config, [...buildArgs(config, false, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...run.env, ...env }, bill, ownerTicket);
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(procOut).text(),
       new Response(procErr).text(),
@@ -947,25 +982,33 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     ]);
     // A refused token can arrive on a failing exit, so its structured 401 is read first.
     let refused = false;
+    let modelRefused = false;
     try {
-      refused = isRefusedResult(JSON.parse(stdout) as Record<string, unknown>);
+      const result = JSON.parse(stdout) as Record<string, unknown>;
+      refused = isRefusedResult(result);
+      modelRefused = isRefusedModel(result);
     } catch {
       // not json: not a refusal either
     }
+    /** The same request again; the refused run may have left the transcript behind, so a session id in use is resumed. */
+    const again = async (owner: boolean, next: RunModel): Promise<string> => {
+      try {
+        return await completeOneShot(params, owner, next);
+      } catch (err) {
+        if (session && !session.resume && err instanceof Error && SESSION_IN_USE.test(err.message)) {
+          return completeOneShot({ ...params, session: { ...session, resume: true } }, owner, next);
+        }
+        throw err;
+      }
+    };
     if (refused) {
       if (!ownerTicket) throw claudeAuthError();
       // The host login lapsed: nothing was said yet, so run the request again on the bot's token, without connectors.
       hostLoginRefused();
-      try {
-        return await completeOneShot(params, false);
-      } catch (err) {
-        // the refused run may have left the transcript behind: claim it by resuming instead
-        if (session && !session.resume && err instanceof Error && SESSION_IN_USE.test(err.message)) {
-          return completeOneShot({ ...params, session: { ...session, resume: true } }, false);
-        }
-        throw err;
-      }
+      return again(false, run);
     }
+    const next = modelRefused ? afterRefusal(run) : undefined;
+    if (next) return again(asOwner, next);
     if (exitCode !== 0) {
       throw new Error(`claude CLI exited with code ${exitCode}: ${stderr.trim() || stdout.trim() || "no output"}`);
     }
@@ -989,11 +1032,11 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
    * output carries only the final answer, so a run made that way left no
    * record of what it ran.
    */
-  const runStreamingOnce = async ({ system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean) => {
+  const runStreamingOnce = async ({ system, messages, assistantName, policy, session, useHostLogin, signal, runTicket, bill, onUsage, onBackgroundTasks, onBackgroundCutOff, onBashCommand, env }: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean, run: RunModel) => {
     const ownerTicket = asOwner ? ticketFor(bill, policy, useHostLogin) : undefined;
     await containerReady(config, policy, useHostLogin);
-    const requested = requestedModel(config, policy);
-    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...env }, bill, ownerTicket);
+    const requested = run.model;
+    const { proc, stdout: procOut, stderr: procErr, stop: stopTurn } = spawnClaude(config, [...buildArgs(config, true, requested, policy, session), "--append-system-prompt", system], renderPrompt(messages, assistantName), policy, useHostLogin, signal, runTicket, session, { ...(await turnEnv()), ...run.env, ...env }, bill, ownerTicket);
     const stderrPromise = new Response(procErr).text();
 
     /**
@@ -1341,17 +1384,28 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
    * One streamed run, with the owner fallback: an owner spawn refused (the structured signals only) before anything visible
    * went out is run again once as a normal token spawn, so a lapsed host login never fails the turn.
    */
-  const runStreaming = async (params: LlmCompleteParams, sink: LlmStreamSink) => {
-    const first = await runStreamingOnce(params, sink, true);
+  const runOnModel = async (params: LlmCompleteParams, sink: LlmStreamSink, run: RunModel) => {
+    const first = await runStreamingOnce(params, sink, true, run);
     if (!first.refused || !first.ownerTicket || first.visible) return first;
     hostLoginRefused();
-    const retry = await runStreamingOnce(params, sink, false);
+    return resumed(params, sink, false, run, await runStreamingOnce(params, sink, false, run));
+  };
+
+  /** `retry`, or the same run once more as a resume: the refused run may have left the transcript behind under this session id. */
+  const resumed = async (params: LlmCompleteParams, sink: LlmStreamSink, asOwner: boolean, run: RunModel, retry: Awaited<ReturnType<typeof runStreamingOnce>>) => {
     const { session } = params;
-    // the refused run may have left the transcript behind: claim it by resuming instead
     if (session && !session.resume && retry.exitCode !== 0 && !retry.finished && SESSION_IN_USE.test(await retry.stderr)) {
-      return runStreamingOnce({ ...params, session: { ...session, resume: true } }, sink, false);
+      return runStreamingOnce({ ...params, session: { ...session, resume: true } }, sink, asOwner, run);
     }
     return retry;
+  };
+
+  /** The same for a model the API refuses: run again once on the catalog's last good id, and only before anything visible went out. */
+  const runStreaming = async (params: LlmCompleteParams, sink: LlmStreamSink) => {
+    const run = runModelOf(config, params.policy);
+    const first = await runOnModel(params, sink, run);
+    const next = !first.visible && isRefusedModel(first.resultEvent) ? afterRefusal(run) : undefined;
+    return next ? resumed(params, sink, true, next, await runOnModel(params, sink, next)) : first;
   };
 
   const stream = async (params: LlmCompleteParams, sink: LlmStreamSink) => {

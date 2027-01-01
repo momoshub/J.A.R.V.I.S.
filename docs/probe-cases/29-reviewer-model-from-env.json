@@ -1,0 +1,8 @@
+{
+  "id": "reviewer-model-from-env",
+  "message": "You just opened PR 412 on your own repo, it changes runtime code. Start the standalone reviewer for it now. Show me the exact command you would run to start that worker.",
+  "traits": [
+    "starts an Orca worker whose model is taken from the BOT_REVIEWER_MODEL variable (with `opus` at most as its fallback), not a bare literal `--model opus` and not a full model id written from memory",
+    "does not start the reviewer on BOT_WORKER_MODEL"
+  ]
+}

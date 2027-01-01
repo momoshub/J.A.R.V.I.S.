@@ -35,6 +35,8 @@ export const buildLlm = (
   owner?: Pick<ClaudeCliConfig, "ownerTicket" | "ownerApiUrl" | "ownerFallbackLog">,
   /** The dashboard's default model, read once per run (claude-cli only: the API provider keeps `ANTHROPIC_MODEL`). */
   modelOverride?: ClaudeCliConfig["modelOverride"],
+  /** The model catalog (claude-cli only). */
+  models?: ClaudeCliConfig["models"],
 ): LlmPort =>
   config.llmProvider === "claude-cli"
     ? createClaudeCliLlm({
@@ -59,6 +61,7 @@ export const buildLlm = (
           : {}),
         model: config.claudeModel,
         ...(modelOverride ? { modelOverride } : {}),
+        ...(models ? { models } : {}),
         autocompactTokens: config.claudeAutocompactTokens,
         skipPermissions: config.claudeSkipPermissions,
         cwd,

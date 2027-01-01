@@ -3,13 +3,13 @@
  *
  * The turn's own model is per role (`model:<role>`); the owner talks on Opus.
  * Everything it hands off is cheaper by default: Agent tool subagents and Orca
- * workers run on Sonnet, and only planning stays on Opus (Kai). A scheduled
+ * workers run on Sonnet, and only planning and reviewing stay on Opus (Kai). A scheduled
  * `loop` fire is a turn nobody is talking in, so it runs on Sonnet whatever its
  * creator's role model is. Each kind is a `model:<kind>` setting, read per
  * turn, so changing one needs no restart.
  */
 
-export const AGENT_MODEL_KINDS = ["subagent", "worker", "plan", "loop"] as const;
+export const AGENT_MODEL_KINDS = ["subagent", "worker", "plan", "loop", "reviewer"] as const;
 export type AgentModelKind = (typeof AGENT_MODEL_KINDS)[number];
 export type AgentModels = Readonly<Record<AgentModelKind, string>>;
 
@@ -18,10 +18,15 @@ export const DEFAULT_AGENT_MODELS: AgentModels = {
   worker: "sonnet",
   plan: "opus",
   loop: "sonnet",
+  reviewer: "opus",
 };
 
 /** Env var the prompts pass to `orca ... --model`, so a worker's model follows the setting. */
 export const WORKER_MODEL_ENV = "BOT_WORKER_MODEL";
+/** The same for a reviewer worker (and a plan check), which runs on a stronger model than a writer. */
+export const REVIEWER_MODEL_ENV = "BOT_REVIEWER_MODEL";
+/** How a prompt writes the reviewer's model in a command: the variable, or the alias in a shell that lacks it. */
+export const REVIEWER_MODEL_ARG = `"\${${REVIEWER_MODEL_ENV}:-${DEFAULT_AGENT_MODELS.reviewer}}"`;
 
 export const agentModelKindOf = (word: string): AgentModelKind | undefined =>
   (AGENT_MODEL_KINDS as readonly string[]).includes(word) ? (word as AgentModelKind) : undefined;
@@ -32,6 +37,16 @@ export const agentModelsOf = (stored: (kind: AgentModelKind) => string | undefin
   worker: stored("worker")?.trim() || DEFAULT_AGENT_MODELS.worker,
   plan: stored("plan")?.trim() || DEFAULT_AGENT_MODELS.plan,
   loop: stored("loop")?.trim() || DEFAULT_AGENT_MODELS.loop,
+  reviewer: stored("reviewer")?.trim() || DEFAULT_AGENT_MODELS.reviewer,
+});
+
+/** Every kind's model with its alias resolved (`modelCatalog.ts`): `forCli` for what the claude CLI reads itself, `resolve` for what is passed on as `--model`. */
+export const resolvedAgentModels = (m: AgentModels, { resolve, forCli }: { resolve: (model: string) => string; forCli: (model: string) => string }): AgentModels => ({
+  subagent: forCli(m.subagent),
+  worker: resolve(m.worker),
+  plan: forCli(m.plan),
+  loop: resolve(m.loop),
+  reviewer: resolve(m.reviewer),
 });
 
 /**
@@ -42,6 +57,7 @@ export const agentModelsOf = (stored: (kind: AgentModelKind) => string | undefin
 export const agentModelEnv = (m: AgentModels): Record<string, string> => ({
   CLAUDE_CODE_SUBAGENT_MODEL: m.subagent,
   [WORKER_MODEL_ENV]: m.worker,
+  [REVIEWER_MODEL_ENV]: m.reviewer,
 });
 
 /** What a read-only built-in agent may not touch. */

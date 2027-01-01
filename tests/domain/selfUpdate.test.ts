@@ -52,13 +52,13 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
   test("a non-trivial plan is read by a read-only opus reviewer before the code, a trivial or docs-only one skips it", () => {
     expect(rules).toContain("plan check (before any code, a non-trivial change only");
     expect(rules).toContain("a trivial fix or a docs-only one skips it");
-    expect(rules).toContain("role `reviewer`, opus, read-only");
+    expect(rules).toContain("role `reviewer`, `--model \"${BOT_REVIEWER_MODEL:-opus}\"`, read-only");
     expect(rules).toContain("It is not a review round and not a gate");
     expect(rules).toContain("still `bun bin/risk-class.ts` on the final diff");
     expect(rules.indexOf("plan check (before any code")).toBeLessThan(rules.indexOf("- docs and tests move with the code"));
     // below owner there is no Orca worker to start
     expect(agentRules).toContain("a background Agent tool agent on opus, read-only");
-    expect(agentRules).not.toContain("an Orca worker (role `reviewer`, opus");
+    expect(agentRules).not.toContain("an Orca worker (role `reviewer`");
   });
 
   test("the PR body follows the template: a guard line and a test plan", () => {
@@ -127,7 +127,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("`VERDICT: verified|failed`");
     expect(rules).toContain("You never call your own PR verified");
     expect(rules).toContain("a push after the verdict makes it stale");
-    expect(rules).toContain("only the reviewer runs on opus");
+    expect(rules).toContain("only the reviewer runs on \"$BOT_REVIEWER_MODEL\"");
   });
 
   test("there is no flow audit step: no rule, script, comment marker or gate flag is asked for", () => {
@@ -167,11 +167,11 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules.indexOf("pull --no-rebase")).toBeLessThan(rules.indexOf("/bin/jarvis-restart.sh"));
   });
 
-  test("a standalone reviewer comes before the merge of runtime code, on opus", () => {
+  test("a standalone reviewer comes before the merge of runtime code, on the reviewer model", () => {
     expect(rules).toContain(STANDALONE_REVIEW_RULE);
     expect(STANDALONE_REVIEW_RULE).toContain("orca orchestration worker-start");
-    // the reviewer runs on opus; writers and verifiers keep the worker model
-    expect(STANDALONE_REVIEW_RULE).toContain("--agent claude --model opus --json");
+    // the reviewer runs on its own model; writers and verifiers keep the worker model
+    expect(STANDALONE_REVIEW_RULE).toContain("--agent claude --model \"${BOT_REVIEWER_MODEL:-opus}\" --json");
     expect(STANDALONE_REVIEW_RULE).not.toContain('--model "$BOT_WORKER_MODEL"');
     // the reviewer worker is trimmed before it starts, like every other worker
     expect(STANDALONE_REVIEW_RULE).toContain('"$BOT_WORKER_MCP_TRIM" --role <role>`');

@@ -33,11 +33,22 @@ export const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/;
 
 /** The aliases `claude --model` takes for the latest model of a family (`claude --help` names fable, opus and sonnet). */
 export const MODEL_ALIASES = ["opus", "sonnet", "haiku", "fable"] as const;
-/** Full model ids offered in the dashboard's model select. Anything else matching `MODEL_PATTERN` is typed in as a custom id. */
-export const KNOWN_MODEL_IDS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001"] as const;
+/** Full model ids offered while the model catalog holds none (first boot, `MODEL_CATALOG=off`). */
+const OFFLINE_MODEL_IDS = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2", "claude-haiku-5-5"] as const;
 
-/** What a model select offers, as the dashboard API serves it: the web app takes the pattern from here, never its own copy. */
-export const modelOptions = () => ({ aliases: MODEL_ALIASES, ids: KNOWN_MODEL_IDS, pattern: MODEL_PATTERN.source });
+/** What the catalog knows, as a select needs it: the id each alias means now, and the other ids worth offering. */
+export type KnownModels = { readonly defaults: Readonly<Record<string, string>>; readonly ids: readonly string[] };
+
+/**
+ * What a model select offers, as the dashboard API serves it: the web app takes the pattern from here, never its own copy.
+ * The ids and what each alias resolves to come from the model catalog; anything else matching `MODEL_PATTERN` is typed in.
+ */
+export const modelOptions = (known: KnownModels = { defaults: {}, ids: [] }) => ({
+  aliases: [...new Set<string>([...MODEL_ALIASES, ...Object.keys(known.defaults)])],
+  ids: known.ids.length ? [...new Set(known.ids)] : [...OFFLINE_MODEL_IDS],
+  resolved: known.defaults,
+  pattern: MODEL_PATTERN.source,
+});
 
 export type TaskTuning = { model?: string; effort?: Effort };
 

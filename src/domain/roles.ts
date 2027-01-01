@@ -93,7 +93,7 @@ export const highestRole = (book: RoleBook): Role | undefined =>
 
 const NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 /** Words the `role` command itself uses; a role with one of these names could not be addressed. */
-const RESERVED = new Set(["list", "show", "create", "grant", "revoke", "delete", "rename", "describe", "rank", "on", "off", "from", "all", "help"]);
+const RESERVED = new Set(["list", "show", "create", "grant", "revoke", "delete", "rename", "describe", "rank", "on", "off", "from", "all", "help", "reviewer", "refresh", "rollback"]);
 
 /** A role name someone may create: lowercase word, not `owner`, not a `role` subcommand. */
 export const validRoleName = (name: string): string | undefined => {

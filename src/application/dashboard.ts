@@ -23,7 +23,8 @@ import { cleanIds, CHANNEL_ID, USER_ID, userLabel } from "../domain/slackNames.t
 import type { NameResolver } from "./nameResolver.ts";
 import { KIT_MODAL_PREFIX, viewProblem, type KitView } from "../domain/kitEvents.ts";
 import { SETTING_KEYS, taskEffortKey, taskModelKey } from "../infrastructure/db/settingsRepo.ts";
-import { asEffort, asTaskId, EFFORT_LEVELS, MODEL_PATTERN, modelOptions, TASKS } from "../domain/taskTuning.ts";
+import { resolveModel } from "../domain/modelCatalog.ts";
+import { type KnownModels, asEffort, asTaskId, EFFORT_LEVELS, MODEL_PATTERN, modelOptions, TASKS } from "../domain/taskTuning.ts";
 import { defaultModelOf } from "./taskTuning.ts";
 import { listCommandInfo } from "./commands.ts";
 import type { BotProfile } from "./botProfile.ts";
@@ -186,6 +187,10 @@ export type DashboardPorts = {
     readonly envDefault: string;
     /** Each role whose turns name their own model (a `model:<role>` setting, `CLAUDE_MODEL_PAL` for pal): it wins over the default. */
     readonly rolePins: () => readonly { readonly role: string; readonly model: string }[];
+    /** What the model catalog knows: what each alias means now, and the ids to offer. */
+    readonly known?: () => KnownModels;
+    /** Its last good look (ms) and last problem; null when it is off. */
+    readonly catalog?: () => { readonly okAt: number; readonly error: string } | null;
   };
   readonly kitViews?: { readonly save: (view: KitView, at: number) => string };
   /** The workspace's members, cached, for the Users page's search. Absent: no search, paste an id. */
@@ -684,14 +689,17 @@ export const createDashboardService = (p: DashboardPorts) => {
   model: () => {
     const provider = p.model?.provider ?? "claude-cli";
     const envDefault = p.model?.envDefault ?? "";
+    const resolve = (m: string): string => (provider === "claude-cli" ? resolveModel(m, p.model?.known?.().defaults ?? {}) : m);
     const override = provider === "claude-cli" ? defaultModelOf(p.settings) : undefined;
     return {
       provider,
       editable: provider === "claude-cli",
       default: p.settings.get(SETTING_KEYS.defaultModel)?.trim() ?? "",
       envDefault,
-      effective: override ?? envDefault,
-      options: modelOptions(),
+      effective: resolve(override ?? envDefault),
+      options: modelOptions(p.model?.known?.()),
+      // Null with the catalog off: an alias then means what the claude CLI says.
+      catalog: p.model?.catalog?.() ?? null,
       pins: {
         chatTask: p.settings.get(taskModelKey("chat"))?.trim() ?? "",
         roles: p.model?.rolePins() ?? [],
@@ -722,7 +730,7 @@ export const createDashboardService = (p: DashboardPorts) => {
   /** Each task with the model and effort pinned for it ("" = not set: today's behaviour), and what the selects offer. */
   tasks: () => ({
     efforts: EFFORT_LEVELS,
-    models: modelOptions(),
+    models: modelOptions(p.model?.known?.()),
     tasks: TASKS.map((t) => ({
       id: t.id,
       summary: t.summary,

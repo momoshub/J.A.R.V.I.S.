@@ -436,7 +436,7 @@ describe("quick-review is never the brain's to run", () => {
 
   test("a plain-words review ask is an ordinary reviewer-worker task, not a refusal", () => {
     expect(prompt).toContain("asks in plain words to review a PR");
-    expect(prompt).toContain("standalone Orca reviewer worker on `--model opus`");
+    expect(prompt).toContain("standalone Orca reviewer worker on `--model \"${BOT_REVIEWER_MODEL:-opus}\"`");
     expect(prompt).toContain("merge only if they asked for it and CI is green");
     expect(prompt).toContain("Agent tool for that reviewer");
   });
@@ -867,10 +867,10 @@ describe("framework habits live in the static prompt, not in memory", () => {
     expect(withCommands).toContain('call it "the output I posted", never "above" or "below"');
   });
 
-  test("the parallel rules put reviewers on opus, writers on the worker model, one ask in one PR", () => {
+  test("the parallel rules put reviewers on the reviewer model, writers on the worker model, one ask in one PR", () => {
     const parts = buildSystemPromptParts({ learnings: [], canWatch: true, orca: true, guideDir: "/g", runTicket: "t", runScript: "/r", runUrl: "http://r" });
     const parallel = parts.guides.find((g) => g.slug === "parallel")?.body ?? "";
-    expect(parallel).toContain("a reviewer is the one exception, it runs on `--model opus`");
+    expect(parallel).toContain("a reviewer is the one exception, it runs on `--model \"${BOT_REVIEWER_MODEL:-opus}\"`");
     expect(parallel).toContain("One ask = one worker + one PR");
     expect(parallel).toContain("`worker-ticket <owner/repo> pending`");
     expect(parallel).toContain("self-fix guide");

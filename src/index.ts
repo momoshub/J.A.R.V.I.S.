@@ -16,6 +16,7 @@ import { styleFixer } from "./domain/styleFix.ts";
 import { contextTokens } from "./domain/contextSize.ts";
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { buildLlm, containerRuntimeFor } from "./infrastructure/llm/buildLlm.ts";
+import { buildModelCatalog, createWorkerModelsPublisher, modelEnvOf } from "./infrastructure/llm/buildModelCatalog.ts";
 import { buildRepos } from "./infrastructure/persistence/buildRepos.ts";
 import { createSystemWiring } from "./application/systemWiring.ts";
 import { createRestartDrain, type SlackIntake } from "./application/restartDrain.ts";
@@ -71,7 +72,7 @@ import { createCloudwatchCli } from "./infrastructure/aws/cloudwatchCli.ts";
 import { createMcpToolsPort } from "./infrastructure/mcp/approvals.ts";
 import { DEFAULT_MCP_SCHEMA_CACHE_DIR } from "./infrastructure/llm/mcpConfig.ts";
 import { modelKey, SETTING_KEYS } from "./infrastructure/db/settingsRepo.ts";
-import { agentModelEnv, agentModelsOf, builtinAgentOverrides } from "./domain/agentModels.ts";
+import { agentModelsOf, builtinAgentOverrides, resolvedAgentModels } from "./domain/agentModels.ts";
 import { defaultModelOf } from "./application/taskTuning.ts";
 import { ORCA_LAUNCH_ENV, workerMcpEnv } from "./domain/workerMcp.ts";
 import { parseRoleMcpDeny } from "./domain/workerRoles.ts";
@@ -167,6 +168,7 @@ const main = async () => {
     usage,
     turns,
     watches,
+    modelCatalogRepo,
     workerUsageRepo,
     reminders,
     journeys,
@@ -493,13 +495,30 @@ const main = async () => {
         log: (line) => console.log(line),
       })
     : undefined;
-  // Subagent, Orca worker and Plan models, read per turn like the role models.
+  // What each model alias means today. Its DM goes through `slackAdmin`, built below: a refresh only runs from the timers and the `model` command.
+  const catalog = buildModelCatalog({
+    config,
+    store: modelCatalogRepo,
+    clock,
+    cwd: sandboxCwd,
+    recordUsage,
+    tellOwner: (text) => slackAdmin.postDm(config.ownerSlackId, text, SIGNATURES.modelCatalog),
+  });
+  // Subagent, Orca worker, reviewer and Plan models, read per turn like the role models.
   const agentModels = () => agentModelsOf((kind) => settings.get(modelKey(kind)));
+  const publishWorkerModels = createWorkerModelsPublisher(workerHome);
+  /** The model variables of a turn, also left where the next Orca worker picks them up. */
+  const modelEnv = () => {
+    const env = modelEnvOf(agentModels(), catalog);
+    publishWorkerModels(env);
+    return env;
+  };
+  modelEnv();
   const turnEnv = async () => {
     const orca = await orcaTerminal?.status();
     return {
       ...orcaTurnEnv(orca),
-      ...agentModelEnv(agentModels()),
+      ...modelEnv(),
       // Where a turn finds the Slack helper and the bot's local endpoint for it. Paths and a
       // loopback URL, no secret: the credential is the per-turn ticket.
       BOT_SLACK_CALL: slackCallScript,
@@ -525,7 +544,7 @@ const main = async () => {
     recordUsage,
     toolTrace,
     turnEnv,
-    () => builtinAgentOverrides(agentModels()),
+    () => builtinAgentOverrides(resolvedAgentModels(agentModels(), catalog)),
     // One ticket per spawned turn, only when the run belongs to a channel; it ends with the process.
     // The turn's run ticket rides along, so what the turn posts itself is told apart from any other turn's in the thread.
     (bill, turn) => {
@@ -546,8 +565,9 @@ const main = async () => {
     },
     // The dashboard's Model card, read once per run so a save needs no restart.
     () => defaultModelOf(settings),
+    { resolve: catalog.resolve, fallback: catalog.fallback, onRefused: (line) => console.error(`[models] ${line}`) },
   );
-  console.log(`[llm] ${profile().name}'s brain: ${modelLabel(config, defaultModelOf(settings))}`);
+  console.log(`[llm] ${profile().name}'s brain: ${modelLabel(config, defaultModelOf(settings), catalog.resolve)}`);
 
   // Slack Web API + AI drafting, shared by the console and the power-tool commands.
   // retries: 0 so a rate-limited call fails fast instead of hanging.
@@ -714,7 +734,7 @@ const main = async () => {
     adapterStore,
     adapterRevisions,
     adapterBudget: () => config.adapterBudget,
-    botInfo: () => ({ botName: profile().name, model: modelLabel(config, defaultModelOf(settings)) }),
+    botInfo: () => ({ botName: profile().name, model: modelLabel(config, defaultModelOf(settings), catalog.resolve) }),
     commandLog,
     usage,
     contextWarnTokens: config.contextWarnTokens,
@@ -776,11 +796,13 @@ const main = async () => {
     workerTickets,
     roleTickets: config.githubApp?.mergeGate.roleTickets === true,
     workerUsage: {
-      measure: (id) => measureWorker(id, { orca: createOrcaCli("orca", WORKER_USAGE_ORCA_TIMEOUT_MS) }),
+      measure: (id) => measureWorker(id, { orca: createOrcaCli("orca", WORKER_USAGE_ORCA_TIMEOUT_MS), prices: catalog.prices() }),
       dispatchesOf: async (runId) =>
         runDispatches((await createOrcaCli()(["orchestration", "task-list", "--run", runId, "--json"])).stdout),
       repo: workerUsageRepo,
+      prices: catalog.prices,
     },
+    modelCatalog: catalog,
     macUiScript,
     agentDesktop,
     desktopScript,
@@ -909,6 +931,7 @@ const main = async () => {
     db,
     activity,
     settings,
+    modelCatalog: catalog,
     profile,
     slackAdmin,
     userStore,
@@ -1086,6 +1109,7 @@ const main = async () => {
   const { watcher, jobEngine, orcaQuestionRepo, orcaBridge, reminderSender, loopRunner } = createWatchWiring({
     config,
     clock,
+    prices: catalog.prices,
     db,
     slackAdmin,
     users,
@@ -1267,6 +1291,8 @@ const main = async () => {
     profile,
     sandboxCwd,
     modelsForRoles,
+    // The hourly look: a refresh when one is due, and the worker models file brought up to date after it.
+    modelCatalogTick: () => catalog.tick().finally(modelEnv),
     stuckWorkProbe,
     coordinator,
     watcher,

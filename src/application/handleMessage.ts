@@ -9,6 +9,7 @@ import type { StyleFix } from "../domain/styleFix.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import type { BackgroundWatch } from "./backgroundWatch.ts";
 import type { StuckWork } from "../domain/stuckWork.ts";
+import type { ModelCatalog } from "./modelCatalog.ts";
 import type { WorkerUsagePort } from "./workerCost.ts";
 import type { WorkerTickets } from "./workerTickets.ts";
 import { decideAccess } from "../domain/access.ts";
@@ -285,6 +286,8 @@ export type HandleMessageDeps = {
   roleTickets?: boolean;
   /** Measures what an Orca worker used, for `worker-cost`. */
   workerUsage?: WorkerUsagePort;
+  /** What each model alias means now, for the `model` command. */
+  modelCatalog?: ModelCatalog;
   /** Absolute path of the desktop driver (`bin/mac-ui.js`). */
   macUiScript?: string;
   /** Absolute path of the agent-desktop binary, when it is installed. */

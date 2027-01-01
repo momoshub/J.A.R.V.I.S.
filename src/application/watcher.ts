@@ -51,6 +51,7 @@ import type { Watch, WatchRepo } from "../infrastructure/db/watchRepo.ts";
 import type { InternalKind } from "../domain/internalMessages.ts";
 import { languageNote, threadLanguage } from "../domain/threadLanguage.ts";
 import { grantNote, type WatchGrant } from "../domain/writeTargets.ts";
+import type { PriceTable } from "../domain/workerUsage.ts";
 import { extraTargetNote } from "../domain/extraWriteTarget.ts";
 import { isDayThread } from "../domain/journey.ts";
 import { guardedKind, type TurnActs } from "../domain/stallGuard.ts";
@@ -120,6 +121,8 @@ export type WatcherDeps = {
     /** The watch was set in the owner's turn with named write targets: the turn may write there, nowhere else outside its thread. */
     watchGrant?: WatchGrant;
   }) => Promise<unknown>;
+  /** List prices now, for what a finished worker used. */
+  prices: () => PriceTable;
   /** Runs the rows that guard a PR's CI; without it such a row is settled failed. */
   gate?: WatchGate;
   /**
@@ -529,7 +532,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       await deps.say(w.channelId, workerDiedNotice(death), w.threadTs).catch(logAndIgnore("worker death notice"));
     }
     const followId = followPr(w, output, now);
-    handBack(w, readyMessage(w.note, waited, output, followId, w.critical), onTurnEnd(w), followId);
+    handBack(w, readyMessage(deps.prices(), w.note, waited, output, followId, w.critical), onTurnEnd(w), followId);
     return "fired";
   };
 
@@ -582,7 +585,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
 
     // A watch with no predicate is a plain timer: the deadline IS the event.
     if (!w.check.trim()) {
-      if (now >= w.deadlineAt) finish(w, "fired", readyMessage(w.note, waited));
+      if (now >= w.deadlineAt) finish(w, "fired", readyMessage(deps.prices(), w.note, waited));
       else deps.watches.reschedule(w.id, Math.min(now + w.everyMs, w.deadlineAt), now);
       return;
     }
@@ -674,7 +677,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
       // The poll stops a watch whose setter is no longer allowed; the event must not hand it a turn either (the poll settles it).
       if (deps.mayRun && !deps.mayRun(w.slackUserId)) return false;
       if (!settleFired(w, output)) return false;
-      handBack(w, readyMessage(w.note, deps.clock() - w.createdAt, output), onTurnEnd(w));
+      handBack(w, readyMessage(deps.prices(), w.note, deps.clock() - w.createdAt, output), onTurnEnd(w));
       return true;
     },
     giveUp: (row, state, reason) => {

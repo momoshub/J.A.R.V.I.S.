@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -56,6 +57,7 @@ const add = (id: string, over: Partial<Parameters<WatchRepo["add"]>[0]> = {}): n
 
 const watcherOf = (opts: { owns?: boolean; check?: (cmd: string) => Promise<CheckResult> } = {}): Watcher =>
   createWatcher({
+    prices: () => OFFLINE_PRICES,
     watches,
     clock: () => now,
     check: async (cmd) => (opts.check ? opts.check(cmd) : { code: 1, output: "" }),
@@ -512,12 +514,12 @@ describe("migration v66", () => {
     raw.close();
 
     const migrated = openDatabase(path);
-    expect(migrated.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(66);
+    expect(migrated.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(67);
     expect(createWatchRepo(migrated).waiting()).toHaveLength(1);
     expect(createJobRepo(migrated).unadopted("orca-worker-wait.ts' 'ctx_")).toHaveLength(1);
     migrated.close();
     const again = openDatabase(path);
-    expect(again.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(66);
+    expect(again.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(67);
     again.close();
   });
 });

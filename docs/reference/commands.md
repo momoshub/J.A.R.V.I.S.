@@ -12,7 +12,7 @@ The role column is the command's `minRole`: only the seed of the role book. Who 
 | `sys` |  | admin | how the host, I and Orca are doing, and whether anything is abnormal | aliases: `vitals` |
 | `ping` |  | pal | check I am awake | quiet; trivial |
 | `whoami` |  | pal | show your access level | quiet; trivial |
-| `model` | `[role\|subagent\|worker\|plan\|loop\|here\|#channel] [name\|default]` | pal | show my brain and model; admins set one per role, channel, or for subagents, Orca workers, planning and loop fires | aliases: `status`; trivial |
+| `model` | `[role\|subagent\|worker\|plan\|loop\|reviewer\|here\|#channel] [name\|default] \| refresh [family] \| rollback <family>` | pal | show my brain and model; admins set one per role, channel, or for subagents, Orca workers, reviewers, planning and loop fires, look for newer models (`refresh`) or go back to the one before (`rollback`) | aliases: `status`; trivial |
 | `ask` | `<question>` | pal | ask me something in one shot |  |
 | `btw` | `<question>` | pal | a quick side question - answered without disturbing the work in this thread | aliases: `side` |
 | `forget` |  | executer | wipe my memory of this channel | destructive (the menu confirms) |

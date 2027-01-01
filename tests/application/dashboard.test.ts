@@ -230,7 +230,7 @@ describe("dashboard use cases", () => {
     const card = app.model();
     expect(card).toMatchObject({ provider: "claude-cli", editable: true, default: "", envDefault: "opus", effective: "opus" });
     expect(card.options.aliases).toContain("fable");
-    expect(card.options.ids).toContain("claude-fable-5-1");
+    expect(card.options.ids).toContain("claude-fable-5-2");
     expect(card.pins).toEqual({ chatTask: "", roles: [{ role: "pal", model: "haiku" }], channels: 0 });
     expect(card.lastChat).toEqual({ model: "claude-sonnet-5-5", kind: "chat", at: 10 });
     expect(card.lastRun).toEqual({ model: "claude-haiku-4-5-20251001", kind: "gate", at: 20 });
@@ -252,6 +252,24 @@ describe("dashboard use cases", () => {
     expect(app.saveModel("").ok).toBe(true);
     expect(settings.has(SETTING_KEYS.defaultModel)).toBe(false);
     expect(app.model()).toMatchObject({ default: "", effective: "opus" });
+  });
+
+  test("the Model card with the catalog: the id an alias means now, the ids it knows, and a pin as it is", () => {
+    const { app } = ports({
+      model: {
+        provider: "claude-cli",
+        envDefault: "opus",
+        rolePins: () => [],
+        known: () => ({ defaults: { opus: "claude-opus-9-1", lyric: "claude-lyric-1" }, ids: ["claude-opus-9-1", "claude-lyric-1"] }),
+        catalog: () => ({ okAt: 5, error: "source: HTTP 503" }),
+      },
+    });
+    const card = app.model();
+    expect(card).toMatchObject({ default: "", effective: "claude-opus-9-1", catalog: { okAt: 5, error: "source: HTTP 503" } });
+    expect(card.options.resolved).toMatchObject({ opus: "claude-opus-9-1" });
+    expect(card.options.ids).toContain("claude-opus-9-1");
+    app.saveModel("claude-opus-5-5");
+    expect(app.model().effective).toBe("claude-opus-5-5");
   });
 
   test("the Model card is claude-cli only: the API provider refuses a save and stores nothing", () => {

@@ -441,7 +441,7 @@ describe("inner child", () => {
     addTurn();
     await build().tick();
     expect(triages[0]?.policy?.model).toBe(TRIAGE_MODEL);
-    expect(TRIAGE_MODEL).toBe("claude-haiku-4-5-20251001");
+    expect(TRIAGE_MODEL).toBe("haiku");
     let model: string | undefined = "claude-sonnet-x";
     const child = build({ model: () => model });
     now += 5000;

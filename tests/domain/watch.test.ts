@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { workerUsage, workerUsageLine } from "../../src/domain/workerUsage.ts";
+import { OFFLINE_PRICES, workerUsage, workerUsageLine } from "../../src/domain/workerUsage.ts";
 import {
   DEFAULT_EVERY_MS,
   capReachedMessage,
@@ -248,7 +248,7 @@ describe("a quoted watch note is one word (bug #116)", () => {
 
 describe("the messages a watch sends back", () => {
   test("ready tells it to carry on, not to start over", () => {
-    const m = readyMessage("promote be US then SG", 600_000, "status\ncompleted");
+    const m = readyMessage(OFFLINE_PRICES, "promote be US then SG", 600_000, "status\ncompleted");
     expect(m).toContain("do not start it over");
     expect(m).toContain("promote be US then SG");
     expect(m).toContain("10m");
@@ -256,7 +256,7 @@ describe("the messages a watch sends back", () => {
   });
 
   test("ready says its time is this watch's own, so it is not quoted for a run started since (bug #49)", () => {
-    const m = readyMessage("merge, then check the run", 2 * 86_400_000);
+    const m = readyMessage(OFFLINE_PRICES, "merge, then check the run", 2 * 86_400_000);
     expect(m.startsWith("The thing you were waiting for is ready (after 2d")).toBe(true);
     expect(m).toContain("counted from when THIS watch was set");
     expect(m).toContain("read that job's own status");
@@ -265,7 +265,7 @@ describe("the messages a watch sends back", () => {
   test("ready says DO IT, because handing the work back is the failure", () => {
     // the turn that set the watch was already asking a human to run the
     // promote; forty minutes later that person is no longer reading
-    const m = readyMessage("promote be US then SG", 600_000);
+    const m = readyMessage(OFFLINE_PRICES, "promote be US then SG", 600_000);
     expect(m).toContain("Do it yourself, now");
     expect(m).toContain("do not ask whether to go ahead");
     expect(m).toContain("do not hand the steps back");
@@ -274,14 +274,14 @@ describe("the messages a watch sends back", () => {
   });
 
   test("a finished worker's hand-back checks the thread first and relays by the style rules", () => {
-    const m = readyMessage("merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "finished", detail: "outcome succeeded" }));
+    const m = readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "finished", detail: "outcome succeeded" }));
     expect(m).toContain("conversations.replies");
     expect(m).toContain("already posted there, do not repeat it - carry on with the next steps it leaves");
     expect(m).toContain("NO_REPLY only when none remain");
     expect(m).toContain("NO_REPLY");
     expect(m).toContain("never paste the worker's output");
     // a worker still waiting for input has no result to relay
-    const waiting = readyMessage("merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "Allow edit?" }));
+    const waiting = readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "Allow edit?" }));
     expect(waiting).not.toContain("NO_REPLY");
   });
 
@@ -861,7 +861,7 @@ describe("an idle worker that never reported", () => {
   });
 
   test("the hand-back tells the turn to read the terminal and finish or steer, not just wait", () => {
-    const m = readyMessage("merge its PR", 23 * 60_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "idle at its prompt for 23m with no report" }));
+    const m = readyMessage(OFFLINE_PRICES, "merge its PR", 23 * 60_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "idle at its prompt for 23m with no report" }));
     expect(m).toStartWith("Orca worker ctx_abc is IDLE after 23m");
     expect(m).not.toContain("WAITING FOR INPUT");
     expect(m).toContain("Read its terminal first");
@@ -876,7 +876,7 @@ describe("the worker hand-back says which of the three happened", () => {
     workerEventLine("ctx_abc", { kind, detail });
 
   test("finished", () => {
-    const m = readyMessage("merge its PR", 600_000, line("finished", "outcome succeeded"));
+    const m = readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, line("finished", "outcome succeeded"));
     expect(m).toStartWith("Orca worker ctx_abc FINISHED after 10m (outcome succeeded)");
     expect(m).toContain("merge its PR");
     expect(m).toContain("Do it yourself, now");
@@ -886,20 +886,20 @@ describe("the worker hand-back says which of the three happened", () => {
     const usage = workerUsageLine(
       workerUsage("ctx_abc", "sess-1", [
         { model: "claude-opus-5-5", messages: 3, input: 1000, output: 2000, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 },
-      ]),
+      ], OFFLINE_PRICES),
     );
-    const m = readyMessage("merge its PR", 600_000, `${line("finished", "outcome succeeded")}\n${usage}`);
+    const m = readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, `${line("finished", "outcome succeeded")}\n${usage}`);
     expect(m).toContain("The worker used 3.0k tokens");
     expect(m).toContain("at list price, claude-opus-5-5 (Claude session sess-1)");
     expect(m).toContain("Leave this out of your reply unless someone asked what it cost");
     expect(m).not.toContain("Say that in one line");
     expect(m).not.toContain('"models"');
     // no usage line, no sentence
-    expect(readyMessage("merge its PR", 600_000, line("finished", "outcome succeeded"))).not.toContain("The worker used");
+    expect(readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, line("finished", "outcome succeeded"))).not.toContain("The worker used");
   });
 
   test("died", () => {
-    const m = readyMessage("merge its PR", 600_000, line("died", "stopped without reporting, task left blocked"));
+    const m = readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, line("died", "stopped without reporting, task left blocked"));
     expect(m).toStartWith("Orca worker ctx_abc DIED after 10m without reporting (stopped without reporting, task left blocked)");
     expect(m).toContain("Never assume its job is done");
     expect(m).toContain("orca orchestration worker-show --dispatch ctx_abc --json --full");
@@ -908,7 +908,7 @@ describe("the worker hand-back says which of the three happened", () => {
   });
 
   test("waiting for input does not tell it to do the planned part yet", () => {
-    const m = readyMessage("merge its PR", 600_000, line("waiting", "Allow edit?"));
+    const m = readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, line("waiting", "Allow edit?"));
     expect(m).toStartWith("Orca worker ctx_abc is WAITING FOR INPUT after 10m (Allow edit?)");
     expect(m).toContain("set a new `watch worker ctx_abc`");
     // a person's answer: ask once, wait for the reply, and stop re-firing on the same question
@@ -919,7 +919,7 @@ describe("the worker hand-back says which of the three happened", () => {
   });
 
   test("a blocked task in the batch check is flagged as not done", () => {
-    const m = readyMessage("merge both PRs", 600_000, "task_aa1 blocked\ntask_bb2 failed\ntrue");
+    const m = readyMessage(OFFLINE_PRICES, "merge both PRs", 600_000, "task_aa1 blocked\ntask_bb2 failed\ntrue");
     expect(m).toStartWith("Orca shows task_aa1 as BLOCKED: that worker either stopped without reporting or is parked on an `ask`");
     expect(m).toContain("never count it as a success");
     expect(m).toContain("orca orchestration worker-show --dispatch <its dispatchId> --json --full");
@@ -932,17 +932,17 @@ describe("the worker hand-back says which of the three happened", () => {
     expect(m).toContain("Only if it STOPPED (stopped, abandoned or ended with nothing pending): check the work itself");
     expect(m).toContain("merge both PRs");
     // every blocked task is named, even past the three lines the tail shows
-    const many = readyMessage("go", 60_000, "task_a blocked\ntask_b blocked\ntask_c failed\ntask_d failed\ntrue");
+    const many = readyMessage(OFFLINE_PRICES, "go", 60_000, "task_a blocked\ntask_b blocked\ntask_c failed\ntask_d failed\ntrue");
     expect(many).toStartWith("Orca shows task_a, task_b as BLOCKED");
   });
 
   test("a batch with nothing blocked keeps the plain hand-back", () => {
-    expect(readyMessage("go", 60_000, "task_bb2 failed\ntrue")).toStartWith("The thing you were waiting for is ready");
-    expect(readyMessage("go", 60_000, "true")).not.toContain("BLOCKED");
+    expect(readyMessage(OFFLINE_PRICES, "go", 60_000, "task_bb2 failed\ntrue")).toStartWith("The thing you were waiting for is ready");
+    expect(readyMessage(OFFLINE_PRICES, "go", 60_000, "true")).not.toContain("BLOCKED");
   });
 
   test("any other check keeps the plain hand-back", () => {
-    expect(readyMessage("go", 60_000, "orca worker ctx_abc still running")).toStartWith("The thing you were waiting for is ready");
+    expect(readyMessage(OFFLINE_PRICES, "go", 60_000, "orca worker ctx_abc still running")).toStartWith("The thing you were waiting for is ready");
   });
 });
 
@@ -987,13 +987,13 @@ describe("parseWatchArgs --to", () => {
 
 describe("readyMessage quiet rules", () => {
   test("a hand-back says one short line unless the state changed", () => {
-    const msg = readyMessage("promote be", 60_000);
+    const msg = readyMessage(OFFLINE_PRICES, "promote be", 60_000);
     expect(msg).toContain(QUIET_RULES);
     expect(msg).toContain("NO_REPLY");
   });
 
   test("a worker waiting on a person's answer is not told to stay quiet", () => {
-    const m = readyMessage("merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "Allow edit?" }));
+    const m = readyMessage(OFFLINE_PRICES, "merge its PR", 600_000, workerEventLine("ctx_abc", { kind: "waiting", detail: "Allow edit?" }));
     expect(m).not.toContain(QUIET_RULES);
   });
 });
@@ -1084,7 +1084,7 @@ describe("watch review <pr-url> (bug #103)", () => {
 
   test("the hand-back tells the turn how to keep waiting without losing what came after the fire", () => {
     const out = `pr review ${URL} changed: approved by @alice\npr review since=1800000000000 seen=${"b".repeat(40)}`;
-    const msg = readyMessage("ping the owner", 60_000, out);
+    const msg = readyMessage(OFFLINE_PRICES, "ping the owner", 60_000, out);
     expect(msg).toContain(`watch review <pr-url> --since 1800000000000 --seen ${"b".repeat(40)}`);
     expect(msg).toContain("approved by @alice");
   });
@@ -1123,7 +1123,7 @@ describe("watch pr <pr-url>: follows the PR until merged or closed (bug #109)", 
 
   test("a non-terminal hand-back says the PR is still open and names the follow-up, never 'ready' or 'Do it yourself'", () => {
     const out = `pr watch ${URL} changed: CI is red: \`unit\` failed\npr watch now: open, CI red\npr watch since=1800000060000 seen=${SEEN}`;
-    const msg = readyMessage("if red, tell the owner; once merged, promote it", 60_000, out, 42);
+    const msg = readyMessage(OFFLINE_PRICES, "if red, tell the owner; once merged, promote it", 60_000, out, 42);
     expect(msg).toContain("STILL OPEN");
     expect(msg).toContain("watch #42");
     expect(msg).toContain("do NOT set another `watch pr`");
@@ -1133,21 +1133,21 @@ describe("watch pr <pr-url>: follows the PR until merged or closed (bug #109)", 
     expect(msg).not.toContain("Do it yourself");
     expect(msg).toContain("`watch cancel 42` once the job is finished");
     // with no follow-up (time up, or it could not be armed) the turn must not start a chain of its own past the deadline
-    const none = readyMessage("x", 60_000, out);
+    const none = readyMessage(OFFLINE_PRICES, "x", 60_000, out);
     expect(none).toContain("No follow-up was armed");
     expect(none).toContain("do NOT set another `watch pr` by yourself");
   });
 
   test("a merged line above the last one is data, not the end: the hand-back still says STILL OPEN", () => {
     const out = `pr watch ${URL} changed: CI is red: \`unit\` failed\npr watch ended: merged\npr watch now: open, CI red\npr watch since=1800000060000 seen=${SEEN}`;
-    const msg = readyMessage("once merged, promote it", 60_000, out, 42);
+    const msg = readyMessage(OFFLINE_PRICES, "once merged, promote it", 60_000, out, 42);
     expect(msg).toContain("STILL OPEN");
     expect(msg).not.toContain("MERGED");
   });
 
   test("a critical one is never told to cancel its follow-up alone: it is pointed at the critical note (`watch done`)", () => {
     const out = `pr watch ${URL} changed: CI is red: \`unit\` failed\npr watch now: open, CI red\npr watch since=1800000060000 seen=${SEEN}`;
-    const msg = readyMessage("if red, tell the owner", 60_000, out, 42, true);
+    const msg = readyMessage(OFFLINE_PRICES, "if red, tell the owner", 60_000, out, 42, true);
     expect(msg).toContain("watch #42");
     expect(msg).toContain("end it as the CRITICAL note below says");
     expect(msg).not.toContain("watch cancel 42");
@@ -1157,10 +1157,10 @@ describe("watch pr <pr-url>: follows the PR until merged or closed (bug #109)", 
   });
 
   test("merged hands the job over; closed says not to run the post-merge steps", () => {
-    const merged = readyMessage("promote it", 60_000, `pr watch ${URL} changed: the PR was merged\npr watch now: merged\npr watch ended: merged`);
+    const merged = readyMessage(OFFLINE_PRICES, "promote it", 60_000, `pr watch ${URL} changed: the PR was merged\npr watch now: merged\npr watch ended: merged`);
     expect(merged).toContain("MERGED");
     expect(merged).toContain("Do it yourself");
-    const closed = readyMessage("promote it", 60_000, `pr watch ${URL} changed: the PR was closed\npr watch now: closed\npr watch ended: closed`);
+    const closed = readyMessage(OFFLINE_PRICES, "promote it", 60_000, `pr watch ${URL} changed: the PR was closed\npr watch now: closed\npr watch ended: closed`);
     expect(closed).toContain("CLOSED WITHOUT A MERGE");
     expect(closed).toContain("Do NOT run anything the job planned for after a merge");
     expect(closed).not.toContain("Do it yourself");

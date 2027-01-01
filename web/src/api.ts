@@ -148,6 +148,8 @@ export type ModelCard = {
   envDefault: string;
   effective: string;
   options: ModelOptions;
+  /** The model catalog's last look (ms, 0 = never) and what went wrong in it; null when it is off. */
+  catalog: { okAt: number; error: string } | null;
   /** What pins a model above the default: each wins over it. */
   pins: { chatTask: string; roles: { role: string; model: string }[]; channels: number };
   lastChat: ModelRun | null;

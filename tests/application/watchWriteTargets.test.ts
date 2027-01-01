@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { dispatchCommand } from "../../src/application/commands.ts";
@@ -182,7 +183,7 @@ describe("a watch re-armed from a turn a watch fired", () => {
     await dispatchCommand({ ...build(), watches }, actor(), "C1", "watch --until 30m keep following", fired(PARENT));
     const turns: { watchGrant?: WatchGrant }[] = [];
     let at = Date.now();
-    const watcher = createWatcher({ watches, clock: () => at, check: async () => ({ code: 0, output: "" }), runTurn: async (r) => void turns.push({ watchGrant: r.watchGrant }) });
+    const watcher = createWatcher({ prices: () => OFFLINE_PRICES, watches, clock: () => at, check: async () => ({ code: 0, output: "" }), runTurn: async (r) => void turns.push({ watchGrant: r.watchGrant }) });
     at += 31 * 60_000;
     await watcher.tick();
     expect(turns).toHaveLength(1);
@@ -368,6 +369,7 @@ describe("a fired watch's turn", () => {
     watches.add({ channelId: "C1", threadTs: "9.9", slackUserId: OWNER, note: "post the screenshots", check: "", everyMs: 60_000, deadlineAt: now + 60_000, createdAt: now, ...over }, now);
     const turns: { text: string; watchGrant?: WatchGrant }[] = [];
     const watcher = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output: "" }),
@@ -600,7 +602,7 @@ describe("the hand-back of an owner's watch offers one extra place (write-target
     await dispatchCommand({ ...build(), watches }, actor(), "C1", line, opts);
     const turns: { watchGrant?: WatchGrant; text: string }[] = [];
     let at = Date.now();
-    const watcher = createWatcher({ watches, clock: () => at, check: async () => ({ code: 0, output: "" }), runTurn: async (r) => void turns.push({ watchGrant: r.watchGrant, text: r.text }) });
+    const watcher = createWatcher({ prices: () => OFFLINE_PRICES, watches, clock: () => at, check: async () => ({ code: 0, output: "" }), runTurn: async (r) => void turns.push({ watchGrant: r.watchGrant, text: r.text }) });
     at += 31 * 60_000;
     await watcher.tick();
     return turns;

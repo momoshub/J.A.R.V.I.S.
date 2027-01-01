@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { describe, expect, test } from "bun:test";
 import { dispatchCommand, listCommandInfo, type CommandDeps } from "../../src/application/commands.ts";
 import { createWatcher } from "../../src/application/watcher.ts";
@@ -59,6 +60,7 @@ const watcherOf = (watches: WatchRepo, clock: () => number, home?: string, gate?
   const said: string[] = [];
   const logs: string[] = [];
   const watcher = createWatcher({
+    prices: () => OFFLINE_PRICES,
     watches,
     clock,
     check: async () => ({ code: 0, output: "" }),

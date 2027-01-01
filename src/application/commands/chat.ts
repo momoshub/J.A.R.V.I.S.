@@ -11,7 +11,7 @@ import { buildContextWindow } from "../../domain/conversation.ts";
 import { DEFAULT_SNUB_REPLY, formatSnubbed, parseSnubbed } from "../../domain/snub.ts";
 import { modelKey, SETTING_KEYS } from "../../infrastructure/db/settingsRepo.ts";
 import { AGENT_MODEL_KINDS, DEFAULT_AGENT_MODELS, agentModelKindOf, agentModelsOf } from "../../domain/agentModels.ts";
-import { type CommandDef, roleOf, botNameOf, recordsOf } from "./shared.ts";
+import { type CommandDef, type Context, roleOf, botNameOf, recordsOf } from "./shared.ts";
 import { PERM } from "../../domain/permissions.ts";
 import { roleNames } from "../../domain/rolePolicy.ts";
 import { OWNER_RANK, OWNER_ROLE } from "../../domain/roles.ts";
@@ -31,6 +31,33 @@ const channelRefOf = (token?: string): string | undefined => {
   const m = token?.match(/^<#([A-Z0-9]+)(?:\|[^>]*)?>$/);
   if (m?.[1]) return m[1];
   return token && /^[CDG][A-Z0-9]+$/.test(token) ? token : undefined;
+};
+
+/** `model refresh [family]` and `model rollback <family>`: the model catalog by hand. Neither asks the brain. */
+const modelCatalogCommand = async ({ deps, args, prefix, can }: Context, what: "refresh" | "rollback"): Promise<string> => {
+  if (!can(PERM.manageSettings)) return "You are not allowed to change a model.";
+  const catalog = deps.modelCatalog;
+  if (!catalog?.enabled) return "The model catalog is off here (`MODEL_CATALOG`), so an alias means what the claude CLI says.";
+  const family = (args[1] ?? "").toLowerCase();
+  const row = catalog.rows().find((r) => r.family === family);
+  const families = catalog.rows().map((r) => `\`${r.family}\``).join(", ") || "none yet";
+  if (args.length > 2 || (family && !row) || (what === "rollback" && !family)) {
+    return `Which model family? \`${prefix} model ${what} ${what === "refresh" ? "[family]" : "<family>"}\`. I know: ${families}.`;
+  }
+  if (what === "rollback") {
+    const done = catalog.rollback(family);
+    return done
+      ? `\`${family}\` is back on \`${done.to}\` from the next turn, and \`${done.from}\` is not picked again by itself. \`${prefix} model refresh ${family}\` lifts that.`
+      : `There is no earlier model to go back to for \`${family}\`.`;
+  }
+  if (family) catalog.unblock(family);
+  const { moves, error } = await catalog.refresh();
+  const now = catalog.rows().map((r) => `- \`${r.family}\`: \`${r.id}\`${r.blocked ? ` (\`${r.blocked}\` was rolled back)` : ""}`);
+  return [
+    moves.length ? moves.map((m) => `\`${m.family}\` moved to \`${m.to}\`.`).join(" ") : "Nothing newer.",
+    ...now,
+    ...(error ? [`Not everything worked: ${error}`] : []),
+  ].join("\n");
 };
 
 export const CHAT_COMMANDS: readonly CommandDef[] = [
@@ -86,8 +113,8 @@ export const CHAT_COMMANDS: readonly CommandDef[] = [
     trivial: true,
     aliases: ["status"],
     minRole: "pal",
-    usage: "[role|subagent|worker|plan|loop|here|#channel] [name|default]",
-    summary: "show my brain and model; admins set one per role, channel, or for subagents, Orca workers, planning and loop fires",
+    usage: "[role|subagent|worker|plan|loop|reviewer|here|#channel] [name|default] | refresh [family] | rollback <family>",
+    summary: "show my brain and model; admins set one per role, channel, or for subagents, Orca workers, reviewers, planning and loop fires, look for newer models (`refresh`) or go back to the one before (`rollback`)",
     run: (ctx) => {
       const { deps, channelId, args, prefix } = ctx;
       const roles = roleNames(ctx.roles);
@@ -98,6 +125,7 @@ export const CHAT_COMMANDS: readonly CommandDef[] = [
       // What is being set: a role, this channel, or a named one.
       const first = (args[0] ?? "").toLowerCase();
       const role = roleOf(ctx.roles, first);
+      if (!role && (first === "refresh" || first === "rollback")) return modelCatalogCommand(ctx, first);
       const kind = role ? undefined : agentModelKindOf(first);
       const channel =
         role || kind || !first
@@ -113,13 +141,17 @@ export const CHAT_COMMANDS: readonly CommandDef[] = [
       const label = role ? `*${role}*` : kind ? `*${kind}*` : `<#${channel}>`;
 
       if (!role && !kind && !channel) {
+        const named = (m: string): string => {
+          const id = deps.modelCatalog?.resolve(m) ?? m;
+          return id === m ? `\`${m}\`` : `\`${m}\` (now \`${id}\`)`;
+        };
         const overrides = [
           ...roles.map((r) => [`*${r}*`, get(modelKey(r))] as const),
           [`this channel`, get(modelKey(`channel:${channelId}`))] as const,
         ].filter(([, m]) => m);
-        const extra = overrides.length ? `\n${overrides.map(([l, m]) => `- ${l}: \`${m}\``).join("\n")}` : "";
+        const extra = overrides.length ? `\n${overrides.map(([l, m]) => `- ${l}: ${named(m ?? "")}`).join("\n")}` : "";
         const agents = agentModelsOf((k) => get(modelKey(k)));
-        const handoff = AGENT_MODEL_KINDS.map((k) => `${k} \`${agents[k]}\``).join(", ");
+        const handoff = AGENT_MODEL_KINDS.map((k) => `${k} ${named(agents[k])}`).join(", ");
         return `I am *${info.botName}*, running on \`${info.model}\`.${extra}\nHanded-off work: ${handoff}.`;
       }
 

@@ -3,6 +3,7 @@
 import type { McpToolsPort } from "../../infrastructure/mcp/approvals.ts";
 import type { ReviewGuard } from "../reviewGuard.ts";
 import type { ReviewRounds } from "../reviewRounds.ts";
+import type { ModelCatalog } from "../modelCatalog.ts";
 import type { WorkerUsagePort } from "../workerCost.ts";
 import type { WorkerTickets } from "../workerTickets.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -107,6 +108,8 @@ export type CommandDeps = {
   roleTickets?: boolean;
   /** Measures what an Orca worker used, for `worker-cost`. */
   workerUsage?: WorkerUsagePort;
+  /** What each model alias means now, for the `model` command. */
+  modelCatalog?: ModelCatalog;
   llm?: LlmPort;
   promptContext?: (channelId?: string) => PromptContext;
   botInfo?: () => { botName: string; model: string };

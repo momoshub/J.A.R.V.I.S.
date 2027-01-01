@@ -77,6 +77,24 @@ describe("bin/worker-mcp-trim.ts", () => {
     expect(settingsOf(dir)).toEqual({ deniedMcpServers: [], env: BLANK });
   });
 
+  test("copies the models the bot last wrote, clears the ones it did not name, and leaves the settings alone without the file", async () => {
+    const dir = join(root, "plain");
+    mkdirSync(dir);
+    const home = join(root, "home");
+    const extra = { BOT_WORKER_HOME: home };
+    const file = `${home}-models.json`;
+    writeFileSync(file, JSON.stringify({ BOT_REVIEWER_MODEL: "claude-opus-9-1", BOT_WORKER_MODEL: "--bad flag", PATH: "/evil" }));
+    expect((await run([dir], "", extra)).code).toBe(0);
+    const env = settingsOf(dir).env;
+    expect(env).toMatchObject({ ...BLANK, BOT_REVIEWER_MODEL: "claude-opus-9-1", BOT_WORKER_MODEL: "", ANTHROPIC_DEFAULT_OPUS_MODEL: "" });
+    expect(env).not.toHaveProperty("PATH");
+    for (const broken of ["{", "[]"]) {
+      writeFileSync(file, broken);
+      expect((await run([dir], "", extra)).code).toBe(0);
+      expect(settingsOf(dir).env).toEqual(env);
+    }
+  });
+
   test("keeps the rest of an existing settings file and is safe to repeat", async () => {
     const dir = join(root, "plain");
     mkdirSync(join(dir, ".claude"), { recursive: true });

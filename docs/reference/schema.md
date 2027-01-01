@@ -6,7 +6,7 @@ What the migrations build on an empty database: the bot's (`migrate` in `src/inf
 
 ## Bot database (`DATABASE_PATH`)
 
-`PRAGMA user_version` = 66; 56 tables.
+`PRAGMA user_version` = 67; 59 tables.
 
 ### `access_request_notices`
 
@@ -445,6 +445,37 @@ Indexes: `idx_loops_due`
 | `via_bot` | INTEGER | yes | `0` |  |
 
 Indexes: `idx_messages_channel_time`, `idx_messages_thread_time`
+
+### `model_catalog`
+
+| Column | Type | Not null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `family` | TEXT |  |  | 1 |
+| `model_id` | TEXT | yes |  |  |
+| `previous_id` | TEXT | yes | `''` |  |
+| `blocked` | TEXT | yes | `''` |  |
+| `adopted_at` | INTEGER | yes |  |  |
+
+### `model_catalog_state`
+
+| Column | Type | Not null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER |  |  | 1 |
+| `tried_at` | INTEGER | yes | `0` |  |
+| `ok_at` | INTEGER | yes | `0` |  |
+| `last_error` | TEXT | yes | `''` |  |
+| `cli_version` | TEXT | yes | `''` |  |
+
+### `model_prices`
+
+| Column | Type | Not null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `model_id` | TEXT |  |  | 1 |
+| `input` | REAL | yes |  |  |
+| `output` | REAL | yes |  |  |
+| `cache_read` | REAL | yes |  |  |
+| `fast` | REAL |  |  |  |
+| `seen_at` | INTEGER | yes |  |  |
 
 ### `muted_threads`
 

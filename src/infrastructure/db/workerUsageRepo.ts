@@ -7,7 +7,7 @@
  * can be totalled from what its workers were measured at.
  */
 import type { DbClient } from "./client.ts";
-import { totals, workerUsage, type ModelUsage, type WorkerUsage } from "../../domain/workerUsage.ts";
+import { totals, workerUsage, type ModelUsage, type PriceTable, type WorkerUsage } from "../../domain/workerUsage.ts";
 
 export type StoredWorkerUsage = WorkerUsage & { readonly measuredAt: number };
 
@@ -57,14 +57,14 @@ const parseModels = (text: string): ModelUsage[] => {
 
 // Prices are recomputed from the tokens on read, so a corrected price table
 // applies to old rows too; `cost_usd` is kept for anyone reading the DB raw.
-const fromRow = (r: Row): StoredWorkerUsage => ({
-  ...workerUsage(r.dispatch_id, r.session_id, parseModels(r.models)),
+const fromRow = (r: Row, prices: PriceTable): StoredWorkerUsage => ({
+  ...workerUsage(r.dispatch_id, r.session_id, parseModels(r.models), prices),
   ...(r.run_id ? { runId: r.run_id } : {}),
   ...(r.started_at ? { startedAt: r.started_at } : {}),
   measuredAt: r.measured_at,
 });
 
-export const createWorkerUsageRepo = (db: DbClient): WorkerUsageRepo => {
+export const createWorkerUsageRepo = (db: DbClient, prices: () => PriceTable): WorkerUsageRepo => {
   const saveStmt = db.query(
     `INSERT OR REPLACE INTO orca_worker_usage
        (dispatch_id, run_id, session_id, started_at, models, tokens, cost_usd, measured_at)
@@ -89,8 +89,8 @@ export const createWorkerUsageRepo = (db: DbClient): WorkerUsageRepo => {
       }),
     get: (dispatchId) => {
       const r = getStmt.get(dispatchId);
-      return r ? fromRow(r) : undefined;
+      return r ? fromRow(r, prices()) : undefined;
     },
-    inRun: (runId) => runStmt.all(runId).map(fromRow),
+    inRun: (runId) => runStmt.all(runId).map((r) => fromRow(r, prices())),
   };
 };

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   BROKER_DASHBOARD_PATHS,
   CONTAINER_INHERITABLE,
+  CONTAINER_PASS_ENV,
   brokerRoute,
   containerRunArgs,
   containerTurnEnv,
@@ -14,6 +15,7 @@ import {
   type ContainerSpec,
   type MountContext,
 } from "../../src/domain/turnSandbox.ts";
+import { MODEL_ENV_NAMES } from "../../src/domain/workerModels.ts";
 
 const ctx: MountContext = { home: "/Users/bot", checkout: "/Users/bot/Workspaces/jarvis", stateRoot: "/Users/bot/.jarvis/container-state" };
 
@@ -261,4 +263,10 @@ describe("the broker and the dashboard's shared secret", () => {
       expect(BROKER_DASHBOARD_PATHS.has(p)).toBe(false);
     }
   });
+});
+
+test("every variable that names a model reaches a container turn", () => {
+  for (const name of MODEL_ENV_NAMES) expect(CONTAINER_PASS_ENV).toContain(name);
+  expect(MODEL_ENV_NAMES).toContain("BOT_REVIEWER_MODEL");
+  expect(MODEL_ENV_NAMES).toContain("ANTHROPIC_DEFAULT_OPUS_MODEL");
 });

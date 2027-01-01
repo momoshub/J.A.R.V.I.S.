@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { createSettingsRepo } from "../../src/infrastructure/db/settingsRepo.ts";
 import { createWatchRepo, type WatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
@@ -73,6 +74,7 @@ const setup = (brain: (system: string) => string | void = () => {}, over: Partia
   const github: GitHubPort = { ...fakeGithub(), ...over };
   gate = createCiGate({ github, watches, clock: () => now, say: async (_c, text) => void said.push(text) });
   watcher = createWatcher({
+    prices: () => OFFLINE_PRICES,
     watches,
     clock: () => now,
     check: async () => ({ code: 1, output: "" }),
@@ -430,6 +432,7 @@ describe("the CI watcher is idempotent and respects the PR's state", () => {
     const { run } = setup();
     await run("after");
     const guarded = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 1, output: "" }),
