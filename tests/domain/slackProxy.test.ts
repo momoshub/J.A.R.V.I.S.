@@ -608,11 +608,10 @@ describe("an owner-approved script loop's grant (no turn, no channel)", () => {
     expect(empty.ok).toBe(false);
   });
 
-  test("a thread or review-ping target in a hand-built grant opens nothing: a loop grant is whole channels, top level only", () => {
-    const odd = { loopGrant: { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00003", threadTs: "1787122692.303399" }, { channel: "C0TEAM00004", ping: true as const }] } };
+  test("a thread target in a hand-built grant opens nothing: a loop grant is whole channels, top level only", () => {
+    const odd = { loopGrant: { loopId: 7, createdBy: "U0OWNER0001", targets: [{ channel: "C0TEAM00003", threadTs: "1787122692.303399" }] } };
     expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00003", text: "x", thread_ts: "1787122692.303399" }, odd).ok).toBe(false);
     expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00003", text: "x" }, odd).ok).toBe(false);
-    expect(checkSlackCall("chat.postMessage", { channel: "C0TEAM00004", text: "<@U0USER00001> review https://github.com/o/r/pull/1" }, odd).ok).toBe(false);
   });
 });
 

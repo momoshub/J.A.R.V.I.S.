@@ -29,7 +29,7 @@ import {
   type ExtraTarget,
   type WriteTargetPurpose,
 } from "../domain/extraWriteTarget.ts";
-import { coveredBy, explicitTargets, type WatchGrant } from "../domain/writeTargets.ts";
+import { coveredBy, type WatchGrant } from "../domain/writeTargets.ts";
 import type { ExtraWriteGrants } from "./extraWriteGrants.ts";
 import {
   DAY_MS,
@@ -540,7 +540,7 @@ export const createCoordinator = (deps: CoordinatorDeps): Coordinator => {
       if (target.channel === input.channelId && (!target.threadTs || target.threadTs === input.threadTs)) {
         return "that is where this turn already writes: post there as usual. Nothing was asked.";
       }
-      if (!target.threadTs ? explicitTargets(grant.targets).some((t) => t.channel === target.channel && !t.threadTs) : coveredBy(grant.targets, { channel: target.channel, threadTs: target.threadTs })) {
+      if (!target.threadTs ? grant.targets.some((t) => t.channel === target.channel && !t.threadTs) : coveredBy(grant.targets, { channel: target.channel, threadTs: target.threadTs })) {
         return `watch #${grant.watchId} was already set to write there: post as usual. Nothing was asked.`;
       }
       const facts = deps.channelFacts ?? (async () => undefined);
