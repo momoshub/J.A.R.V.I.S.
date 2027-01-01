@@ -2729,3 +2729,84 @@ describe("RENDERER_V2: the single renderer owns the closing", () => {
     expect(footersIn([...(r.updates as Sent[]), ...sent])).toBe(1);
   });
 });
+
+describe("RENDERER_V2: deltas after a broken stream open no message (review round 1)", () => {
+  const slackError = (code: string) => new Error(`An API error occurred: ${code}`);
+  /** Like the SDK's ChatStreamer: no ts until the first append lands; `stop()` on an unflushed one opens a message. */
+  const sdk = (fail: (message: number, text: string) => Error | undefined) => {
+    let made = 0;
+    let openedByStop = 0;
+    const make = (): Streamer => {
+      made += 1;
+      const message = made;
+      let ts: string | undefined;
+      return {
+        get ts() {
+          return ts;
+        },
+        append: async (a) => {
+          const e = fail(message, (a as { markdown_text?: string }).markdown_text ?? "");
+          if (e) throw e;
+          ts = `700.${message}`;
+        },
+        stop: async () => {
+          if (!ts) {
+            openedByStop += 1;
+            ts = `700.${message}`;
+          }
+        },
+      } as Streamer;
+    };
+    return { make, made: () => made, openedByStop: () => openedByStop };
+  };
+  const tick = () => new Promise((res) => setTimeout(res, 3));
+
+  test("a stop press, with the model still streaming after it: one message, none opened by a stop", async () => {
+    const runs = createRunRegistry();
+    const f = sdk((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_in_streaming_state") : undefined));
+    const llm: LlmPort = {
+      complete: async () => "x",
+      stream: async (_p, sink) => {
+        sink({ type: "text", delta: "First line.\n" });
+        await tick();
+        runs.stopThread("C1:000.9", OWNER);
+        for (const delta of ["Second line.\n", "Third line.\n", "Fourth line.\n"]) {
+          sink({ type: "text", delta });
+          await tick();
+        }
+        return "First line.\nSecond line.\nThird line.\nFourth line.\n";
+      },
+    };
+    const r = build({ llm, streamUpdates: true, runs, rendererV2: true });
+    const client = r.msg("hi", "000.9").client;
+    client.chatStream = f.make;
+    await r.handle({ ...r.msg("hi", "000.9"), client, say: async () => {} });
+    expect(f.made()).toBe(1);
+    expect(f.openedByStop()).toBe(0);
+  });
+
+  test("a message deleted mid-turn, with more text after it: the reply is posted, no message opened by a stop", async () => {
+    const f = sdk((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_found") : undefined));
+    const text = "First line.\nSecond line.\nThird line.\nFourth line.";
+    const llm: LlmPort = {
+      complete: async () => text,
+      stream: async (_p, sink) => {
+        for (const delta of ["First line.\n", "Second line.\n", "Third line.\n", "Fourth line."]) {
+          sink({ type: "text", delta });
+          await tick();
+        }
+        return text;
+      },
+    };
+    const r = build({ llm, streamUpdates: true, runs: createRunRegistry(), rendererV2: true });
+    const client = r.msg("hi", "000.9").client;
+    client.chatStream = f.make;
+    const sent: string[] = [];
+    await r.handle({ ...r.msg("hi", "000.9"), client, say: async (m) => void sent.push(m.text) });
+    expect(f.made()).toBe(1);
+    expect(f.openedByStop()).toBe(0);
+    expect(sent).toEqual([text]);
+    expect(r.deletes).toEqual([]);
+    expect(r.updates).toEqual([]);
+  });
+});

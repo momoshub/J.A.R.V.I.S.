@@ -951,3 +951,90 @@ describe("createSlackStream lifecycle (RENDERER_V2)", () => {
     expect(f.stops).toEqual([1]);
   });
 });
+
+/**
+ * Like `@slack/web-api`'s ChatStreamer: no ts until the first append reaches Slack, and `stop()` on a streamer that
+ * never flushed starts the stream first, opening a message (counted in `openedByStop`).
+ */
+const sdkMessages = (fail: (message: number, text: string) => Error | undefined) => {
+  let made = 0;
+  let openedByStop = 0;
+  const stops: number[] = [];
+  const make = (): Streamer => {
+    made += 1;
+    const message = made;
+    let ts: string | undefined;
+    return {
+      get ts() {
+        return ts;
+      },
+      append: async (a) => {
+        const e = fail(message, (a as Call).markdown_text ?? "");
+        if (e) throw e;
+        ts = `600.${message}`;
+      },
+      stop: async () => {
+        if (!ts) {
+          openedByStop += 1;
+          ts = `600.${message}`;
+        }
+        stops.push(message);
+      },
+    } as Streamer;
+  };
+  return { make, stops, made: () => made, openedByStop: () => openedByStop };
+};
+
+/** Feed deltas a tick apart, as a model keeps streaming while an append is in flight. */
+const feedSlowly = async (s: ReturnType<typeof createSlackStream>, deltas: readonly string[]): Promise<void> => {
+  for (const delta of deltas) {
+    s.sink({ type: "text", delta });
+    await new Promise((r) => setTimeout(r, 2));
+  }
+};
+
+describe("createSlackStream lifecycle: deltas after the break open nothing (review round 1)", () => {
+  const MORE = ["First line.\n", "Second line.\n", "Third line.\n", "Fourth line.\n"];
+
+  test("a stopped turn: later deltas make no streamer, and abandon opens no message", async () => {
+    const f = sdkMessages((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_in_streaming_state") : undefined));
+    const s = createSlackStream(f.make, () => {}, { lifecycle: { stopped: () => true } });
+    await feedSlowly(s, MORE);
+    expect(await s.abandon()).toEqual({});
+    expect(f.made()).toBe(1);
+    expect(f.stops).toEqual([]);
+    expect(f.openedByStop()).toBe(0);
+  });
+
+  test("a gone message: later deltas make no streamer, and finish opens no message", async () => {
+    const f = sdkMessages((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_found") : undefined));
+    const s = createSlackStream(f.make, () => {}, { lifecycle: { stopped: () => false } });
+    await feedSlowly(s, MORE);
+    expect(await s.finish()).toBe(false);
+    expect(f.made()).toBe(1);
+    expect(f.openedByStop()).toBe(0);
+    expect(s.parts).toEqual([]);
+    expect(s.orphans).toEqual([]);
+  });
+
+  test("past the continuation bound: later deltas make no streamer, and finish opens no message", async () => {
+    const f = sdkMessages((m) => (m > 0 && m !== 99 ? slackError("message_not_in_streaming_state") : undefined));
+    const s = createSlackStream(f.make, () => {}, { lifecycle: { stopped: () => false, maxContinuations: 1 } });
+    await feedSlowly(s, MORE);
+    expect(await s.finish()).toBe(false);
+    expect(f.made()).toBe(2);
+    expect(f.stops).toEqual([]);
+    expect(f.openedByStop()).toBe(0);
+  });
+
+  test("a continuation that works still streams every later delta into the fresh message, and stops it", async () => {
+    const f = sdkMessages((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_in_streaming_state") : undefined));
+    const s = createSlackStream(f.make, () => {}, { lifecycle: { stopped: () => false } });
+    await feedSlowly(s, MORE);
+    expect(await s.finish()).toBe(true);
+    expect(f.made()).toBe(2);
+    expect(f.stops).toEqual([2]);
+    expect(f.openedByStop()).toBe(0);
+    expect(s.parts.map((p) => p.text).join("")).toBe(MORE.join(""));
+  });
+});

@@ -220,9 +220,17 @@ export const createSlackStream = (
   /** `lifecycle`: the run was aborted (a stop), so no fresh message may open. */
   let aborted = false;
   let continuations = 0;
+  /**
+   * `lifecycle`: the stream gave up on a dead message. Set before the failure even reaches the chain, so a delta
+   * arriving meanwhile opens nothing: a streamer made then and stopped later would open a fresh, empty message
+   * (the SDK's `stop()` starts the stream it never flushed), after a stop press too.
+   */
+  let gaveUp = false;
+  /** `lifecycle`: no new message may open once the stream broke or gave up. */
+  const mayOpen = (): boolean => !v2 || !(broke || gaveUp);
   const enqueue = (fn: () => Promise<unknown>): void => {
     // `lifecycle`: a broken stream takes no more calls (each delta used to be one more failing append)
-    chain = chain.then(v2 ? () => (broke ? undefined : fn()) : fn).catch((e) => {
+    chain = chain.then(v2 ? () => (broke || gaveUp ? undefined : fn()) : fn).catch((e) => {
       if (!broke) log(`stream step failed: ${errMsg(e)}`);
       broke = true;
     });
@@ -251,6 +259,16 @@ export const createSlackStream = (
     used = 0;
   };
 
+  /**
+   * `lifecycle`: whether stopping the current streamer is safe. One that took no append has opened nothing yet, and
+   * its `stop()` would open a message (the SDK starts the stream first), so it is dropped instead.
+   */
+  const stoppable = (): boolean => {
+    if (!v2) return true;
+    const current = opened[opened.length - 1];
+    return current !== undefined && current.streamer === streamer && current.live;
+  };
+
   const isDead = (e: unknown): boolean => {
     const kind = classifySlackError(e);
     return kind === "closed" || kind === "gone";
@@ -274,6 +292,7 @@ export const createSlackStream = (
       const may = kind === "closed" && !aborted && !lifecycle.stopped() && continuations < (lifecycle.maxContinuations ?? MAX_STREAM_CONTINUATIONS);
       if (!may) {
         lost = true;
+        gaveUp = true;
         throw e;
       }
       continuations += 1;
@@ -365,7 +384,7 @@ export const createSlackStream = (
    * whatever is still in flight.
    */
   const queueText = (text: string) => {
-    ensure();
+    if (mayOpen()) ensure();
     enqueue(async () => {
       let rest = text;
       while (rest) {
@@ -418,7 +437,7 @@ export const createSlackStream = (
     if (blank) queueText(blank);
     blank = "";
     queued = true;
-    ensure();
+    if (mayOpen()) ensure();
     const chunk = { type: "blocks", blocks } as AnyChunk;
     enqueue(async () => {
       try {
@@ -675,7 +694,7 @@ export const createSlackStream = (
       }
       // `lifecycle`: a message Slack closed was let go while the chain ran, and is never stopped
       const current = streamer;
-      if (!current) return {};
+      if (!current || !stoppable()) return {};
       const ts = current.ts;
       try {
         await current.stop();
@@ -696,6 +715,7 @@ export const createSlackStream = (
         // chain already swallows errors into `broke`
       }
       if (!streamer) return false;
+      if (!stoppable()) return false;
       try {
         await streamer.stop();
       } catch (e) {
