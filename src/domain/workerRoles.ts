@@ -338,9 +338,13 @@ export const roleMcpDeny = (all: readonly string[], raw: string | undefined, rol
 
 export type ProfileResult = { ok: true; text: string; changed: boolean } | { ok: false; error: string };
 
-/** `env` (a settings file's, or nothing) with each `WORKER_BLANKED_ENV` name set to "" and its other entries kept. */
-const blankedEnv = (env: Record<string, unknown> | undefined): Record<string, unknown> => ({
+/** The current model variables (`readWorkerModels`); empty leaves the file's own. */
+export type WorkerModels = Readonly<Record<string, string>>;
+
+/** `env` (a settings file's, or nothing) with the current models and each `WORKER_BLANKED_ENV` name set to "" and its other entries kept. */
+const blankedEnv = (env: Record<string, unknown> | undefined, models: WorkerModels = {}): Record<string, unknown> => ({
   ...env,
+  ...models,
   ...Object.fromEntries(WORKER_BLANKED_ENV.map((name) => [name, ""])),
 });
 
@@ -349,7 +353,7 @@ const blankedEnv = (env: Record<string, unknown> | undefined): Record<string, un
  * name set to "" in its `env`. The no-role trim (the shared worker home, a fanout checkout) writes this
  * even when the host excludes no MCP server; a role home gets it through `applyRoleProfile`.
  */
-export const applyWorkerEnv = (existing: string | undefined): ProfileResult => {
+export const applyWorkerEnv = (existing: string | undefined, models?: WorkerModels): ProfileResult => {
   let settings: Record<string, unknown> = {};
   if (existing !== undefined && existing.trim() !== "") {
     let parsed: unknown;
@@ -365,7 +369,7 @@ export const applyWorkerEnv = (existing: string | undefined): ProfileResult => {
   if (settings.env !== undefined && !asRecord(settings.env)) {
     return { ok: false, error: "`env` in the settings file is not an object; fix it by hand" };
   }
-  const text = `${JSON.stringify({ ...settings, env: blankedEnv(asRecord(settings.env)) }, null, 2)}\n`;
+  const text = `${JSON.stringify({ ...settings, env: blankedEnv(asRecord(settings.env), models) }, null, 2)}\n`;
   return { ok: true, text, changed: text !== existing };
 };
 
@@ -376,7 +380,7 @@ export const applyWorkerEnv = (existing: string | undefined): ProfileResult => {
  * `env` keeps its other entries and gets each `WORKER_BLANKED_ENV` name set to "".
  * Everything else in the file stays; a file that is not a settings object is refused.
  */
-export const applyRoleProfile = (existing: string | undefined, role: WorkerRole, paths?: PromptRunPaths): ProfileResult => {
+export const applyRoleProfile = (existing: string | undefined, role: WorkerRole, paths?: PromptRunPaths, models?: WorkerModels): ProfileResult => {
   let settings: Record<string, unknown> = {};
   if (existing !== undefined && existing.trim() !== "") {
     let parsed: unknown;
@@ -401,7 +405,7 @@ export const applyRoleProfile = (existing: string | undefined, role: WorkerRole,
   const run = role === "verifier" && paths ? promptRunRules(paths) : { allow: [], deny: [] };
   const next = {
     ...settings,
-    env: blankedEnv(asRecord(env)),
+    env: blankedEnv(asRecord(env), models),
     permissions: { ...asRecord(permissions), allow: [...profile.allow, ...run.allow], deny: [...profile.deny, ...run.deny] },
   };
   const text = `${JSON.stringify(next, null, 2)}\n`;

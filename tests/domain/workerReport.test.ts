@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { describe, expect, test } from "bun:test";
 import {
   findWorkerReport,
@@ -134,7 +135,7 @@ describe("report line and hand-back", () => {
 
   test("the watch hand-back carries the report as a sentence, flags it as a claim, and hides the raw line", () => {
     const out = `orca worker ctx_ab-1 finished: outcome succeeded\n${workerReportLine("ctx_ab-1", report)}`;
-    const msg = readyMessage("merge it", 60_000, out);
+    const msg = readyMessage(OFFLINE_PRICES, "merge it", 60_000, out);
     expect(msg).toContain("structured report");
     expect(msg).toContain("not a fact");
     expect(msg).toContain("verdict changes");
@@ -143,10 +144,10 @@ describe("report line and hand-back", () => {
 
   test("a report line for another dispatch is not this worker's report", () => {
     const out = `orca worker ctx_ab-1 finished: outcome succeeded\n${workerReportLine("ctx_zz-9", report)}`;
-    expect(readyMessage("go", 1000, out)).not.toContain("structured report");
+    expect(readyMessage(OFFLINE_PRICES, "go", 1000, out)).not.toContain("structured report");
   });
 
   test("no report line, no report sentence", () => {
-    expect(readyMessage("go", 1000, "orca worker ctx_ab-1 finished: outcome succeeded")).not.toContain("structured report");
+    expect(readyMessage(OFFLINE_PRICES, "go", 1000, "orca worker ctx_ab-1 finished: outcome succeeded")).not.toContain("structured report");
   });
 });

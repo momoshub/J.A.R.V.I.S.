@@ -10,6 +10,8 @@ import { createAdapterRevisionRepo } from "../db/adapterRevisionRepo.ts";
 import { createUsageRepo } from "../db/usageRepo.ts";
 import { createTurnLogRepo } from "../db/turnLogRepo.ts";
 import { createWatchRepo } from "../db/watchRepo.ts";
+import { catalogPrices } from "../../application/modelCatalog.ts";
+import { createModelCatalogRepo } from "../db/modelCatalogRepo.ts";
 import { createWorkerUsageRepo } from "../db/workerUsageRepo.ts";
 import { createReminderRepo } from "../db/reminderRepo.ts";
 import { createJourneyRepo } from "../db/journeyRepo.ts";
@@ -51,7 +53,8 @@ export const buildRepos = (config: AppConfig) => {
   const usage = createUsageRepo(db);
   const turns = createTurnLogRepo(db);
   const watches = createWatchRepo(db);
-  const workerUsageRepo = createWorkerUsageRepo(db);
+  const modelCatalogRepo = createModelCatalogRepo(db);
+  const workerUsageRepo = createWorkerUsageRepo(db, () => catalogPrices(config.modelCatalog.enabled, modelCatalogRepo));
   const reminders = createReminderRepo(db);
   const journeys = createJourneyRepo(db);
   const bugReports = createBugReportRepo(db);
@@ -77,6 +80,7 @@ export const buildRepos = (config: AppConfig) => {
     usage,
     turns,
     watches,
+    modelCatalogRepo,
     workerUsageRepo,
     reminders,
     journeys,

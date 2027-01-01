@@ -20,7 +20,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { OrcaRun } from "./orcaTerminal.ts";
-import { projectSlug, sumTranscripts, workerUsage, type WorkerUsage } from "../../domain/workerUsage.ts";
+import { projectSlug, sumTranscripts, workerUsage, type PriceTable, type WorkerUsage } from "../../domain/workerUsage.ts";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
 
 export type WorkerSession = {
@@ -35,6 +35,8 @@ export type WorkerSession = {
 };
 
 export type TranscriptDeps = {
+  /** List prices the session is costed with. */
+  readonly prices: PriceTable;
   readonly orca: OrcaRun;
   /** Claude Code's projects folder; default `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`. */
   readonly projectsDir?: string;
@@ -150,7 +152,7 @@ export const measureWorker = async (
   if ("error" in session) return session;
   const texts = await Promise.all(session.files.map((f) => Bun.file(f).text().catch(ignoreQuietly("read transcript file", ""))));
   return {
-    ...workerUsage(dispatchId, session.sessionId, sumTranscripts(texts)),
+    ...workerUsage(dispatchId, session.sessionId, sumTranscripts(texts, deps.prices), deps.prices),
     ...(session.runId ? { runId: session.runId } : {}),
     ...(session.startedAt ? { startedAt: session.startedAt } : {}),
     session,

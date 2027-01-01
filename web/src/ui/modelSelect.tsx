@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { choiceOf, CUSTOM, customProblem, submittedModel, type ModelOptions } from "../modelChoice.ts";
+import { aliasLabel, choiceOf, CUSTOM, customProblem, submittedModel, type ModelOptions } from "../modelChoice.ts";
 
 /**
  * One model picker for the overview's Model card and each row of the Tasks page: default, the aliases, the known ids,
@@ -31,7 +31,7 @@ export function ModelSelect({
         <optgroup label="aliases: the latest of a family">
           {options.aliases.map((m) => (
             <option key={m} value={m}>
-              {m}
+              {aliasLabel(m, options)}
             </option>
           ))}
         </optgroup>

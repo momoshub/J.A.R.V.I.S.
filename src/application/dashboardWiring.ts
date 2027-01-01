@@ -1,3 +1,4 @@
+import type { ModelCatalog } from "./modelCatalog.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modelLabel, type AppConfig } from "../config/env.ts";
@@ -53,6 +54,7 @@ export type DashboardWiringDeps = {
   db: ReturnType<typeof openDatabase>;
   activity: ReturnType<typeof createActivityLog>;
   settings: SettingsRepo;
+  modelCatalog: ModelCatalog;
   profile: () => ReturnType<typeof loadBotProfile>;
   slackAdmin: ReturnType<typeof createSlackAdmin>;
   /** The raw user store: the dashboard alone gets it, the bot reads `users`. */
@@ -98,6 +100,7 @@ export const createDashboardWiring = ({
   db,
   activity,
   settings,
+  modelCatalog,
   profile,
   slackAdmin,
   userStore,
@@ -175,7 +178,7 @@ export const createDashboardWiring = ({
       port: config.dashboardPort,
       ownerSlackId: config.ownerSlackId,
       // Read per request: a Model card save shows in the header without a restart.
-      model: () => modelLabel(config, defaultModelOf(settings)),
+      model: () => modelLabel(config, defaultModelOf(settings), modelCatalog.resolve),
       commandPrefix: config.commandPrefix,
       slashCommand: config.slashCommand,
       distDir: join(REPO_ROOT, "web", "dist"),
@@ -250,6 +253,11 @@ export const createDashboardWiring = ({
             const model = settings.get(modelKey(r.name))?.trim() || (r.seed === "pal" ? config.claudeModelPal : "");
             return model ? [{ role: r.name, model }] : [];
           }),
+        known: modelCatalog.known,
+        catalog: () => {
+          const { okAt, error } = modelCatalog.state();
+          return modelCatalog.enabled ? { okAt, error } : null;
+        },
       },
       // Lets the brain run a real command when a chat request is really one.
       // The actor's own role decides what is allowed - nothing is elevated by

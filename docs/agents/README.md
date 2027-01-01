@@ -18,6 +18,7 @@ What must always hold is in [`INVARIANTS.md`](../../INVARIANTS.md). The command 
 | [`investigation-cloudwatch.md`](investigation-cloudwatch.md) | investigate command, CloudWatch guarded path, investigation |
 | [`mcp.md`](mcp.md) | lazy proxy, approvals, mcp CLI, claude.ai connectors, Datadog, Notion |
 | [`memory-adapter.md`](memory-adapter.md) | Hermit adapter, learnings approval, one store, budget, revisions, harvest |
+| [`model-catalog.md`](model-catalog.md) | what an alias means today: source, probe, rollback, prices, `MODEL_CATALOG` |
 | [`orca-workers.md`](orca-workers.md) | worker roles and reports, MCP trim, idle reaping, questions back to the thread, Agent-call rule |
 | [`prompt-and-guides.md`](prompt-and-guides.md) | prompt layering, fingerprint, guides read on demand, rule placement |
 | [`reviews.md`](reviews.md) | quick-review, review inbox, policies, rounds, auto review, fan-out |

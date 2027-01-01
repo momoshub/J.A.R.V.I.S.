@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { asEffort, asTaskId, EFFORT_LEVELS, KNOWN_MODEL_IDS, MODEL_ALIASES, MODEL_PATTERN, modelOptions, TASKS, withTuning } from "../../src/domain/taskTuning.ts";
+import { asEffort, asTaskId, EFFORT_LEVELS, MODEL_ALIASES, MODEL_PATTERN, modelOptions, TASKS, withTuning } from "../../src/domain/taskTuning.ts";
 import { defaultModelOf, tuningOf } from "../../src/application/taskTuning.ts";
 
 describe("taskTuning", () => {
@@ -22,8 +22,13 @@ describe("taskTuning", () => {
   });
 
   test("every model the select offers is one MODEL_PATTERN accepts, and the served pattern is that pattern", () => {
-    for (const m of [...MODEL_ALIASES, ...KNOWN_MODEL_IDS]) expect([m, MODEL_PATTERN.test(m)]).toEqual([m, true]);
+    for (const m of [...MODEL_ALIASES, ...modelOptions().ids]) expect([m, MODEL_PATTERN.test(m)]).toEqual([m, true]);
     expect(MODEL_ALIASES).toContain("fable");
+    // With a catalog, the ids are its own and each alias says what it means now; a family nobody knew gets its alias too.
+    const known = modelOptions({ defaults: { opus: "claude-opus-9-1", lyric: "claude-lyric-1" }, ids: ["claude-opus-9-1", "claude-opus-9", "claude-lyric-1"] });
+    expect(known.ids).toEqual(["claude-opus-9-1", "claude-opus-9", "claude-lyric-1"]);
+    expect(known.aliases).toEqual([...MODEL_ALIASES, "lyric"]);
+    expect(known.resolved.opus).toBe("claude-opus-9-1");
     expect(new RegExp(modelOptions().pattern).source).toBe(MODEL_PATTERN.source);
   });
 

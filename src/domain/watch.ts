@@ -20,7 +20,7 @@
 import { NO_REPLY } from "./tellPrompt.ts";
 import { parseWorkerReportLine, REPORT_LINE_PREFIX, reportSummary } from "./workerReport.ts";
 import { estimateArgs, estimateDeadlineMs, initialEstimate, parseEstimate, respawnsOf, successorDirective } from "./estimateWatch.ts";
-import { parseWorkerUsageLine, usageSummary } from "./workerUsage.ts";
+import { parseWorkerUsageLine, usageSummary, type PriceTable } from "./workerUsage.ts";
 import { firedReviewSince } from "./reviewWatch.ts";
 import { firedPrWatch, PR_SEEN_RE } from "./prWatch.ts";
 
@@ -1012,8 +1012,8 @@ const blockedLead = (tasks: readonly string[]): string =>
  * by then. The escape hatch is kept deliberately narrow: name the obstacle, do
  * not ask for permission you were already given.
  */
-export const readyMessage = (note: string, waited: number, output?: string, followId?: number, critical = false): string => {
-  const usage = parseWorkerUsageLine(output ?? "");
+export const readyMessage = (prices: PriceTable, note: string, waited: number, output?: string, followId?: number, critical = false): string => {
+  const usage = parseWorkerUsageLine(output ?? "", prices);
   // The usage line is JSON for the watcher to store; the turn gets it as a sentence.
   const report = parseWorkerReportLine(output ?? "", (output ?? "").match(WORKER_LINE)?.[1]);
   const lines = (output ?? "")

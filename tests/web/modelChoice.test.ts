@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { choiceOf, CUSTOM, customProblem, submittedModel } from "../../web/src/modelChoice.ts";
+import { aliasLabel, choiceOf, CUSTOM, customProblem, submittedModel } from "../../web/src/modelChoice.ts";
 import { MODEL_PATTERN, modelOptions } from "../../src/domain/taskTuning.ts";
 
 // The very options the API serves, so the web's rules are checked against the server's pattern, not a copy of it.
@@ -9,8 +9,13 @@ describe("model select", () => {
   test("a stored value opens as default, as its listed entry, or as custom when it is in neither list", () => {
     expect(choiceOf("", options)).toBe("");
     expect(choiceOf("fable", options)).toBe("fable");
-    expect(choiceOf("claude-haiku-4-5-20251001", options)).toBe("claude-haiku-4-5-20251001");
-    expect(choiceOf("claude-opus-5-6", options)).toBe(CUSTOM);
+    expect(choiceOf("claude-haiku-5-5", options)).toBe("claude-haiku-5-5");
+    expect(choiceOf("claude-opus-4-8", options)).toBe(CUSTOM);
+  });
+
+  test("an alias is shown with the id it means now, and alone when the catalog has none", () => {
+    expect(aliasLabel("opus", modelOptions({ defaults: { opus: "claude-opus-9-1" }, ids: [] }))).toBe("opus (now claude-opus-9-1)");
+    expect(aliasLabel("opus", options)).toBe("opus");
   });
 
   test("the form submits the picked entry, or the typed id trimmed when custom is picked", () => {

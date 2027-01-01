@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { parseWorkerUsageLine } from "../../src/domain/workerUsage.ts";
+import { OFFLINE_PRICES, parseWorkerUsageLine } from "../../src/domain/workerUsage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -66,7 +66,7 @@ describe("bin/orca-worker-wait.ts", () => {
     expect(r.code).toBe(0);
     const [first, second] = r.stdout.trim().split("\n");
     expect(first).toBe("orca worker ctx_abc finished: outcome succeeded, run run_7");
-    const usage = parseWorkerUsageLine(second ?? "");
+    const usage = parseWorkerUsageLine(second ?? "", OFFLINE_PRICES);
     expect(usage).toMatchObject({ dispatchId: "ctx_abc", sessionId: "sess-9", runId: "run_7" });
     expect(usage?.models[0]).toMatchObject({ model: "claude-haiku-4-5", input: 10, output: 20 });
   });

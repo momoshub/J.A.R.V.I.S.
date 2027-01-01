@@ -83,6 +83,7 @@ const HISTORY: readonly (readonly [number, string, string])[] = [
   [64, "loop-write-targets", "a294345ca4977642"],
   [65, "turn-routing", "5e260260607af928"],
   [66, "jobs", "20febc9cdf97933c"],
+  [67, "model-catalog", "2a48cbf518667973"],
 ];
 
 /** Versions no step carries, with the reason (see registry.ts). */

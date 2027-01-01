@@ -5,6 +5,7 @@
  * the watcher's follow-up) keeps exactly the owner watch's `--to` scope: the ping into that channel passes the proxy, and nothing the
  * owner watch did not hold is ever gained.
  */
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { describe, expect, test } from "bun:test";
 import { dispatchCommand } from "../../src/application/commands.ts";
 import { createWatchRepo, type WatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
@@ -41,6 +42,7 @@ const ownerWatch = async () => {
 const fireAll = async (watches: WatchRepo, at: number) => {
   const grants: (WatchGrant | undefined)[] = [];
   const watcher = createWatcher({
+    prices: () => OFFLINE_PRICES,
     watches,
     clock: () => at,
     check: async () => ({ code: 0, output: CHANGED }),

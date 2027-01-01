@@ -177,7 +177,7 @@ export type InnerChild = {
 };
 
 /** The triage reads text and files findings: a small model is enough. */
-export const TRIAGE_MODEL = "claude-haiku-4-5-20251001";
+export const TRIAGE_MODEL = "haiku";
 /** Triage runs this often by default. */
 export const TRIAGE_EVERY_MS = 30 * 60 * 1000;
 /** A cursor older than this is not caught up from: it jumps to now. */

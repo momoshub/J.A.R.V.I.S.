@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { OFFLINE_PRICES } from "../src/domain/workerUsage.ts";
 import { createWatcher } from "../src/application/watcher.ts";
 import { createShellCheck } from "../src/infrastructure/system/shellCheck.ts";
 import { openDatabase } from "../src/infrastructure/db/client.ts";
@@ -43,6 +44,7 @@ describe.skipIf(!enabled)("a watch with a shell check against real Slack", () =>
     const watcher = createWatcher({
       watches,
       clock: () => now,
+      prices: () => OFFLINE_PRICES,
       check: createShellCheck(dir),
       runTurn: async (req) => {
         turns.push({ channelId: req.channelId, threadTs: req.threadTs, text: req.text });

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createModelCatalog } from "../../src/application/modelCatalog.ts";
+import { createModelCatalogRepo } from "../../src/infrastructure/db/modelCatalogRepo.ts";
 import { createSettingsRepo } from "../../src/infrastructure/db/settingsRepo.ts";
 import { createUsageRepo } from "../../src/infrastructure/db/usageRepo.ts";
 import { createTurnLogRepo } from "../../src/infrastructure/db/turnLogRepo.ts";
@@ -290,6 +292,42 @@ describe("dispatchCommand", () => {
     expect(shown).toContain("haiku");
   });
 
+  test("model shows what an alias means now, and refresh and rollback need the right to change a model", async () => {
+    const deps = build();
+    deps.settings = createSettingsRepo(db);
+    expect(await dispatchCommand(deps, actor(), "C1", "model refresh")).toContain("is off here (`MODEL_CATALOG`)");
+    let page = "claude-opus-9-1";
+    deps.modelCatalog = createModelCatalog({
+      enabled: true,
+      refreshMs: 1,
+      clock: () => 1,
+      store: createModelCatalogRepo(db),
+      source: { models: async () => page, prices: async () => "" },
+      probe: async (m) => (m === "opus" ? "claude-opus-5-5" : m.startsWith("claude-") ? m : `claude-${m}-5`),
+      cliVersion: async () => "1",
+      operator: {},
+      tellOwner: async () => undefined,
+      prefix: "//bot",
+      log: () => {},
+    });
+    const pal = actor({ slackId: "U0PAL0001", role: "pal" });
+    for (const line of ["model refresh", "model rollback opus"]) expect(await dispatchCommand(deps, pal, "C1", line)).toContain("You are not allowed");
+    expect(deps.modelCatalog.rows()).toEqual([]);
+
+    expect(await dispatchCommand(deps, actor(), "C1", "model refresh")).toContain("`opus` moved to `claude-opus-9-1`");
+    await dispatchCommand(deps, actor(), "C1", "model pal opus");
+    expect(await dispatchCommand(deps, actor(), "C1", "model")).toContain("`opus` (now `claude-opus-9-1`)");
+
+    expect(await dispatchCommand(deps, actor(), "C1", "model rollback")).toContain("Which model family?");
+    expect(await dispatchCommand(deps, actor(), "C1", "model rollback banana")).toContain("Which model family?");
+    expect(await dispatchCommand(deps, actor(), "C1", "model rollback opus")).toContain("is back on `claude-opus-5-5`");
+    expect(await dispatchCommand(deps, actor(), "C1", "model rollback opus")).toContain("no earlier model");
+    expect(await dispatchCommand(deps, actor(), "C1", "model refresh")).toContain("(`claude-opus-9-1` was rolled back)");
+    expect(await dispatchCommand(deps, actor(), "C1", "model refresh opus")).toContain("`opus` moved to `claude-opus-9-1`");
+    page = "";
+    expect(await dispatchCommand(deps, actor(), "C1", "model refresh")).toContain("Not everything worked: source:");
+  });
+
   test("an admin sets a role's model; a pal cannot", async () => {
     const deps = build();
     deps.settings = createSettingsRepo(db);
@@ -335,7 +373,7 @@ describe("dispatchCommand", () => {
     const deps = build();
     deps.settings = createSettingsRepo(db);
     expect(await dispatchCommand(deps, actor(), "C1", "model")).toContain(
-      "Handed-off work: subagent `sonnet`, worker `sonnet`, plan `opus`, loop `sonnet`.",
+      "Handed-off work: subagent `sonnet`, worker `sonnet`, plan `opus`, loop `sonnet`, reviewer `opus`.",
     );
     expect(await dispatchCommand(deps, actor(), "C1", "model plan")).toContain("*plan* uses the default, `opus`");
 

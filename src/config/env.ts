@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { expandHome } from "../domain/dbPath.ts";
+import { operatorDefaults, type ModelDefaults } from "../domain/modelCatalog.ts";
 import { parseAllowedOwners } from "../domain/githubApp.ts";
 import { parseThinkingLabels } from "../domain/thinkingLabels.ts";
 import { DEFAULT_REQUIRED_CHECKS, parseGateList } from "../domain/mergeGate.ts";
@@ -116,6 +117,11 @@ export const envSchema = z
     // The default main chat model. The dashboard's Model card overrides it live (setting `default_model`, no restart);
     // a role, channel or task model still wins, and a task can pin its own model and `--effort` on the Tasks page (`domain/taskTuning.ts`).
     CLAUDE_MODEL: z.string().default("opus"),
+    // The model catalog (`application/modelCatalog.ts`): an alias (`opus`) follows the newest model of its family, found on Anthropic's public
+    // docs and run once before it is used. `off`: aliases mean what the installed claude CLI says. claude-cli only.
+    MODEL_CATALOG: z.enum(["on", "off"]).default("on"),
+    // How often it looks, in hours (1 to 720). A blank line is the default.
+    MODEL_CATALOG_REFRESH_HOURS: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.coerce.number().int().min(1).max(720).default(24)),
     // Ordinary chat for the lowest role does not need the expensive model.
     CLAUDE_MODEL_PAL: z.string().default("haiku"),
     // Context size at which a turn's session auto-compacts (default 200k, lower than the CLI's own ~370k on the 1M-context model: every turn re-reads
@@ -504,6 +510,8 @@ export type AppConfig = {
   claudeBin: string;
   claudeModel: string;
   claudeModelPal: string;
+  /** `MODEL_CATALOG` and its interval; `operator`: the families whose `ANTHROPIC_DEFAULT_*_MODEL` the operator set, which the catalog leaves alone. */
+  modelCatalog: { enabled: boolean; refreshMs: number; operator: ModelDefaults };
   claudeAutocompactTokens: number;
   claudeSkipPermissions: boolean;
   /** `SANDBOX_TOOLS`: replaces the default read-only allow-list of non-owner roles. */
@@ -605,12 +613,14 @@ export type AppConfig = {
 
 /**
  * A short human label for the active model, shown on the dashboard. `override` is the dashboard's default model
- * (`default_model`), which replaces `CLAUDE_MODEL` for claude-cli; the API provider ignores it.
+ * (`default_model`), which replaces `CLAUDE_MODEL` for claude-cli; the API provider ignores it. `resolve` adds the id an alias means now.
  */
-export const modelLabel = (config: AppConfig, override?: string): string =>
-  config.llmProvider === "claude-cli"
-    ? `claude-cli (${override || config.claudeModel})`
-    : config.anthropicModel;
+export const modelLabel = (config: AppConfig, override?: string, resolve: (model: string) => string = (m) => m): string => {
+  if (config.llmProvider !== "claude-cli") return config.anthropicModel;
+  const asked = override || config.claudeModel;
+  const id = resolve(asked);
+  return `claude-cli (${asked}${id === asked ? "" : ` = ${id}`})`;
+};
 
 /** Parse `source` (defaults to `process.env`) into a validated config. */
 export const loadConfig = (source: Record<string, string | undefined> = process.env): AppConfig => {
@@ -640,6 +650,11 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     claudeBin: env.CLAUDE_BIN,
     claudeModel: env.CLAUDE_MODEL,
     claudeModelPal: env.CLAUDE_MODEL_PAL,
+    modelCatalog: {
+      enabled: env.MODEL_CATALOG === "on" && env.LLM_PROVIDER === "claude-cli",
+      refreshMs: env.MODEL_CATALOG_REFRESH_HOURS * 60 * 60_000,
+      operator: operatorDefaults(source),
+    },
     claudeAutocompactTokens: env.CLAUDE_AUTOCOMPACT_TOKENS,
     claudeSkipPermissions: env.CLAUDE_SKIP_PERMISSIONS,
     sandboxTools: parseList(env.SANDBOX_TOOLS),

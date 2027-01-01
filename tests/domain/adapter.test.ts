@@ -204,7 +204,8 @@ describe("renderAdapter skill routing", () => {
 
   test("a skill with the keys shows run: next to read:", () => {
     const out = renderAdapter(routed, { orca: true });
-    expect(out).toContain("read: /adapter/skills/heavy/SKILL.md, run: sonnet, orca");
+    // typed into a shell that starts another CLI: the variable carries today's id, the alias is for a shell without it
+    expect(out).toContain('read: /adapter/skills/heavy/SKILL.md, run: "${ANTHROPIC_DEFAULT_SONNET_MODEL:-sonnet}", orca');
     expect(out).toContain("A skill with `run:` is not done inline");
     expect(out).toContain("orca = an Orca worker");
   });

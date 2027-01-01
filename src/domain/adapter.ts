@@ -29,6 +29,7 @@
  * Pure: this module is given file contents and returns strings. Reading and
  * writing the directory is `infrastructure/adapter/adapterStore.ts`.
  */
+import { ALIAS_ENV } from "./modelCatalog.ts";
 
 /** The manifest fields the bot actually reads, parsed from `adapter.yaml`. */
 export type AdapterManifest = {
@@ -282,16 +283,27 @@ export const skillRouting = (
   return { ...(model ? { model } : {}), ...(worker ? { worker } : {}), invalid };
 };
 
+type RunsOn = { readonly model?: string; readonly worker?: SkillWorker };
+
 /** The worker a skill really runs on: `model` alone means `foreground`, and `orca` needs the grant. */
-export const effectiveWorker = (s: AdapterSkill, orca = true): SkillWorker | undefined => {
+export const effectiveWorker = (s: RunsOn, orca = true): SkillWorker | undefined => {
   const worker = s.worker ?? (s.model ? "foreground" : undefined);
   return worker === "orca" && !orca ? "background" : worker;
 };
 
 /** `run: sonnet, orca` for a skill that declares how it runs; empty when it declares nothing. */
-export const skillRunLabel = (s: AdapterSkill, orca = true): string => {
+export const skillRunLabel = (s: RunsOn, orca = true): string => {
   const parts = [s.model, effectiveWorker(s, orca)].filter(Boolean);
   return parts.length ? `run: ${parts.join(", ")}` : "";
+};
+
+/**
+ * An Orca worker's model is typed into a shell command, and the CLI it starts there has its own idea of what `opus` is:
+ * show the variable that holds today's id, with the alias for a shell that lacks it. The Agent tool takes the alias itself.
+ */
+const modelInShell = (s: AdapterSkill, orca: boolean): RunsOn => {
+  const variable = s.model && effectiveWorker(s, orca) === "orca" ? ALIAS_ENV[s.model] : undefined;
+  return variable ? { ...s, model: `"\${${variable}:-${s.model}}"` } : s;
 };
 
 /**
@@ -386,7 +398,7 @@ export const renderAdapterParts = (adapter: Adapter, scope: AdapterScope = {}): 
   if (adapter.skills.length > 0 && scope.canReadFiles !== false) {
     const lines = adapter.skills
       .map((s) => {
-        const run = skillRunLabel(s, scope.orca === true);
+        const run = skillRunLabel(modelInShell(s, scope.orca === true), scope.orca === true);
         return `- *${s.name}* - ${s.description}\n  read: ${adapter.root}/${s.path}${run ? `, ${run}` : ""}`;
       })
       .join("\n");

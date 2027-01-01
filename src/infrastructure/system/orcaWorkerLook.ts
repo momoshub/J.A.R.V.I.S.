@@ -13,7 +13,7 @@ import { freshAskIn } from "../../domain/orcaQuestions.ts";
 import { extendedLine, extended, lookOf, madeProgress, parseEstimateArgs, respawnsLine, stalledDetail } from "../../domain/estimateWatch.ts";
 import { orcaWorkerEvent, workerEventLine } from "../../domain/watch.ts";
 import { findWorkerReport, workerReportLine } from "../../domain/workerReport.ts";
-import { workerUsageLine, type WorkerUsage } from "../../domain/workerUsage.ts";
+import { OFFLINE_PRICES, workerUsageLine, type WorkerUsage } from "../../domain/workerUsage.ts";
 import { logAndIgnore } from "../../application/ignoredError.ts";
 import { measureWorker } from "./workerTranscript.ts";
 import { createOrcaCli } from "./orcaTerminal.ts";
@@ -160,7 +160,7 @@ export const realWorkerLookDeps = (id: string, orca: string): WorkerLookDeps => 
   },
   usage: async (shown) => {
     const usage = await Promise.race([
-      measureWorker(id, { orca: createOrcaCli(orca, USAGE_BUDGET_MS), shown }).catch(logAndIgnore("orca worker usage")),
+      measureWorker(id, { orca: createOrcaCli(orca, USAGE_BUDGET_MS), shown, prices: OFFLINE_PRICES }).catch(logAndIgnore("orca worker usage")),
       new Promise<undefined>((r) => setTimeout(() => r(undefined), USAGE_BUDGET_MS)),
     ]);
     return usage && !("error" in usage) ? usage : undefined;

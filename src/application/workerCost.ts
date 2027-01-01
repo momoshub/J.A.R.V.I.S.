@@ -12,6 +12,7 @@ import {
   usd,
   workerUsage,
   type ModelUsage,
+  type PriceTable,
   type WorkerUsage,
 } from "../domain/workerUsage.ts";
 import type { WorkerUsageRepo } from "../infrastructure/db/workerUsageRepo.ts";
@@ -23,6 +24,8 @@ export type WorkerUsagePort = {
   /** Dispatch ids in a Run, from Orca; empty when Orca cannot say. */
   dispatchesOf: (runId: string) => Promise<string[]>;
   repo: WorkerUsageRepo;
+  /** List prices now (the model catalog's, over the offline table). */
+  prices: () => PriceTable;
 };
 
 const DISPATCH = /^ctx_[A-Za-z0-9_-]+$/;
@@ -100,7 +103,7 @@ export const workerCostReport = async (target: string, port: WorkerUsagePort, no
         : u,
     );
   }
-  const total = workerUsage(target, "", [...merged.values()]);
+  const total = workerUsage(target, "", [...merged.values()], port.prices());
   const head =
     total.costUsd === undefined
       ? `Run ${target}, ${ids.length} ${ids.length === 1 ? "worker" : "workers"}: ${usageSummary(total)}.`
@@ -114,9 +117,9 @@ export const workerCostReport = async (target: string, port: WorkerUsagePort, no
  * watch that happens to print the same line writes nothing.
  */
 export const keepWorkerUsage =
-  (repo: Pick<WorkerUsageRepo, "save">, helper: string, clock: () => number) =>
+  (repo: Pick<WorkerUsageRepo, "save">, helper: string, clock: () => number, prices: () => PriceTable) =>
   (watch: { readonly check: string }, output: string): void => {
     if (!helper || !watch.check.includes(helper)) return;
-    const usage = parseWorkerUsageLine(output);
+    const usage = parseWorkerUsageLine(output, prices());
     if (usage) repo.save(usage, clock());
   };

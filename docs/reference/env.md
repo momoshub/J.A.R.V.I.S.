@@ -24,6 +24,8 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `LLM_PROVIDER` | `"claude-cli"` | Which brain powers the bot: the local Claude Code CLI (default) or the API. |
 | `CLAUDE_BIN` | `"claude"` | claude-cli provider |
 | `CLAUDE_MODEL` | `"opus"` | The default main chat model. |
+| `MODEL_CATALOG` | `"on"` | The model catalog (`application/modelCatalog.ts`): an alias (`opus`) follows the newest model of its family, found on Anthropic's public docs and run once before it is used. |
+| `MODEL_CATALOG_REFRESH_HOURS` | `24` | How often it looks, in hours (1 to 720). |
 | `CLAUDE_MODEL_PAL` | `"haiku"` | Ordinary chat for the lowest role does not need the expensive model. |
 | `CLAUDE_AUTOCOMPACT_TOKENS` | `200000` | Context size at which a turn's session auto-compacts (default 200k, lower than the CLI's own ~370k on the 1M-context model: every turn re-reads the whole session from the prompt cache, so a shorter session is cheaper per turn). |
 | `CLAUDE_SKIP_PERMISSIONS` | `true` | Default for a CLI call that carries no role policy; a turn always has one, and only the owner's turn skips permissions (every other role runs dontAsk with an allow-list). |

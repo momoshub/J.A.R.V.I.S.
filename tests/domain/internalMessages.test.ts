@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { describe, expect, test } from "bun:test";
 import { briefToInternal, classifyTurn, MAX_INTERNAL_TEXT, sortInternal, STEER_PREFIXES, openingOf, turnToDbTurn, turnToInternal } from "../../src/domain/internalMessages.ts";
 import { cleanInboundText } from "../../src/domain/conversation.ts";
@@ -35,11 +36,11 @@ describe("internal message classification", () => {
   test("every watch hand-back opening is a watch", () => {
     const worker = (kind: string, detail: string) => workerEventLine("ctx_abc123", { kind, detail });
     const texts = [
-      readyMessage("promote it", 60_000),
-      readyMessage("promote it", 60_000, worker("finished", "done")),
-      readyMessage("promote it", 60_000, worker("died", "exit 1")),
-      readyMessage("promote it", 60_000, worker("waiting", "needs input")),
-      readyMessage("promote it", 60_000, "task_x1 blocked"),
+      readyMessage(OFFLINE_PRICES, "promote it", 60_000),
+      readyMessage(OFFLINE_PRICES, "promote it", 60_000, worker("finished", "done")),
+      readyMessage(OFFLINE_PRICES, "promote it", 60_000, worker("died", "exit 1")),
+      readyMessage(OFFLINE_PRICES, "promote it", 60_000, worker("waiting", "needs input")),
+      readyMessage(OFFLINE_PRICES, "promote it", 60_000, "task_x1 blocked"),
       gaveUpMessage("promote it", 60_000, "it never became ready"),
     ];
     for (const t of texts) expect(turn(t)).toMatchObject({ kind: "watch", source: "watch hand-back" });

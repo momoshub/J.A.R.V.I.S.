@@ -13,6 +13,7 @@
  * bot's checkout root (its `.env`), another repository, a docker/podman/container socket, and any
  * credential other than the turn's own login and tickets (the dashboard's shared secret included).
  */
+import { MODEL_ENV_NAMES } from "./workerModels.ts";
 import { isAbsolute, posix } from "node:path";
 import { isSecretEnvName } from "./turnEnv.ts";
 
@@ -68,9 +69,8 @@ export const CONTAINER_INHERITABLE: ReadonlySet<string> = new Set(["CLAUDE_CODE_
 /** Variables of the bot's environment a turn may carry in by value (none is a credential). Everything else is dropped. */
 export const CONTAINER_PASS_ENV: readonly string[] = [
   "ENABLE_CLAUDEAI_MCP_SERVERS",
-  "CLAUDE_CODE_SUBAGENT_MODEL",
   "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
-  "BOT_WORKER_MODEL",
+  ...MODEL_ENV_NAMES,
   "BOT_SESSION_ID",
   "BOT_SLACK_CALL",
   "BOT_MCP_ACCESS",

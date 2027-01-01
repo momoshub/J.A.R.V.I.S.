@@ -188,6 +188,11 @@ function ModelCard({ card }: { card: ModelCardData }) {
           {pins.chatTask ? "Without the chat task pin, chat turns would run on" : "Unpinned chat turns run on"} <code>{card.effective}</code>
           {card.default ? <span className="muted"> (this default; CLAUDE_MODEL is {card.envDefault})</span> : <span className="muted"> (CLAUDE_MODEL)</span>}
         </p>
+        <p className="muted">
+          {card.catalog
+            ? `Newest models last read ${card.catalog.okAt ? new Date(card.catalog.okAt).toLocaleString() : "never"}.${card.catalog.error ? ` Last problem: ${card.catalog.error}` : ""}`
+            : "The model catalog is off: an alias means what the claude CLI says."}
+        </p>
         {pins.chatTask && (
           <p className="banner error">
             The task <b>chat</b> pins <code>{pins.chatTask}</code>, it wins over this default. Clear it on the <Link to="/tasks">Tasks</Link> page for this default to apply.

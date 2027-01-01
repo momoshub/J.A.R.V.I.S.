@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { openDatabase, type DbClient } from "../../src/infrastructure/db/client.ts";
 import { createWatchRepo, type WatchRepo } from "../../src/infrastructure/db/watchRepo.ts";
@@ -29,6 +30,7 @@ const build = (check: (cmd: string) => Promise<CheckResult>) => {
   turns = [];
   said = [];
   return createWatcher({
+    prices: () => OFFLINE_PRICES,
     watches,
     clock: () => now,
     check: async (cmd) => check(cmd),
@@ -98,6 +100,7 @@ describe("watcher", () => {
     turns = [];
     said = [];
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ((calls += 1), { code: 0, output: "" }),
@@ -175,6 +178,7 @@ describe("watcher", () => {
     add();
     const seen: string[] = [];
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output: "orca worker ctx_a finished: done" }),
@@ -266,6 +270,7 @@ describe("watcher", () => {
       const created = add();
       let runs = 0;
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: never,
@@ -396,6 +401,7 @@ describe("watcher", () => {
   test("a failed follow-up turn is reported in the thread, not swallowed", async () => {
     add();
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output: "" }),
@@ -416,6 +422,7 @@ describe("watcher", () => {
     const logged: string[] = [];
     const raw = "claude CLI exited with code 1: Error: No deferred tool marker found in the resumed session.\nat resume (cli.js:1)";
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output: "" }),
@@ -443,6 +450,7 @@ describe("watcher", () => {
     const started: string[] = [];
     const checked: string[] = [];
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async (cmd) => (checked.push(cmd), { code: cmd === "first" ? 0 : 1, output: "" }),
@@ -481,6 +489,7 @@ describe("watcher, when the database itself fails", () => {
     const swapped = Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_VNODE" });
     const errors: unknown[] = [];
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches: { ...watches, due: () => { throw swapped; } },
       clock: () => now,
       check: async () => ({ code: 0, output: "" }),
@@ -501,6 +510,7 @@ describe("watcher: CI gate rows", () => {
     let shell = 0;
     const steps: string[] = [];
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ((shell += 1), { code: 0, output: "" }),
@@ -526,6 +536,7 @@ describe("watcher: CI gate rows", () => {
     add({ check: gateCheck, deadlineAt: now + 2 * EVERY });
     const stopped: string[] = [];
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output: "" }),
@@ -545,6 +556,7 @@ describe("watcher: CI gate rows", () => {
     add({ check: gateCheck, deadlineAt: now + 100 * EVERY });
     const stopped: string[] = [];
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output: "" }),
@@ -568,6 +580,7 @@ describe("watcher: CI gate rows", () => {
     add({ check: gateCheck });
     let shell = 0;
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ((shell += 1), { code: 0, output: "" }),
@@ -676,6 +689,7 @@ describe("watcher: CI gate rows", () => {
     add({ check: "bun orca-worker-wait.ts ctx_abc123" });
     let stateWhenSaid: string | undefined;
     const w = createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output: "orca worker ctx_abc123 died: stopped without worker_done" }),
@@ -763,6 +777,7 @@ describe("describeCheck: one debuggable line per check", () => {
     const fireOnce = async (threadTexts?: (c: string, t: string) => Promise<readonly string[]>, threadTextsTimeoutMs?: number) => {
       turns = [];
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output: "" }),
@@ -827,6 +842,7 @@ describe("describeCheck: one debuggable line per check", () => {
       rearmed = [];
       turns = [];
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output: "ready" }),
@@ -924,6 +940,7 @@ describe("describeCheck: one debuggable line per check", () => {
       // the copy fires and fails too
       turnResult = "fail";
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output: "ready" }),
@@ -968,6 +985,7 @@ describe("describeCheck: one debuggable line per check", () => {
       add({ critical: true });
       let up = false;
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output: "ready" }),
@@ -996,6 +1014,7 @@ describe("describeCheck: one debuggable line per check", () => {
       rearmed = [];
       let n = 0;
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output: "ready" }),
@@ -1035,6 +1054,7 @@ describe("describeCheck: one debuggable line per check", () => {
       rearmed = [];
       turns = [];
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 1, output: "" }),
@@ -1059,6 +1079,7 @@ describe("describeCheck: one debuggable line per check", () => {
 
       add({ critical: true, deadlineAt: now + 100 * 60 * EVERY });
       const broken = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 127, output: "", error: "command not found" }),
@@ -1084,6 +1105,7 @@ describe("describeCheck: one debuggable line per check", () => {
       told = [];
       let up = false;
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 1, output: "" }),
@@ -1119,6 +1141,7 @@ describe("describeCheck: one debuggable line per check", () => {
       expect(copy?.alert).toBe("sent");
       // the outage goes on: the copy's check never answers until its own deadline
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 1, output: "" }),
@@ -1148,6 +1171,7 @@ describe("describeCheck: one debuggable line per check", () => {
       rearmed = [];
       let fail = false;
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 1, output: "" }),
@@ -1183,6 +1207,7 @@ describe("describeCheck: one debuggable line per check", () => {
       }
       told = [];
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 1, output: "" }),
@@ -1211,6 +1236,7 @@ describe("describeCheck: one debuggable line per check", () => {
       add({ deadlineAt: now + 2 * EVERY });
       told = [];
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 1, output: "" }),
@@ -1235,6 +1261,7 @@ describe("describeCheck: one debuggable line per check", () => {
       owner = [];
       turns = [];
       return createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => answer,
@@ -1316,6 +1343,7 @@ describe("describeCheck: one debuggable line per check", () => {
       answer = TIMEOUT;
       owner = [];
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => answer,
@@ -1338,6 +1366,7 @@ describe("describeCheck: one debuggable line per check", () => {
       owner = [];
       let quiet = false;
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => answer,
@@ -1396,6 +1425,7 @@ describe("describeCheck: one debuggable line per check", () => {
       const calls: { id: number; end: TurnEnd }[] = [];
       const reportCut: (boolean | undefined)[] = [];
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output: "MERGED" }),
@@ -1444,6 +1474,7 @@ describe("watch pr follows the PR on (bug #109)", () => {
     said = [];
     followed = [];
     return createWatcher({
+      prices: () => OFFLINE_PRICES,
       watches,
       clock: () => now,
       check: async () => ({ code: 0, output }),
@@ -1502,6 +1533,7 @@ describe("watch pr follows the PR on (bug #109)", () => {
       turns = [];
       add({ check: PR_CHECK });
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output }),
@@ -1543,6 +1575,7 @@ describe("watch pr follows the PR on (bug #109)", () => {
       told = [];
       const created = add({ check: PR_CHECK, critical: true });
       const w = createWatcher({
+        prices: () => OFFLINE_PRICES,
         watches,
         clock: () => now,
         check: async () => ({ code: 0, output: changed }),

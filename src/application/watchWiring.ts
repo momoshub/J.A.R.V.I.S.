@@ -14,6 +14,7 @@ import { lookAtWorker, realWorkerLookDeps } from "../infrastructure/system/orcaW
 import { createStallGuard } from "./stallGuard.ts";
 import { OPEN_STATUSES } from "../domain/journey.ts";
 import { rearmWatch } from "./coordinator.ts";
+import type { PriceTable } from "../domain/workerUsage.ts";
 import { keepWorkerUsage } from "./workerCost.ts";
 import { releaseClaimsOnWorkerEnd } from "./writerClaims.ts";
 import { revokeOnWorkerEnd } from "./workerTickets.ts";
@@ -42,6 +43,8 @@ import type { createWriterClaimRepo } from "../infrastructure/db/writerClaimRepo
 export type WatchWiringDeps = {
   config: AppConfig;
   clock: () => number;
+  /** List prices now (the model catalog's). */
+  prices: () => PriceTable;
   db: ReturnType<typeof openDatabase>;
   slackAdmin: ReturnType<typeof createSlackAdmin>;
   users: UserRepo;
@@ -81,6 +84,7 @@ export type WatchWiringDeps = {
 export const createWatchWiring = ({
   config,
   clock,
+  prices,
   db,
   slackAdmin,
   users,
@@ -113,7 +117,7 @@ export const createWatchWiring = ({
   const jobs = config.jobEngine ? createJobRepo(db) : undefined;
   // What the watcher does when a worker watch fires: keep its usage, revoke its tickets, release its claims.
   const onWorkerEnd = (w: { readonly check: string }, output: string): void => {
-    keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock)(w, output);
+    keepWorkerUsage(workerUsageRepo, orcaWorkerWait[1] ?? "", clock, prices)(w, output);
     // A worker that finished or died keeps no GitHub App ticket.
     const n = revokeOnWorkerEnd(workerTickets, orcaWorkerWait[1] ?? "")(w, output);
     if (n > 0) console.error(`[worker-ticket] revoked ${n} on worker end`);
@@ -128,6 +132,7 @@ export const createWatchWiring = ({
     ...(jobs ? { owns: (w: { readonly id: number }) => jobs.owns(w.id) } : {}),
     watches,
     clock,
+    prices,
     check: watchCheck,
     runTurn: deps.runTurn!,
     gate: { step: ciGate.step, stop: ciGate.stop },

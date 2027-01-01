@@ -741,6 +741,19 @@ describe("sandbox profile (macOS)", () => {
       closed(`echo '{}' > "$HOME/.jarvis/wh-writer/.claude/settings.local.json"`);
       closed(`echo x > "$HOME/.jarvis/wh-writer/.mcp.json"`);
     });
+    t("B: the worker models file the bot writes next to the worker home is readable, but not writable, linkable or replaceable", () => {
+      const file = join(home, ".jarvis/wh-models.json");
+      write(file, "{}\n");
+      expect(boxed(`cat '${file}'`)).toEqual({ code: 0, out: "{}\n" });
+      closed(`echo x > '${file}'`);
+      closed(`echo x > "$HOME/.jarvis/wh-writer/m" && mv "$HOME/.jarvis/wh-writer/m" '${file}'`);
+      closed(`rm '${file}'`);
+      for (const name of ["wh-models.json", "wh-Models.JSON", "wh-models.json.tmp", "wh-models.json.1234.tmp"]) {
+        rmSync(join(home, ".jarvis", name), { force: true });
+        closed(`ln -s /tmp/target "$HOME/.jarvis/${name}"`);
+        rmSync(join(home, ".jarvis", name), { force: true });
+      }
+    });
 
     t("C: home dot-files nobody listed are unreadable (.pgpass.*, .clickhouse-cli.rc, .clasprc.json); the few listed ones are", () => {
       closed(`cat "$HOME/.pgpass.prod" >/dev/null`);

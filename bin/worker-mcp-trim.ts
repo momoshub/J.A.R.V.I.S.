@@ -14,7 +14,8 @@
 // separated) to `deniedMcpServers` in <folder>/.claude/settings.local.json and keeps
 // the file out of git, and sets every turn ticket and the owner's id to "" in its
 // `env` (WORKER_BLANKED_ENV in src/domain/workerRoles.ts: a worker must not use the
-// tickets its terminal inherited, bug #108). Run it BEFORE the worker launches: a
+// tickets its terminal inherited, bug #108). It also writes today's model names there
+// (src/domain/workerModels.ts), so a worker never runs on the model of an old terminal. Run it BEFORE the worker launches: a
 // session reads the file once, at start. Safe to repeat. With the variable empty it
 // excludes no server but still blanks the tickets, so a prompt can call it
 // unconditionally. A settings file it cannot read as JSON is left alone (exit 1).
@@ -46,6 +47,7 @@ import {
   WORKER_ROLES,
   type WorkerRole,
 } from "../src/domain/workerRoles.ts";
+import { readWorkerModels, workerModelsFile } from "../src/domain/workerModels.ts";
 
 const git = (dir: string, ...args: string[]): { ok: boolean; out: string } => {
   const proc = Bun.spawnSync({ cmd: ["git", "-C", dir, ...args], stdout: "pipe", stderr: "pipe" });
@@ -108,6 +110,17 @@ const registerWithOrca = (dir: string): string | undefined => {
   return added.ok ? undefined : `orca repo add failed: ${added.err || added.out}`;
 };
 
+/** What the bot last wrote about today's models (src/domain/workerModels.ts), or nothing: the worker then keeps what it inherits. */
+const currentModels = (): Record<string, string> => {
+  const home = process.env[WORKER_HOME_ENV];
+  const file = home ? workerModelsFile(resolve(home)) : "";
+  try {
+    return file && existsSync(file) ? readWorkerModels(readFileSync(file, "utf8")) : {};
+  } catch (e) {
+    return logAndIgnore("read the worker models file", {})(e);
+  }
+};
+
 /**
  * Writes the exclusions (and, for a role, its tool rules) into the folder's settings file.
  * Returns an exit code and says what it did.
@@ -120,8 +133,9 @@ const trimFolder = (dir: string, names: readonly string[], role?: WorkerRole): n
     console.error(`worker-mcp-trim: ${file}: ${merged.error}`);
     return 1;
   }
+  const models = currentModels();
   // Every worker folder blanks the turn tickets it would inherit (bug #108), a role home with its tool rules.
-  const profiled = role ? applyRoleProfile(merged.text, role, { home: canonical(dir), repo: canonical(resolve(import.meta.dir, "..")) }) : applyWorkerEnv(merged.text);
+  const profiled = role ? applyRoleProfile(merged.text, role, { home: canonical(dir), repo: canonical(resolve(import.meta.dir, "..")) }, models) : applyWorkerEnv(merged.text, models);
   if (!profiled.ok) {
     console.error(`worker-mcp-trim: ${file}: ${profiled.error}`);
     return 1;

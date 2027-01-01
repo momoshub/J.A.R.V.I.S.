@@ -34,61 +34,79 @@ export type ModelUsage = TokenCounts & {
 /** Prices in USD per million tokens. Cache writes derive from `input`. */
 export type ModelPrice = { readonly input: number; readonly output: number; readonly cacheRead: number };
 
+/** What a caller prices tokens with: list prices by model id, and the fast-mode multiple for the models that have one. */
+export type PriceTable = { readonly models: Readonly<Record<string, ModelPrice>>; readonly fast: Readonly<Record<string, number>> };
+
 /**
- * List prices, USD per million tokens (Anthropic first-party API, cached
- * 2026-09-25 in the claude-api skill). Cache writes are 1.25x input for the
- * 5-minute TTL and 2x for the 1-hour one; reads are 0.1x input unless a model
- * says otherwise. Matched EXACTLY once a date suffix or `[1m]` tag is dropped:
- * a newer model must never borrow an older one's price (`claude-opus-5-6` is
- * not `claude-opus-5`), it is named as unpriced until it is added here.
- * Keep this the ONE place prices live.
+ * The offline price table, USD per million tokens (Anthropic's public pricing
+ * page, 2027-01-01): what is used for a model the catalog (`modelCatalog.ts`)
+ * has no price for yet. Cache writes are 1.25x input for the 5-minute TTL and
+ * 2x for the 1-hour one. Matched EXACTLY once a date suffix or `[1m]` tag is
+ * dropped: a newer model must never borrow an older one's price
+ * (`claude-opus-5-6` is not `claude-opus-5`), it is named as unpriced. Haiku
+ * 5.5 is absent on purpose: its price depends on each prompt's length.
  */
-export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
+const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
+  "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2 },
+  "claude-mythos-5-2": { input: 8, output: 40, cacheRead: 0.2 },
   "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25 },
   "claude-mythos-5-1": { input: 10, output: 50, cacheRead: 0.25 },
   "claude-fable-5": { input: 10, output: 50, cacheRead: 1 },
   "claude-mythos-5": { input: 10, output: 50, cacheRead: 1 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2 },
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2 },
   "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-opus-4-7": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-opus-4-6": { input: 5, output: 25, cacheRead: 0.5 },
-  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.2 },
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1 },
   "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2 },
   "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3 },
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1 },
 };
 
 /**
- * Fast mode is billed at a multiple of the standard price (Opus 5 / 5.5: 2x).
+ * Fast mode is billed at a multiple of the standard price (2x so far).
  * A model whose fast multiplier is not known here is unpriced in fast mode,
  * never priced at the standard rate.
  */
-export const FAST_MULTIPLIER: Readonly<Record<string, number>> = {
+const FAST_MULTIPLIER: Readonly<Record<string, number>> = {
+  "claude-fable-5-2": 2,
+  "claude-mythos-5-2": 2,
+  "claude-opus-5-6": 2,
   "claude-opus-5-5": 2,
   "claude-opus-5": 2,
 };
+
+export const OFFLINE_PRICES: PriceTable = { models: MODEL_PRICES, fast: FAST_MULTIPLIER };
+
+/** `over` laid on `base`, model by model. */
+export const mergePrices = (base: PriceTable, over: PriceTable): PriceTable => ({
+  models: { ...base.models, ...over.models },
+  fast: { ...base.fast, ...over.fast },
+});
 
 export const CACHE_WRITE_5M = 1.25;
 export const CACHE_WRITE_1H = 2;
 
 const FAST_TAG = " (fast)";
 /** The price-table key for a model id, or undefined when it has no price. */
-export const priceKey = (model: string): string | undefined => {
+export const priceKey = (model: string, table: PriceTable): string | undefined => {
   const bare = model
     .replace(FAST_TAG, "")
     .replace(/\[.*\]$/, "")
     .replace(/-\d{8}$/, "")
     .trim();
-  return Object.hasOwn(MODEL_PRICES, bare) ? bare : undefined;
+  return Object.hasOwn(table.models, bare) ? bare : undefined;
 };
 
 /** USD for one model's tokens, or undefined when the model has no price. */
-export const priceOf = (u: ModelUsage): number | undefined => {
-  const key = priceKey(u.model);
+export const priceOf = (u: ModelUsage, table: PriceTable): number | undefined => {
+  const key = priceKey(u.model, table);
   if (!key) return undefined;
-  const p = MODEL_PRICES[key]!;
-  const fast = u.model.endsWith(FAST_TAG) ? FAST_MULTIPLIER[key] : 1;
+  const p = table.models[key]!;
+  const fast = u.model.endsWith(FAST_TAG) ? table.fast[key] : 1;
   if (fast === undefined) return undefined;
   const usd =
     u.input * p.input +
@@ -142,7 +160,7 @@ const FIELDS = ["input", "output", "cacheWrite5m", "cacheWrite1h", "cacheRead"] 
  * that appears in several files (a resumed session copies history) is still
  * counted once. Lines that do not parse are skipped.
  */
-export const sumTranscripts = (texts: readonly string[]): ModelUsage[] => {
+export const sumTranscripts = (texts: readonly string[], prices: PriceTable): ModelUsage[] => {
   const seen = new Map<string, Counted>();
   for (const text of texts) {
     for (const raw of text.split("\n")) {
@@ -177,7 +195,7 @@ export const sumTranscripts = (texts: readonly string[]): ModelUsage[] => {
       cacheRead: (prev?.cacheRead ?? 0) + c.cacheRead,
     });
   }
-  return [...byModel.values()].sort((a, b) => (priceOf(b) ?? 0) - (priceOf(a) ?? 0));
+  return [...byModel.values()].sort((a, b) => (priceOf(b, prices) ?? 0) - (priceOf(a, prices) ?? 0));
 };
 
 /** A worker's usage as stored and reported. */
@@ -187,18 +205,18 @@ export type WorkerUsage = {
   readonly models: readonly ModelUsage[];
   /** USD at list price over the priced models; undefined when none is priced. */
   readonly costUsd: number | undefined;
-  /** Models with no entry in `MODEL_PRICES`, left out of `costUsd`. */
+  /** Models with no entry in the price table, left out of `costUsd`. */
   readonly unpriced: readonly string[];
   readonly runId?: string;
   /** When Orca dispatched it, epoch ms. */
   readonly startedAt?: number;
 };
 
-export const workerUsage = (dispatchId: string, sessionId: string, models: readonly ModelUsage[]): WorkerUsage => {
+export const workerUsage = (dispatchId: string, sessionId: string, models: readonly ModelUsage[], prices: PriceTable): WorkerUsage => {
   let cost: number | undefined;
   const unpriced: string[] = [];
   for (const m of models) {
-    const p = priceOf(m);
+    const p = priceOf(m, prices);
     if (p === undefined) unpriced.push(m.model);
     else cost = (cost ?? 0) + p;
   }
@@ -261,7 +279,7 @@ const asModel = (v: unknown): ModelUsage | undefined => {
 };
 
 /** Read a usage line back out of a check's output; prices are recomputed. */
-export const parseWorkerUsageLine = (output: string): WorkerUsage | undefined => {
+export const parseWorkerUsageLine = (output: string, prices: PriceTable): WorkerUsage | undefined => {
   const m = output.match(USAGE_LINE);
   if (!m) return undefined;
   let parsed: unknown;
@@ -275,7 +293,7 @@ export const parseWorkerUsageLine = (output: string): WorkerUsage | undefined =>
   const runId = str(parsed.runId);
   const startedAt = num(parsed.startedAt);
   return {
-    ...workerUsage(m[1]!, str(parsed.sessionId) ?? "", models),
+    ...workerUsage(m[1]!, str(parsed.sessionId) ?? "", models, prices),
     ...(runId ? { runId } : {}),
     ...(startedAt ? { startedAt } : {}),
   };

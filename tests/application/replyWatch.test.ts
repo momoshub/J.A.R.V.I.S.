@@ -1,3 +1,4 @@
+import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -45,6 +46,7 @@ const arm = (over: Partial<Parameters<WatchRepo["add"]>[0]> = {}): Watch =>
 
 const setup = () => {
   const watcher = createWatcher({
+    prices: () => OFFLINE_PRICES,
     watches,
     clock: () => now,
     check: async () => pollResult,

@@ -127,6 +127,9 @@ safe_path "$worker_home" "WORKER_HOME_DIR"
 # The worker home and its per-role homes (`<home>-writer`, `-reviewer`...: worker-mcp-trim --role) are a worker's own working folders.
 wh_re="$(re_escape "$worker_home")(-[^/]*)?"
 profile="$profile"$'\n'";; the worker home (a worker's own working folder, and its per-role siblings) is writable again"$'\n'"(allow file-read* file-write* (subpath \"$worker_home\") (regex #\"^$wh_re(/|\$)\"))"$'\n'";; ... except what configures the next session started there (the MCP exclusion, hooks, instructions)"$'\n'"(deny file-write* (regex #\"^$wh_re/\\.claude(/|\$)\") (regex #\"^$wh_re/(\\.mcp\\.json|CLAUDE\\.md|AGENTS\\.md)\$\"))"
+# The bot writes `<worker home>-models.json` (src/domain/workerModels.ts) unsandboxed and it picks every worker's model; the sibling rule above
+# would open it. Any case: the disk ignores it, a rule does not.
+profile="$profile"$'\n'"(deny file-write* (regex #\"^$(re_escape "$worker_home")-[Mm][Oo][Dd][Ee][Ll][Ss]\\.[Jj][Ss][Oo][Nn]\"))"
 profile="$profile"$'\n'"$db_rules"
 # A home itself cannot be renamed away and back (that would walk around the .claude deny above).
 profile="$profile"$'\n'"(deny file-write-unlink (regex #\"^$wh_re\$\"))"

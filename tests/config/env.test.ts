@@ -25,6 +25,26 @@ describe("loadConfig: the merge gate's app-only verdicts", () => {
   });
 });
 
+describe("loadConfig: the model catalog", () => {
+  const cli = { ...base, LLM_PROVIDER: "claude-cli" };
+  const of = (over: Record<string, string> = {}) => loadConfig({ ...cli, ...over }).modelCatalog;
+  test("on and daily by default; off is the kill switch, and only claude-cli has it", () => {
+    expect(of()).toEqual({ enabled: true, refreshMs: 24 * 3_600_000, operator: {} });
+    expect(of({ MODEL_CATALOG: "off" }).enabled).toBe(false);
+    expect(loadConfig({ ...base, LLM_PROVIDER: "anthropic" }).modelCatalog.enabled).toBe(false);
+    expect(() => of({ MODEL_CATALOG: "maybe" })).toThrow("MODEL_CATALOG");
+  });
+  test("the interval is in hours, blank is the default, out of range is refused", () => {
+    expect(of({ MODEL_CATALOG_REFRESH_HOURS: "6" }).refreshMs).toBe(6 * 3_600_000);
+    expect(of({ MODEL_CATALOG_REFRESH_HOURS: " " }).refreshMs).toBe(24 * 3_600_000);
+    for (const bad of ["0", "721", "1.5", "x"]) expect(() => of({ MODEL_CATALOG_REFRESH_HOURS: bad })).toThrow("MODEL_CATALOG_REFRESH_HOURS");
+  });
+  test("the operator's own alias variable is read, one the bot put there is not", () => {
+    expect(of({ ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5" }).operator).toEqual({ opus: "claude-opus-5-5" });
+    expect(of({ ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5", BOT_MODEL_DEFAULTS: "opus" }).operator).toEqual({});
+  });
+});
+
 describe("loadConfig: the auto-compact point", () => {
   test("defaults to 200k tokens, can be set, 0 means the CLI default, blank is the default, and out-of-range values are refused", () => {
     expect(loadConfig(base).claudeAutocompactTokens).toBe(200_000);

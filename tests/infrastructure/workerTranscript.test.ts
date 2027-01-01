@@ -10,7 +10,7 @@ import {
   workerPlace,
 } from "../../src/infrastructure/system/workerTranscript.ts";
 import type { OrcaRun } from "../../src/infrastructure/system/orcaTerminal.ts";
-import { projectSlug } from "../../src/domain/workerUsage.ts";
+import { OFFLINE_PRICES, projectSlug } from "../../src/domain/workerUsage.ts";
 
 let dir = "";
 beforeEach(() => {
@@ -66,7 +66,7 @@ describe("resolveWorkerSession", () => {
     const subs = join(dir, projectSlug(CWD), "sess-1", "subagents");
     mkdirSync(subs, { recursive: true });
     writeFileSync(join(subs, "agent-a.jsonl"), assistant("u-2", "msg_2", 7));
-    const r = await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-1"), show: showOut() }), projectsDir: dir });
+    const r = await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-1"), show: showOut() }), projectsDir: dir, prices: OFFLINE_PRICES });
     expect(r).toMatchObject({ dispatchId: "ctx_1", sessionId: "sess-1", runId: "run_1", cwd: CWD });
     if ("error" in r) throw new Error(r.error);
     expect(r.files).toEqual([f, join(subs, "agent-a.jsonl")]);
@@ -77,7 +77,7 @@ describe("resolveWorkerSession", () => {
     const past = Date.parse("2026-11-01T00:00:00Z") / 1000;
     utimesSync(old, past, past);
     writeSession("-elsewhere", "sess-2", [assistant("u-9", "msg_9", 1)]);
-    const r = await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-9"), show: showOut("/not/here") }), projectsDir: dir });
+    const r = await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-9"), show: showOut("/not/here") }), projectsDir: dir, prices: OFFLINE_PRICES });
     expect(r).toMatchObject({ sessionId: "sess-2" });
   });
 
@@ -85,14 +85,14 @@ describe("resolveWorkerSession", () => {
     const f = writeSession(projectSlug(CWD), "stale", [assistant("u-5", "msg_5", 1)]);
     const past = Date.parse("2026-11-01T00:00:00Z") / 1000;
     utimesSync(f, past, past);
-    const r = await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-5"), show: showOut() }), projectsDir: dir });
+    const r = await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-5"), show: showOut() }), projectsDir: dir, prices: OFFLINE_PRICES });
     expect(r).toHaveProperty("error");
   });
 
   test("no transcript, or no file holding it, is an error, never a throw", async () => {
-    expect(await resolveWorkerSession("ctx_1", { orca: fakeOrca({}), projectsDir: dir })).toHaveProperty("error");
+    expect(await resolveWorkerSession("ctx_1", { orca: fakeOrca({}), projectsDir: dir, prices: OFFLINE_PRICES })).toHaveProperty("error");
     expect(
-      await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-404"), show: showOut() }), projectsDir: dir }),
+      await resolveWorkerSession("ctx_1", { orca: fakeOrca({ read: readOut("u-404"), show: showOut() }), projectsDir: dir, prices: OFFLINE_PRICES }),
     ).toHaveProperty("error");
   });
 
@@ -101,7 +101,7 @@ describe("resolveWorkerSession", () => {
     const subs = join(dir, projectSlug(CWD), "sess-1", "subagents");
     mkdirSync(subs, { recursive: true });
     writeFileSync(join(subs, "agent-a.jsonl"), assistant("u-2", "msg_2", 7));
-    const r = await measureWorker("ctx_1", { orca: fakeOrca({ read: readOut("u-1"), show: showOut() }), projectsDir: dir });
+    const r = await measureWorker("ctx_1", { orca: fakeOrca({ read: readOut("u-1"), show: showOut() }), projectsDir: dir, prices: OFFLINE_PRICES });
     if ("error" in r) throw new Error(r.error);
     expect(r.models[0]).toMatchObject({ messages: 2, output: 12, input: 2 });
     expect(r.costUsd).toBeGreaterThan(0);
