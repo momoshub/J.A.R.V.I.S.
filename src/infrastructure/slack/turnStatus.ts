@@ -28,7 +28,7 @@ export type TurnStatusOptions = {
   /** Without a thread there is no agent session: the message is still shown, the session is left alone. */
   threadTs?: string;
   label: () => string;
-  /** What started the turn, shown in the status message's footer (`processing message from watch…`). */
+  /** What started the turn, shown in the status message's footer as an icon (`↭ » 🕰️` for a watch). */
   source?: TurnSource;
   statusMessages?: Pick<StatusMessageRepo, "add" | "remove">;
   deleteDelayMs?: number;

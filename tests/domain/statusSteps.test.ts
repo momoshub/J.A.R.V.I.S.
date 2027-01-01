@@ -15,6 +15,7 @@ import {
   scrubStatusText,
   taskTitle,
   type StatusStep,
+  type TurnSource,
 } from "../../src/domain/statusSteps.ts";
 
 const step = (id: string, state: StatusStep["state"] = "complete", title = `Step ${id}`, logLine?: string): StatusStep => ({
@@ -77,7 +78,7 @@ describe("the running message", () => {
     expect(plan.header?.status).toBe("in_progress");
     expect(plan.type).toBe("cards");
     expect(plan.title).toBe("Burning token…");
-    expect(plan.count).toBe("processing message… · 3 steps");
+    expect(plan.count).toBe("↭ » 💬 · 3 steps");
     expect(plan.tasks.map((t) => [t.type, t.task_id, t.title, t.status])).toEqual([
       ["task_card", "a", "Step a", "complete"],
       ["task_card", "b", "Step b", "in_progress"],
@@ -89,7 +90,7 @@ describe("the running message", () => {
   test("shows the last few finished steps and counts the rest in the title", () => {
     const steps = Array.from({ length: 12 }, (_, i) => step(String(i)));
     const plan = planOf(renderStatus(steps));
-    expect(plan.count).toBe(`processing message… · 12 steps, showing ${STATUS_FINISHED_SHOWN}`);
+    expect(plan.count).toBe(`↭ » 💬 · 12 steps, showing ${STATUS_FINISHED_SHOWN}`);
     expect(plan.tasks).toHaveLength(STATUS_FINISHED_SHOWN);
     expect(plan.tasks.at(-1)?.title).toBe("Step 11");
     expect(JSON.stringify(plan.tasks)).not.toContain("Step 6");
@@ -99,7 +100,7 @@ describe("the running message", () => {
     const steps = [step("slow", "in_progress"), ...Array.from({ length: 10 }, (_, i) => step(String(i)))];
     const plan = planOf(renderStatus(steps));
     expect(plan.tasks.map((t) => t.title)).toContain("Step slow");
-    expect(plan.count).toBe(`processing message… · 11 steps, showing ${STATUS_FINISHED_SHOWN + 1}`);
+    expect(plan.count).toBe(`↭ » 💬 · 11 steps, showing ${STATUS_FINISHED_SHOWN + 1}`);
   });
 
   test("a burst of running steps is capped too, newest kept", () => {
@@ -110,7 +111,7 @@ describe("the running message", () => {
   });
 
   test("one step reads in the singular, and a full list has no 'showing'", () => {
-    expect(planOf(renderStatus([step("a")])).count).toBe("processing message… · 1 step");
+    expect(planOf(renderStatus([step("a")])).count).toBe("↭ » 💬 · 1 step");
   });
 
   test("never more task cards than the cap, however long the titles", () => {
@@ -174,27 +175,47 @@ describe("the footer says what the turn is processing", () => {
   const footer = (steps: readonly StatusStep[], source?: Parameters<typeof renderStatus>[3]): string =>
     planOf(renderStatus(steps, undefined, undefined, source)).count;
 
-  test("each source has its own processing line, before the step count", () => {
+  test("each source has its own icon after the fixed prefix, before the step count", () => {
     const shown = planOf(renderStatus(many)).tasks.length;
-    expect(footer(many, "person")).toBe(`processing message… · 18 steps, showing ${shown}`);
-    expect(footer(many, "orca")).toBe(`processing message from orca… · 18 steps, showing ${shown}`);
-    expect(footer(many, "worker")).toBe(`processing message from worker… · 18 steps, showing ${shown}`);
-    expect(footer(many, "watch")).toBe(`processing message from watch… · 18 steps, showing ${shown}`);
-    expect(footer(many, "loop")).toBe(`processing message from loop… · 18 steps, showing ${shown}`);
-    expect(footer(many, "tell")).toBe(`processing message from tell… · 18 steps, showing ${shown}`);
-    expect(footer(many, "nudge")).toBe(`processing message from nudge… · 18 steps, showing ${shown}`);
+    expect(footer(many, "person")).toBe(`↭ » 💬 · 18 steps, showing ${shown}`);
+    expect(footer(many, "orca")).toBe(`↭ » 🫍 · 18 steps, showing ${shown}`);
+    expect(footer(many, "worker")).toBe(`↭ » 👨🏼‍🌾 · 18 steps, showing ${shown}`);
+    expect(footer(many, "watch")).toBe(`↭ » 🕰️ · 18 steps, showing ${shown}`);
+    expect(footer(many, "loop")).toBe(`↭ » ➿ · 18 steps, showing ${shown}`);
+    expect(footer(many, "tell")).toBe(`↭ » 🗣️ · 18 steps, showing ${shown}`);
+    expect(footer(many, "nudge")).toBe(`↭ » 🔔 · 18 steps, showing ${shown}`);
   });
 
-  test("an unknown source reads as a plain processing line", () => {
-    expect(processingLine(undefined)).toBe("processing message…");
-    expect(footer([step("a")])).toBe("processing message… · 1 step");
+  test("an unknown source reads as a person's message", () => {
+    expect(processingLine(undefined)).toBe("↭ » 💬");
+    expect(footer([step("a")])).toBe("↭ » 💬 · 1 step");
   });
 
   test("with no step yet (the placeholder) the footer is the processing line alone", () => {
-    expect(footer([], "watch")).toBe("processing message from watch…");
-    expect(footer([])).toBe("processing message…");
+    expect(footer([], "watch")).toBe("↭ » 🕰️");
+    expect(footer([])).toBe("↭ » 💬");
     const view = renderStatus([], "working on it...", undefined, "worker");
-    expect(view.blocks.at(-1)).toMatchObject({ type: "context", elements: [{ type: "plain_text", text: "processing message from worker…" }] });
+    expect(view.blocks.at(-1)).toMatchObject({ type: "context", elements: [{ type: "plain_text", text: "↭ » 👨🏼‍🌾" }] });
+  });
+
+  test("with every step shown the footer is the prefix, the icon and the count alone", () => {
+    expect(footer([step("a"), step("b"), step("c")], "person")).toBe("↭ » 💬 · 3 steps");
+  });
+
+  test("every source has an icon, at zero steps too", () => {
+    const expected: Record<TurnSource, string> = {
+      person: "↭ » 💬",
+      orca: "↭ » 🫍",
+      worker: "↭ » 👨🏼‍🌾",
+      watch: "↭ » 🕰️",
+      loop: "↭ » ➿",
+      tell: "↭ » 🗣️",
+      nudge: "↭ » 🔔",
+    };
+    for (const [source, line] of Object.entries(expected) as [TurnSource, string][]) {
+      expect(processingLine(source)).toBe(line);
+      expect(footer([], source)).toBe(line);
+    }
   });
 
   test("the header and the step cards are unchanged by the source", () => {
@@ -265,7 +286,7 @@ describe("the header is the first task card", () => {
   test("the count is the LAST block, a context line, never in the header", () => {
     const steps = [step("status_header", "in_progress"), ...Array.from({ length: 9 }, (_, i) => step(String(i)))];
     const blocks = renderStatus(steps).blocks;
-    expect(blocks.at(-1)).toMatchObject({ type: "context", elements: [{ type: "plain_text", text: `processing message… · 10 steps, showing ${STATUS_FINISHED_SHOWN + 1}` }] });
+    expect(blocks.at(-1)).toMatchObject({ type: "context", elements: [{ type: "plain_text", text: `↭ » 💬 · 10 steps, showing ${STATUS_FINISHED_SHOWN + 1}` }] });
     const plan = planOf({ blocks });
     expect(plan.title).toBe(STATUS_LABEL);
     const ids = [plan.header?.task_id, ...plan.tasks.map((t) => t.task_id)];
