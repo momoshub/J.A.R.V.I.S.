@@ -11,7 +11,7 @@ import {
   type LiveRun,
   type MindfulView,
 } from "../../domain/mindful.ts";
-import { MAX_LOOPS_PER_USER, cleanName, loopRef, nextRun, parseLoopArgs, scheduleText } from "../../domain/loop.ts";
+import { DEFAULT_MAX_LOOPS_PER_USER, cleanName, loopCapFor, loopRef, nextRun, parseLoopArgs, scheduleText } from "../../domain/loop.ts";
 import { proposeScriptLoop } from "../loopApproval.ts";
 import { loopOriginText } from "../loops.ts";
 import { channelIdByName, type CommandDef, parseWindow } from "./shared.ts";
@@ -20,6 +20,11 @@ import { PERM } from "../../domain/permissions.ts";
 import { linkThreadRoot } from "./linkRoot.ts";
 import { isPlaygroundActor } from "../../domain/playground.ts";
 import { isOwnerRole, roleNamesWith } from "../../domain/roles.ts";
+
+/** Loops per page of `loop list`. */
+const LOOP_LIST_PAGE = 30;
+/** How many of one person's loops `loop list` reads at most: far above any cap, a bound on one query, not a limit people meet. */
+const MAX_LIST_SCAN = 10_000;
 
 /** How long after a worker's death or stall a new estimated watch on the thread counts as its successor's. */
 const SUCCESSOR_WINDOW_MS = 2 * 3_600_000;
@@ -522,7 +527,7 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
     // Every fire is a model turn with nobody present, so it spends tokens
     // unattended - a standing decision, not a one-off request.
     minRole: "admin",
-    usage: "every <monday 9am | day at 18:00 | 6h | week> [--name \"PR board\"] <prompt> | every <schedule> [--name <name>] [--to <#channel>]... -- <shell command> (my own turn only, at the owner's ask, then the owner approves) | list | rename <id> <name> | cancel <id>",
+    usage: "every <monday 9am | weekday at 13:00 | day at 18:00 | 6h | week> [--name \"PR board\"] <prompt> | every <schedule> [--name <name>] [--to <#channel>]... -- <shell command> (my own turn only, at the owner's ask, then the owner approves) | list [page] | rename <id> <name> | cancel <id>",
     summary: "on a schedule, run a prompt as a real turn; silent unless the prompt asks for a post or a person is needed, then it DMs you under its name (--name, else the first words of the prompt; rename later). A script loop is never typed: ask me in plain words and I write it, the owner approves it. It reads Slack only, unless it names --to channels: then the approved script may post new top-level messages there and nowhere else",
     run: async ({ deps, actor, args, rest, prefix, threadTs, messageTs, channelId, fromBrainRun }) => {
       if (!deps.loops) return "I have nowhere to keep a loop right now.";
@@ -530,21 +535,28 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       const offset = deps.tzOffsetMinutes?.() ?? -new Date(now).getTimezoneOffset();
       const sub = (args[0] ?? "").toLowerCase();
 
-      if (sub === "list" && args.length === 1) {
-        // Yours, wherever you ask: a loop reports to its creator's DM, not to a thread.
-        const rows = deps.loops.liveBy(actor.slackId, 30);
-        if (rows.length === 0) return "You have no loops.";
+      // `loop list` is page 1, `loop list 2` the next; anything else (page 0, a word) is not a list.
+      const page = sub !== "list" ? 0 : args.length === 1 ? 1 : args.length === 2 && /^\d+$/.test(args[1] ?? "") ? Number(args[1]) : 0;
+      if (sub === "list" && page >= 1) {
+        // Yours, wherever you ask: a loop reports to its creator's DM, not to a thread. The owner has no cap, so the list
+        // pages rather than stopping at a fixed count: a loop nobody can see is a loop nobody can cancel.
+        const all = deps.loops.liveBy(actor.slackId, MAX_LIST_SCAN);
+        if (all.length === 0) return "You have no loops.";
+        const pages = Math.ceil(all.length / LOOP_LIST_PAGE);
+        if (page > pages) return `There are only ${pages} page${pages === 1 ? "" : "s"} of loops: \`${prefix} loop list ${pages}\`.`;
+        const rows = all.slice((page - 1) * LOOP_LIST_PAGE, page * LOOP_LIST_PAGE);
+        const more = all.length - page * LOOP_LIST_PAGE;
+        const footer = more > 0 ? [`… ${more} more: \`${prefix} loop list ${page + 1}\``] : [];
         const origins = await Promise.all(rows.map((l) => loopOriginText(l, deps.slack?.permalink)));
-        return rows
-          .map((l, i) => {
-            const what = l.command ? `\`${l.command.slice(0, 80)}\`` : l.prompt.slice(0, 80);
-            const posts = l.writeTargets.length ? `, posts to ${l.writeTargets.map((t) => `<#${t.channel}>`).join(", ")}` : "";
-            // A pending one has no next run: it never runs until the owner approves it.
-            return l.state === "pending"
-              ? `- #${l.id} *${l.name}* script ${l.schedule} - pending the owner's approval, never runs until then: ${what}${origins[i]}`
-              : `- #${l.id} *${l.name}* ${l.command ? "script" : "prompt"} ${l.schedule} - next ${formatWhen(l.nextAt, offset)} (${humanLead(l.nextAt - now)}): ${what}${posts}${origins[i]}`;
-          })
-          .join("\n");
+        const lines = rows.map((l, i) => {
+          const what = l.command ? `\`${l.command.slice(0, 80)}\`` : l.prompt.slice(0, 80);
+          const posts = l.writeTargets.length ? `, posts to ${l.writeTargets.map((t) => `<#${t.channel}>`).join(", ")}` : "";
+          // A pending one has no next run: it never runs until the owner approves it.
+          return l.state === "pending"
+            ? `- #${l.id} *${l.name}* script ${l.schedule} - pending the owner's approval, never runs until then: ${what}${origins[i]}`
+            : `- #${l.id} *${l.name}* ${l.command ? "script" : "prompt"} ${l.schedule} - next ${formatWhen(l.nextAt, offset)} (${humanLead(l.nextAt - now)}): ${what}${posts}${origins[i]}`;
+        });
+        return [...lines, ...footer].join("\n");
       }
 
       if (sub === "rename" && args.length >= 3) {
@@ -587,8 +599,16 @@ export const SCHEDULE_COMMANDS: readonly CommandDef[] = [
       if (parsed.command && !isOwnerRole(actor.role)) {
         return "A script loop runs shell, so only the owner can have me create one. A prompt loop (`loop every <schedule> <prompt>`) is open to you.";
       }
-      if (deps.loops.liveBy(actor.slackId, MAX_LOOPS_PER_USER + 1).length >= MAX_LOOPS_PER_USER) {
-        return `You already have ${MAX_LOOPS_PER_USER} loops. \`${prefix} loop list\`, then \`${prefix} loop cancel <id>\`.`;
+      // The owner has no cap; everyone else stops at LOOP_MAX_PER_USER live loops, pending script loops included.
+      const maxPerUser = deps.loopMaxPerUser ?? DEFAULT_MAX_LOOPS_PER_USER;
+      const cap = loopCapFor(actor.slackId, deps.ownerSlackId, maxPerUser);
+      if (cap !== undefined && deps.loops.liveBy(actor.slackId, cap + 1).length >= cap) {
+        return `You already have ${cap} loops. \`${prefix} loop list\`, then \`${prefix} loop cancel <id>\`.`;
+      }
+      // Unapproved script loops stay capped even for the owner: each one DMs the owner for an Approve, and a turn steered by
+      // an untrusted page must not be able to flood that DM.
+      if (parsed.command && deps.loops.pendingBy(actor.slackId, maxPerUser + 1).length >= maxPerUser) {
+        return `You already have ${maxPerUser} script loops waiting for approval. Approve or reject those first (\`${prefix} loop list\`, \`${prefix} loop cancel <id>\`).`;
       }
       const nextAt = nextRun(parsed.schedule, now, offset);
       if (parsed.command) {

@@ -43,6 +43,7 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `ADAPTER_PATH` | `"data/adapter-mirror"` | Where the memory adapter is mirrored on disk. |
 | `ADAPTER_BUDGET` | `8000` | Bytes of the adapter that may load into EVERY prompt. |
 | `COMMAND_TICKET_USES` | `50` | Commands one chat turn may trigger through the run helper. |
+| `LOOP_MAX_PER_USER` | `10` | Live loops (`loop`, pending script loops included) one person may hold. |
 | `LOG_DIR` | `"logs"` | Folder for the activity/error logs (one JSON line per event). |
 | `JARVIS_SOURCE_REPO` | unset | Set by the release supervisor (bin/jarvis-release.sh launch), never by hand: the bot then runs from an immutable per-commit folder, and these name the checkout the self-fix flow works on and the folder that holds the releases. |
 | `JARVIS_RELEASES_DIR` | unset | The folder that holds the per-commit releases (see JARVIS_SOURCE_REPO above). |

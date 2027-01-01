@@ -973,10 +973,33 @@ describe("loop command", () => {
       expect(m.l.get(row.id)).toBeUndefined();
     });
 
-    test("a pending loop counts toward the per-person cap", async () => {
+    test("the owner's pending script loops stay capped even though the owner's loops are not", async () => {
       const m = mk();
       for (let i = 0; i < 10; i++) await propose(m, `loop every ${i + 5}m -- ./s${i}.sh`);
-      expect(await dispatchCommand(m.deps, OWNER_ACTOR, "C1", "loop every 6h x", { fromBrainRun: true })).toContain("already have 10");
+      expect(m.l.pending()).toHaveLength(10);
+      // An eleventh proposal would DM the owner an eleventh approval: refused, nothing stored.
+      expect(await dispatchCommand(m.deps, OWNER_ACTOR, "C1", "loop every 20m -- ./s11.sh", { fromBrainRun: true })).toContain("10 script loops waiting for approval");
+      expect(m.l.pending()).toHaveLength(10);
+      // A prompt loop is not a proposal: the owner has no cap for it.
+      expect(await dispatchCommand(m.deps, OWNER_ACTOR, "C1", "loop every 6h x", { fromBrainRun: true })).toContain("🔁");
+    });
+
+    test("the pending cap follows LOOP_MAX_PER_USER", async () => {
+      const m = mk();
+      const deps = { ...m.deps, loopMaxPerUser: 2 };
+      for (const line of ["loop every 15m -- ./a.sh", "loop every 16m -- ./b.sh"]) await dispatchCommand(deps, OWNER_ACTOR, "C1", line, { fromBrainRun: true });
+      expect(await dispatchCommand(deps, OWNER_ACTOR, "C1", "loop every 17m -- ./c.sh", { fromBrainRun: true })).toContain("2 script loops waiting for approval");
+      expect(m.l.pending()).toHaveLength(2);
+    });
+
+    test("a non-owner's pending loop counts toward their cap", async () => {
+      const m = mk();
+      // Another owner-role account (not OWNER_SLACK_ID) may propose a script loop, and it is capped like any live loop.
+      const coOwner = actor({ slackId: "U0OWNER0002", role: "owner" });
+      const deps = { ...m.deps, loopMaxPerUser: 1 };
+      await dispatchCommand(deps, coOwner, "C1", "loop every 15m -- ./a.sh", { fromBrainRun: true });
+      expect(m.l.pendingBy("U0OWNER0002")).toHaveLength(1);
+      expect(await dispatchCommand(deps, coOwner, "C1", "loop every 6h x", { fromBrainRun: true })).toContain("already have 1 loops");
     });
   });
 
@@ -1007,11 +1030,54 @@ describe("loop command", () => {
     expect(l.active()).toHaveLength(0);
   });
 
-  test("a creator may hold only so many", async () => {
+  test("a creator may hold only so many (10 by default)", async () => {
     const { deps, l } = mk();
     for (let i = 0; i < 10; i++) await dispatchCommand(deps, ADMIN, "C1", `loop every 2h task ${i}`);
     expect(await dispatchCommand(deps, ADMIN, "C1", "loop every 2h one more")).toContain("already have 10");
     expect(l.active()).toHaveLength(10);
+  });
+
+  test("the cap for everyone but the owner is LOOP_MAX_PER_USER", async () => {
+    const m = mk();
+    const deps = { ...m.deps, loopMaxPerUser: 3 };
+    for (let i = 0; i < 3; i++) expect(await dispatchCommand(deps, ADMIN, "C1", `loop every 2h task ${i}`)).toContain("🔁");
+    expect(await dispatchCommand(deps, ADMIN, "C1", "loop every 2h one more")).toContain("already have 3");
+    expect(m.l.liveBy("U0ADMIN0001")).toHaveLength(3);
+  });
+
+  test("the owner has no cap", async () => {
+    const m = mk();
+    const deps = { ...m.deps, loopMaxPerUser: 2 };
+    for (let i = 0; i < 12; i++) expect(await dispatchCommand(deps, OWNER_ACTOR, "C1", `loop every 2h task ${i}`)).toContain("🔁");
+    expect(m.l.liveBy(OWNER_ACTOR.slackId, 50)).toHaveLength(12);
+  });
+
+  test("every weekday is stored in its one spelling and a Saturday ask first fires on Monday", async () => {
+    const m = mk();
+    // Sat 2026-11-07 10:00 UTC, offset 0 here: the first weekday slot is Mon 2026-11-09 13:00.
+    m.clock.now = Date.UTC(2026, 10, 7, 10);
+    const out = await dispatchCommand(m.deps, ADMIN, "C1", "loop every weekdays 1pm post the lunch poll");
+    expect(out).toContain("every weekday at 13:00");
+    const [row] = m.l.liveBy("U0ADMIN0001");
+    expect(row?.schedule).toBe("every weekday at 13:00");
+    expect(row?.nextAt).toBe(Date.UTC(2026, 10, 9, 13));
+  });
+
+  test("loop list pages, so an uncapped owner can see (and cancel) every loop", async () => {
+    const m = mk();
+    for (let i = 0; i < 35; i++) await dispatchCommand(m.deps, OWNER_ACTOR, "C1", `loop every ${i + 2}h task ${i}`);
+    const first = await dispatchCommand(m.deps, OWNER_ACTOR, "C1", "loop list");
+    expect(first.split("\n").filter((l) => l.startsWith("- #"))).toHaveLength(30);
+    expect(first).toContain("5 more: `");
+    expect(first).toContain("loop list 2`");
+    const second = await dispatchCommand(m.deps, OWNER_ACTOR, "C1", "loop list 2");
+    const rows = second.split("\n").filter((l) => l.startsWith("- #"));
+    expect(rows).toHaveLength(5);
+    expect(second).not.toContain("more:");
+    // Together the two pages name every loop once.
+    const ids = [...first.matchAll(/^- #(\d+)/gm), ...second.matchAll(/^- #(\d+)/gm)].map((x) => x[1]);
+    expect(new Set(ids).size).toBe(35);
+    expect(await dispatchCommand(m.deps, OWNER_ACTOR, "C1", "loop list 3")).toContain("only 2 pages");
   });
 });
 

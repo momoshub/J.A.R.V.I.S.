@@ -106,6 +106,8 @@ export type LoopRepo = {
   liveBy: (slackUserId: string, limit?: number) => Loop[];
   /** Pending only, oldest first. */
   pending: (limit?: number) => Loop[];
+  /** One creator's pending (unapproved script) loops, oldest first. */
+  pendingBy: (slackUserId: string, limit?: number) => Loop[];
   get: (id: number) => Loop | undefined;
   /** Record a fire: count it and move the next one on. */
   fired: (id: number, nextAt: number, at: number) => void;
@@ -141,6 +143,9 @@ export const createLoopRepo = (db: DbClient): LoopRepo => {
     "SELECT * FROM loops WHERE state IN ('active', 'pending') AND created_by = ? ORDER BY next_at ASC LIMIT ?",
   );
   const pendingStmt = db.query<Row, [number]>("SELECT * FROM loops WHERE state = 'pending' ORDER BY created_at ASC LIMIT ?");
+  const pendingByStmt = db.query<Row, [string, number]>(
+    "SELECT * FROM loops WHERE state = 'pending' AND created_by = ? ORDER BY created_at ASC LIMIT ?",
+  );
   const noticeStmt = db.query("UPDATE loops SET notice_channel = $channel, notice_ts = $ts WHERE id = $id");
   const activateStmt = db.query(
     "UPDATE loops SET state = 'active', next_at = $nextAt, updated_at = $at WHERE id = $id AND state = 'pending'",
@@ -185,6 +190,7 @@ export const createLoopRepo = (db: DbClient): LoopRepo => {
     activeBy: (id, limit = 20) => byStmt.all(id, Math.max(1, limit)).map(toLoop),
     liveBy: (id, limit = 20) => liveStmt.all(id, Math.max(1, limit)).map(toLoop),
     pending: (limit = 50) => pendingStmt.all(Math.max(1, limit)).map(toLoop),
+    pendingBy: (id, limit = 20) => pendingByStmt.all(id, Math.max(1, limit)).map(toLoop),
     get: (id) => {
       const r = getStmt.get(id);
       return r ? toLoop(r) : undefined;
