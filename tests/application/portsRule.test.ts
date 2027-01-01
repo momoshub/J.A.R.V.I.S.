@@ -7,6 +7,8 @@
  * when the rule was added are the baseline (`portsBaseline.json`), and the baseline may only shrink:
  * - a line that is not in the baseline fails (a new dependency, or a new name from an already listed module);
  * - a baseline line that no longer exists fails too, so whoever removed the import also trims the list.
+ * The test compares the source with the checked-in file, so it cannot see a line ADDED to the baseline: that is caught
+ * by review (a diff that grows portsBaseline.json is rejected), not here.
  * An `import()` or `require()` whose argument is not a plain string literal fails, since it cannot be checked.
  * No lint dependency: the scan reads the source with comments blanked out, over the whole text (multi-line imports).
  */
@@ -83,6 +85,9 @@ describe("the import scan", () => {
       `const j = await import("../infrastructure/lazy.ts");`,
       `const k = require("../infrastructure/req.ts");`,
       `type L = typeof import("../infrastructure/t.ts");`,
+      `const n = import.meta.require("../infrastructure/meta.ts");`,
+      `const o = module.require("../infrastructure/mod.ts");`,
+      `const p = other.require("../infrastructure/not-a-load.ts");`,
     ].join("\n");
     expect(importsOf(src)).toEqual([
       { specifier: "../infrastructure/x.ts", names: ["a", "B", "c"] },
@@ -94,6 +99,8 @@ describe("the import scan", () => {
       { specifier: "../infrastructure/lazy.ts", names: ["*"] },
       { specifier: "../infrastructure/req.ts", names: ["*"] },
       { specifier: "../infrastructure/t.ts", names: ["*"] },
+      { specifier: "../infrastructure/meta.ts", names: ["*"] },
+      { specifier: "../infrastructure/mod.ts", names: ["*"] },
     ]);
   });
 

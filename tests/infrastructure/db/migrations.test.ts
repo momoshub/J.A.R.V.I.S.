@@ -11,9 +11,11 @@ const MIGRATIONS_DIR = join(import.meta.dir, "..", "..", "..", "src", "infrastru
 const FIXTURES_DIR = join(import.meta.dir, "fixtures", "migrations");
 
 /**
- * The shipped history: [version, name, sha256 (first 16 hex) of the step's file], in run order. A shipped step is never
- * edited, reordered or renumbered (a schema change is a new step), so this list only grows, at the end, when a step has
- * shipped. If you only reworded a comment in a shipped step, update its hash here and say so in the PR.
+ * The history: [version, name, sha256 (first 16 hex) of the step's file], in run order, for EVERY registered step. A
+ * step that has shipped is never edited, reordered or renumbered (a schema change is a new step), so this list only
+ * grows, at the end: a PR that adds a step appends its entry here in the same PR (the "every registered step is in the
+ * history" test prints the line to paste). If you only reworded a comment in a shipped step, update its hash here and
+ * say so in the PR.
  */
 const HISTORY: readonly (readonly [number, string, string])[] = [
   [1, "base", "31ada4c40ad4a444"],
@@ -88,7 +90,9 @@ const KNOWN_GAPS: ReadonlyMap<number, string> = new Map([[54, "v54's legacy tabl
 
 const fileOf = (m: Pick<Migration, "version" | "name">): string => `${String(m.version).padStart(3, "0")}-${m.name}.ts`;
 const sha16 = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 16);
-const SHIPPED = MIGRATIONS.slice(0, HISTORY.length);
+/** The steps as they were when the goldens were captured (from the pre-split `migrate`): v1..v66, 65 entries. */
+const AT_SPLIT_COUNT = 65;
+const AT_SPLIT = MIGRATIONS.slice(0, AT_SPLIT_COUNT);
 
 type Golden = { user_version: number; objectsUnlikeFresh: SchemaObject[]; rows: Record<string, string[]> };
 const goldens = JSON.parse(readFileSync(join(FIXTURES_DIR, "goldens.json"), "utf8")) as { fresh: DbDump } & Record<string, Golden>;
@@ -102,8 +106,15 @@ const expectedObjects = (g: Golden): SchemaObject[] => {
 };
 
 describe("migration registry", () => {
-  test("the shipped history is unchanged: same steps, same order, same versions, same files", () => {
-    expect(SHIPPED.map((m) => [m.version, m.name])).toEqual(HISTORY.map(([v, n]) => [v, n]));
+  test("every registered step is in the history (a new step appends its entry in the same PR)", () => {
+    const missing = MIGRATIONS.slice(HISTORY.length).map(
+      (m) => `[${m.version}, "${m.name}", "${sha16(readFileSync(join(MIGRATIONS_DIR, fileOf(m)), "utf8"))}"],`,
+    );
+    expect(missing).toEqual([]);
+  });
+
+  test("the history is unchanged: same steps, same order, same versions, same files", () => {
+    expect(MIGRATIONS.slice(0, HISTORY.length).map((m) => [m.version, m.name])).toEqual(HISTORY.map(([v, n]) => [v, n]));
     const changed = HISTORY.filter(([v, n, h]) => sha16(readFileSync(join(MIGRATIONS_DIR, fileOf({ version: v, name: n })), "utf8")) !== h);
     expect(changed.map(([v, n]) => fileOf({ version: v, name: n }))).toEqual([]);
   });
@@ -114,10 +125,10 @@ describe("migration registry", () => {
     const max = Math.max(...versions);
     const missing = Array.from({ length: max }, (_, i) => i + 1).filter((v) => !versions.includes(v) && !KNOWN_GAPS.has(v));
     expect(missing).toEqual([]);
-    // after the shipped history every new step comes at the end, one number above the last
-    const shippedMax = Math.max(...HISTORY.map(([v]) => v));
-    const added = MIGRATIONS.slice(HISTORY.length).map((m) => m.version);
-    expect(added).toEqual(added.map((_, i) => shippedMax + 1 + i));
+    // after the steps that existed at the split, every step comes at the end, one number above the last
+    expect(Math.max(...AT_SPLIT.map((m) => m.version))).toBe(66);
+    const added = MIGRATIONS.slice(AT_SPLIT_COUNT).map((m) => m.version);
+    expect(added).toEqual(added.map((_, i) => 67 + i));
   });
 
   test("every step file is registered exactly once, under the version and name its file name says", () => {
@@ -141,7 +152,7 @@ describe("migration registry", () => {
 describe("migrating a database", () => {
   test("a fresh database gets the shipped schema (golden captured from the pre-split migrate)", () => {
     const db = new Database(":memory:");
-    migrateWith(db, SHIPPED);
+    migrateWith(db, AT_SPLIT);
     expect(dumpDatabase(db)).toEqual(goldens.fresh);
   });
 
@@ -154,7 +165,7 @@ describe("migrating a database", () => {
     test(`an older database upgrades exactly as before the split: ${f}`, () => {
       const db = new Database(":memory:");
       db.exec(readFileSync(join(FIXTURES_DIR, f), "utf8"));
-      migrateWith(db, SHIPPED);
+      migrateWith(db, AT_SPLIT);
       const golden = goldens[f.replace(/\.sql$/, "")]!;
       const dump = dumpDatabase(db);
       expect(dump.objects).toEqual(expectedObjects(golden));
@@ -163,16 +174,19 @@ describe("migrating a database", () => {
     });
   }
 
-  test("stopped at any position of the list, the rest brings a database to the same schema", () => {
-    for (let k = 0; k <= SHIPPED.length; k++) {
+  test("stopped at any position of the list, the rest brings a database to the same schema as a fresh one", () => {
+    const freshDb = new Database(":memory:");
+    migrateWith(freshDb, MIGRATIONS);
+    const fresh = dumpDatabase(freshDb);
+    for (let k = 0; k <= MIGRATIONS.length; k++) {
       const db = new Database(":memory:");
-      migrateWith(db, SHIPPED.slice(0, k));
-      migrateWith(db, SHIPPED);
+      migrateWith(db, MIGRATIONS.slice(0, k));
+      migrateWith(db, MIGRATIONS);
       const dump = dumpDatabase(db);
       expect({ k, objects: dump.objects, user_version: dump.user_version }).toEqual({
         k,
-        objects: goldens.fresh.objects,
-        user_version: goldens.fresh.user_version,
+        objects: fresh.objects,
+        user_version: fresh.user_version,
       });
     }
   });

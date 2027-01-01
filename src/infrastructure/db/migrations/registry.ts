@@ -12,8 +12,9 @@
  * Adding a step: one new file `NNN-name.ts` next to this one (NNN = the highest version + 1, zero-padded) that exports
  * `migration: Migration = { version: NNN, name: "name", up }`, with `up` idempotent (`CREATE ... IF NOT EXISTS`, a
  * column added only when `PRAGMA table_info` lacks it) and ending in `if (user_version < NNN) PRAGMA user_version = NNN`;
- * then one import and one entry at the END of the list below. Never edit, reorder or renumber a step that has shipped:
- * a change to the schema is a new step. Then `bun run gen:reference` for `docs/reference/schema.md`.
+ * then one import and one entry at the END of the list below, and its `[NNN, "name", "hash"]` line at the end of `HISTORY`
+ * in the migrations test (that test fails until it is there and prints the line). Never edit, reorder or renumber a step
+ * that has shipped: a change to the schema is a new step. Then `bun run gen:reference` for `docs/reference/schema.md`.
  */
 import type { Migration } from "./migration.ts";
 import { migration as v001 } from "./001-base.ts";

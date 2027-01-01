@@ -58,8 +58,9 @@ export const importsOf = (src: string): FoundImport[] => {
   }
   // side-effect import "x"
   for (const m of text.matchAll(/(?<![\w$.])import\s*(["'])([^"'\n]+)\1/g)) found.push({ specifier: m[2]!, names: ["*"] });
-  // import("x") and require("x"): a plain literal is an import of the whole module; anything else cannot be checked
-  for (const m of text.matchAll(/(?<![\w$.])(import|require)\s*\(\s*([^)]*?)\s*\)/g)) {
+  // import("x"), require("x"), import.meta.require("x") and module.require("x"): a plain literal is an import of the
+  // whole module; anything else cannot be checked
+  for (const m of text.matchAll(/(?<![\w$.])(?:(?:import\.meta|module)\.(?=require))?(import|require)\s*\(\s*([^)]*?)\s*\)/g)) {
     const literal = /^(["'])([^"'\n]+)\1$/.exec(m[2]!);
     found.push(literal ? { specifier: literal[2]!, names: ["*"] } : { dynamic: `${m[1]}(${m[2]})` });
   }
