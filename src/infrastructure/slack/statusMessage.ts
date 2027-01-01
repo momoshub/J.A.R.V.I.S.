@@ -43,7 +43,7 @@ export type StatusMessageOptions = {
   deleteDelayMs?: number;
   /** The header card's title: the dashboard's thinking label. Empty or absent falls back to `STATUS_LABEL`. */
   label?: () => string;
-  /** What started the turn, for the footer's processing line; absent reads as plain `processing message…`. */
+  /** What started the turn, for the footer's processing line; absent reads as a person's (`↭ » 💬`). */
   source?: TurnSource;
   /** Retries after a failed send. The final write gets `FINAL_RETRIES`. */
   retries?: number;

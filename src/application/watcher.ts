@@ -114,7 +114,7 @@ export type WatcherDeps = {
     unprompted?: boolean;
     /** What started it, for the reply's footer. */
     trigger?: InternalKind;
-    /** A `watch worker` row: the status message says `processing message from worker…`. */
+    /** A `watch worker` row: the status message footer shows the worker icon. */
     worker?: boolean;
     /** Answer `{ cut: true }` when a restart cut the turn short (it is run again by the next process). */
     reportCut?: boolean;

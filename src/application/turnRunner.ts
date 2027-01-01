@@ -50,7 +50,7 @@ export type TurnRequest = {
   turnKind?: TurnKind;
   /** A fired watch the owner created in their own turn: where its turn may write (`domain/writeTargets.ts`). */
   watchGrant?: WatchGrant;
-  /** A `watch worker` hand-back (set by the watcher): its status message says `processing message from worker…`. */
+  /** A `watch worker` hand-back (set by the watcher): its status message footer shows the worker icon. */
   worker?: boolean;
 };
 
@@ -75,7 +75,7 @@ export const createTurnRunner =
   }) =>
   async ({ channelId, threadTs, slackUserId, text, keepSession, unprompted, loop, hold, reportRan, reportCut, inboxRowId, trigger, turnKind, watchGrant, worker }: TurnRequest) => {
     // Not for a loop's fire or a held turn: the caller decides whether anything is posted at all.
-    // The footer says what started it (`processing message from watch…`), from what the sender named.
+    // The footer shows what started it as an icon (`↭ » 🕰️` for a watch), from what the sender named.
     const source = turnSourceOf({ trigger, turnKind, worker });
     const live = loop || hold ? undefined : d.turnStatus?.({ channelId, threadTs, ...(source ? { source } : {}) });
     // Whether the turn's steps go with it: only a reply that is really posted keeps them (collapsed to failures).
