@@ -1,0 +1,1253 @@
+{
+ "fresh": {
+  "user_version": 66,
+  "objects": [
+   {
+    "type": "index",
+    "name": "idx_access_notices_request",
+    "tbl_name": "access_request_notices",
+    "sql": "CREATE INDEX idx_access_notices_request ON access_request_notices (request_id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_access_requests_notice",
+    "tbl_name": "access_requests",
+    "sql": "CREATE INDEX idx_access_requests_notice\n      ON access_requests (notice_channel, notice_ts)"
+   },
+   {
+    "type": "index",
+    "name": "idx_access_requests_pending",
+    "tbl_name": "access_requests",
+    "sql": "CREATE UNIQUE INDEX idx_access_requests_pending\n      ON access_requests (slack_user_id) WHERE status = 'pending'"
+   },
+   {
+    "type": "index",
+    "name": "idx_bug_reports_fingerprint",
+    "tbl_name": "bug_reports",
+    "sql": "CREATE INDEX idx_bug_reports_fingerprint ON bug_reports (fingerprint, created_at DESC)"
+   },
+   {
+    "type": "index",
+    "name": "idx_cloudwatch_requests_status",
+    "tbl_name": "cloudwatch_requests",
+    "sql": "CREATE INDEX idx_cloudwatch_requests_status ON cloudwatch_requests (status, created_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_command_approvals_status",
+    "tbl_name": "command_approvals",
+    "sql": "CREATE INDEX idx_command_approvals_status ON command_approvals (status, id DESC)"
+   },
+   {
+    "type": "index",
+    "name": "idx_command_log_time",
+    "tbl_name": "command_log",
+    "sql": "CREATE INDEX idx_command_log_time ON command_log (id DESC)"
+   },
+   {
+    "type": "index",
+    "name": "idx_coordinator_actions_day",
+    "tbl_name": "coordinator_actions",
+    "sql": "CREATE INDEX idx_coordinator_actions_day ON coordinator_actions (day, id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_coordinator_actions_ref",
+    "tbl_name": "coordinator_actions",
+    "sql": "CREATE INDEX idx_coordinator_actions_ref ON coordinator_actions (kind, ref, at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_drift_events_steered",
+    "tbl_name": "drift_events",
+    "sql": "CREATE INDEX idx_drift_events_steered ON drift_events (steered_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_github_app_deliveries_state",
+    "tbl_name": "github_app_deliveries",
+    "sql": "CREATE INDEX idx_github_app_deliveries_state ON github_app_deliveries (state, received_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_job_events_pending",
+    "tbl_name": "job_events",
+    "sql": "CREATE INDEX idx_job_events_pending ON job_events(job_id, applied_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_jobs_step_next",
+    "tbl_name": "jobs",
+    "sql": "CREATE INDEX idx_jobs_step_next ON jobs(step, next_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_journey_events_at",
+    "tbl_name": "journey_events",
+    "sql": "CREATE INDEX idx_journey_events_at ON journey_events (at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_journey_events_journey",
+    "tbl_name": "journey_events",
+    "sql": "CREATE INDEX idx_journey_events_journey ON journey_events (journey_id, id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_journeys_status",
+    "tbl_name": "journeys",
+    "sql": "CREATE INDEX idx_journeys_status ON journeys (status, updated_at DESC)"
+   },
+   {
+    "type": "index",
+    "name": "idx_llm_usage_time",
+    "tbl_name": "llm_usage",
+    "sql": "CREATE INDEX idx_llm_usage_time ON llm_usage (created_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_loops_due",
+    "tbl_name": "loops",
+    "sql": "CREATE INDEX idx_loops_due ON loops (state, next_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_channel_time",
+    "tbl_name": "messages",
+    "sql": "CREATE INDEX idx_messages_channel_time\n      ON messages (channel_id, id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_thread_time",
+    "tbl_name": "messages",
+    "sql": "CREATE INDEX idx_messages_thread_time\n      ON messages (channel_id, thread_ts, id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_orca_threads_created",
+    "tbl_name": "orca_threads",
+    "sql": "CREATE INDEX idx_orca_threads_created ON orca_threads (created_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_orca_worker_usage_run",
+    "tbl_name": "orca_worker_usage",
+    "sql": "CREATE INDEX idx_orca_worker_usage_run ON orca_worker_usage (run_id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_reminders_due",
+    "tbl_name": "reminders",
+    "sql": "CREATE INDEX idx_reminders_due ON reminders (state, due_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_review_rounds_status",
+    "tbl_name": "review_rounds",
+    "sql": "CREATE INDEX idx_review_rounds_status ON review_rounds (status)"
+   },
+   {
+    "type": "index",
+    "name": "idx_skill_drafts_fingerprint",
+    "tbl_name": "skill_drafts",
+    "sql": "CREATE INDEX idx_skill_drafts_fingerprint ON skill_drafts (fingerprint)"
+   },
+   {
+    "type": "index",
+    "name": "idx_thread_brief_links_ref",
+    "tbl_name": "thread_brief_links",
+    "sql": "CREATE INDEX idx_thread_brief_links_ref ON thread_brief_links (channel_id, thread_ts, ref)"
+   },
+   {
+    "type": "index",
+    "name": "idx_thread_briefs_source",
+    "tbl_name": "thread_briefs",
+    "sql": "CREATE INDEX idx_thread_briefs_source ON thread_briefs (from_channel, from_thread, source_ts) WHERE source_ts IS NOT NULL"
+   },
+   {
+    "type": "index",
+    "name": "idx_thread_briefs_to",
+    "tbl_name": "thread_briefs",
+    "sql": "CREATE INDEX idx_thread_briefs_to ON thread_briefs (to_channel, to_thread, id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_thread_relays_target",
+    "tbl_name": "thread_relays",
+    "sql": "CREATE INDEX idx_thread_relays_target ON thread_relays (target_channel, target_thread)"
+   },
+   {
+    "type": "index",
+    "name": "idx_thread_sessions_used",
+    "tbl_name": "thread_sessions",
+    "sql": "CREATE INDEX idx_thread_sessions_used ON thread_sessions (used_at DESC)"
+   },
+   {
+    "type": "index",
+    "name": "idx_turn_log_thread",
+    "tbl_name": "turn_log",
+    "sql": "CREATE INDEX idx_turn_log_thread ON turn_log (channel_id, thread_ts)"
+   },
+   {
+    "type": "index",
+    "name": "idx_turn_log_time",
+    "tbl_name": "turn_log",
+    "sql": "CREATE INDEX idx_turn_log_time ON turn_log (ended_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_verdict_stamps_pr",
+    "tbl_name": "verdict_stamps",
+    "sql": "CREATE INDEX idx_verdict_stamps_pr ON verdict_stamps (repo, pr_number)"
+   },
+   {
+    "type": "index",
+    "name": "idx_watches_due",
+    "tbl_name": "watches",
+    "sql": "CREATE INDEX idx_watches_due ON watches (state, next_at)"
+   },
+   {
+    "type": "index",
+    "name": "idx_watches_reply",
+    "tbl_name": "watches",
+    "sql": "CREATE INDEX idx_watches_reply ON watches (reply_channel, reply_root, state)"
+   },
+   {
+    "type": "index",
+    "name": "idx_worker_tickets_dispatch",
+    "tbl_name": "worker_tickets",
+    "sql": "CREATE INDEX idx_worker_tickets_dispatch ON worker_tickets (dispatch_id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_worker_tickets_id",
+    "tbl_name": "worker_tickets",
+    "sql": "CREATE INDEX idx_worker_tickets_id ON worker_tickets (id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_workflows_active",
+    "tbl_name": "workflows",
+    "sql": "CREATE UNIQUE INDEX idx_workflows_active\n      ON workflows (channel_id, thread_ts) WHERE status = 'active'"
+   },
+   {
+    "type": "index",
+    "name": "idx_writer_claims_dispatch",
+    "tbl_name": "writer_claims",
+    "sql": "CREATE INDEX idx_writer_claims_dispatch ON writer_claims (dispatch_id)"
+   },
+   {
+    "type": "index",
+    "name": "idx_writer_claims_key",
+    "tbl_name": "writer_claims",
+    "sql": "CREATE INDEX idx_writer_claims_key ON writer_claims (key, released_at)"
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_access_request_notices_1",
+    "tbl_name": "access_request_notices",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_adapter_files_1",
+    "tbl_name": "adapter_files",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_allowed_users_1",
+    "tbl_name": "allowed_users",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_background_jobs_1",
+    "tbl_name": "background_jobs",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_coordinator_blockers_1",
+    "tbl_name": "coordinator_blockers",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_coordinator_digest_1",
+    "tbl_name": "coordinator_digest",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_coordinator_posts_1",
+    "tbl_name": "coordinator_posts",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_coordinator_usage_1",
+    "tbl_name": "coordinator_usage",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_drift_events_1",
+    "tbl_name": "drift_events",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_followed_threads_1",
+    "tbl_name": "followed_threads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_github_app_deliveries_1",
+    "tbl_name": "github_app_deliveries",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_github_app_threads_1",
+    "tbl_name": "github_app_threads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_job_events_1",
+    "tbl_name": "job_events",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_jobs_1",
+    "tbl_name": "jobs",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_kit_views_1",
+    "tbl_name": "kit_views",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_muted_threads_1",
+    "tbl_name": "muted_threads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_orca_questions_1",
+    "tbl_name": "orca_questions",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_orca_threads_1",
+    "tbl_name": "orca_threads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_orca_worker_usage_1",
+    "tbl_name": "orca_worker_usage",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_playground_threads_1",
+    "tbl_name": "playground_threads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_review_rounds_1",
+    "tbl_name": "review_rounds",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_review_runs_1",
+    "tbl_name": "review_runs",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_review_threads_1",
+    "tbl_name": "review_threads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_role_policies_1",
+    "tbl_name": "role_policies",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_roles_1",
+    "tbl_name": "roles",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_self_issues_1",
+    "tbl_name": "self_issues",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_settings_1",
+    "tbl_name": "settings",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_status_messages_1",
+    "tbl_name": "status_messages",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_thread_brief_links_1",
+    "tbl_name": "thread_brief_links",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_thread_brief_reads_1",
+    "tbl_name": "thread_brief_reads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_thread_relays_1",
+    "tbl_name": "thread_relays",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_thread_sessions_1",
+    "tbl_name": "thread_sessions",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_unfollowed_threads_1",
+    "tbl_name": "unfollowed_threads",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_verdict_stamps_1",
+    "tbl_name": "verdict_stamps",
+    "sql": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_worker_tickets_1",
+    "tbl_name": "worker_tickets",
+    "sql": null
+   },
+   {
+    "type": "table",
+    "name": "access_request_notices",
+    "tbl_name": "access_request_notices",
+    "sql": "CREATE TABLE access_request_notices (\n      request_id INTEGER NOT NULL,\n      channel    TEXT NOT NULL,\n      ts         TEXT NOT NULL,\n      PRIMARY KEY (channel, ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "access_requests",
+    "tbl_name": "access_requests",
+    "sql": "CREATE TABLE access_requests (\n      id            INTEGER PRIMARY KEY AUTOINCREMENT,\n      slack_user_id TEXT NOT NULL,\n      display_name  TEXT NOT NULL DEFAULT '',\n      channel_id    TEXT NOT NULL,\n      thread_ts     TEXT NOT NULL DEFAULT '',\n      asked         TEXT NOT NULL DEFAULT '',\n      notice_channel TEXT NOT NULL DEFAULT '',\n      notice_ts     TEXT NOT NULL DEFAULT '',\n      status        TEXT NOT NULL DEFAULT 'pending',\n      created_at    INTEGER NOT NULL,\n      decided_at    INTEGER\n    , text TEXT NOT NULL DEFAULT '', message_ts TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "adapter_files",
+    "tbl_name": "adapter_files",
+    "sql": "CREATE TABLE adapter_files (\n      path    TEXT PRIMARY KEY,\n      content TEXT NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "adapter_revisions",
+    "tbl_name": "adapter_revisions",
+    "sql": "CREATE TABLE adapter_revisions (\n      id         INTEGER PRIMARY KEY AUTOINCREMENT,\n      created_at INTEGER NOT NULL,\n      created_by TEXT NOT NULL DEFAULT '',\n      reason     TEXT NOT NULL DEFAULT '',\n      files      TEXT NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "allowed_users",
+    "tbl_name": "allowed_users",
+    "sql": "CREATE TABLE \"allowed_users\" (\n        slack_id     TEXT PRIMARY KEY,\n        role         TEXT NOT NULL,\n        display_name TEXT NOT NULL DEFAULT '',\n        added_by     TEXT NOT NULL DEFAULT 'system',\n        created_at   INTEGER NOT NULL\n      )"
+   },
+   {
+    "type": "table",
+    "name": "background_jobs",
+    "tbl_name": "background_jobs",
+    "sql": "CREATE TABLE background_jobs (\n      channel_id    TEXT NOT NULL,\n      thread_ts     TEXT NOT NULL,\n      slack_user_id TEXT NOT NULL,\n      tasks         TEXT NOT NULL,\n      updated_at    INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, thread_ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "bug_reports",
+    "tbl_name": "bug_reports",
+    "sql": "CREATE TABLE bug_reports (\n      id             INTEGER PRIMARY KEY AUTOINCREMENT,\n      fingerprint    TEXT NOT NULL,\n      thread_link    TEXT NOT NULL,\n      issue          TEXT NOT NULL,\n      summary        TEXT NOT NULL DEFAULT '',\n      plan           TEXT NOT NULL DEFAULT '',\n      state          TEXT NOT NULL DEFAULT 'pending',\n      reported_in    TEXT NOT NULL DEFAULT '',\n      notice_channel TEXT NOT NULL DEFAULT '',\n      notice_ts      TEXT NOT NULL DEFAULT '',\n      created_at     INTEGER NOT NULL,\n      decided_at     INTEGER NOT NULL DEFAULT 0\n    , decided_by TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "cloudwatch_requests",
+    "tbl_name": "cloudwatch_requests",
+    "sql": "CREATE TABLE cloudwatch_requests (\n      id              INTEGER PRIMARY KEY AUTOINCREMENT,\n      requested_by    TEXT NOT NULL,\n      requester_role  TEXT NOT NULL,\n      channel_id      TEXT NOT NULL,\n      thread_ts       TEXT NOT NULL DEFAULT '',\n      mode            TEXT NOT NULL,\n      region          TEXT NOT NULL,\n      log_groups      TEXT NOT NULL,\n      query           TEXT NOT NULL,\n      start_ms        INTEGER NOT NULL,\n      end_ms          INTEGER NOT NULL,\n      row_limit       INTEGER NOT NULL,\n      estimate_bytes  INTEGER NOT NULL DEFAULT 0,\n      costly          INTEGER NOT NULL DEFAULT 0,\n      status          TEXT NOT NULL,\n      confirmed_by    TEXT NOT NULL DEFAULT '',\n      notice_channel  TEXT NOT NULL DEFAULT '',\n      notice_ts       TEXT NOT NULL DEFAULT '',\n      scanned_bytes   INTEGER,\n      records_matched INTEGER,\n      error           TEXT NOT NULL DEFAULT '',\n      created_at      INTEGER NOT NULL,\n      decided_at      INTEGER,\n      finished_at     INTEGER\n    )"
+   },
+   {
+    "type": "table",
+    "name": "command_approvals",
+    "tbl_name": "command_approvals",
+    "sql": "CREATE TABLE command_approvals (\n      id             INTEGER PRIMARY KEY AUTOINCREMENT,\n      slack_user_id  TEXT NOT NULL,\n      display_name   TEXT NOT NULL DEFAULT '',\n      channel_id     TEXT NOT NULL,\n      thread_ts      TEXT NOT NULL DEFAULT '',\n      line           TEXT NOT NULL,\n      notice_channel TEXT NOT NULL DEFAULT '',\n      notice_ts      TEXT NOT NULL DEFAULT '',\n      status         TEXT NOT NULL DEFAULT 'pending',\n      decided_by     TEXT NOT NULL DEFAULT '',\n      created_at     INTEGER NOT NULL,\n      decided_at     INTEGER\n    )"
+   },
+   {
+    "type": "table",
+    "name": "command_log",
+    "tbl_name": "command_log",
+    "sql": "CREATE TABLE command_log (\n      id            INTEGER PRIMARY KEY AUTOINCREMENT,\n      slack_user_id TEXT NOT NULL,\n      command       TEXT NOT NULL,\n      args          TEXT NOT NULL DEFAULT '',\n      channel_id    TEXT NOT NULL DEFAULT '',\n      ok            INTEGER NOT NULL DEFAULT 1,\n      result        TEXT NOT NULL DEFAULT '',\n      created_at    INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_actions",
+    "tbl_name": "coordinator_actions",
+    "sql": "CREATE TABLE coordinator_actions (\n        id    INTEGER PRIMARY KEY AUTOINCREMENT,\n        day   TEXT NOT NULL,\n        at    INTEGER NOT NULL,\n        kind  TEXT NOT NULL,\n        ref   TEXT NOT NULL DEFAULT '',\n        line  TEXT NOT NULL DEFAULT ''\n      )"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_blockers",
+    "tbl_name": "coordinator_blockers",
+    "sql": "CREATE TABLE coordinator_blockers (\n        id             INTEGER PRIMARY KEY AUTOINCREMENT,\n        key            TEXT NOT NULL UNIQUE,\n        kind           TEXT NOT NULL,\n        prod           INTEGER NOT NULL DEFAULT 0,\n        text           TEXT NOT NULL,\n        state          TEXT NOT NULL DEFAULT 'pending',\n        notice_channel TEXT NOT NULL DEFAULT '',\n        notice_ts      TEXT NOT NULL DEFAULT '',\n        raised_count   INTEGER NOT NULL DEFAULT 0,\n        last_raised_at INTEGER NOT NULL DEFAULT 0,\n        handled_at     INTEGER NOT NULL DEFAULT 0,\n        created_at     INTEGER NOT NULL,\n        decided_at     INTEGER NOT NULL DEFAULT 0\n      , for_user TEXT NOT NULL DEFAULT '', channel_id TEXT NOT NULL DEFAULT '', thread_ts TEXT NOT NULL DEFAULT '', permalink TEXT NOT NULL DEFAULT '', plan TEXT NOT NULL DEFAULT '', watch_id INTEGER NOT NULL DEFAULT 0, target_channel TEXT NOT NULL DEFAULT '', target_thread TEXT NOT NULL DEFAULT '', post_text TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_digest",
+    "tbl_name": "coordinator_digest",
+    "sql": "CREATE TABLE coordinator_digest (\n        day     TEXT PRIMARY KEY,\n        channel TEXT NOT NULL,\n        ts      TEXT NOT NULL\n      )"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_posts",
+    "tbl_name": "coordinator_posts",
+    "sql": "CREATE TABLE coordinator_posts (\n      channel TEXT NOT NULL,\n      ts      TEXT NOT NULL,\n      kind    TEXT NOT NULL,\n      at      INTEGER NOT NULL,\n      PRIMARY KEY (channel, ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_usage",
+    "tbl_name": "coordinator_usage",
+    "sql": "CREATE TABLE coordinator_usage (\n        day    TEXT PRIMARY KEY,\n        ticks  INTEGER NOT NULL DEFAULT 0,\n        cost   REAL NOT NULL DEFAULT 0,\n        tokens INTEGER NOT NULL DEFAULT 0,\n        last   TEXT NOT NULL DEFAULT ''\n      )"
+   },
+   {
+    "type": "table",
+    "name": "drift_events",
+    "tbl_name": "drift_events",
+    "sql": "CREATE TABLE drift_events (\n      id             INTEGER PRIMARY KEY AUTOINCREMENT,\n      channel_id     TEXT NOT NULL,\n      thread_ts      TEXT NOT NULL,\n      reply_key      TEXT NOT NULL,\n      reply_ts       TEXT NOT NULL DEFAULT '',\n      rules          TEXT NOT NULL,\n      excerpt        TEXT NOT NULL DEFAULT '',\n      nudge          TEXT NOT NULL DEFAULT '',\n      log_channel    TEXT NOT NULL DEFAULT '',\n      log_ts         TEXT NOT NULL DEFAULT '',\n      steered_at     INTEGER NOT NULL DEFAULT 0,\n      follow_up_text TEXT NOT NULL DEFAULT '',\n      follow_up_ts   TEXT NOT NULL DEFAULT '',\n      outcome        TEXT NOT NULL DEFAULT 'steering',\n      created_at     INTEGER NOT NULL,\n      updated_at     INTEGER NOT NULL,\n      UNIQUE (channel_id, reply_key)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "followed_threads",
+    "tbl_name": "followed_threads",
+    "sql": "CREATE TABLE followed_threads (\n      channel_id TEXT NOT NULL,\n      thread_ts  TEXT NOT NULL,\n      added_by   TEXT NOT NULL DEFAULT '',\n      created_at INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, thread_ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "github_app_deliveries",
+    "tbl_name": "github_app_deliveries",
+    "sql": "CREATE TABLE github_app_deliveries (\n      id            TEXT PRIMARY KEY,\n      trigger       TEXT NOT NULL DEFAULT '',\n      state         TEXT NOT NULL DEFAULT 'pending',\n      slack_channel TEXT NOT NULL DEFAULT '',\n      slack_ts      TEXT NOT NULL DEFAULT '',\n      received_at   INTEGER NOT NULL,\n      updated_at    INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "github_app_threads",
+    "tbl_name": "github_app_threads",
+    "sql": "CREATE TABLE github_app_threads (\n      channel_id      TEXT NOT NULL,\n      thread_ts       TEXT NOT NULL,\n      repo            TEXT NOT NULL,\n      number          INTEGER NOT NULL,\n      installation_id INTEGER NOT NULL,\n      comments        INTEGER NOT NULL DEFAULT 0,\n      created_at      INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, thread_ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "job_events",
+    "tbl_name": "job_events",
+    "sql": "CREATE TABLE job_events (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      job_id      INTEGER NOT NULL,\n      event_key   TEXT    NOT NULL UNIQUE,\n      kind        TEXT    NOT NULL,\n      body        TEXT    NOT NULL DEFAULT '',\n      seen_check  TEXT    NOT NULL DEFAULT '',\n      created_at  INTEGER NOT NULL,\n      applied_at  INTEGER\n    )"
+   },
+   {
+    "type": "table",
+    "name": "jobs",
+    "tbl_name": "jobs",
+    "sql": "CREATE TABLE jobs (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      kind        TEXT    NOT NULL,\n      watch_id    INTEGER NOT NULL UNIQUE,\n      subject     TEXT    NOT NULL DEFAULT '',\n      step        TEXT    NOT NULL DEFAULT 'wait-for-event' CHECK (step IN ('wait-for-event', 'timer', 'run-turn', 'done')),\n      payload     TEXT    NOT NULL DEFAULT '{}',\n      next_at     INTEGER NOT NULL DEFAULT 0,\n      errors      INTEGER NOT NULL DEFAULT 0,\n      last_error  TEXT    NOT NULL DEFAULT '',\n      created_at  INTEGER NOT NULL,\n      updated_at  INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "journey_events",
+    "tbl_name": "journey_events",
+    "sql": "CREATE TABLE journey_events (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      journey_id  INTEGER NOT NULL,\n      at          INTEGER NOT NULL,\n      kind        TEXT NOT NULL,\n      text        TEXT NOT NULL DEFAULT '',\n      actor       TEXT NOT NULL DEFAULT ''\n    )"
+   },
+   {
+    "type": "table",
+    "name": "journeys",
+    "tbl_name": "journeys",
+    "sql": "CREATE TABLE journeys (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      title       TEXT NOT NULL,\n      status      TEXT NOT NULL DEFAULT 'doing',\n      area        TEXT NOT NULL DEFAULT '',\n      channel_id  TEXT NOT NULL DEFAULT '',\n      thread_ts   TEXT NOT NULL DEFAULT '',\n      permalink   TEXT NOT NULL DEFAULT '',\n      prs         TEXT NOT NULL DEFAULT '[]',\n      progress    INTEGER NOT NULL DEFAULT 0,\n      now_text    TEXT NOT NULL DEFAULT '',\n      next_text   TEXT NOT NULL DEFAULT '',\n      created_by  TEXT NOT NULL,\n      created_at  INTEGER NOT NULL,\n      updated_at  INTEGER NOT NULL,\n      done_at     INTEGER NOT NULL DEFAULT 0\n    )"
+   },
+   {
+    "type": "table",
+    "name": "kit_views",
+    "tbl_name": "kit_views",
+    "sql": "CREATE TABLE kit_views (\n      id         TEXT PRIMARY KEY,\n      view       TEXT NOT NULL,\n      created_at INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "learnings",
+    "tbl_name": "learnings",
+    "sql": "CREATE TABLE learnings (\n      id         INTEGER PRIMARY KEY AUTOINCREMENT,\n      content    TEXT NOT NULL,\n      created_by TEXT NOT NULL DEFAULT 'system',\n      created_at INTEGER NOT NULL\n    , status TEXT NOT NULL DEFAULT 'active', notice_channel TEXT NOT NULL DEFAULT '', notice_ts TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '', decided_at INTEGER NOT NULL DEFAULT 0, source_channel TEXT NOT NULL DEFAULT '', source_thread_ts TEXT NOT NULL DEFAULT '', source_run_id TEXT NOT NULL DEFAULT '', notice_fingerprint TEXT NOT NULL DEFAULT '', scope_channels TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "llm_usage",
+    "tbl_name": "llm_usage",
+    "sql": "CREATE TABLE llm_usage (\n      id            INTEGER PRIMARY KEY AUTOINCREMENT,\n      slack_user_id TEXT NOT NULL DEFAULT '',\n      kind          TEXT NOT NULL DEFAULT 'chat',\n      channel_id    TEXT NOT NULL DEFAULT '',\n      model         TEXT NOT NULL DEFAULT '',\n      payer         TEXT NOT NULL DEFAULT 'bot',\n      input_tokens  INTEGER NOT NULL DEFAULT 0,\n      output_tokens INTEGER NOT NULL DEFAULT 0,\n      cache_read    INTEGER NOT NULL DEFAULT 0,\n      cache_write   INTEGER NOT NULL DEFAULT 0,\n      cost_usd      REAL NOT NULL DEFAULT 0,\n      duration_ms   INTEGER NOT NULL DEFAULT 0,\n      created_at    INTEGER NOT NULL\n    , turn_kind TEXT NOT NULL DEFAULT '', context_mode TEXT NOT NULL DEFAULT '', context_tokens INTEGER NOT NULL DEFAULT 0, escalated INTEGER NOT NULL DEFAULT 0)"
+   },
+   {
+    "type": "table",
+    "name": "loops",
+    "tbl_name": "loops",
+    "sql": "CREATE TABLE loops (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      channel_id  TEXT NOT NULL,\n      thread_ts   TEXT NOT NULL,\n      created_by  TEXT NOT NULL,\n      schedule    TEXT NOT NULL,\n      prompt      TEXT NOT NULL,\n      command     TEXT NOT NULL DEFAULT '',\n      next_at     INTEGER NOT NULL,\n      last_run_at INTEGER,\n      runs        INTEGER NOT NULL DEFAULT 0,\n      state       TEXT NOT NULL DEFAULT 'active',\n      last_error  TEXT NOT NULL DEFAULT '',\n      created_at  INTEGER NOT NULL,\n      updated_at  INTEGER NOT NULL\n    , notice_channel TEXT NOT NULL DEFAULT '', notice_ts TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', origin_ts TEXT NOT NULL DEFAULT '', write_targets TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "messages",
+    "tbl_name": "messages",
+    "sql": "CREATE TABLE messages (\n      id            INTEGER PRIMARY KEY AUTOINCREMENT,\n      channel_id    TEXT NOT NULL,\n      slack_user_id TEXT NOT NULL,\n      role          TEXT NOT NULL CHECK (role IN ('user', 'assistant')),\n      content       TEXT NOT NULL,\n      created_at    INTEGER NOT NULL,\n      -- Slack ts of the source message, when there is one (see migration v3).\n      slack_ts      TEXT NOT NULL DEFAULT '',\n      -- Thread the turn belongs to; memory is scoped to it (see migration v4).\n      thread_ts     TEXT NOT NULL DEFAULT ''\n    , via_bot INTEGER NOT NULL DEFAULT 0)"
+   },
+   {
+    "type": "table",
+    "name": "muted_threads",
+    "tbl_name": "muted_threads",
+    "sql": "CREATE TABLE muted_threads (\n      channel_id TEXT NOT NULL,\n      thread_ts  TEXT NOT NULL,\n      muted_by   TEXT NOT NULL DEFAULT '',\n      created_at INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, thread_ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "orca_questions",
+    "tbl_name": "orca_questions",
+    "sql": "CREATE TABLE orca_questions (\n      message_id  TEXT PRIMARY KEY,\n      run_id      TEXT NOT NULL,\n      dispatch_id TEXT NOT NULL,\n      channel_id  TEXT NOT NULL,\n      thread_ts   TEXT NOT NULL,\n      state       TEXT NOT NULL,\n      attempts    INTEGER NOT NULL DEFAULT 0,\n      created_at  INTEGER NOT NULL,\n      updated_at  INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "orca_threads",
+    "tbl_name": "orca_threads",
+    "sql": "CREATE TABLE orca_threads (\n      orca_id       TEXT PRIMARY KEY,\n      channel_id    TEXT NOT NULL,\n      thread_ts     TEXT NOT NULL,\n      slack_user_id TEXT NOT NULL,\n      created_at    INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "orca_worker_usage",
+    "tbl_name": "orca_worker_usage",
+    "sql": "CREATE TABLE orca_worker_usage (\n      dispatch_id TEXT PRIMARY KEY,\n      run_id      TEXT NOT NULL DEFAULT '',\n      session_id  TEXT NOT NULL,\n      started_at  INTEGER,\n      models      TEXT NOT NULL,\n      tokens      INTEGER NOT NULL,\n      cost_usd    REAL,\n      measured_at INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "playground_threads",
+    "tbl_name": "playground_threads",
+    "sql": "CREATE TABLE playground_threads (\n      channel_id TEXT NOT NULL,\n      thread_ts  TEXT NOT NULL,\n      role       TEXT NOT NULL,\n      started_by TEXT NOT NULL,\n      started_at INTEGER NOT NULL,\n      expires_at INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, thread_ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "reminders",
+    "tbl_name": "reminders",
+    "sql": "CREATE TABLE reminders (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      channel_id  TEXT NOT NULL,\n      thread_ts   TEXT NOT NULL DEFAULT '',\n      created_by  TEXT NOT NULL,\n      targets     TEXT NOT NULL,\n      text        TEXT NOT NULL,\n      due_at      INTEGER NOT NULL,\n      state       TEXT NOT NULL DEFAULT 'waiting',\n      attempts    INTEGER NOT NULL DEFAULT 0,\n      last_error  TEXT NOT NULL DEFAULT '',\n      created_at  INTEGER NOT NULL,\n      updated_at  INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "review_rounds",
+    "tbl_name": "review_rounds",
+    "sql": "CREATE TABLE review_rounds (\n      pr_key        TEXT PRIMARY KEY,\n      url           TEXT NOT NULL,\n      repo          TEXT NOT NULL,\n      number        INTEGER NOT NULL,\n      identity      TEXT NOT NULL,\n      actor_slack   TEXT NOT NULL,\n      channel_id    TEXT NOT NULL,\n      thread_ts     TEXT NOT NULL,\n      last_head     TEXT NOT NULL,\n      handled_head  TEXT NOT NULL,\n      round         INTEGER NOT NULL,\n      observed_head TEXT NOT NULL DEFAULT '',\n      observed_at   INTEGER NOT NULL DEFAULT 0,\n      last_push_at  INTEGER NOT NULL,\n      status        TEXT NOT NULL DEFAULT 'following',\n      stop_reason   TEXT NOT NULL DEFAULT '',\n      running       INTEGER NOT NULL DEFAULT 0,\n      created_at    INTEGER NOT NULL,\n      updated_at    INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "review_runs",
+    "tbl_name": "review_runs",
+    "sql": "CREATE TABLE review_runs (\n      id              INTEGER PRIMARY KEY AUTOINCREMENT,\n      pr_key          TEXT NOT NULL,\n      head_sha        TEXT NOT NULL,\n      identity        TEXT NOT NULL,\n      state           TEXT NOT NULL DEFAULT 'claimed',\n      url             TEXT NOT NULL,\n      repo            TEXT NOT NULL,\n      number          INTEGER NOT NULL,\n      title           TEXT NOT NULL DEFAULT '',\n      requester       TEXT NOT NULL DEFAULT '',\n      requester_slack TEXT NOT NULL DEFAULT '',\n      note            TEXT NOT NULL DEFAULT '',\n      installation_id INTEGER NOT NULL DEFAULT 0,\n      ask_channel     TEXT NOT NULL DEFAULT '',\n      ask_ts          TEXT NOT NULL DEFAULT '',\n      ask_reason      TEXT NOT NULL DEFAULT '',\n      created_at      INTEGER NOT NULL,\n      updated_at      INTEGER NOT NULL,\n      UNIQUE (pr_key, head_sha, identity)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "review_threads",
+    "tbl_name": "review_threads",
+    "sql": "CREATE TABLE review_threads (\n      pr_key     TEXT PRIMARY KEY,\n      channel_id TEXT NOT NULL,\n      thread_ts  TEXT NOT NULL,\n      created_at INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "role_policies",
+    "tbl_name": "role_policies",
+    "sql": "CREATE TABLE role_policies (\n      role               TEXT PRIMARY KEY,\n      enabled            INTEGER NOT NULL DEFAULT 1,\n      denied_commands    TEXT NOT NULL DEFAULT '[]',\n      denied_tools       TEXT NOT NULL DEFAULT '[]',\n      denied_mcp_servers TEXT NOT NULL DEFAULT '[]',\n      updated_by         TEXT NOT NULL DEFAULT '',\n      updated_at         INTEGER NOT NULL DEFAULT 0\n    )"
+   },
+   {
+    "type": "table",
+    "name": "roles",
+    "tbl_name": "roles",
+    "sql": "CREATE TABLE roles (\n      name         TEXT PRIMARY KEY,\n      rank         INTEGER NOT NULL DEFAULT 0,\n      description  TEXT NOT NULL DEFAULT '',\n      enabled      INTEGER NOT NULL DEFAULT 1,\n      grants       TEXT NOT NULL DEFAULT '[]',\n      denied_tools TEXT NOT NULL DEFAULT '[]',\n      seed         TEXT,\n      updated_by   TEXT NOT NULL DEFAULT '',\n      updated_at   INTEGER NOT NULL DEFAULT 0\n    )"
+   },
+   {
+    "type": "table",
+    "name": "self_issues",
+    "tbl_name": "self_issues",
+    "sql": "CREATE TABLE self_issues (\n      id             INTEGER PRIMARY KEY AUTOINCREMENT,\n      fingerprint    TEXT NOT NULL UNIQUE,\n      title          TEXT NOT NULL,\n      severity       TEXT NOT NULL,\n      evidence       TEXT NOT NULL DEFAULT '',\n      source_channel TEXT NOT NULL,\n      source_thread  TEXT NOT NULL DEFAULT '',\n      fix_channel    TEXT NOT NULL DEFAULT '',\n      fix_thread     TEXT NOT NULL DEFAULT '',\n      state          TEXT NOT NULL DEFAULT 'queued',\n      started_at     INTEGER NOT NULL DEFAULT 0,\n      created_at     INTEGER NOT NULL,\n      updated_at     INTEGER NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "settings",
+    "tbl_name": "settings",
+    "sql": "CREATE TABLE settings (\n      key   TEXT PRIMARY KEY,\n      value TEXT NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "skill_drafts",
+    "tbl_name": "skill_drafts",
+    "sql": "CREATE TABLE skill_drafts (\n      id                 INTEGER PRIMARY KEY AUTOINCREMENT,\n      fingerprint        TEXT NOT NULL,\n      name               TEXT NOT NULL,\n      content            TEXT NOT NULL,\n      base               TEXT,\n      state              TEXT NOT NULL DEFAULT 'pending',\n      source_channel     TEXT NOT NULL DEFAULT '',\n      source_thread_ts   TEXT NOT NULL DEFAULT '',\n      notice_channel     TEXT NOT NULL DEFAULT '',\n      notice_ts          TEXT NOT NULL DEFAULT '',\n      notice_fingerprint TEXT NOT NULL DEFAULT '',\n      created_at         INTEGER NOT NULL,\n      decided_at         INTEGER NOT NULL DEFAULT 0\n    )"
+   },
+   {
+    "type": "table",
+    "name": "sqlite_sequence",
+    "tbl_name": "sqlite_sequence",
+    "sql": "CREATE TABLE sqlite_sequence(name,seq)"
+   },
+   {
+    "type": "table",
+    "name": "status_messages",
+    "tbl_name": "status_messages",
+    "sql": "CREATE TABLE status_messages (\n      channel_id TEXT NOT NULL,\n      ts         TEXT NOT NULL,\n      created_at INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "thread_brief_links",
+    "tbl_name": "thread_brief_links",
+    "sql": "CREATE TABLE thread_brief_links (\n      channel_id   TEXT NOT NULL,\n      thread_ts    TEXT NOT NULL,\n      peer_channel TEXT NOT NULL,\n      peer_thread  TEXT NOT NULL,\n      ref          TEXT NOT NULL,\n      created_at   INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, thread_ts, peer_channel, peer_thread)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "thread_brief_reads",
+    "tbl_name": "thread_brief_reads",
+    "sql": "CREATE TABLE thread_brief_reads (\n      brief_id INTEGER NOT NULL,\n      tier     TEXT NOT NULL,\n      read_at  INTEGER NOT NULL,\n      PRIMARY KEY (brief_id, tier)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "thread_brief_secret",
+    "tbl_name": "thread_brief_secret",
+    "sql": "CREATE TABLE thread_brief_secret (\n      id     INTEGER PRIMARY KEY CHECK (id = 1),\n      secret TEXT NOT NULL\n    )"
+   },
+   {
+    "type": "table",
+    "name": "thread_briefs",
+    "tbl_name": "thread_briefs",
+    "sql": "CREATE TABLE thread_briefs (\n      id           INTEGER PRIMARY KEY AUTOINCREMENT,\n      from_channel TEXT NOT NULL,\n      from_thread  TEXT NOT NULL,\n      to_channel   TEXT NOT NULL,\n      to_thread    TEXT NOT NULL,\n      author       TEXT NOT NULL DEFAULT '',\n      text         TEXT NOT NULL,\n      created_at   INTEGER NOT NULL\n    , source_ts TEXT)"
+   },
+   {
+    "type": "table",
+    "name": "thread_relays",
+    "tbl_name": "thread_relays",
+    "sql": "CREATE TABLE thread_relays (\n      source_channel TEXT NOT NULL,\n      source_thread  TEXT NOT NULL,\n      target_channel TEXT NOT NULL,\n      target_thread  TEXT NOT NULL,\n      last_write_at  INTEGER NOT NULL,\n      PRIMARY KEY (source_channel, source_thread, target_channel, target_thread)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "thread_sessions",
+    "tbl_name": "thread_sessions",
+    "sql": "CREATE TABLE thread_sessions (\n      channel_id TEXT NOT NULL,\n      thread_ts  TEXT NOT NULL,\n      tier       TEXT NOT NULL,\n      session_id TEXT NOT NULL,\n      last_ts    TEXT NOT NULL DEFAULT '',\n      turns      INTEGER NOT NULL DEFAULT 0,\n      created_at INTEGER NOT NULL,\n      used_at    INTEGER NOT NULL, prompt_hash TEXT NOT NULL DEFAULT '', ctx_tokens INTEGER, carry TEXT,\n      PRIMARY KEY (channel_id, thread_ts, tier)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "turn_log",
+    "tbl_name": "turn_log",
+    "sql": "CREATE TABLE turn_log (\n      id            INTEGER PRIMARY KEY AUTOINCREMENT,\n      run_id        TEXT NOT NULL DEFAULT '',\n      channel_id    TEXT NOT NULL,\n      thread_ts     TEXT NOT NULL DEFAULT '',\n      slack_user_id TEXT NOT NULL DEFAULT '',\n      kind          TEXT NOT NULL DEFAULT 'chat',\n      request       TEXT NOT NULL DEFAULT '',\n      outcome       TEXT NOT NULL DEFAULT 'ok',\n      error         TEXT NOT NULL DEFAULT '',\n      started_at    INTEGER NOT NULL,\n      ended_at      INTEGER NOT NULL\n    , typed INTEGER NOT NULL DEFAULT 0)"
+   },
+   {
+    "type": "table",
+    "name": "unfollowed_threads",
+    "tbl_name": "unfollowed_threads",
+    "sql": "CREATE TABLE unfollowed_threads (\n      channel_id TEXT NOT NULL,\n      thread_ts  TEXT NOT NULL,\n      created_at INTEGER NOT NULL,\n      PRIMARY KEY (channel_id, thread_ts)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "verdict_stamps",
+    "tbl_name": "verdict_stamps",
+    "sql": "CREATE TABLE verdict_stamps (\n      repo        TEXT NOT NULL,\n      comment_id  INTEGER NOT NULL,\n      pr_number   INTEGER NOT NULL,\n      ticket_id   TEXT NOT NULL,\n      role        TEXT NOT NULL,\n      dispatch_id TEXT NOT NULL,\n      sha         TEXT NOT NULL,\n      kind        TEXT NOT NULL,\n      created_at  INTEGER NOT NULL,\n      body_hash   TEXT NOT NULL,\n      PRIMARY KEY (repo, comment_id)\n    )"
+   },
+   {
+    "type": "table",
+    "name": "watches",
+    "tbl_name": "watches",
+    "sql": "CREATE TABLE watches (\n      id            INTEGER PRIMARY KEY AUTOINCREMENT,\n      channel_id    TEXT NOT NULL,\n      thread_ts     TEXT NOT NULL,\n      slack_user_id TEXT NOT NULL,\n      note          TEXT NOT NULL,\n      check_cmd     TEXT NOT NULL DEFAULT '',\n      every_ms      INTEGER NOT NULL,\n      deadline_at   INTEGER NOT NULL,\n      next_at       INTEGER NOT NULL,\n      state         TEXT NOT NULL DEFAULT 'waiting',\n      attempts      INTEGER NOT NULL DEFAULT 0,\n      errors        INTEGER NOT NULL DEFAULT 0,\n      last_error    TEXT NOT NULL DEFAULT '',\n      created_at    INTEGER NOT NULL,\n      updated_at    INTEGER NOT NULL\n    , created_by TEXT NOT NULL DEFAULT '', write_targets TEXT NOT NULL DEFAULT '', parent_watch_id INTEGER NOT NULL DEFAULT 0, critical INTEGER NOT NULL DEFAULT 0, alert TEXT NOT NULL DEFAULT '', successor_of INTEGER NOT NULL DEFAULT 0, reply_channel TEXT NOT NULL DEFAULT '', reply_root TEXT NOT NULL DEFAULT '', reply_from TEXT NOT NULL DEFAULT '', reply_after TEXT NOT NULL DEFAULT '', timeouts INTEGER NOT NULL DEFAULT 0)"
+   },
+   {
+    "type": "table",
+    "name": "worker_tickets",
+    "tbl_name": "worker_tickets",
+    "sql": "CREATE TABLE worker_tickets (\n      token_hash  TEXT PRIMARY KEY,\n      id          TEXT NOT NULL,\n      actor       TEXT NOT NULL,\n      channel     TEXT NOT NULL,\n      thread_ts   TEXT NOT NULL DEFAULT '',\n      repo        TEXT NOT NULL,\n      actions     TEXT NOT NULL,\n      ttl_ms      INTEGER NOT NULL,\n      dispatch_id TEXT NOT NULL DEFAULT '',\n      created_at  INTEGER NOT NULL,\n      expires_at  INTEGER NOT NULL,\n      revoked_at  INTEGER\n    , bound_at INTEGER NOT NULL DEFAULT 0)"
+   },
+   {
+    "type": "table",
+    "name": "workflows",
+    "tbl_name": "workflows",
+    "sql": "CREATE TABLE workflows (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      channel_id  TEXT NOT NULL,\n      thread_ts   TEXT NOT NULL,\n      session_id  TEXT NOT NULL,\n      task        TEXT NOT NULL,\n      started_by  TEXT NOT NULL,\n      status      TEXT NOT NULL DEFAULT 'active',\n      turns       INTEGER NOT NULL DEFAULT 0,\n      created_at  INTEGER NOT NULL,\n      updated_at  INTEGER NOT NULL\n    , continue_as TEXT, continue_seq INTEGER NOT NULL DEFAULT 0, auto_turns INTEGER NOT NULL DEFAULT 0, front_session_id TEXT, steers TEXT NOT NULL DEFAULT '[]', worker_replies TEXT NOT NULL DEFAULT '[]')"
+   },
+   {
+    "type": "table",
+    "name": "writer_claims",
+    "tbl_name": "writer_claims",
+    "sql": "CREATE TABLE writer_claims (\n      id          INTEGER PRIMARY KEY AUTOINCREMENT,\n      key         TEXT NOT NULL,\n      dispatch_id TEXT NOT NULL DEFAULT '',\n      channel_id  TEXT NOT NULL DEFAULT '',\n      thread_ts   TEXT NOT NULL DEFAULT '',\n      actor       TEXT NOT NULL DEFAULT '',\n      created_at  INTEGER NOT NULL,\n      released_at INTEGER,\n      released_why TEXT NOT NULL DEFAULT ''\n    )"
+   }
+  ],
+  "rows": {
+   "access_request_notices": [],
+   "access_requests": [],
+   "adapter_files": [],
+   "adapter_revisions": [],
+   "allowed_users": [],
+   "background_jobs": [],
+   "bug_reports": [],
+   "cloudwatch_requests": [],
+   "command_approvals": [],
+   "command_log": [],
+   "coordinator_actions": [],
+   "coordinator_blockers": [],
+   "coordinator_digest": [],
+   "coordinator_posts": [],
+   "coordinator_usage": [],
+   "drift_events": [],
+   "followed_threads": [],
+   "github_app_deliveries": [],
+   "github_app_threads": [],
+   "job_events": [],
+   "jobs": [],
+   "journey_events": [],
+   "journeys": [],
+   "kit_views": [],
+   "learnings": [],
+   "llm_usage": [],
+   "loops": [],
+   "messages": [],
+   "muted_threads": [],
+   "orca_questions": [],
+   "orca_threads": [],
+   "orca_worker_usage": [],
+   "playground_threads": [],
+   "reminders": [],
+   "review_rounds": [],
+   "review_runs": [],
+   "review_threads": [],
+   "role_policies": [],
+   "roles": [],
+   "self_issues": [],
+   "settings": [],
+   "skill_drafts": [],
+   "sqlite_sequence": [],
+   "status_messages": [],
+   "thread_brief_links": [],
+   "thread_brief_reads": [],
+   "thread_brief_secret": [],
+   "thread_briefs": [],
+   "thread_relays": [],
+   "thread_sessions": [],
+   "turn_log": [],
+   "unfollowed_threads": [],
+   "verdict_stamps": [],
+   "watches": [],
+   "worker_tickets": [],
+   "workflows": [],
+   "writer_claims": []
+  }
+ },
+ "jueki-both-v56": {
+  "user_version": 66,
+  "objectsUnlikeFresh": [
+   {
+    "type": "table",
+    "name": "allowed_users",
+    "tbl_name": "allowed_users",
+    "sql": "CREATE TABLE allowed_users (slack_id TEXT PRIMARY KEY, role TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL DEFAULT 'system', created_at INTEGER NOT NULL)"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_actions",
+    "tbl_name": "coordinator_actions",
+    "sql": "CREATE TABLE coordinator_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_blockers",
+    "tbl_name": "coordinator_blockers",
+    "sql": "CREATE TABLE coordinator_blockers (\n  id             INTEGER PRIMARY KEY AUTOINCREMENT,\n  key            TEXT NOT NULL UNIQUE,\n  kind           TEXT NOT NULL,\n  prod           INTEGER NOT NULL DEFAULT 0,\n  text           TEXT NOT NULL,\n  state          TEXT NOT NULL DEFAULT 'pending',\n  notice_channel TEXT NOT NULL DEFAULT '',\n  notice_ts      TEXT NOT NULL DEFAULT '',\n  raised_count   INTEGER NOT NULL DEFAULT 0,\n  last_raised_at INTEGER NOT NULL DEFAULT 0,\n  handled_at     INTEGER NOT NULL DEFAULT 0,\n  created_at     INTEGER NOT NULL,\n  decided_at     INTEGER NOT NULL DEFAULT 0\n, for_user TEXT NOT NULL DEFAULT '', channel_id TEXT NOT NULL DEFAULT '', thread_ts TEXT NOT NULL DEFAULT '', permalink TEXT NOT NULL DEFAULT '', plan TEXT NOT NULL DEFAULT '', watch_id INTEGER NOT NULL DEFAULT 0, target_channel TEXT NOT NULL DEFAULT '', target_thread TEXT NOT NULL DEFAULT '', post_text TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_digest",
+    "tbl_name": "coordinator_digest",
+    "sql": "CREATE TABLE coordinator_digest (day TEXT PRIMARY KEY, channel TEXT NOT NULL, ts TEXT NOT NULL)"
+   }
+  ],
+  "rows": {
+   "access_request_notices": [],
+   "access_requests": [],
+   "adapter_files": [],
+   "adapter_revisions": [],
+   "allowed_users": [
+    "{\"slack_id\":\"U0OWNER\",\"role\":\"owner\",\"display_name\":\"Owner\",\"added_by\":\"system\",\"created_at\":1000}"
+   ],
+   "background_jobs": [],
+   "bug_reports": [],
+   "cloudwatch_requests": [],
+   "command_approvals": [],
+   "command_log": [],
+   "coordinator_actions": [
+    "{\"id\":1,\"day\":\"2026-11-28\",\"at\":11,\"kind\":\"line\",\"ref\":\"\",\"line\":\"new build line\"}",
+    "{\"id\":2,\"day\":\"2026-11-27\",\"at\":5,\"kind\":\"line\",\"ref\":\"\",\"line\":\"closed journey #4\"}",
+    "{\"id\":3,\"day\":\"\",\"at\":9,\"kind\":\"nudge\",\"ref\":\"journey:3\",\"line\":\"\"}"
+   ],
+   "coordinator_blockers": [
+    "{\"id\":1,\"key\":\"ask\",\"kind\":\"decision\",\"prod\":0,\"text\":\"already here\",\"state\":\"pending\",\"notice_channel\":\"\",\"notice_ts\":\"\",\"raised_count\":0,\"last_raised_at\":0,\"handled_at\":0,\"created_at\":5,\"decided_at\":0,\"for_user\":\"\",\"channel_id\":\"\",\"thread_ts\":\"\",\"permalink\":\"\",\"plan\":\"\",\"watch_id\":0,\"target_channel\":\"\",\"target_thread\":\"\",\"post_text\":\"\"}",
+    "{\"id\":2,\"key\":\"deploy\",\"kind\":\"prod-write\",\"prod\":1,\"text\":\"deploy to prod\",\"state\":\"pending\",\"notice_channel\":\"D0TEST\",\"notice_ts\":\"8.8\",\"raised_count\":2,\"last_raised_at\":0,\"handled_at\":0,\"created_at\":3,\"decided_at\":0,\"for_user\":\"\",\"channel_id\":\"\",\"thread_ts\":\"\",\"permalink\":\"\",\"plan\":\"\",\"watch_id\":0,\"target_channel\":\"\",\"target_thread\":\"\",\"post_text\":\"\"}"
+   ],
+   "coordinator_digest": [
+    "{\"day\":\"2026-11-27\",\"channel\":\"D0OTHER\",\"ts\":\"9.9\"}"
+   ],
+   "coordinator_posts": [],
+   "coordinator_usage": [],
+   "drift_events": [],
+   "followed_threads": [],
+   "github_app_deliveries": [],
+   "github_app_threads": [],
+   "job_events": [],
+   "jobs": [],
+   "journey_events": [],
+   "journeys": [],
+   "kit_views": [],
+   "learnings": [],
+   "llm_usage": [],
+   "loops": [],
+   "messages": [],
+   "muted_threads": [],
+   "orca_questions": [],
+   "orca_threads": [],
+   "orca_worker_usage": [],
+   "playground_threads": [],
+   "reminders": [],
+   "review_rounds": [],
+   "review_runs": [],
+   "review_threads": [],
+   "role_policies": [],
+   "roles": [],
+   "self_issues": [],
+   "settings": [],
+   "skill_drafts": [],
+   "sqlite_sequence": [
+    "{\"name\":\"coordinator_actions\",\"seq\":3}",
+    "{\"name\":\"coordinator_blockers\",\"seq\":2}"
+   ],
+   "status_messages": [],
+   "thread_brief_links": [],
+   "thread_brief_reads": [],
+   "thread_brief_secret": [],
+   "thread_briefs": [],
+   "thread_relays": [],
+   "thread_sessions": [],
+   "turn_log": [],
+   "unfollowed_threads": [],
+   "verdict_stamps": [],
+   "watches": [],
+   "worker_tickets": [],
+   "workflows": [],
+   "writer_claims": []
+  }
+ },
+ "jueki-v54": {
+  "user_version": 66,
+  "objectsUnlikeFresh": [
+   {
+    "type": "table",
+    "name": "allowed_users",
+    "tbl_name": "allowed_users",
+    "sql": "CREATE TABLE allowed_users (slack_id TEXT PRIMARY KEY, role TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL DEFAULT 'system', created_at INTEGER NOT NULL)"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_actions",
+    "tbl_name": "coordinator_actions",
+    "sql": "CREATE TABLE \"coordinator_actions\" (\n  id    INTEGER PRIMARY KEY AUTOINCREMENT,\n  day   TEXT NOT NULL,\n  at    INTEGER NOT NULL,\n  kind  TEXT NOT NULL,\n  ref   TEXT NOT NULL DEFAULT '',\n  line  TEXT NOT NULL DEFAULT ''\n)"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_blockers",
+    "tbl_name": "coordinator_blockers",
+    "sql": "CREATE TABLE \"coordinator_blockers\" (\n  id             INTEGER PRIMARY KEY AUTOINCREMENT,\n  key            TEXT NOT NULL UNIQUE,\n  kind           TEXT NOT NULL,\n  prod           INTEGER NOT NULL DEFAULT 0,\n  text           TEXT NOT NULL,\n  state          TEXT NOT NULL DEFAULT 'pending',\n  notice_channel TEXT NOT NULL DEFAULT '',\n  notice_ts      TEXT NOT NULL DEFAULT '',\n  raised_count   INTEGER NOT NULL DEFAULT 0,\n  last_raised_at INTEGER NOT NULL DEFAULT 0,\n  handled_at     INTEGER NOT NULL DEFAULT 0,\n  created_at     INTEGER NOT NULL,\n  decided_at     INTEGER NOT NULL DEFAULT 0\n, for_user TEXT NOT NULL DEFAULT '', channel_id TEXT NOT NULL DEFAULT '', thread_ts TEXT NOT NULL DEFAULT '', permalink TEXT NOT NULL DEFAULT '', plan TEXT NOT NULL DEFAULT '', watch_id INTEGER NOT NULL DEFAULT 0, target_channel TEXT NOT NULL DEFAULT '', target_thread TEXT NOT NULL DEFAULT '', post_text TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "coordinator_digest",
+    "tbl_name": "coordinator_digest",
+    "sql": "CREATE TABLE \"coordinator_digest\" (day TEXT PRIMARY KEY, channel TEXT NOT NULL, ts TEXT NOT NULL)"
+   }
+  ],
+  "rows": {
+   "access_request_notices": [],
+   "access_requests": [],
+   "adapter_files": [],
+   "adapter_revisions": [],
+   "allowed_users": [
+    "{\"slack_id\":\"U0OWNER\",\"role\":\"owner\",\"display_name\":\"Owner\",\"added_by\":\"system\",\"created_at\":1000}"
+   ],
+   "background_jobs": [],
+   "bug_reports": [],
+   "cloudwatch_requests": [],
+   "command_approvals": [],
+   "command_log": [],
+   "coordinator_actions": [
+    "{\"id\":1,\"day\":\"2026-11-27\",\"at\":5,\"kind\":\"line\",\"ref\":\"\",\"line\":\"closed journey #4\"}",
+    "{\"id\":2,\"day\":\"\",\"at\":9,\"kind\":\"nudge\",\"ref\":\"journey:3\",\"line\":\"\"}"
+   ],
+   "coordinator_blockers": [
+    "{\"id\":1,\"key\":\"deploy\",\"kind\":\"prod-write\",\"prod\":1,\"text\":\"deploy to prod\",\"state\":\"pending\",\"notice_channel\":\"D0TEST\",\"notice_ts\":\"8.8\",\"raised_count\":2,\"last_raised_at\":0,\"handled_at\":0,\"created_at\":3,\"decided_at\":0,\"for_user\":\"\",\"channel_id\":\"\",\"thread_ts\":\"\",\"permalink\":\"\",\"plan\":\"\",\"watch_id\":0,\"target_channel\":\"\",\"target_thread\":\"\",\"post_text\":\"\"}",
+    "{\"id\":2,\"key\":\"ask\",\"kind\":\"decision\",\"prod\":0,\"text\":\"pick one\",\"state\":\"handled\",\"notice_channel\":\"\",\"notice_ts\":\"\",\"raised_count\":1,\"last_raised_at\":0,\"handled_at\":0,\"created_at\":4,\"decided_at\":0,\"for_user\":\"\",\"channel_id\":\"\",\"thread_ts\":\"\",\"permalink\":\"\",\"plan\":\"\",\"watch_id\":0,\"target_channel\":\"\",\"target_thread\":\"\",\"post_text\":\"\"}"
+   ],
+   "coordinator_digest": [
+    "{\"day\":\"2026-11-27\",\"channel\":\"D0TEST\",\"ts\":\"7.7\"}"
+   ],
+   "coordinator_posts": [],
+   "coordinator_usage": [],
+   "drift_events": [],
+   "followed_threads": [],
+   "github_app_deliveries": [],
+   "github_app_threads": [],
+   "job_events": [],
+   "jobs": [],
+   "journey_events": [],
+   "journeys": [],
+   "kit_views": [],
+   "learnings": [],
+   "llm_usage": [],
+   "loops": [],
+   "messages": [],
+   "muted_threads": [],
+   "orca_questions": [],
+   "orca_threads": [],
+   "orca_worker_usage": [],
+   "playground_threads": [],
+   "reminders": [],
+   "review_rounds": [],
+   "review_runs": [],
+   "review_threads": [],
+   "role_policies": [],
+   "roles": [],
+   "self_issues": [],
+   "settings": [],
+   "skill_drafts": [],
+   "sqlite_sequence": [
+    "{\"name\":\"coordinator_actions\",\"seq\":2}",
+    "{\"name\":\"coordinator_blockers\",\"seq\":2}"
+   ],
+   "status_messages": [],
+   "thread_brief_links": [],
+   "thread_brief_reads": [],
+   "thread_brief_secret": [],
+   "thread_briefs": [],
+   "thread_relays": [],
+   "thread_sessions": [],
+   "turn_log": [],
+   "unfollowed_threads": [],
+   "verdict_stamps": [],
+   "watches": [],
+   "worker_tickets": [],
+   "workflows": [],
+   "writer_claims": []
+  }
+ },
+ "legacy-v0": {
+  "user_version": 66,
+  "objectsUnlikeFresh": [
+   {
+    "type": "index",
+    "name": "idx_messages_channel_time",
+    "tbl_name": "messages",
+    "sql": "CREATE INDEX idx_messages_channel_time ON messages (channel_id, id)"
+   },
+   {
+    "type": "table",
+    "name": "command_log",
+    "tbl_name": "command_log",
+    "sql": "CREATE TABLE command_log (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  slack_user_id TEXT NOT NULL,\n  command       TEXT NOT NULL,\n  args          TEXT NOT NULL DEFAULT '',\n  channel_id    TEXT NOT NULL DEFAULT '',\n  ok            INTEGER NOT NULL DEFAULT 1,\n  result        TEXT NOT NULL DEFAULT '',\n  created_at    INTEGER NOT NULL\n)"
+   },
+   {
+    "type": "table",
+    "name": "learnings",
+    "tbl_name": "learnings",
+    "sql": "CREATE TABLE learnings (\n  id         INTEGER PRIMARY KEY AUTOINCREMENT,\n  content    TEXT NOT NULL,\n  created_by TEXT NOT NULL DEFAULT 'system',\n  created_at INTEGER NOT NULL\n, status TEXT NOT NULL DEFAULT 'active', notice_channel TEXT NOT NULL DEFAULT '', notice_ts TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '', decided_at INTEGER NOT NULL DEFAULT 0, source_channel TEXT NOT NULL DEFAULT '', source_thread_ts TEXT NOT NULL DEFAULT '', source_run_id TEXT NOT NULL DEFAULT '', notice_fingerprint TEXT NOT NULL DEFAULT '', scope_channels TEXT NOT NULL DEFAULT '')"
+   },
+   {
+    "type": "table",
+    "name": "messages",
+    "tbl_name": "messages",
+    "sql": "CREATE TABLE messages (\n  id            INTEGER PRIMARY KEY AUTOINCREMENT,\n  channel_id    TEXT NOT NULL,\n  slack_user_id TEXT NOT NULL,\n  role          TEXT NOT NULL CHECK (role IN ('user', 'assistant')),\n  content       TEXT NOT NULL,\n  created_at    INTEGER NOT NULL\n, slack_ts TEXT NOT NULL DEFAULT '', thread_ts TEXT NOT NULL DEFAULT '', via_bot INTEGER NOT NULL DEFAULT 0)"
+   },
+   {
+    "type": "table",
+    "name": "settings",
+    "tbl_name": "settings",
+    "sql": "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+   }
+  ],
+  "rows": {
+   "access_request_notices": [],
+   "access_requests": [],
+   "adapter_files": [],
+   "adapter_revisions": [],
+   "allowed_users": [
+    "{\"slack_id\":\"U0ADMIN\",\"role\":\"admin\",\"display_name\":\"Admin\",\"added_by\":\"U0OWNER\",\"created_at\":1001}",
+    "{\"slack_id\":\"U0OWNER\",\"role\":\"owner\",\"display_name\":\"Owner\",\"added_by\":\"system\",\"created_at\":1000}",
+    "{\"slack_id\":\"U0USER\",\"role\":\"pal\",\"display_name\":\"Member\",\"added_by\":\"U0OWNER\",\"created_at\":1002}"
+   ],
+   "background_jobs": [],
+   "bug_reports": [],
+   "cloudwatch_requests": [],
+   "command_approvals": [],
+   "command_log": [
+    "{\"id\":1,\"slack_user_id\":\"U0OWNER\",\"command\":\"help\",\"args\":\"\",\"channel_id\":\"\",\"ok\":1,\"result\":\"\",\"created_at\":4000}"
+   ],
+   "coordinator_actions": [],
+   "coordinator_blockers": [],
+   "coordinator_digest": [],
+   "coordinator_posts": [],
+   "coordinator_usage": [],
+   "drift_events": [],
+   "followed_threads": [],
+   "github_app_deliveries": [],
+   "github_app_threads": [],
+   "job_events": [],
+   "jobs": [],
+   "journey_events": [],
+   "journeys": [],
+   "kit_views": [],
+   "learnings": [
+    "{\"id\":1,\"content\":\"a learning from before scopes\",\"created_by\":\"U0OWNER\",\"created_at\":3000,\"status\":\"active\",\"notice_channel\":\"\",\"notice_ts\":\"\",\"decided_by\":\"\",\"decided_at\":0,\"source_channel\":\"\",\"source_thread_ts\":\"\",\"source_run_id\":\"\",\"notice_fingerprint\":\"\",\"scope_channels\":\"\"}"
+   ],
+   "llm_usage": [],
+   "loops": [],
+   "messages": [
+    "{\"id\":1,\"channel_id\":\"C0TEST\",\"slack_user_id\":\"U0USER\",\"role\":\"user\",\"content\":\"hello\",\"created_at\":2000,\"slack_ts\":\"\",\"thread_ts\":\"\",\"via_bot\":0}",
+    "{\"id\":2,\"channel_id\":\"C0TEST\",\"slack_user_id\":\"U0USER\",\"role\":\"assistant\",\"content\":\"hi\",\"created_at\":2001,\"slack_ts\":\"\",\"thread_ts\":\"\",\"via_bot\":0}"
+   ],
+   "muted_threads": [],
+   "orca_questions": [],
+   "orca_threads": [],
+   "orca_worker_usage": [],
+   "playground_threads": [],
+   "reminders": [],
+   "review_rounds": [],
+   "review_runs": [],
+   "review_threads": [],
+   "role_policies": [],
+   "roles": [],
+   "self_issues": [],
+   "settings": [
+    "{\"key\":\"bot_name\",\"value\":\"Test\"}"
+   ],
+   "skill_drafts": [],
+   "sqlite_sequence": [
+    "{\"name\":\"command_log\",\"seq\":1}",
+    "{\"name\":\"learnings\",\"seq\":1}",
+    "{\"name\":\"messages\",\"seq\":2}"
+   ],
+   "status_messages": [],
+   "thread_brief_links": [],
+   "thread_brief_reads": [],
+   "thread_brief_secret": [],
+   "thread_briefs": [],
+   "thread_relays": [],
+   "thread_sessions": [],
+   "turn_log": [],
+   "unfollowed_threads": [],
+   "verdict_stamps": [],
+   "watches": [],
+   "worker_tickets": [],
+   "workflows": [],
+   "writer_claims": []
+  }
+ },
+ "tickets-v31": {
+  "user_version": 66,
+  "objectsUnlikeFresh": [
+   {
+    "type": "table",
+    "name": "allowed_users",
+    "tbl_name": "allowed_users",
+    "sql": "CREATE TABLE allowed_users (\n  slack_id     TEXT PRIMARY KEY,\n  role         TEXT NOT NULL,\n  display_name TEXT NOT NULL DEFAULT '',\n  added_by     TEXT NOT NULL DEFAULT 'system',\n  created_at   INTEGER NOT NULL\n)"
+   },
+   {
+    "type": "table",
+    "name": "worker_tickets",
+    "tbl_name": "worker_tickets",
+    "sql": "CREATE TABLE worker_tickets (\n  token_hash  TEXT PRIMARY KEY,\n  id          TEXT NOT NULL,\n  actor       TEXT NOT NULL,\n  channel     TEXT NOT NULL,\n  thread_ts   TEXT NOT NULL DEFAULT '',\n  repo        TEXT NOT NULL,\n  actions     TEXT NOT NULL,\n  ttl_ms      INTEGER NOT NULL,\n  dispatch_id TEXT NOT NULL DEFAULT '',\n  created_at  INTEGER NOT NULL,\n  expires_at  INTEGER NOT NULL,\n  revoked_at  INTEGER\n, bound_at INTEGER NOT NULL DEFAULT 0)"
+   }
+  ],
+  "rows": {
+   "access_request_notices": [],
+   "access_requests": [],
+   "adapter_files": [],
+   "adapter_revisions": [],
+   "allowed_users": [
+    "{\"slack_id\":\"U0OWNER\",\"role\":\"owner\",\"display_name\":\"Owner\",\"added_by\":\"system\",\"created_at\":1000}"
+   ],
+   "background_jobs": [],
+   "bug_reports": [],
+   "cloudwatch_requests": [],
+   "command_approvals": [],
+   "command_log": [],
+   "coordinator_actions": [],
+   "coordinator_blockers": [],
+   "coordinator_digest": [],
+   "coordinator_posts": [],
+   "coordinator_usage": [],
+   "drift_events": [],
+   "followed_threads": [],
+   "github_app_deliveries": [],
+   "github_app_threads": [],
+   "job_events": [],
+   "jobs": [],
+   "journey_events": [],
+   "journeys": [],
+   "kit_views": [],
+   "learnings": [],
+   "llm_usage": [],
+   "loops": [],
+   "messages": [],
+   "muted_threads": [],
+   "orca_questions": [],
+   "orca_threads": [],
+   "orca_worker_usage": [],
+   "playground_threads": [],
+   "reminders": [],
+   "review_rounds": [],
+   "review_runs": [],
+   "review_threads": [],
+   "role_policies": [],
+   "roles": [],
+   "self_issues": [],
+   "settings": [],
+   "skill_drafts": [],
+   "sqlite_sequence": [],
+   "status_messages": [],
+   "thread_brief_links": [],
+   "thread_brief_reads": [],
+   "thread_brief_secret": [],
+   "thread_briefs": [],
+   "thread_relays": [],
+   "thread_sessions": [],
+   "turn_log": [],
+   "unfollowed_threads": [],
+   "verdict_stamps": [],
+   "watches": [],
+   "worker_tickets": [
+    "{\"token_hash\":\"hash-bound\",\"id\":\"tk1\",\"actor\":\"U0OWNER\",\"channel\":\"C0TEST\",\"thread_ts\":\"1.0001\",\"repo\":\"example/repo\",\"actions\":\"pr-create\",\"ttl_ms\":600000,\"dispatch_id\":\"ctx_bound\",\"created_at\":5000,\"expires_at\":605000,\"revoked_at\":null,\"bound_at\":5000}",
+    "{\"token_hash\":\"hash-free\",\"id\":\"tk2\",\"actor\":\"U0OWNER\",\"channel\":\"C0TEST\",\"thread_ts\":\"1.0002\",\"repo\":\"example/repo\",\"actions\":\"comment\",\"ttl_ms\":600000,\"dispatch_id\":\"\",\"created_at\":6000,\"expires_at\":606000,\"revoked_at\":null,\"bound_at\":0}"
+   ],
+   "workflows": [],
+   "writer_claims": []
+  }
+ }
+}
