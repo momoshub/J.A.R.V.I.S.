@@ -17,6 +17,9 @@ import { footerLine, footerUpdate, signedText, SIGNATURES, withFooter } from "..
 import { isSilenceNote, OWED_ANSWER_STEER, owedAnswerLost } from "../../domain/silence.ts";
 import { closingLogLine, closingReply, type ClosingOutcome } from "../../domain/selfPost.ts";
 import { createSlackStream, STREAM_CHAR_BUDGET, type Streamer } from "./stream.ts";
+import { planClosing } from "../../domain/replyRender.ts";
+import { sessionThreadKey } from "../../domain/agentSession.ts";
+import { runRender, type RenderClient } from "./renderer.ts";
 import type { StatusMessage } from "./statusMessage.ts";
 import { createTurnStatus } from "./turnStatus.ts";
 import { ignoreQuietly, logAndIgnore } from "../../application/ignoredError.ts";
@@ -137,6 +140,19 @@ export const createHandler =
             // is dropped unless it keeps it, which only the end of the turn tells (see the decision below).
             bufferText: () => runTicketOfTurn !== undefined && (deps.selfPosts?.posts(runTicketOfTurn).length ?? 0) > 0,
             holdUntilWorking: msg.following === true,
+            // `RENDERER_V2`: a stream Slack closed mid-turn carries on in a fresh message, never after a stop press
+            // (which closes the stream the same way, after marking the run `stopping`); no registry, no carrying on.
+            ...(config.rendererV2
+              ? {
+                  lifecycle: {
+                    stopped: () =>
+                      !deps.runs ||
+                      deps.runs
+                        .inThread(sessionThreadKey(msg.channelId, msg.threadTs ?? msg.messageTs))
+                        .some((r) => r.messageTs === msg.messageTs && r.state === "stopping"),
+                  },
+                }
+              : {}),
             // Remember where the reply is being written, so a crash mid-stream
             // can be tidied up by the next process instead of left half done.
             // And which turn it belongs to, so a stop press closes only the
@@ -255,7 +271,8 @@ export const createHandler =
       const parts = stream?.parts ?? [];
       // A stream that broke may have opened a message it never wrote into. That
       // one is blank, so it goes before the reply is rewritten or posted whole.
-      if (!streamed) await dropQuiet(msg, (stream?.orphans ?? []).map((ts) => ({ ts })), log);
+      // (`RENDERER_V2` plans that with the rest of the closing)
+      if (!streamed && !config.rendererV2) await dropQuiet(msg, (stream?.orphans ?? []).map((ts) => ({ ts })), log);
       // A turn that posted its answer into this thread itself does not stream a closing reply: the stream stops
       // at its first post (`bufferText`, so nothing of the closing reply is ever shown only to be deleted), and
       // every stream message goes - the narration that streamed before the post - while the messages the turn
@@ -273,6 +290,31 @@ export const createHandler =
         stream?.usage ? usageFooter(stream.usage) : undefined,
         result.kind === "reply" ? result.trigger : undefined,
       );
+      if (config.rendererV2) {
+        // One renderer owns the closing (`domain/replyRender.ts` decides, `renderer.ts` runs it): every message is
+        // cut to Slack's size, a message that is gone is never touched, and the reply is never lost.
+        const plan = planClosing({
+          kind: result.kind,
+          text: result.text,
+          ownPosts: posted,
+          streamed,
+          parts,
+          orphans: stream?.orphans ?? [],
+          footer,
+          styled: (text, part) => deps.styleFix?.(text, part) ?? text,
+        });
+        closingOutcome = plan.outcome;
+        discardStatus = plan.discardStatus;
+        if (closing.kind !== "drop" && !isSilenceNote(result.text)) noticeDue = result.kind === "reply" ? result.contextNotice : undefined;
+        const client: RenderClient = {
+          update: (ts, body) => msg.client.chat.update({ channel: msg.channelId, ts, ...body }),
+          remove: async (ts) => msg.client.chat.delete?.({ channel: msg.channelId, ts }),
+          post: (body) => msg.say({ ...body, thread_ts: msg.threadTs }),
+          footOwnPost: (ts) => footSelfPost(msg, ts, footer, log),
+        };
+        closingOutcome = (await runRender(client, plan.actions, log)) ?? plan.outcome;
+        return;
+      }
       if (closing.kind === "drop" || isSilenceNote(result.text)) {
         closingOutcome = isSilenceNote(result.text) ? "dropped-silence-note" : "dropped-own-post";
         discardStatus = true;

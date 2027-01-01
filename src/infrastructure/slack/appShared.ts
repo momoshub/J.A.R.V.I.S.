@@ -34,6 +34,8 @@ export type SlackAppConfig = {
   appToken: string;
   /** Stream replies live via chat.startStream. Falls back to a single post. */
   streamUpdates: boolean;
+  /** The single reply renderer (`RENDERER_V2`): closing reply and stream lifecycle through `domain/replyRender.ts`. Off: as before. */
+  rendererV2?: boolean;
   /** Bot display name, for log lines. */
   botName: string;
   /** Live list of labels for the status header and the thinking line (read on every pick so edits apply). */

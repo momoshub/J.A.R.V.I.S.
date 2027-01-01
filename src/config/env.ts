@@ -211,6 +211,11 @@ export const envSchema = z
     // on their model and context (a hand-back on a small fresh context, re-run on the full session when it says
     // ESCALATE), and a thread session past TURN_SESSION_BUDGET_TOKENS per call is rotated at the next turn's start.
     TURN_ROUTING: z.enum(["on", "off"]).default("off"),
+    // The single reply renderer (issue #265, step 1). off (the default): a chat turn's closing reply and its live stream
+    // behave exactly as before. on: one renderer (domain/replyRender.ts) decides post or edit, splits every message to
+    // fit Slack's limits, stops calling a stream Slack closed or that was deleted, and carries on in a fresh message
+    // after Slack closed the stream unless the turn was stopped.
+    RENDERER_V2: z.enum(["on", "off"]).default("off"),
     // kind=model:context[:recent], comma separated. Kinds: watch, orca, tell, nudge, background. context: resume|fresh;
     // an empty model keeps the turn's own; recent (fresh only) overrides TURN_FRESH_RECENT for that kind.
     TURN_ROUTES: z
@@ -535,6 +540,8 @@ export type AppConfig = {
   ownerInterrupt: boolean;
   /** The durable job engine owns `watch worker` rows (`JOB_ENGINE`, default off: the shell check polls them as before). */
   jobEngine: boolean;
+  /** The single reply renderer for a chat turn's closing reply and stream (`RENDERER_V2`, default off: as before). */
+  rendererV2: boolean;
   /** Idle-worker reaper: sweep interval (0 = off), idle threshold, log-only mode. */
   orcaReap: { intervalMs: number; idleMs: number; dryRun: boolean };
   /** The seatbelt (`SEATBELT=on`): every turn is started through `bin/sandboxed-claude.sh`, and the proxy checks sessions signed with `secretPath`. */
@@ -665,6 +672,7 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     },
     ownerInterrupt: env.OWNER_INTERRUPT === "on",
     jobEngine: env.JOB_ENGINE === "on",
+    rendererV2: env.RENDERER_V2 === "on",
     orcaReap: { intervalMs: env.ORCA_REAP_INTERVAL_MS, idleMs: env.ORCA_REAP_IDLE_MS, dryRun: env.ORCA_REAP_DRY_RUN },
     stalePromise: {
       intervalMs: env.STALE_PROMISE_INTERVAL_MS,

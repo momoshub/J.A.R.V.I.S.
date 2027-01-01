@@ -130,6 +130,8 @@ const build = (opts: {
   contextWarnTokens?: number;
   /** The persona's voice rules fixed before posting (`STYLE_FIX_RULES`). */
   styleFix?: StyleFix;
+  /** `RENDERER_V2`: the single renderer owns the closing and the stream lifecycle. */
+  rendererV2?: boolean;
 }) => {
   const db = openDatabase(":memory:");
   const users = createUserRepo(db);
@@ -163,6 +165,7 @@ const build = (opts: {
     thinkingAfterMs: opts.thinkingAfterMs ?? 5,
     statusDeleteDelayMs: 5,
     statusMinIntervalMs: 5,
+    ...(opts.rendererV2 ? { rendererV2: true } : {}),
   };
   const said: { text: string; reply_broadcast?: boolean }[] = [];
   /** Every post as it was sent, thread included. */
@@ -2544,5 +2547,185 @@ describe("createHandler: the owner talking to the coordinator", () => {
     await handle(typed(msg("hello")));
     expect(calls()).toBe(1);
     expect(logs.some((l) => l.includes("coordinator chat failed") && l.includes("db locked"))).toBe(true);
+  });
+});
+
+describe("RENDERER_V2: the single renderer owns the closing", () => {
+  const slackError = (code: string) => new Error(`An API error occurred: ${code}`);
+  type Sent = { text: string; blocks?: { type: string; text?: string; block_id?: string }[] };
+  const markdownOf = (m: Sent): number => (m.blocks ?? []).reduce((n, b) => n + (b.type === "markdown" ? (b.text?.length ?? 0) : 0), 0);
+  const footersIn = (ms: readonly Sent[]): number => ms.filter((m) => (m.blocks ?? []).some((b) => b.block_id === FOOTER_BLOCK_ID)).length;
+  /** A long reply in paragraphs, as a model writes one. */
+  const long = (chars: number): string => `${"word ".repeat(39)}end.\n\n`.repeat(Math.ceil(chars / 200)).slice(0, chars);
+
+  /** Streamers with their own ts (500.N); `fail` answers the error an append should throw. */
+  const messages = (fail: (message: number, text: string) => Error | undefined) => {
+    let made = 0;
+    const stops: string[] = [];
+    const make = (): Streamer => {
+      made += 1;
+      const message = made;
+      const ts = `500.${message}`;
+      return {
+        ts,
+        append: async (a) => {
+          const e = fail(message, (a as { markdown_text?: string }).markdown_text ?? "");
+          if (e) throw e;
+        },
+        stop: async () => void stops.push(ts),
+      };
+    };
+    return { make, stops, made: () => made };
+  };
+
+  /** Run a turn with its own `say` (to see blocks) and, optionally, its own streamers. */
+  const turn = async (r: ReturnType<typeof build>, make?: () => Streamer) => {
+    const sent: (Sent & { thread_ts?: string })[] = [];
+    const base = r.msg("hi", "000.9");
+    const client = base.client;
+    if (make) client.chatStream = make;
+    await r.handle({ ...base, client, say: async (m) => void sent.push(m as Sent & { thread_ts?: string }) });
+    return sent;
+  };
+
+  test("a reply past Slack's limit that never streamed is split: every post under the cap, in the thread, the footer once", async () => {
+    const r = build({ llm: streamingLlm(long(25_000)), streamUpdates: false, rendererV2: true });
+    const sent = await turn(r);
+    expect(sent.length).toBeGreaterThanOrEqual(3);
+    for (const m of sent) {
+      expect(markdownOf(m)).toBeLessThanOrEqual(12_000);
+      expect(m.thread_ts).toBe("000.9");
+    }
+    expect(footersIn(sent)).toBe(1);
+    expect(r.logs.some((l) => l.includes("msg_too_long") || l.includes("failed"))).toBe(false);
+  });
+
+  test("a long final reply over a one-message stream: the message is edited with the head, the rest posted, no msg_too_long", async () => {
+    const text = long(20_000);
+    const r = build({ llm: streamingLlm(text, [{ type: "text", delta: "Working on it.\n" }]), streamUpdates: true, rendererV2: true });
+    const sent = await turn(r);
+    expect(r.updates.map((u) => u.ts)).toEqual(["222.2"]);
+    expect(markdownOf(r.updates[0] as Sent)).toBeLessThanOrEqual(12_000);
+    expect(sent.length).toBeGreaterThanOrEqual(1);
+    expect(footersIn([...(r.updates as Sent[]), ...sent])).toBe(1);
+    expect(r.logs.some((l) => l.includes("collapse failed"))).toBe(false);
+  });
+
+  test("a rollover whose stop failed and a reply too long for one message: rewritten onto the first, the rest posted", async () => {
+    const head = "a".repeat(10_000);
+    const tail = "b".repeat(3_000);
+    let made = 0;
+    const r = build({ llm: streamingLlm(head + tail, [{ type: "text", delta: head }, { type: "text", delta: tail }]), streamUpdates: true, rendererV2: true });
+    const sent = await turn(r, () => {
+      const first = made++ === 0;
+      return {
+        append: async () => {},
+        stop: async () => {
+          if (first) throw slackError("message_not_in_streaming_state");
+        },
+        ts: first ? "222.2" : "222.3",
+      };
+    });
+    expect(r.updates.map((u) => u.ts)).toEqual(["222.2"]);
+    expect(r.deletes).toEqual(["222.3"]);
+    expect([r.updates[0]?.text, ...sent.map((m) => m.text)].join("")).toBe(head + tail);
+  });
+
+  test("Slack closes the stream mid-turn: the reply carries on in a fresh message, nothing is lost or posted twice", async () => {
+    const f = messages((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_in_streaming_state") : undefined));
+    const lines = "First line.\nSecond line.\nThird line.\n";
+    const r = build({
+      llm: streamingLlm(lines, [{ type: "text", delta: "First line.\n" }, { type: "text", delta: "Second line.\n" }, { type: "text", delta: "Third line.\n" }]),
+      streamUpdates: true,
+      runs: createRunRegistry(),
+      rendererV2: true,
+    });
+    const sent = await turn(r, f.make);
+    expect(f.made()).toBe(2);
+    expect(sent).toEqual([]);
+    // the closed message is never stopped
+    expect(f.stops).toEqual(["500.2"]);
+    const shown = r.updates.map((u) => String(u.text)).join("");
+    expect(shown).toBe(lines);
+  });
+
+  test("a stop press closes the stream the same way: no fresh message is opened", async () => {
+    const runs = createRunRegistry();
+    const f = messages((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_in_streaming_state") : undefined));
+    const llm: LlmPort = {
+      complete: async () => "x",
+      stream: async (_p, sink) => {
+        sink({ type: "text", delta: "First line.\n" });
+        await new Promise((res) => setTimeout(res, 5));
+        runs.stopThread("C1:000.9", OWNER);
+        sink({ type: "text", delta: "Second line.\n" });
+        await new Promise((res) => setTimeout(res, 5));
+        return "First line.\nSecond line.\n";
+      },
+    };
+    const r = build({ llm, streamUpdates: true, runs, rendererV2: true });
+    await turn(r, f.make);
+    expect(f.made()).toBe(1);
+    expect(f.stops).toEqual([]);
+  });
+
+  test("the stream message was deleted mid-turn: the reply is posted, and the gone message is never touched again", async () => {
+    const f = messages((m, t) => (m === 1 && t.includes("Second") ? slackError("message_not_found") : undefined));
+    const r = build({
+      llm: streamingLlm("First line.\nSecond line.\n", [{ type: "text", delta: "First line.\n" }, { type: "text", delta: "Second line.\n" }]),
+      streamUpdates: true,
+      runs: createRunRegistry(),
+      rendererV2: true,
+    });
+    const sent = await turn(r, f.make);
+    expect(sent.map((m) => m.text)).toEqual(["First line.\nSecond line."]);
+    expect(r.updates).toEqual([]);
+    expect(r.deletes).toEqual([]);
+    expect(f.stops).toEqual([]);
+  });
+
+  test("NO_REPLY posts nothing", async () => {
+    const r = build({ llm: streamingLlm("NO_REPLY"), streamUpdates: false, rendererV2: true });
+    expect(await turn(r)).toEqual([]);
+    expect(r.logs.some((l) => l.includes("dropped-silence-note"))).toBe(true);
+  });
+
+  test("a Block Kit fence that parses posts as blocks; one Slack refuses still gets its words out", async () => {
+    const reply = `Status:\n\`\`\`blockkit\n${JSON.stringify([{ type: "section", text: { type: "mrkdwn", text: "Deploy is green" } }])}\n\`\`\`\n`;
+    const ok = build({ llm: streamingLlm(reply), streamUpdates: false, rendererV2: true });
+    const sentOk = await turn(ok);
+    expect(sentOk).toHaveLength(1);
+    expect(sentOk[0]?.blocks?.some((b) => b.type === "section")).toBe(true);
+    const tries: Sent[] = [];
+    const refused = build({ llm: streamingLlm(reply), streamUpdates: false, rendererV2: true });
+    await refused.handle({
+      ...refused.msg("hi", "000.9"),
+      say: async (m) => {
+        tries.push(m as Sent);
+        if ((m.blocks ?? []).some((b) => b.type === "section" && !(b as { block_id?: string }).block_id)) throw slackError("invalid_blocks");
+      },
+    });
+    expect(tries.length).toBeGreaterThan(1);
+    expect(JSON.stringify(tries.at(-1))).toContain("Deploy is green");
+    expect(JSON.stringify(tries)).not.toContain("```blockkit");
+  });
+
+  test("a plain post Slack refuses falls back until the words go out bare", async () => {
+    const tries: Sent[] = [];
+    const r = build({ llm: streamingLlm("plain post"), streamUpdates: false, rendererV2: true });
+    await r.handle({
+      ...r.msg("hi"),
+      say: async (m) => {
+        tries.push(m as Sent);
+        if (m.blocks) throw slackError("invalid_blocks");
+      },
+    });
+    expect(tries.at(-1)).toEqual({ text: "plain post", thread_ts: "111.1" } as Sent);
+  });
+
+  test("the footer goes on exactly one message of a streamed reply", async () => {
+    const r = build({ llm: streamingLlm("hello there", [{ type: "text", delta: "hello there" }]), streamUpdates: true, rendererV2: true });
+    const sent = await turn(r);
+    expect(footersIn([...(r.updates as Sent[]), ...sent])).toBe(1);
   });
 });

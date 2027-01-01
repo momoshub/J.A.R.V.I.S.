@@ -1007,6 +1007,7 @@ const main = async () => {
         botToken: config.slackBotToken,
       }),
       streamUpdates: config.slackStreamUpdates,
+      rendererV2: config.rendererV2,
       botName: profile().name,
       thinkingLabels: () => profile().thinkingLabels,
       commandPrefix: config.commandPrefix,
