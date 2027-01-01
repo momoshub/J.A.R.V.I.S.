@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   GENERATED_HEADER,
+  USAGE,
   buildReference,
   defaultOf,
   envRows,
+  parseArgs,
   parseEnvComments,
   renderCommands,
   renderEnv,
@@ -97,5 +99,24 @@ describe("renderers", () => {
     const text = renderEnv(rows);
     expect(text).toContain("| `K` | **required** | the k |");
     expect(text).toContain("| `L` | unset |  |");
+  });
+});
+
+describe("gen-reference command line", () => {
+  test("no argument writes, --check checks, anything else is an error", () => {
+    expect(parseArgs([])).toEqual({ mode: "write" });
+    expect(parseArgs(["--check"])).toEqual({ mode: "check" });
+    expect(parseArgs(["--chek"])).toEqual({ error: 'gen-reference: unknown argument "--chek"' });
+    expect(parseArgs(["--check", "extra"])).toEqual({ error: 'gen-reference: unknown argument "extra"' });
+    expect(parseArgs(["--check", "--check"])).toEqual({ error: 'gen-reference: unknown argument "--check"' });
+  });
+
+  test("an unknown argument prints the usage and exits non-zero before writing anything", () => {
+    const run = Bun.spawnSync(["bun", join(root, "bin/gen-reference.ts"), "--chek"], { cwd: root });
+    expect(run.exitCode).toBe(2);
+    const err = run.stderr.toString();
+    expect(err).toContain('unknown argument "--chek"');
+    expect(err).toContain(USAGE);
+    expect(run.stdout.toString()).not.toContain("wrote");
   });
 });

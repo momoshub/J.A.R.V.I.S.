@@ -32,6 +32,7 @@ import type { StatusMessage } from "./statusMessage.ts";
 import type { LlmUsage } from "../../application/ports.ts";
 import { blocksToText, createBlockKitExtractor, type Block, type Segment } from "../../domain/blockKit.ts";
 import type { LlmStreamEvent, LlmStreamSink } from "../../application/ports.ts";
+import { classifySlackError, STREAM_CHAR_BUDGET } from "../../domain/replyRender.ts";
 
 /** The slice of Slack's ChatStreamer we depend on (kept minimal for testing). */
 /** One message of a streamed reply and what it showed. */
@@ -48,21 +49,11 @@ export type Streamer = {
 export const THINKING_AFTER_MS = 5_000;
 
 /**
- * Characters of text one streamed message may carry before it is rolled over
- * into a continuation.
- *
- * Slack caps a streamed message at 12,000 characters - measured, not guessed:
- * appending 2,000 at a time succeeded through 10,005 and the next chunk failed
- * with `msg_too_long`, and so did `stop`. That failure is not a truncation, it
- * is a LOSS: the append throws, the stream breaks, and a long answer that took
- * minutes to produce never arrives at all. `msg_too_long` appears dozens of
- * times in this instance's log.
- *
- * So a long reply continues in a second message instead. Tool steps used to be
- * cards in the same message and ate the same allowance; they now have a
- * message of their own, so the allowance is the answer's alone.
+ * Characters of text one streamed message may carry before it rolls over into a continuation (Slack refuses a
+ * streamed message past 12,000: `msg_too_long`, a lost reply). Defined with the renderer, which cuts every edit and
+ * post to the same size.
  */
-export const STREAM_CHAR_BUDGET = 11_000;
+export { STREAM_CHAR_BUDGET };
 
 /**
  * Where to cut `text` so the piece fits in `room`: all of it when it fits,
@@ -176,7 +167,20 @@ export type SlackStreamOptions = {
    * Thinking and tool steps are not affected.
    */
   bufferText?: () => boolean;
+  /**
+   * The renderer's stream lifecycle (`RENDERER_V2`; absent: as before). Once Slack says a message is no longer
+   * streaming (`message_not_in_streaming_state`) or is gone (`message_not_found`), that message takes no more calls:
+   * no append, no stop, and nothing is appended after the stream broke. After a `closed` message the text carries on
+   * in a fresh message - the piece that failed re-sent first, so nothing is lost - unless the run was aborted or
+   * `stopped()` says the turn was stopped (a stop press closes the stream the same way, and a stopped turn must never
+   * open a new message), and at most `maxContinuations` times. Otherwise the stream counts as not delivered and the
+   * closing renders the full reply. A gone message is left out of `parts` and `orphans`: nothing may touch it.
+   */
+  lifecycle?: { readonly stopped: () => boolean; readonly maxContinuations?: number };
 };
+
+/** Fresh messages a `lifecycle` stream may open after Slack closed one under it. */
+export const MAX_STREAM_CONTINUATIONS = 2;
 
 export const createSlackStream = (
   makeStreamer: () => Streamer,
@@ -212,15 +216,28 @@ export const createSlackStream = (
     pending = undefined;
   };
 
+  const v2 = options.lifecycle;
+  /** `lifecycle`: the run was aborted (a stop), so no fresh message may open. */
+  let aborted = false;
+  let continuations = 0;
+  /**
+   * `lifecycle`: the stream gave up on a dead message. Set before the failure even reaches the chain, so a delta
+   * arriving meanwhile opens nothing: a streamer made then and stopped later would open a fresh, empty message
+   * (the SDK's `stop()` starts the stream it never flushed), after a stop press too.
+   */
+  let gaveUp = false;
+  /** `lifecycle`: no new message may open once the stream broke or gave up. */
+  const mayOpen = (): boolean => !v2 || !(broke || gaveUp);
   const enqueue = (fn: () => Promise<unknown>): void => {
-    chain = chain.then(fn).catch((e) => {
+    // `lifecycle`: a broken stream takes no more calls (each delta used to be one more failing append)
+    chain = chain.then(v2 ? () => (broke || gaveUp ? undefined : fn()) : fn).catch((e) => {
       if (!broke) log(`stream step failed: ${errMsg(e)}`);
       broke = true;
     });
   };
 
   /** Per opened message: the streamer, and the text it was sent. */
-  const opened: { streamer: Streamer; text: string; live: boolean }[] = [];
+  const opened: { streamer: Streamer; text: string; live: boolean; gone?: boolean }[] = [];
   /** Message ts already reported through `onOpen`. */
   const announced = new Set<string>();
   const ensure = (): Streamer => {
@@ -231,12 +248,79 @@ export const createSlackStream = (
     return streamer;
   };
 
+  /**
+   * `lifecycle`: the current message takes no more calls. A gone one is also dropped from `parts` and `orphans`;
+   * a closed one keeps what it showed (a finished stream message can still be edited).
+   */
+  const markDead = (kind: "closed" | "gone"): void => {
+    const current = opened[opened.length - 1];
+    if (current && kind === "gone") current.gone = true;
+    streamer = undefined;
+    used = 0;
+  };
+
+  /**
+   * `lifecycle`: whether stopping the current streamer is safe. One that took no append has opened nothing yet, and
+   * its `stop()` would open a message (the SDK starts the stream first), so it is dropped instead.
+   */
+  const stoppable = (): boolean => {
+    if (!v2) return true;
+    const current = opened[opened.length - 1];
+    return current !== undefined && current.streamer === streamer && current.live;
+  };
+
+  const isDead = (e: unknown): boolean => {
+    const kind = classifySlackError(e);
+    return kind === "closed" || kind === "gone";
+  };
+
+  /**
+   * `lifecycle`: the current message died under an append. Carry on in a fresh message, the failed piece first -
+   * again if that one dies too, up to the bound - or, when the turn was stopped, the message is gone or the bound is
+   * reached, give up: the piece never reached Slack, so the stream is not delivered and the closing renders it whole.
+   */
+  const carryOn = async (
+    lifecycle: NonNullable<SlackStreamOptions["lifecycle"]>,
+    first: unknown,
+    args: Parameters<Streamer["append"]>[0],
+    cost: number,
+  ): Promise<void> => {
+    let e = first;
+    for (;;) {
+      const kind = classifySlackError(e) === "gone" ? "gone" : "closed";
+      markDead(kind);
+      const may = kind === "closed" && !aborted && !lifecycle.stopped() && continuations < (lifecycle.maxContinuations ?? MAX_STREAM_CONTINUATIONS);
+      if (!may) {
+        lost = true;
+        gaveUp = true;
+        throw e;
+      }
+      continuations += 1;
+      log(`stream closed by Slack, carrying on in a fresh message (${continuations})`);
+      used = cost;
+      try {
+        await ensure().append(args);
+      } catch (next) {
+        if (!isDead(next)) throw next;
+        e = next;
+        continue;
+      }
+      record(args);
+      announce();
+      return;
+    }
+  };
+
   /** Close the current message so the next append opens a fresh one. */
   const rollover = async (): Promise<void> => {
     if (!streamer) return;
     try {
       await streamer.stop();
     } catch (e) {
+      if (v2 && classifySlackError(e) === "gone") {
+        const current = opened[opened.length - 1];
+        if (current) current.gone = true;
+      }
       // The continuation still goes out, but this message may be blank:
       // `finish` reports the reply as not delivered, so the caller rewrites or posts it whole.
       log(`stream rollover stop failed: ${errMsg(e)}`);
@@ -257,12 +341,18 @@ export const createSlackStream = (
     try {
       await ensure().append(args);
     } catch (e) {
+      if (v2 && isDead(e)) return carryOn(v2, e, args, cost);
       if (!errMsg(e).includes("msg_too_long") || used === cost) throw e;
       await rollover();
       used = cost;
       await ensure().append(args);
     }
     record(args);
+    announce();
+  };
+
+  /** Report a message the reply opened, once. */
+  const announce = (): void => {
     const ts = streamer?.ts;
     if (ts && !announced.has(ts)) {
       announced.add(ts);
@@ -294,7 +384,7 @@ export const createSlackStream = (
    * whatever is still in flight.
    */
   const queueText = (text: string) => {
-    ensure();
+    if (mayOpen()) ensure();
     enqueue(async () => {
       let rest = text;
       while (rest) {
@@ -347,7 +437,7 @@ export const createSlackStream = (
     if (blank) queueText(blank);
     blank = "";
     queued = true;
-    ensure();
+    if (mayOpen()) ensure();
     const chunk = { type: "blocks", blocks } as AnyChunk;
     enqueue(async () => {
       try {
@@ -537,6 +627,7 @@ export const createSlackStream = (
   let held = "";
 
   const sink: LlmStreamSink = (event: LlmStreamEvent) => {
+    if (event.type === "aborted") aborted = true;
     // Kept for the footer and nothing else: it must not open a stream, end the
     // thinking line, or count as content, all of which `forward` would do.
     if (event.type === "usage") {
@@ -574,7 +665,8 @@ export const createSlackStream = (
     showThinking,
     showThinkingAfter,
     get started() {
-      return streamer !== undefined;
+      // `lifecycle` lets go of a dead message's streamer, yet Slack opened it
+      return v2 ? opened.length > 0 : streamer !== undefined;
     },
     get ts() {
       return streamer?.ts;
@@ -583,11 +675,11 @@ export const createSlackStream = (
       return usage;
     },
     get parts() {
-      return opened.flatMap((o) => (o.live && o.streamer.ts ? [{ ts: o.streamer.ts, text: o.text }] : []));
+      return opened.flatMap((o) => (o.live && !o.gone && o.streamer.ts ? [{ ts: o.streamer.ts, text: o.text }] : []));
     },
     get orphans() {
       const kept = new Set(opened.flatMap((o) => (o.live && o.streamer.ts ? [o.streamer.ts] : [])));
-      return opened.flatMap((o) => (!o.live && o.streamer.ts && !kept.has(o.streamer.ts) ? [o.streamer.ts] : []));
+      return opened.flatMap((o) => (!o.live && !o.gone && o.streamer.ts && !kept.has(o.streamer.ts) ? [o.streamer.ts] : []));
     },
     abandon: async () => {
       cancelPending();
@@ -600,9 +692,12 @@ export const createSlackStream = (
       } catch {
         // already swallowed into `broke`
       }
-      const ts = streamer.ts;
+      // `lifecycle`: a message Slack closed was let go while the chain ran, and is never stopped
+      const current = streamer;
+      if (!current || !stoppable()) return {};
+      const ts = current.ts;
       try {
-        await streamer.stop();
+        await current.stop();
       } catch {
         // closing a stream nobody will read is not worth reporting
       }
@@ -620,10 +715,14 @@ export const createSlackStream = (
         // chain already swallows errors into `broke`
       }
       if (!streamer) return false;
+      if (!stoppable()) return false;
       try {
         await streamer.stop();
       } catch (e) {
-        log(`stream stop failed: ${errMsg(e)}`);
+        const kind = v2 ? classifySlackError(e) : "other";
+        if (kind === "gone") markDead(kind);
+        // `lifecycle`: Slack closing the stream first is expected and handled (the closing rewrites from the full reply)
+        log(kind === "closed" ? "stream already closed by Slack at stop, the reply is rewritten whole" : `stream stop failed: ${errMsg(e)}`);
         return false;
       }
       // text held back by `bufferText` never reached Slack, so the stream did not deliver the reply
