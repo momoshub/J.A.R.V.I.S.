@@ -42,6 +42,7 @@ import {
   type CriticalLapse,
   type WatchState,
   withPrState,
+  workerCheckOf,
 } from "../domain/watch.ts";
 import { firedPrWatch } from "../domain/prWatch.ts";
 import { extensionOf, renewedDeadlineAt, respawnsOf, withEstimate } from "../domain/estimateWatch.ts";
@@ -112,6 +113,8 @@ export type WatcherDeps = {
     unprompted?: boolean;
     /** What started it, for the reply's footer. */
     trigger?: InternalKind;
+    /** A `watch worker` row: the status message says `processing message from worker…`. */
+    worker?: boolean;
     /** Answer `{ cut: true }` when a restart cut the turn short (it is run again by the next process). */
     reportCut?: boolean;
     /** The watch was set in the owner's turn with named write targets: the turn may write there, nowhere else outside its thread. */
@@ -324,6 +327,7 @@ export const createWatcher = (deps: WatcherDeps): Watcher => {
             // The bot's own note to itself, not a message anyone sent.
             unprompted: true,
             trigger: "watch",
+            ...(workerCheckOf(w.check) ? { worker: true } : {}),
             ...(onEnd ? { reportCut: true } : {}),
           })
           .then((r) => onEnd?.(turnEndOf(r)), lost);

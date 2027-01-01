@@ -20,7 +20,7 @@ import { NO_ACTS, STALL_MARK } from "../../src/domain/stallGuard.ts";
 let db: DbClient;
 let watches: WatchRepo;
 let now: number;
-let turns: { threadTs: string; text: string; slackUserId: string; keepSession?: boolean; unprompted?: boolean }[];
+let turns: { threadTs: string; text: string; slackUserId: string; keepSession?: boolean; unprompted?: boolean; trigger?: string; worker?: boolean }[];
 let said: string[];
 
 const EVERY = 60_000;
@@ -39,6 +39,8 @@ const build = (check: (cmd: string) => Promise<CheckResult>) => {
         slackUserId: r.slackUserId,
         keepSession: r.keepSession,
         unprompted: r.unprompted,
+        ...(r.trigger ? { trigger: r.trigger } : {}),
+        ...(r.worker ? { worker: r.worker } : {}),
       }),
     say: async (_c, text) => void said.push(text),
   });
@@ -64,6 +66,21 @@ beforeEach(() => {
   db = openDatabase(":memory:");
   watches = createWatchRepo(db);
   now = 1_000_000;
+});
+
+describe("what the fired turn's status says started it", () => {
+  test("a watch worker row hands back as worker, any other watch as a plain watch", async () => {
+    add({ check: "'bun' '/x/bin/orca-worker-wait.ts' 'ctx_abc123'" });
+    add({ threadTs: "8.8" });
+    const w = build(async (cmd) => ({ code: 0, output: cmd.includes("orca-worker-wait") ? "orca worker ctx_abc123 finished: completed" : "completed" }));
+    now += EVERY;
+    await w.tick();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(turns.map((t) => [t.threadTs, t.trigger, t.worker ?? false]).sort()).toEqual([
+      ["8.8", "watch", false],
+      ["9.9", "watch", true],
+    ]);
+  });
 });
 
 describe("watcher", () => {

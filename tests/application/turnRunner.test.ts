@@ -109,7 +109,7 @@ describe("createTurnRunner status (the status message and stop button of a bot-s
   type Ended = { discard: boolean };
   const withStatus = (respond: (inbound: InboundMessage, sink?: LlmStreamSink) => Promise<HandleResult>) => {
     const events: string[] = [];
-    const asked: { channelId: string; threadTs: string }[] = [];
+    const asked: { channelId: string; threadTs: string; source?: string }[] = [];
     const ended: Ended[] = [];
     const sinks: (LlmStreamSink | undefined)[] = [];
     const sink: LlmStreamSink = () => {};
@@ -135,11 +135,24 @@ describe("createTurnRunner status (the status message and stop button of a bot-s
     return { runTurn, events, asked, ended, sinks, sink };
   };
 
+  test("the status is told what started the turn: a worker row, a background hand-back, nothing named", async () => {
+    const cases = [
+      [{ trigger: "watch" as const, worker: true }, { channelId: "C1", threadTs: "1.1", source: "worker" }],
+      [{ turnKind: "background" as const }, { channelId: "C1", threadTs: "1.1", source: "watch" }],
+      [{}, { channelId: "C1", threadTs: "1.1" }],
+    ] as const;
+    for (const [extra, where] of cases) {
+      const t = withStatus(async () => ({ kind: "reply", text: "done" }));
+      await t.runTurn({ ...req, text: "x", unprompted: true, ...extra });
+      expect(t.asked).toEqual([where]);
+    }
+  });
+
   test("a watch, tell, worker question or nudge turn shows its steps, and the reply is posted before the status ends", async () => {
     for (const trigger of ["watch", "tell", "orca", "nudge"] as const) {
       const t = withStatus(async () => ({ kind: "reply", text: "done" }));
       await t.runTurn({ ...req, text: "x", unprompted: true, trigger });
-      expect(t.asked).toEqual([{ channelId: "C1", threadTs: "1.1" }]);
+      expect(t.asked).toEqual([{ channelId: "C1", threadTs: "1.1", source: trigger }]);
       // the turn's tool steps reach the status message through the sink
       expect(t.sinks).toEqual([t.sink]);
       // a posted reply keeps its steps (collapsed to failures), and the status ends after the answer lands

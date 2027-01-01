@@ -17,6 +17,7 @@ import { ignoreQuietly } from "../../application/ignoredError.ts";
 import type { StatusMessageRepo } from "../db/statusMessageRepo.ts";
 import { idleSession, type SlackClient } from "./appShared.ts";
 import { createStatusMessage, type StatusMessage } from "./statusMessage.ts";
+import type { TurnSource } from "../../domain/statusSteps.ts";
 import { createSlackStream } from "./stream.ts";
 
 export type TurnStatusClient = Pick<SlackClient, "chat" | "apiCall">;
@@ -27,6 +28,8 @@ export type TurnStatusOptions = {
   /** Without a thread there is no agent session: the message is still shown, the session is left alone. */
   threadTs?: string;
   label: () => string;
+  /** What started the turn, shown in the status message's footer (`processing message from watch…`). */
+  source?: TurnSource;
   statusMessages?: Pick<StatusMessageRepo, "add" | "remove">;
   deleteDelayMs?: number;
   minIntervalMs?: number;
@@ -50,6 +53,7 @@ export const createTurnStatus = (o: TurnStatusOptions): TurnStatus | undefined =
   let busyCall: Promise<unknown> | undefined;
   const status = createStatusMessage({
     label: o.label,
+    ...(o.source ? { source: o.source } : {}),
     api: {
       post: async (view) => {
         const res = (await post({
@@ -129,13 +133,14 @@ export const createBotTurnStatus = (d: {
   deleteDelayMs?: number;
   minIntervalMs?: number;
   log: (msg: string) => void;
-}): TurnStatusPort => ({ channelId, threadTs }) => {
+}): TurnStatusPort => ({ channelId, threadTs, source }) => {
   if (!d.streamUpdates) return undefined;
   const turn = createTurnStatus({
     client: d.client,
     channelId,
     threadTs,
     label: createLabelPicker(d.labels),
+    ...(source ? { source } : {}),
     ...(d.statusMessages ? { statusMessages: d.statusMessages } : {}),
     ...(d.deleteDelayMs !== undefined ? { deleteDelayMs: d.deleteDelayMs } : {}),
     ...(d.minIntervalMs !== undefined ? { minIntervalMs: d.minIntervalMs } : {}),
