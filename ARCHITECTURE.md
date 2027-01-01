@@ -68,7 +68,7 @@ The bot runs as two processes on one host, a Slack gateway and the bot itself, j
 ```
 
 - `src/domain` - pure business rules: data shapes and functions of their inputs, no I/O. Fully unit tested, no mocks.
-- `src/application` - use cases; they depend on ports (`LlmPort`, `Clock`, `SlackAdminPort`, ...), never on concrete adapters.
+- `src/application` - use cases; they depend on ports (`LlmPort`, `Clock`, `SlackAdminPort`, ...), never on concrete adapters (the imports that predate the rule are a baseline that only shrinks, see [`INVARIANTS.md`](INVARIANTS.md)).
 - `src/infrastructure` - adapters: Slack, inbox, `bun:sqlite` repos and migrations, MCP, the Claude CLI and Anthropic API, system probes.
 - `src/config/env.ts` - the zod-validated environment, fails fast at boot ([`docs/reference/env.md`](docs/reference/env.md)).
 - `web/` - the React dashboard, served from `web/dist` by the bot. Its Architecture page (`web/src/systemModel.ts`) draws this runtime as boxes, wires and request flows; `tests/web/systemModel.test.ts` keeps it in step with the source.

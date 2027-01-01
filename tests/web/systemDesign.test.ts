@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEPLOY, LIMITS, RELATIONS, SEQUENCE, TABLES, cubicAt, erLayout, erRelations, fmtLimit } from "../../web/src/systemDesign.ts";
 
@@ -24,7 +24,13 @@ const columnsIn = (src: string): Map<string, Set<string>> => {
 
 describe("data model diagram", () => {
   const schema = new Map([
-    ...columnsIn(read("src/infrastructure/db/schema.ts")),
+    ...columnsIn(
+      readdirSync(join(root, "src/infrastructure/db/migrations"))
+        .filter((f) => f.endsWith(".ts"))
+        .sort()
+        .map((f) => read(`src/infrastructure/db/migrations/${f}`))
+        .join("\n"),
+    ),
     ...columnsIn(read("src/infrastructure/inbox/inboxRepo.ts")),
   ]);
 
