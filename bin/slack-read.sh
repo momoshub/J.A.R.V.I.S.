@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Read Slack with the bot's OWN token: history, a thread, a channel, a user.
 #
-#   slack-read.sh history  <channel> [limit] [latest-ts]
-#   slack-read.sh replies  <channel> <thread-ts> [limit]
+#   slack-read.sh history  <channel> [limit] [latest-ts] [--footer]
+#   slack-read.sh replies  <channel> <thread-ts> [limit] [--footer]
 #   slack-read.sh replies-since <channel> <thread-ts> <after-ts> [cursor]
 #   slack-read.sh root     <channel> <ts>
 #   slack-read.sh info     <channel>
@@ -26,8 +26,16 @@
 # `text` runs those titles together with the actual reply - invisible in Slack,
 # but read back here it looks exactly as though the bot had typed its own shell
 # commands into the channel. The blocks themselves are dropped too: they are the
-# bulk of the payload (a 12-message thread came back at 47KB) and they say
-# nothing the text does not.
+# bulk of the payload (a 12-message thread came back at 47KB) and, the footer
+# aside, they say nothing the text does not.
+#
+# The footer is the exception: the grey line under the bot's own message (who
+# signed it, model, tokens, cost) lives ONLY in a context block, so dropping it
+# in silence once made a reader claim a message had none (issue #294). By default
+# it stays out, since one per bot message is noise on every read, and a read
+# that hid any says so ONCE, in a top-level `note` with the count. `--footer`
+# (anywhere on the line, history and replies only) gives each such message a
+# `footer` text field instead, and then there is no note.
 #
 # `replies-since` is the cheap read a thread watch polls with: ONE raw page of
 # at most 200 replies strictly newer than <after-ts> (Slack's `oldest`), so a
@@ -92,12 +100,28 @@ read_with_join() {
 }
 
 # Drop the rendering, keep the conversation: tool-card titles out of `text`,
-# `blocks` and `bot_profile` out of every message. Anything unparseable is
-# passed through untouched, because a cleaner is never worth a lost read.
+# `blocks` and `bot_profile` out of every message. The footer goes with the
+# blocks, so it is either kept as `footer` (--footer) or counted in the `note`.
+# Anything unparseable is passed through untouched, because a cleaner is never
+# worth a lost read.
 clean() {
-  python3 -c '
-import json, sys
+  SHOW_FOOTER="$show_footer" python3 -c '
+import json, os, sys
 raw = sys.stdin.read()
+show = os.environ.get("SHOW_FOOTER") == "1"
+hidden = set()
+# "jv_footer" is FOOTER_BLOCK_ID in src/domain/messageFooter.ts
+def drop_blocks(m):
+    parts = []
+    for b in m.pop("blocks", None) or []:
+        if b.get("block_id") == "jv_footer":
+            parts += [e.get("text") for e in b.get("elements") or [] if isinstance(e, dict)]
+    footer = "\n".join(p.strip() for p in parts if isinstance(p, str) and p.strip())
+    if footer and show:
+        m["footer"] = footer
+    elif footer:
+        # by ts: a broadcast reply carries a copy of its root, maybe listed too
+        hidden.add(m.get("ts") or id(m))
 try:
     d = json.loads(raw)
     for m in d.get("messages", []):
@@ -120,10 +144,14 @@ try:
             text = text[:i] + text[end:]
             at = i
         m["text"] = text.strip()
-        m.pop("blocks", None)
+        drop_blocks(m)
         m.pop("bot_profile", None)
         if "root" in m:
-            m["root"].pop("blocks", None)
+            drop_blocks(m["root"])
+    if hidden:
+        n = len(hidden)
+        # first in the output, so a read cut short still shows it
+        d = {"note": "%d %s a hidden footer (model, tokens, cost): run again with --footer to see it" % (n, "message has" if n == 1 else "messages have"), **d}
     json.dump(d, sys.stdout, ensure_ascii=False)
 except Exception:
     sys.stdout.write(raw)
@@ -216,6 +244,20 @@ except Exception:
   rm -f "$lookups"
 }
 
+# --footer may sit anywhere: take it out, so the positional arguments keep their places.
+show_footer=0
+args=()
+for a in "$@"; do
+  if [ "$a" = "--footer" ]; then show_footer=1; else args+=("$a"); fi
+done
+set -- ${args[@]+"${args[@]}"}
+if [ "$show_footer" = 1 ]; then
+  case "${1:-}" in
+    history|replies) ;;
+    *) echo "--footer only works with history and replies" >&2; exit 2 ;;
+  esac
+fi
+
 case "${1:-}" in
   history) read_with_join conversations.history "channel=${2:?channel}" "limit=${3:-20}" ${4:+"latest=$4"} ${4:+"inclusive=true"} | clean | name_users ;;
   replies) read_with_join conversations.replies "channel=${2:?channel}" "ts=${3:?thread ts}" "limit=${4:-50}" | clean | name_users ;;
@@ -225,7 +267,7 @@ case "${1:-}" in
   user)    api users.info "user=${2:?user id}" ;;
   find)    api conversations.list "types=public_channel" "limit=1000" "exclude_archived=true" ;;
   *)
-    echo "usage: slack-read.sh history|replies|info|user|find ..." >&2
+    echo "usage: slack-read.sh history|replies|replies-since|root|info|user|find ... (history and replies take --footer: show each message's footer)" >&2
     exit 2
     ;;
 esac
