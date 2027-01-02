@@ -390,6 +390,89 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
     expect(dms).toHaveLength(2);
   });
 
+  /** `tries` failed tries whose image could not be removed, the owner told once. */
+  const stayed = async (tries: number) => {
+    selftestResult = () => "exit 1: boom";
+    for (let i = 0; i < tries; i++) {
+      now += DAY;
+      await start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] }).tick();
+    }
+    expect(state().failed).toMatchObject({ tries, told: true, kept: true });
+    did = [];
+  };
+
+  for (const tries of [1, 2]) {
+    for (const looks of [1, 3]) {
+      for (const passes of [true, false]) {
+        test(`after try ${tries}, an image that had stayed, gone for ${looks} look(s) and built again by hand, is a request (it ${passes ? "passes" : "fails"})`, async () => {
+          await stayed(tries);
+          images = [OLD];
+          const u = start();
+          for (let i = 0; i < looks; i++) {
+            now += HOUR;
+            await u.tick();
+          }
+          expect(did).toEqual([]); // its being gone starts no build of the bot's own
+          expect(dms).toHaveLength(1);
+          images.push(NEW);
+          if (passes) selftestResult = () => undefined;
+          now += HOUR;
+          await u.tick();
+          expect(did).toEqual(passes ? DONE.slice(1) : [`selftest 2.1.352 ${NEW}`, `remove ${NEW}`]);
+          expect(inUse).toBe(passes ? NEW : OLD);
+          expect(dms).toHaveLength(passes ? 1 : 2);
+          if (passes) return;
+          expect(state().failed).toMatchObject({ tries, told: true });
+          for (let i = 0; i < 6; i++) {
+            now += DAY;
+            await start().tick();
+          }
+          expect(did.filter((d) => d.startsWith("build"))).toHaveLength(3 - tries);
+          expect(dms).toHaveLength(2);
+        });
+      }
+    }
+
+    test(`after try ${tries}, a failed image that had stayed and is gone leaves the bot its daily tries and one DM`, async () => {
+      await stayed(tries);
+      images = [OLD];
+      const u = start();
+      for (let i = 0; i < 6 * 24; i++) {
+        now += HOUR;
+        await u.tick();
+        if (i < 22) expect(did).toEqual([]);
+      }
+      expect(did.filter((d) => d.startsWith("build"))).toHaveLength(3 - tries);
+      expect(dms).toHaveLength(1);
+    });
+  }
+
+  test("out of tries, a failed image that had stayed and is gone is built again at the next look, once", async () => {
+    await stayed(3);
+    images = [OLD];
+    const u = start();
+    for (let i = 0; i < 48; i++) {
+      now += HOUR;
+      await u.tick();
+    }
+    expect(did).toEqual([...DONE.slice(0, 2), `remove ${NEW}`]);
+    expect(state().failed).toMatchObject({ tries: 3, told: true });
+    expect(dms).toHaveLength(2);
+  });
+
+  test("a look that cannot list the images does not take the one that had stayed for gone", async () => {
+    await stayed(1);
+    const u = start();
+    images = undefined;
+    now += HOUR;
+    await u.tick();
+    expect(state().failed?.kept).toBe(true);
+    images = [OLD, NEW];
+    now += HOUR;
+    await u.tick();
+    expect(did).toEqual([]);
+  });
+
   test("a restart during the bot's own second test of an image that had stayed tells nothing again", async () => {
     selftestResult = () => "exit 1: boom";
     const host = { remove: async () => false } as unknown as TurnImageDeps["host"];

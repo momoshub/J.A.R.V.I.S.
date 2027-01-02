@@ -164,8 +164,11 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
     if (!version) return log("`claude --version` gave no version I can read, trying again in an hour");
     const wanted = turnImageTag(version);
 
-    const failed = before.failed?.tag === wanted ? before.failed : undefined;
-    const spent = !!failed && failed.tries >= MAX_IMAGE_TRIES;
+    const last = before.failed?.tag === wanted ? before.failed : undefined;
+    const spent = !!last && last.tries >= MAX_IMAGE_TRIES;
+    // The failed image that had stayed is gone: one that is there later is a new one, so a request. Out of tries its being
+    // gone is the request itself, below.
+    const failed = last?.kept && !spent && !images.includes(wanted) ? save({ failed: { ...last, kept: false } }).failed : last;
     // A restart cut the last attempt short: the image may be there, but it has not passed.
     const halfDone = before.testing === wanted;
     const startedBy = halfDone ? before.testingBy : undefined;

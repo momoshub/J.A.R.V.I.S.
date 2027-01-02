@@ -38,7 +38,7 @@ export type FailedImage = {
   readonly why: string;
   /** The owner has the DM. */
   readonly told: boolean;
-  /** The image is still there (it is the previous one, or could not be removed), so its being there is no request to try again; its being gone is. */
+  /** The image is still there (it is the previous one, or could not be removed), so its being there is no request to try again. Out of tries, its being gone is. */
   readonly kept: boolean;
 };
 
@@ -116,10 +116,10 @@ const servingLine = (serving: string | undefined): string =>
 export const imageFailedMessage = (f: FailedImage, serving: string | undefined): string =>
   [
     `The sandbox image \`${f.tag}\` is not in use: ${f.why.replace(/[`\s]+/g, " ").trim()}`,
-    `${servingLine(serving)} I try ${MAX_IMAGE_TRIES} times in all. I write about this version again only when a retry you ask for fails, or an image that a restart keeps me from telling apart from yours.`,
+    `${servingLine(serving)} On my own I try ${MAX_IMAGE_TRIES} times in all. I write about another failure of this version only when a retry you ask for fails, or an image that a restart keeps me from telling apart from yours.`,
     f.kept
-      ? `To retry after that, remove the image with \`container image delete ${f.tag}\`. I build and test it again within the hour.`
-      : `To retry sooner or after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
+      ? `To retry after that, remove the image with \`container image delete ${f.tag}\` and do not build it yourself: I build and test it again at my next hourly look.`
+      : `To retry sooner or after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image at my next hourly look and switch if it passes, as long as \`claude\` still has this version.`,
   ].join("\n");
 
 /** Who could not reach the npm registry, so that nothing was tried. */
