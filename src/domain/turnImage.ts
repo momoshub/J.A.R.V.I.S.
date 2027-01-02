@@ -38,7 +38,7 @@ export type FailedImage = {
   readonly why: string;
   /** The owner has the DM. */
   readonly told: boolean;
-  /** The image is still there (it is the previous one, or could not be removed), so its being there is no request to try again. */
+  /** The image is still there (it is the previous one, or could not be removed), so its being there is no request to try again; its being gone is. */
   readonly kept: boolean;
 };
 
@@ -88,6 +88,13 @@ export const parseTurnImageState = (raw: string | undefined): TurnImageState => 
 
 export const activeImageOf = (s: TurnImageState): string => s.active || DEFAULT_TURN_IMAGE;
 
+/**
+ * Where turns go when the active image is gone: the previous image if it is there and nothing speaks against it (it is not
+ * the one being tested or the one that failed), else the default image, there or not. Never an untested one.
+ */
+export const fallbackImage = (s: TurnImageState, images: readonly string[]): string =>
+  s.previous && images.includes(s.previous) && s.previous !== s.testing && s.previous !== s.failed?.tag ? s.previous : DEFAULT_TURN_IMAGE;
+
 /** What may go: built by the bot, neither active nor previous nor the default image (every build starts from it), and no container on it. `used` unreadable: nothing. */
 export const prunableImages = (s: TurnImageState, used: readonly string[] | undefined): string[] =>
   used ? s.built.filter((tag) => tag !== DEFAULT_TURN_IMAGE && tag !== activeImageOf(s) && tag !== s.previous && !used.map(shortImageName).includes(tag)) : [];
@@ -95,18 +102,24 @@ export const prunableImages = (s: TurnImageState, used: readonly string[] | unde
 /** Three tries per version, then it waits for the next version or a person. */
 export const MAX_IMAGE_TRIES = 3;
 
-export const imageFailedMessage = (f: FailedImage, active: string): string =>
+/** `serving` undefined: the image in use is gone and there was none to go back to. */
+const servingLine = (serving: string | undefined): string =>
+  serving ? `Turns run on \`${serving}\`.` : `Sandboxed turns fail until an image is there: \`${buildCommandOf(DEFAULT_TURN_IMAGE)}\` in the bot's folder builds the first one again.`;
+
+export const imageFailedMessage = (f: FailedImage, serving: string | undefined): string =>
   [
     `The sandbox image \`${f.tag}\` is not in use: ${f.why.replace(/[`\s]+/g, " ").trim()}`,
-    `Turns stay on \`${active}\`. I try ${MAX_IMAGE_TRIES} times in all and do not write again about this version.`,
-    `To retry after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
+    `${servingLine(serving)} I try ${MAX_IMAGE_TRIES} times in all and do not write again about this version.`,
+    f.kept
+      ? `To retry after that, remove the image with \`container image delete ${f.tag}\`. I build and test it again within the hour.`
+      : `To retry after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
   ].join("\n");
 
 /** Who could not reach the npm registry, so that nothing was tried. */
 export type BlockedSide = "host" | "vm";
 
-export const imageBlockedMessage = (tag: string, active: string, side: BlockedSide): string =>
+export const imageBlockedMessage = (tag: string, serving: string | undefined, side: BlockedSide): string =>
   [
     `I cannot build the sandbox image \`${tag}\`: ${side === "host" ? "this host does not reach the npm registry." : "the build VM does not reach the npm registry. A likely cause is a VPN that takes all traffic."}`,
-    `Turns stay on \`${active}\`. I look again every hour and do not write about this again until a build has got through.`,
+    `${servingLine(serving)} I look again every hour and do not write about this again until a build has got through.`,
   ].join("\n");

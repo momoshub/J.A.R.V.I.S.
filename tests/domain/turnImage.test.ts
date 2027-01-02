@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EMPTY_TURN_IMAGE, buildCommandOf, imageBlockedMessage, imageFailedMessage, parseCliVersion, parseTurnImageState, prunableImages, turnImageTag, type TurnImageState } from "../../src/domain/turnImage.ts";
+import { EMPTY_TURN_IMAGE, buildCommandOf, fallbackImage, imageBlockedMessage, imageFailedMessage, parseCliVersion, parseTurnImageState, prunableImages, turnImageTag, type TurnImageState } from "../../src/domain/turnImage.ts";
 
 const state: TurnImageState = { active: "jarvis-turn:1-2.1.352", previous: "jarvis-turn:1-2.1.340", built: ["jarvis-turn:1-2.1.330", "jarvis-turn:1-2.1.340", "jarvis-turn:1-2.1.352"], testing: "", blockedTold: true, checkedAt: 5, catalogDue: true };
 
@@ -32,6 +32,15 @@ describe("the sandbox image rules", () => {
     expect(prunableImages({ ...state, built: ["jarvis-turn:1"] }, [])).toEqual([]); // every build starts from it
   });
 
+  test("with the active image gone: the previous one, unless it is gone, in test or the one that failed; else the default", () => {
+    const { previous } = state;
+    expect(fallbackImage(state, [previous, "jarvis-turn:1"])).toBe(previous);
+    expect(fallbackImage(state, ["jarvis-turn:1"])).toBe("jarvis-turn:1");
+    expect(fallbackImage(state, [])).toBe("jarvis-turn:1");
+    expect(fallbackImage({ ...state, testing: previous }, [previous])).toBe("jarvis-turn:1");
+    expect(fallbackImage({ ...state, failed: { tag: previous, tries: 1, why: "x", told: true, kept: true } }, [previous])).toBe("jarvis-turn:1");
+  });
+
   test("a build that could not be tried blames a VPN only when it was the VM that had no way out", () => {
     expect(imageBlockedMessage("jarvis-turn:1-2.1.353", "jarvis-turn:1", "vm")).toContain("A likely cause is a VPN");
     const host = imageBlockedMessage("jarvis-turn:1-2.1.353", "jarvis-turn:1", "host");
@@ -43,7 +52,7 @@ describe("the sandbox image rules", () => {
     const text = imageFailedMessage({ tag: "jarvis-turn:1-2.1.353", tries: 1, why: "exit 1: `npm`\nboom", told: false, kept: false }, "jarvis-turn:1");
     expect(text.split("\n")).toHaveLength(3);
     expect(text).toContain("exit 1: npm boom");
-    expect(text).toContain("Turns stay on `jarvis-turn:1`");
+    expect(text).toContain("Turns run on `jarvis-turn:1`");
     expect(text).toContain("bin/container-build.sh --cli-version 2.1.353 --tag jarvis-turn:1-2.1.353");
   });
 });

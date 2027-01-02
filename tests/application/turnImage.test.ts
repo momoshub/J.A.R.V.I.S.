@@ -245,6 +245,12 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
     }
     expect(did.filter((d) => d.startsWith("selftest"))).toHaveLength(3);
     expect(dms).toHaveLength(1);
+    expect(dms[0]).toContain(`container image delete ${NEW}`);
+    images = [OLD]; // a person removed it, as the DM says: one more try
+    selftestResult = () => undefined;
+    now += HOUR;
+    await u.tick();
+    expect(inUse).toBe(NEW);
   });
 
   test("a DM that did not go out is sent at the next look, without another try", async () => {
@@ -270,6 +276,99 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
     await u.tick();
     expect(did).toEqual(DONE);
     expect(state()).toMatchObject({ active: NEW, previous: OLD });
+  });
+
+  describe("the image in use is gone", () => {
+    const outcomes = {
+      "a failed build": () => void (buildResult = () => "exit 1: boom"),
+      "a failed selftest": () => void (selftestResult = () => "exit 1: boom"),
+      "a registry out of reach": () => void (buildResult = () => ({ blocked: "host" })),
+    };
+    /** Switched to NEW and then NEXT, so NEXT is in use and NEW is the previous one; then only `left` is there. */
+    const lose = async (left: string[]) => {
+      const u = start();
+      await u.tick();
+      version = "2.1.353 (Claude Code)";
+      now += DAY;
+      await u.tick();
+      expect(state()).toMatchObject({ active: NEXT, previous: NEW });
+      images = [...left];
+      did = [];
+      now += HOUR;
+      return u;
+    };
+    for (const [name, breakIt] of Object.entries(outcomes)) {
+      for (const [left, to] of [[[OLD, NEW], NEW], [[OLD], OLD]] as const) {
+        test(`${name}: turns go to ${to} and stay there, and the DM says so`, async () => {
+          const u = await lose([...left]);
+          breakIt();
+          for (let i = 0; i < 6; i++) {
+            await u.tick();
+            expect(inUse).toBe(to);
+            expect(images).toContain(to);
+            now += DAY;
+          }
+          expect(dms).toHaveLength(1);
+          expect(dms[0]).toContain(`Turns run on \`${to}\`.`);
+          inUse = "";
+          start();
+          expect(inUse).toBe(to); // a restart too
+          buildResult = selftestResult = () => undefined;
+          version = "2.1.354 (Claude Code)";
+          await u.tick();
+          expect(inUse).toBe("jarvis-turn:1-2.1.354");
+          expect(state().previous).toBe(to);
+        });
+      }
+
+      test(`${name} with no image left: the DM says sandboxed turns fail, and building the first image again ends it`, async () => {
+        const u = await lose([]);
+        breakIt();
+        for (let i = 0; i < 6; i++) {
+          await u.tick();
+          expect(inUse).toBe(OLD); // not there: turns fail, and never run on the untested one
+          now += HOUR;
+        }
+        expect(dms).toHaveLength(1);
+        expect(dms[0]).toContain("Sandboxed turns fail until an image is there: `bin/container-build.sh`");
+        expect(dms[0]).not.toContain("Turns run on");
+        images?.push(OLD);
+        await u.tick();
+        expect(inUse).toBe(OLD);
+      });
+    }
+
+    for (const left of [[OLD, NEW], [OLD], []]) {
+      test(`the rebuilt image serves no turn while its selftest runs (left: ${left.join(", ") || "none"})`, async () => {
+        const u = await lose(left);
+        let seen = "";
+        selftestResult = () => {
+          seen = inUse;
+          return undefined;
+        };
+        await u.tick();
+        expect(seen).toBe(left.at(-1) ?? OLD);
+        expect(did.slice(0, 2)).toEqual([`build 2.1.353 ${NEXT}`, `selftest 2.1.353 ${NEXT}`]);
+        expect(inUse).toBe(NEXT);
+      });
+    }
+
+    test("a look that could not build yet goes on at the next one, not the next day", async () => {
+      await lose([OLD]);
+      await start({ host: { clearLeftovers: async () => false } as unknown as TurnImageDeps["host"] }).tick();
+      expect(inUse).toBe(OLD);
+      now += HOUR;
+      await start().tick();
+      expect(inUse).toBe(NEXT);
+    });
+
+    test("turns leave it even when the host's CLI version cannot be read", async () => {
+      const u = await lose([OLD, NEW]);
+      version = "";
+      await u.tick();
+      expect(inUse).toBe(NEW);
+      expect(did).toEqual([]);
+    });
   });
 
   test("a rebuilt active image a restart left untested is tested before it counts as done", async () => {

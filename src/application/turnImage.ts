@@ -4,12 +4,13 @@
  *
  * Once a day it compares the two. Different: build a new image under its own tag, run the container selftest against it,
  * and switch only when that passes. The old image stays for a rollback, and turns already running on it are left alone.
- * A failure keeps the old image and is told to the owner once per version. An operator's `TURN_SANDBOX_IMAGE` is a pin:
- * none of this is wired then.
+ * A failure keeps the old image and is told to the owner once per version. When the image in use is gone, turns first go
+ * back to the last one that worked. An operator's `TURN_SANDBOX_IMAGE` is a pin: none of this is wired then.
  */
 import {
   MAX_IMAGE_TRIES,
   activeImageOf,
+  fallbackImage,
   imageBlockedMessage,
   imageFailedMessage,
   parseCliVersion,
@@ -86,10 +87,11 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
       return false;
     });
 
-  const tellFailure = async (): Promise<void> => {
-    const s = state();
-    if (!s.failed || s.failed.told) return;
-    if (await tell(imageFailedMessage(s.failed, activeImageOf(s)))) save({ failed: { ...s.failed, told: true } });
+  /** `serving`: the image turns run in meanwhile, undefined when it is gone and they fail. */
+  const tellFailure = async (serving: string | undefined): Promise<void> => {
+    const { failed } = state();
+    if (!failed || failed.told) return;
+    if (await tell(imageFailedMessage(failed, serving))) save({ failed: { ...failed, told: true } });
   };
 
   /** Only the bot's own older images; the active one, the previous one and any a container runs on stay. */
@@ -101,7 +103,7 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
     log(`removed ${gone.join(", ")}`);
   };
 
-  const fail = async (tag: string, reason: string, byHand: boolean): Promise<void> => {
+  const fail = async (tag: string, reason: string, byHand: boolean, serving: string | undefined): Promise<void> => {
     const s = state();
     const last = s.failed?.tag === tag ? s.failed : undefined;
     // The tag is the bot's own naming, so a failed image there goes whoever built it; the previous one stays for a rollback.
@@ -115,38 +117,55 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
       checkedAt: clock(),
     });
     log(`${tag} is not in use: ${reason}`);
-    await tellFailure();
+    await tellFailure(serving);
   };
 
   /** Costs no try. `testing` stays set, so the next hourly look goes on with it. */
-  const blocked = async (tag: string, side: BlockedSide): Promise<void> => {
+  const blocked = async (tag: string, side: BlockedSide, serving: string | undefined): Promise<void> => {
     log(`${tag} cannot be built: the ${side === "host" ? "host" : "build VM"} does not reach the npm registry, trying again in an hour`);
+    if (!state().blockedTold && (await tell(imageBlockedMessage(tag, serving, side)))) save({ blockedTold: true });
+  };
+
+  /**
+   * The image in use is gone: turns go to the last one that worked, and the wanted one is built and tested like any other
+   * update, so it never serves a turn untested. With none left this names the default image, and turns fail until it or a
+   * tested one is there.
+   */
+  const fallBack = (images: readonly string[]): void => {
     const s = state();
-    if (!s.blockedTold && (await tell(imageBlockedMessage(tag, activeImageOf(s), side)))) save({ blockedTold: true });
+    const gone = activeImageOf(s);
+    const to = fallbackImage(s, images);
+    if (to === gone) return;
+    // `checkedAt`: a new image is wanted now, not at the next daily check.
+    save({ active: to, previous: to === s.previous ? "" : s.previous, checkedAt: 0 });
+    deps.useImage(to);
+    log(`${gone} is gone, turns now use ${to}${images.includes(to) ? "" : ", which is missing too"}`);
   };
 
   const look = async (): Promise<void> => {
     await settleModels();
-    await tellFailure();
     const images = await host.images();
     if (!images) return log("the local images cannot be listed, trying again in an hour");
+    if (!images.includes(activeImageOf(state()))) fallBack(images);
     const before = state();
     const active = activeImageOf(before);
+    const missing = !images.includes(active);
+    const serving = missing ? undefined : active;
+    await tellFailure(serving);
     const version = parseCliVersion(await deps.cliVersion());
     if (!version) return log("`claude --version` gave no version I can read, trying again in an hour");
     const wanted = turnImageTag(version);
 
     const failed = before.failed?.tag === wanted ? before.failed : undefined;
     const spent = !!failed && failed.tries >= MAX_IMAGE_TRIES;
-    // Out of tries, but the image is there again: a person built it and asks for one more.
-    const byHand = spent && !failed.kept && images.includes(wanted);
-    const missing = !images.includes(active);
+    // Out of tries, but a person built the image again, or removed the one that had stayed: that asks for one more.
+    const byHand = spent && failed.kept !== images.includes(wanted);
     // A restart cut the last attempt short: the image may be there, but it has not passed.
     const halfDone = before.testing === wanted;
     const sinceCheck = clock() - before.checkedAt;
-    // A missing image stops every contained turn: that does not wait for the daily check.
+    // No image at all stops every contained turn: that does not wait for the daily check.
     if (!byHand && !missing && !halfDone && sinceCheck >= 0 && sinceCheck < DAY_MS) return;
-    if (wanted === active && !missing && !halfDone) {
+    if (wanted === active) {
       await prune();
       save({ checkedAt: clock() });
       return;
@@ -161,16 +180,16 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
       log(`building ${wanted} (active: ${active}${missing ? ", missing" : ""})`);
       const error = await host.build(version, wanted);
       if (deps.isDraining()) return;
-      if (typeof error === "object") return blocked(wanted, error.blocked);
-      if (error) return fail(wanted, `the build failed: ${error}`, byHand);
+      if (typeof error === "object") return blocked(wanted, error.blocked, serving);
+      if (error) return fail(wanted, `the build failed: ${error}`, byHand, serving);
       save({ blockedTold: false });
     }
     const error = await host.selftest(version, wanted);
     if (deps.isDraining()) return;
-    if (error) return fail(wanted, `the selftest failed: ${error}`, byHand);
+    if (error) return fail(wanted, `the selftest failed: ${error}`, byHand, serving);
 
     // An image that is gone is nothing to roll back to.
-    const previous = missing || wanted === active ? before.previous : active;
+    const previous = missing ? before.previous : active;
     save({ active: wanted, previous: previous === wanted ? "" : previous, testing: "", failed: undefined, checkedAt: clock(), catalogDue: true });
     deps.useImage(wanted);
     log(`switched to ${wanted}${previous ? `, kept ${previous}` : ""}`);
