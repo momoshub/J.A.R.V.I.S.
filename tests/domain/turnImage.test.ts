@@ -20,7 +20,8 @@ describe("the sandbox image rules", () => {
   test("the stored state survives a round trip; anything else is the empty state", () => {
     const failed = { tag: "jarvis-turn:1-2.1.353", tries: 1, why: "x", told: true, kept: false };
     expect(parseTurnImageState(JSON.stringify({ ...state, failed }))).toEqual({ ...state, failed });
-    for (const bad of [undefined, "", "{", "null", "[]", "7", JSON.stringify({ ...state, active: "evil; id" }), JSON.stringify({ ...state, active: "--privileged" }), JSON.stringify({ ...state, built: ["node:22"] }), JSON.stringify({ ...state, checkedAt: "1" }), JSON.stringify({ ...state, failed: { tag: "x" } }), JSON.stringify({ ...state, testing: undefined })]) {
+    for (const testingBy of ["bot", "built", "person"] as const) expect(parseTurnImageState(JSON.stringify({ ...state, testingBy }))).toEqual({ ...state, testingBy });
+    for (const bad of [undefined, "", "{", "null", "[]", "7", JSON.stringify({ ...state, active: "evil; id" }), JSON.stringify({ ...state, active: "--privileged" }), JSON.stringify({ ...state, built: ["node:22"] }), JSON.stringify({ ...state, checkedAt: "1" }), JSON.stringify({ ...state, failed: { tag: "x" } }), JSON.stringify({ ...state, testing: undefined }), JSON.stringify({ ...state, testingBy: "x" })]) {
       expect(parseTurnImageState(bad)).toEqual(EMPTY_TURN_IMAGE);
     }
   });
@@ -53,6 +54,7 @@ describe("the sandbox image rules", () => {
     expect(text.split("\n")).toHaveLength(3);
     expect(text).toContain("exit 1: npm boom");
     expect(text).toContain("Turns run on `jarvis-turn:1`");
-    expect(text).toContain("bin/container-build.sh --cli-version 2.1.353 --tag jarvis-turn:1-2.1.353");
+    expect(text).toContain("To retry sooner or after that, run `bin/container-build.sh --cli-version 2.1.353 --tag jarvis-turn:1-2.1.353`");
+    expect(imageFailedMessage({ tag: "jarvis-turn:1-2.1.353", tries: 1, why: "x", told: false, kept: true }, "jarvis-turn:1")).toContain("To retry after that, remove the image");
   });
 });

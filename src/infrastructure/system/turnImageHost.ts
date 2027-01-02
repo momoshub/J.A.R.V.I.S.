@@ -7,7 +7,7 @@
  * be told from one still running, and from a live turn or the live keeper, which this file never touches.
  */
 import { readdirSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
 import type { ImageOutcome, TurnImageHost } from "../../application/turnImage.ts";
@@ -33,9 +33,13 @@ export type TurnImageHostConfig = {
   readonly bin: string;
   /** The checkout whose `bin/` scripts run. */
   readonly root: string;
+  /**
+   * The temp folder the scripts work in. Folders of dead scripts are deleted there, so no default: a test that forgot its
+   * own would delete those of a live build.
+   */
+  readonly tmp: string;
   /** For tests. */
   readonly exec?: Exec;
-  readonly tmp?: string;
   readonly buildTimeoutMs?: number;
   readonly selftestTimeoutMs?: number;
   readonly track?: typeof trackGroup;
@@ -67,7 +71,7 @@ export const createTurnImageHost = (config: TurnImageHostConfig): TurnImageHost 
   const exec = config.exec ?? defaultExec;
   const track = config.track ?? trackGroup;
   const commandOf = config.commandOf ?? psCommand;
-  const tmp = config.tmp ?? process.env.TMPDIR ?? tmpdir();
+  const { tmp } = config;
   const cli = (...args: string[]) => exec([config.bin, ...args]);
 
   const containers = async () => parseList<{ id?: string }>(await cli("list", "--all", "--format", "json"), (c) => c.id);

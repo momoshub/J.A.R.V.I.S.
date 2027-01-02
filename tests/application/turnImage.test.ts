@@ -236,12 +236,306 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
     expect(inUse).toBe(NEW);
   });
 
+  for (const tries of [1, 2]) {
+    test(`after try ${tries}, an image a person built is tested and switched to at the next look`, async () => {
+      buildResult = () => "exit 1: boom";
+      const u = start();
+      for (let i = 0; i < tries; i++) {
+        now += DAY;
+        await u.tick();
+      }
+      expect(state().failed?.tries).toBe(tries);
+      did = [];
+      now += HOUR;
+      await u.tick();
+      expect(did).toEqual([]); // no image by hand: no extra try within the day
+      images?.push(NEW);
+      now += HOUR;
+      await u.tick();
+      expect(did).toEqual(DONE.slice(1));
+      expect(inUse).toBe(NEW);
+    });
+  }
+
+  test("an image built by hand that fails is tested once, told, and costs none of the bot's own tries", async () => {
+    buildResult = selftestResult = () => "exit 1: boom";
+    const u = start();
+    await u.tick();
+    did = [];
+    images?.push(NEW);
+    for (let i = 0; i < 20; i++) {
+      now += HOUR;
+      await u.tick();
+      expect(inUse).toBe(OLD);
+    }
+    expect(did).toEqual([`selftest 2.1.352 ${NEW}`, `remove ${NEW}`]);
+    expect(state().failed?.tries).toBe(1);
+    expect(dms).toHaveLength(2);
+    for (let i = 0; i < 6; i++) {
+      now += DAY;
+      await u.tick();
+    }
+    expect(did.filter((d) => d.startsWith("build"))).toHaveLength(2);
+    expect(dms).toHaveLength(2);
+  });
+
+  test("an image of the bot's own second try that a restart left untested is no image built by hand", async () => {
+    buildResult = () => "exit 1: boom";
+    await start().tick();
+    now += DAY;
+    buildResult = () => void (draining = true);
+    await start().tick();
+    expect(images).toContain(NEW);
+    draining = false;
+    selftestResult = () => "exit 1: boom";
+    await start().tick();
+    expect(state().failed?.tries).toBe(2);
+    expect(dms).toHaveLength(1);
+  });
+
+  test("an image built by hand while the bot's own build is blocked is a person's: its failure is told and costs no try", async () => {
+    buildResult = () => "exit 1: boom";
+    await start().tick();
+    buildResult = () => ({ blocked: "vm" });
+    now += DAY;
+    await start().tick();
+    expect(dms).toHaveLength(2); // the failure, and the block
+    images?.push(NEW);
+    selftestResult = () => "exit 1: boom";
+    now += HOUR;
+    await start().tick();
+    expect(images).not.toContain(NEW);
+    expect(state().failed).toMatchObject({ tries: 1, told: true });
+    expect(dms).toHaveLength(3);
+  });
+
+  for (const tries of [1, 3]) {
+    test(`after try ${tries}, a restart during the test of an image built by hand does not lose whose it was`, async () => {
+      buildResult = () => "exit 1: boom";
+      for (let i = 0; i < tries; i++) {
+        now += DAY;
+        await start().tick();
+      }
+      images?.push(NEW);
+      selftestResult = () => {
+        draining = true;
+        return "killed";
+      };
+      now += HOUR;
+      await start().tick();
+      draining = false;
+      selftestResult = () => "exit 1: boom";
+      await start().tick();
+      expect(images).not.toContain(NEW);
+      expect(state().failed).toMatchObject({ tries, told: true });
+      expect(dms).toHaveLength(2);
+    });
+  }
+
+  for (const tries of [1, 2]) {
+    for (const running of [false, true]) {
+      test(`after try ${tries}, an image that is there after a restart cut the bot's own build is a try, and its failure is told once${running ? " (a build still runs at the first look)" : ""}`, async () => {
+        buildResult = () => "exit 1: boom";
+        for (let i = 0; i < tries; i++) {
+          now += DAY;
+          await start().tick();
+        }
+        now += DAY;
+        buildResult = () => {
+          draining = true;
+          return "killed";
+        };
+        await start().tick();
+        expect(images).not.toContain(NEW);
+        draining = false;
+        if (running) await start({ host: { clearLeftovers: async () => false } as unknown as TurnImageDeps["host"] }).tick();
+        images?.push(NEW);
+        selftestResult = () => "exit 1: boom";
+        const u = start();
+        for (let i = 0; i < 20; i++) {
+          now += HOUR;
+          await u.tick();
+        }
+        expect(images).not.toContain(NEW);
+        expect(state().failed).toMatchObject({ tries: tries + 1, told: true });
+        expect(dms).toHaveLength(2);
+        buildResult = () => "exit 1: boom";
+        did = [];
+        for (let i = 0; i < 6; i++) {
+          now += DAY;
+          await u.tick();
+        }
+        expect(did.filter((d) => d.startsWith("build"))).toHaveLength(2 - tries); // three in all
+        expect(dms).toHaveLength(2);
+      });
+    }
+  }
+
+  test("an image that had stayed, removed by hand, does not hide whose image a cut build left", async () => {
+    selftestResult = () => "exit 1: boom";
+    await start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] }).tick();
+    expect(state().failed).toMatchObject({ tries: 1, kept: true });
+    images = [OLD];
+    now += DAY;
+    buildResult = () => {
+      draining = true;
+      return "killed";
+    };
+    await start().tick();
+    draining = false;
+    images.push(NEW);
+    now += HOUR;
+    await start().tick();
+    expect(state().failed).toMatchObject({ tries: 2, told: true });
+    expect(dms).toHaveLength(2);
+  });
+
+  /** `tries` failed tries whose image could not be removed, the owner told once. */
+  const stayed = async (tries: number) => {
+    selftestResult = () => "exit 1: boom";
+    for (let i = 0; i < tries; i++) {
+      now += DAY;
+      await start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] }).tick();
+    }
+    expect(state().failed).toMatchObject({ tries, told: true, kept: true });
+    did = [];
+  };
+
+  for (const tries of [1, 2]) {
+    for (const looks of [1, 3]) {
+      for (const passes of [true, false]) {
+        test(`after try ${tries}, an image that had stayed, gone for ${looks} look(s) and built again by hand, is a request (it ${passes ? "passes" : "fails"})`, async () => {
+          await stayed(tries);
+          images = [OLD];
+          const u = start();
+          for (let i = 0; i < looks; i++) {
+            now += HOUR;
+            await u.tick();
+          }
+          expect(did).toEqual([]); // its being gone starts no build of the bot's own
+          expect(dms).toHaveLength(1);
+          images.push(NEW);
+          if (passes) selftestResult = () => undefined;
+          now += HOUR;
+          await u.tick();
+          expect(did).toEqual(passes ? DONE.slice(1) : [`selftest 2.1.352 ${NEW}`, `remove ${NEW}`]);
+          expect(inUse).toBe(passes ? NEW : OLD);
+          expect(dms).toHaveLength(passes ? 1 : 2);
+          if (passes) return;
+          expect(state().failed).toMatchObject({ tries, told: true });
+          for (let i = 0; i < 6; i++) {
+            now += DAY;
+            await start().tick();
+          }
+          expect(did.filter((d) => d.startsWith("build"))).toHaveLength(3 - tries);
+          expect(dms).toHaveLength(2);
+        });
+      }
+    }
+
+    test(`after try ${tries}, a failed image that had stayed and is gone leaves the bot its daily tries and one DM`, async () => {
+      await stayed(tries);
+      images = [OLD];
+      const u = start();
+      for (let i = 0; i < 6 * 24; i++) {
+        now += HOUR;
+        await u.tick();
+        if (i < 22) expect(did).toEqual([]);
+      }
+      expect(did.filter((d) => d.startsWith("build"))).toHaveLength(3 - tries);
+      expect(dms).toHaveLength(1);
+    });
+  }
+
+  test("out of tries, a failed image that had stayed and is gone is built again at the next look, once", async () => {
+    await stayed(3);
+    images = [OLD];
+    const u = start();
+    for (let i = 0; i < 48; i++) {
+      now += HOUR;
+      await u.tick();
+    }
+    expect(did).toEqual([...DONE.slice(0, 2), `remove ${NEW}`]);
+    expect(state().failed).toMatchObject({ tries: 3, told: true });
+    expect(dms).toHaveLength(2);
+  });
+
+  test("a look that cannot list the images does not take the one that had stayed for gone", async () => {
+    await stayed(1);
+    const u = start();
+    images = undefined;
+    now += HOUR;
+    await u.tick();
+    expect(state().failed?.kept).toBe(true);
+    images = [OLD, NEW];
+    now += HOUR;
+    await u.tick();
+    expect(did).toEqual([]);
+  });
+
+  test("a restart during the bot's own second test of an image that had stayed tells nothing again", async () => {
+    selftestResult = () => "exit 1: boom";
+    const host = { remove: async () => false } as unknown as TurnImageDeps["host"];
+    await start({ host }).tick();
+    now += DAY;
+    selftestResult = () => {
+      draining = true;
+      return "killed";
+    };
+    await start({ host }).tick();
+    draining = false;
+    selftestResult = () => "exit 1: boom";
+    now += HOUR;
+    await start({ host }).tick();
+    expect(state().failed).toMatchObject({ tries: 2, told: true });
+    expect(dms).toHaveLength(1);
+  });
+
+  test("a container service that goes down in every build starts no hourly retries: three tries, one DM", async () => {
+    const u = start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] });
+    buildResult = () => {
+      images = undefined;
+      return "exit 1: no service";
+    };
+    for (let i = 0; i < 5 * 24; i++) {
+      images = [OLD];
+      await u.tick();
+      if (i === 1) expect(did).toHaveLength(1); // not again within the day
+      now += HOUR;
+    }
+    expect(did).toEqual(Array(3).fill(`build 2.1.352 ${NEW}`));
+    expect(dms).toHaveLength(1);
+    expect(dms[0]).toContain("bin/container-build.sh --cli-version 2.1.352"); // nothing stayed, so nothing to remove
+    images = [OLD, NEW];
+    await u.tick();
+    expect(inUse).toBe(NEW);
+  });
+
+  test("a selftest that fails with the container service down leaves its image there: no request either", async () => {
+    const u = start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] });
+    selftestResult = () => {
+      images = undefined;
+      return "exit 1: no service";
+    };
+    for (let i = 0; i < 5 * 24; i++) {
+      images = [OLD, NEW];
+      await u.tick();
+      now += HOUR;
+    }
+    expect(did).toEqual(Array(3).fill(`selftest 2.1.352 ${NEW}`));
+    expect(dms).toHaveLength(1);
+  });
+
   test("a failed image that could not be removed is no request to try again", async () => {
     selftestResult = () => "exit 1";
     const u = start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] });
+    await u.tick();
+    now += HOUR;
+    await u.tick();
+    expect(did.filter((d) => d.startsWith("selftest"))).toHaveLength(1);
     for (let i = 0; i < 30; i++) {
-      await u.tick();
       now += DAY;
+      await u.tick();
     }
     expect(did.filter((d) => d.startsWith("selftest"))).toHaveLength(3);
     expect(dms).toHaveLength(1);

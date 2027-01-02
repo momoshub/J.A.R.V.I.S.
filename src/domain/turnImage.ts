@@ -38,7 +38,7 @@ export type FailedImage = {
   readonly why: string;
   /** The owner has the DM. */
   readonly told: boolean;
-  /** The image is still there (it is the previous one, or could not be removed), so its being there is no request to try again; its being gone is. */
+  /** The image is still there (it is the previous one, or could not be removed), so its being there is no request to try again. Out of tries, its being gone is. */
   readonly kept: boolean;
 };
 
@@ -50,6 +50,12 @@ export type TurnImageState = {
   readonly built: readonly string[];
   /** The tag being built or tested: its image may be there, but it has not passed a selftest. Empty: none. */
   readonly testing: string;
+  /**
+   * Who asked for the try in `testing`; `built`: the bot did, and it knows the image, as it saw its build end well
+   * or found the image there at the start. Absent once the build was blocked: nothing was built, so an image there is a
+   * person's.
+   */
+  readonly testingBy?: "bot" | "built" | "person";
   readonly failed?: FailedImage;
   /** The owner has the DM that a build could not be tried; the next one waits until a build got through. */
   readonly blockedTold: boolean;
@@ -80,10 +86,11 @@ export const parseTurnImageState = (raw: string | undefined): TurnImageState => 
     return EMPTY_TURN_IMAGE;
   }
   if (typeof s !== "object" || s === null) return EMPTY_TURN_IMAGE;
-  const { active, previous, built, testing, failed, blockedTold, checkedAt, catalogDue } = s;
+  const { active, previous, built, testing, testingBy, failed, blockedTold, checkedAt, catalogDue } = s;
   if (!isTagOrEmpty(active) || !isTagOrEmpty(previous) || !isTagOrEmpty(testing) || !Array.isArray(built) || !built.every(isTag)) return EMPTY_TURN_IMAGE;
   if (!isCount(checkedAt) || typeof catalogDue !== "boolean" || typeof blockedTold !== "boolean" || (failed !== undefined && !isFailed(failed))) return EMPTY_TURN_IMAGE;
-  return { active, previous, built, testing, blockedTold, checkedAt, catalogDue, ...(failed ? { failed } : {}) };
+  if (testingBy !== undefined && testingBy !== "bot" && testingBy !== "built" && testingBy !== "person") return EMPTY_TURN_IMAGE;
+  return { active, previous, built, testing, blockedTold, checkedAt, catalogDue, ...(testingBy ? { testingBy } : {}), ...(failed ? { failed } : {}) };
 };
 
 export const activeImageOf = (s: TurnImageState): string => s.active || DEFAULT_TURN_IMAGE;
@@ -109,10 +116,10 @@ const servingLine = (serving: string | undefined): string =>
 export const imageFailedMessage = (f: FailedImage, serving: string | undefined): string =>
   [
     `The sandbox image \`${f.tag}\` is not in use: ${f.why.replace(/[`\s]+/g, " ").trim()}`,
-    `${servingLine(serving)} I try ${MAX_IMAGE_TRIES} times in all and do not write again about this version.`,
+    `${servingLine(serving)} On my own I try ${MAX_IMAGE_TRIES} times in all. I write about another failure of this version only when a retry you ask for fails, or an image that a restart keeps me from telling apart from yours.`,
     f.kept
-      ? `To retry after that, remove the image with \`container image delete ${f.tag}\`. I build and test it again within the hour.`
-      : `To retry after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
+      ? `To retry after that, remove the image with \`container image delete ${f.tag}\` and do not build it yourself: I build and test it again at my next hourly look.`
+      : `To retry sooner or after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image at my next hourly look and switch if it passes, as long as \`claude\` still has this version.`,
   ].join("\n");
 
 /** Who could not reach the npm registry, so that nothing was tried. */
