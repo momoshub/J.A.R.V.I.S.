@@ -20,6 +20,7 @@
 import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { buildCommandOf } from "../../domain/turnImage.ts";
 import { CONTAINER_USER } from "../../domain/turnSandbox.ts";
 import { startBroker, type BrokerServer } from "./containerBroker.ts";
 
@@ -34,8 +35,13 @@ export const defaultExec: Exec = async (cmd) => {
 
 export type ContainerRuntimeConfig = {
   bin: string;
+  /** The image to start with; `useImage` moves it while the process runs. */
   image: string;
   network: string;
+  /** The keeper's name (default `KEEPER_NAME`). The selftest has its own, so it never touches the live one. */
+  keeper?: string;
+  /** False: VMs named like a turn are not this runtime's to remove (the selftest runs beside the live bot). Default true. */
+  reapTurns?: boolean;
   brokerPort: number;
   dashboardPort: number;
   /** Per-session Claude state folders live here (`<stateRoot>/<session>`). */
@@ -77,10 +83,12 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
   const serve = config.startBroker ?? startBroker;
   const hostAddresses = config.hostAddresses ?? hostInterfaceAddresses;
   const settleMs = config.settleMs ?? 3000;
+  const keeper = config.keeper ?? KEEPER_NAME;
+  let image = config.image;
   let broker: BrokerServer | undefined;
   let url: string | undefined;
   let pending: Promise<string> | undefined;
-  let reaped = false;
+  let reaped = config.reapTurns === false;
   let lastError = "the container sandbox has not started";
 
   /** True once the list was read (leftovers, if any, removed). */
@@ -100,7 +108,7 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
   };
 
   const keeperRunning = async (): Promise<boolean> => {
-    const r = await exec([config.bin, "inspect", KEEPER_NAME]);
+    const r = await exec([config.bin, "inspect", keeper]);
     if (r.code !== 0) return false;
     try {
       return (JSON.parse(r.stdout) as Array<{ status?: { state?: string } }>)[0]?.status?.state === "running";
@@ -110,18 +118,19 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
   };
 
   const setup = async (): Promise<string> => {
+    const current = image;
     const status = await exec([config.bin, "system", "status"]);
     if (status.code !== 0) throw new Error("the container service is not running (container system start)");
-    const image = await exec([config.bin, "image", "inspect", config.image]);
-    if (image.code !== 0) throw new Error(`the image ${config.image} is not built (bin/container-build.sh)`);
+    const built = await exec([config.bin, "image", "inspect", current]);
+    if (built.code !== 0) throw new Error(`the image ${current} is not built (${buildCommandOf(current)})`);
     let net = await exec([config.bin, "network", "inspect", config.network]);
     if (net.code !== 0) {
       const made = await exec([config.bin, "network", "create", "--internal", config.network]);
       if (made.code !== 0) throw new Error(`could not create the host-only network: ${made.stderr.trim().slice(0, 200)}`);
     }
     const startKeeper = async (): Promise<void> => {
-      await exec([config.bin, "rm", "--force", KEEPER_NAME]);
-      const k = await exec([config.bin, "run", "--detach", "--name", KEEPER_NAME, "--network", config.network, "--user", CONTAINER_USER, "--cap-drop", "ALL", "--read-only", "--cpus", "1", "--memory", "256M", "--progress", "none", config.image, "sleep", "infinity"]);
+      await exec([config.bin, "rm", "--force", keeper]);
+      const k = await exec([config.bin, "run", "--detach", "--name", keeper, "--network", config.network, "--user", CONTAINER_USER, "--cap-drop", "ALL", "--read-only", "--cpus", "1", "--memory", "256M", "--progress", "none", current, "sleep", "infinity"]);
       if (k.code !== 0) throw new Error(`could not start the network keeper: ${k.stderr.trim().slice(0, 200)}`);
     };
     const readNetwork = async (): Promise<Gateway> => {
@@ -149,7 +158,7 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
       parsed = await readNetwork();
       if (!(await onHost(parsed.gateway))) {
         // the recycle did not bring the bridge back: rebuild the network itself, same subnet
-        await exec([config.bin, "rm", "--force", KEEPER_NAME]);
+        await exec([config.bin, "rm", "--force", keeper]);
         const gone = await exec([config.bin, "network", "delete", config.network]);
         if (gone.code !== 0) throw new Error(`the gateway ${parsed.gateway} of ${config.network} is on no host interface, and the network could not be deleted to rebuild it: ${gone.stderr.trim().slice(0, 200)}`);
         const made = await exec([config.bin, "network", "create", "--internal", "--subnet", parsed.subnet, config.network]);
@@ -198,6 +207,10 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
     /** The broker's URL once `ensure` has succeeded, else undefined (a turn then fails closed). */
     brokerUrl: (): string | undefined => url,
     lastError: (): string => lastError,
+    /** The image the next turn starts in. */
+    image: (): string => image,
+    /** From now on turns start in `tag`. Turns already running, and the keeper, stay on the image they have. */
+    useImage: (tag: string): void => void (image = tag),
     /** Stop one turn's VM by name (killing the client alone leaves it running). */
     killTurn: async (name: string): Promise<void> => {
       await exec([config.bin, "kill", name]).catch(() => undefined);

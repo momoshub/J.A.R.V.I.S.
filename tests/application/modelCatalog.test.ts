@@ -416,3 +416,34 @@ describe("the probe", () => {
     await expect(probe(llm({ bot: "claude-opus-9-1", host: "claude-opus-5-5" }))("claude-opus-9-1")).rejects.toThrow("host login ran on");
   });
 });
+
+describe("bug #122: a new CLI behind the probes (the sandbox image moved, the host's version did not)", () => {
+  test("the next look refreshes at once and asks what the aliases mean again", async () => {
+    const c = build();
+    await c.refresh();
+    probes = [];
+    CLI.fable = "claude-fable-5-2";
+    try {
+      await c.tick();
+      expect(probes).toEqual([]);
+      await c.invalidate();
+      await c.tick();
+      expect(probes).toContain("fable");
+      expect(c.resolve("fable")).toBe("claude-fable-5-2");
+    } finally {
+      CLI.fable = "claude-fable-5-1";
+    }
+  });
+
+  test("a refresh still running on the old CLI cannot undo it", async () => {
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const c = build({ source: { models: async () => (await gate, page), prices: async () => prices } });
+    const running = c.refresh();
+    const invalidated = c.invalidate();
+    go();
+    await running;
+    await invalidated;
+    expect(store.state()).toMatchObject({ triedAt: 0, cliVersion: "" });
+  });
+});

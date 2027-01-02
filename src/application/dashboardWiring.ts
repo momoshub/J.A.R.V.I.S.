@@ -161,7 +161,7 @@ export const createDashboardWiring = ({
     const runtime = containerRuntimeFor(config);
     const bringUp = () =>
       runtime.ensure().then(
-        (url) => console.log(`[turn-sandbox] container: non-owner turns run in ${config.turnSandbox.image}, broker ${url}`),
+        (url) => console.log(`[turn-sandbox] container: non-owner turns run in ${runtime.image()}, broker ${url}`),
         (e: unknown) => console.error(`[turn-sandbox] container sandbox is DOWN, non-owner turns will fail until it is up: ${e instanceof Error ? e.message : String(e)}`),
       );
     void bringUp();

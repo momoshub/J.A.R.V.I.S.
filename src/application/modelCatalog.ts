@@ -187,6 +187,14 @@ export const createModelCatalog = (deps: ModelCatalogDeps) => {
   return {
     enabled: deps.enabled,
     refresh,
+    /**
+     * The CLI behind the probes changed without the host's version saying so (a new sandbox image): a refresh is due, and it
+     * asks what the aliases mean again. A refresh still running used the old CLI and stores its state at its end, so it goes first.
+     */
+    invalidate: async (): Promise<void> => {
+      while (running) await running.catch(logAndIgnore("model refresh"));
+      store.saveState({ ...store.state(), triedAt: 0, cliVersion: "" });
+    },
     tick: async (): Promise<void> => {
       if (deps.enabled && !running && (await due())) await refresh();
     },

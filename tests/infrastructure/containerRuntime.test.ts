@@ -105,6 +105,32 @@ describe("createContainerRuntime", () => {
     expect(f.calls.slice(before).some((c) => c[0] === "rm" || c[0] === "list")).toBe(false);
   });
 
+  test("bug #122: a switch takes effect for the next turn and the next keeper, and leaves the running keeper alone", async () => {
+    const f = fake({ network: NET_JSON(), keeper: "running" });
+    const rt = createContainerRuntime(config(f.exec));
+    await rt.ensure();
+    rt.useImage("jarvis-turn:1-2.1.352");
+    expect(rt.image()).toBe("jarvis-turn:1-2.1.352");
+    await rt.ensure();
+    expect(f.calls.some((c) => c[0] === "run" || (c[0] === "rm" && c.includes(KEEPER_NAME)))).toBe(false);
+    expect(f.calls.filter((c) => c[0] === "image").map((c) => c[2])).toEqual(["jarvis-turn:1", "jarvis-turn:1-2.1.352"]);
+    f.s.keeper = "stopped";
+    await rt.ensure();
+    expect(f.calls.find((c) => c[0] === "run")).toContain("jarvis-turn:1-2.1.352");
+  });
+
+  test("bug #122: a missing image names the command that builds exactly that one", async () => {
+    const rt = createContainerRuntime(config(fake({ image: false }).exec, [], { image: "jarvis-turn:1-2.1.352" }));
+    await expect(rt.ensure()).rejects.toThrow("bin/container-build.sh --cli-version 2.1.352 --tag jarvis-turn:1-2.1.352");
+  });
+
+  test("bug #122: a selftest's runtime beside the live bot removes no turn and touches only its own keeper", async () => {
+    const f = fake({ list: [U1, KEEPER_NAME] });
+    await createContainerRuntime(config(f.exec, [], { keeper: "jarvis-turn-selftest-7-keeper", reapTurns: false, network: "jarvis-turn-selftest-7-net" })).ensure();
+    expect(f.calls.some((c) => c.includes(U1) || c.includes(KEEPER_NAME) || c.includes("jarvis-turn-net"))).toBe(false);
+    expect(f.calls.find((c) => c[0] === "run")).toContain("jarvis-turn-selftest-7-keeper");
+  });
+
   test("a failed first list is retried by the next ensure", async () => {
     const f = fake({ network: NET_JSON(), keeper: "running", list: [U1] });
     let fail = true;

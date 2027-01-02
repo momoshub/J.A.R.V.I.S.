@@ -1,0 +1,191 @@
+/**
+ * Keeps the sandbox image (`TURN_SANDBOX=container`) at the host's claude CLI version, so a model that needs a newer CLI
+ * also runs in a contained turn.
+ *
+ * Once a day it compares the two. Different: build a new image under its own tag, run the container selftest against it,
+ * and switch only when that passes. The old image stays for a rollback, and turns already running on it are left alone.
+ * A failure keeps the old image and is told to the owner once per version. An operator's `TURN_SANDBOX_IMAGE` is a pin:
+ * none of this is wired then.
+ */
+import {
+  MAX_IMAGE_TRIES,
+  activeImageOf,
+  imageBlockedMessage,
+  imageFailedMessage,
+  parseCliVersion,
+  parseTurnImageState,
+  prunableImages,
+  turnImageTag,
+  type TurnImageState,
+} from "../domain/turnImage.ts";
+
+/** Undefined: it went well. Otherwise why not. */
+export type ImageOutcome = string | undefined;
+/** The build VM has no way out to the internet: nothing was tried, so it is no failure of this image. */
+export const BUILD_BLOCKED = Symbol("build blocked");
+
+/** What the updater needs from the host's container CLI. */
+export type TurnImageHost = {
+  /** Every local image, or undefined when it cannot be told (the container service is down). */
+  readonly images: () => Promise<readonly string[] | undefined>;
+  /** The images of every container there is, or undefined when it cannot be told. */
+  readonly used: () => Promise<readonly string[] | undefined>;
+  /** Remove what dead builds and selftests left. False: one is still running. */
+  readonly clearLeftovers: () => Promise<boolean>;
+  readonly build: (cliVersion: string, tag: string) => Promise<ImageOutcome | typeof BUILD_BLOCKED>;
+  readonly selftest: (cliVersion: string, tag: string) => Promise<ImageOutcome>;
+  /** True once the image is gone. */
+  readonly remove: (tag: string) => Promise<boolean>;
+};
+
+export type TurnImageDeps = {
+  readonly clock: () => number;
+  readonly load: () => string | undefined;
+  readonly save: (json: string) => void;
+  readonly host: TurnImageHost;
+  /** `claude --version` on the host. */
+  readonly cliVersion: () => Promise<string>;
+  /** The image new turns start in from now on. */
+  readonly useImage: (tag: string) => void;
+  /** Make a model refresh due, aliases included; resolves once that is stored. */
+  readonly modelsStale: () => Promise<void>;
+  readonly refreshModels: () => Promise<void>;
+  readonly isDraining: () => boolean;
+  /** True once the owner has it. */
+  readonly tellOwner: (text: string) => Promise<boolean>;
+  readonly log: (line: string) => void;
+};
+
+const DAY_MS = 24 * 60 * 60_000;
+
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export const createTurnImageUpdater = (deps: TurnImageDeps) => {
+  const { clock, host, log } = deps;
+  const state = (): TurnImageState => parseTurnImageState(deps.load());
+  const save = (change: Partial<TurnImageState>): TurnImageState => {
+    const next = { ...state(), ...change };
+    deps.save(JSON.stringify(next));
+    return next;
+  };
+  // Before the first turn and the first keeper of this process.
+  deps.useImage(activeImageOf(state()));
+
+  /** The refresh a switch owes. Flagged in the same write as the switch, so a restart in between does not lose it. */
+  const settleModels = async (): Promise<void> => {
+    if (!state().catalogDue) return;
+    await deps.modelsStale();
+    save({ catalogDue: false });
+    if (!deps.isDraining()) await deps.refreshModels();
+  };
+
+  const tell = (text: string): Promise<boolean> =>
+    deps.tellOwner(text).catch((e: unknown) => {
+      log(`the owner could not be told: ${why(e)}`);
+      return false;
+    });
+
+  const tellFailure = async (): Promise<void> => {
+    const s = state();
+    if (!s.failed || s.failed.told) return;
+    if (await tell(imageFailedMessage(s.failed, activeImageOf(s)))) save({ failed: { ...s.failed, told: true } });
+  };
+
+  /** Only the bot's own older images; the active one, the previous one and any a container runs on stay. */
+  const prune = async (): Promise<void> => {
+    const gone: string[] = [];
+    for (const tag of prunableImages(state(), await host.used())) if (await host.remove(tag)) gone.push(tag);
+    if (gone.length === 0) return;
+    save({ built: state().built.filter((t) => !gone.includes(t)) });
+    log(`removed ${gone.join(", ")}`);
+  };
+
+  const fail = async (tag: string, reason: string, byHand: boolean): Promise<void> => {
+    const s = state();
+    const last = s.failed?.tag === tag ? s.failed : undefined;
+    // The tag is the bot's own naming, so a failed image there goes whoever built it; the previous one stays for a rollback.
+    const removed = tag !== s.previous && (await host.remove(tag));
+    const images = removed ? [] : await host.images();
+    const kept = !images || images.includes(tag);
+    save({
+      built: s.built.filter((t) => t !== tag || kept),
+      testing: "",
+      failed: { tag, tries: (last?.tries ?? 0) + 1, why: reason.slice(0, 500), told: !byHand && (last?.told ?? false), kept },
+      checkedAt: clock(),
+    });
+    log(`${tag} is not in use: ${reason}`);
+    await tellFailure();
+  };
+
+  /** Costs no try. `testing` stays set, so the next hourly look goes on with it. */
+  const blocked = async (tag: string): Promise<void> => {
+    log(`${tag} cannot be built: the build VM does not reach the internet, trying again in an hour`);
+    const s = state();
+    if (!s.blockedTold && (await tell(imageBlockedMessage(tag, activeImageOf(s))))) save({ blockedTold: true });
+  };
+
+  const look = async (): Promise<void> => {
+    await settleModels();
+    await tellFailure();
+    const images = await host.images();
+    if (!images) return log("the local images cannot be listed, trying again in an hour");
+    const before = state();
+    const active = activeImageOf(before);
+    const version = parseCliVersion(await deps.cliVersion());
+    if (!version) return log("`claude --version` gave no version I can read, trying again in an hour");
+    const wanted = turnImageTag(version);
+
+    const failed = before.failed?.tag === wanted ? before.failed : undefined;
+    const spent = !!failed && failed.tries >= MAX_IMAGE_TRIES;
+    // Out of tries, but the image is there again: a person built it and asks for one more.
+    const byHand = spent && !failed.kept && images.includes(wanted);
+    const missing = !images.includes(active);
+    // A restart cut the last attempt short: the image may be there, but it has not passed.
+    const halfDone = before.testing === wanted;
+    const sinceCheck = clock() - before.checkedAt;
+    // A missing image stops every contained turn: that does not wait for the daily check.
+    if (!byHand && !missing && !halfDone && sinceCheck >= 0 && sinceCheck < DAY_MS) return;
+    if (wanted === active && !missing && !halfDone) {
+      await prune();
+      save({ checkedAt: clock() });
+      return;
+    }
+    if (spent && !byHand) return;
+    if (!(await host.clearLeftovers())) return log("a build or selftest is already running, waiting for it");
+
+    save({ testing: wanted, built: [...new Set([...before.built, wanted])] });
+    // `isDraining` again after each step: a restart is waiting, so nothing new starts, and the next process goes on from here.
+    if (deps.isDraining()) return;
+    if (!images.includes(wanted)) {
+      log(`building ${wanted} (active: ${active}${missing ? ", missing" : ""})`);
+      const error = await host.build(version, wanted);
+      if (deps.isDraining()) return;
+      if (error === BUILD_BLOCKED) return blocked(wanted);
+      if (error) return fail(wanted, `the build failed: ${error}`, byHand);
+      save({ blockedTold: false });
+    }
+    const error = await host.selftest(version, wanted);
+    if (deps.isDraining()) return;
+    if (error) return fail(wanted, `the selftest failed: ${error}`, byHand);
+
+    // An image that is gone is nothing to roll back to.
+    const previous = missing || wanted === active ? before.previous : active;
+    save({ active: wanted, previous: previous === wanted ? "" : previous, testing: "", failed: undefined, checkedAt: clock(), catalogDue: true });
+    deps.useImage(wanted);
+    log(`switched to ${wanted}${previous ? `, kept ${previous}` : ""}`);
+    await prune();
+    await settleModels();
+  };
+
+  let running: Promise<void> | undefined;
+  return {
+    /** One look: cheap unless the daily check is due or the active image is gone. One at a time. */
+    tick: (): Promise<void> => {
+      if (deps.isDraining()) return Promise.resolve();
+      running ??= look().finally(() => (running = undefined));
+      return running;
+    },
+  };
+};
+
+export type TurnImageUpdater = ReturnType<typeof createTurnImageUpdater>;

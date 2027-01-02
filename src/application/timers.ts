@@ -67,6 +67,8 @@ export type TimersDeps = {
   modelsForRoles: () => Record<string, string | undefined>;
   /** Refreshes the model catalog when it is due. */
   modelCatalogTick: () => Promise<void>;
+  /** Keeps the sandbox image at the host's claude CLI version; absent without `TURN_SANDBOX=container` or with a pinned image. */
+  turnImageTick?: () => Promise<void>;
   stuckWorkProbe: ReturnType<typeof createStuckWorkProbe>;
   coordinator: ReturnType<typeof createCoordinator>;
   watcher: ReturnType<typeof createWatcher>;
@@ -114,6 +116,7 @@ export const startTimers = ({
   sandboxCwd,
   modelsForRoles,
   modelCatalogTick,
+  turnImageTick,
   stuckWorkProbe,
   coordinator,
   watcher,
@@ -270,6 +273,14 @@ export const startTimers = ({
   (firstModels as { unref?: () => void } | undefined)?.unref?.();
   (modelsTimer as { unref?: () => void } | undefined)?.unref?.();
 
+  // The sandbox image: an hourly look, whose work (compare, build, selftest, switch) is once a day. It starts nothing
+  // while a restart drains. First look three minutes after boot, when the sandbox has come up.
+  const lookAtImage = turnImageTick ? () => void turnImageTick().catch(tickFailed("turn image")) : undefined;
+  const firstImage = lookAtImage ? setTimeout(lookAtImage, 180_000) : undefined;
+  const imageTimer = lookAtImage ? setInterval(lookAtImage, 60 * 60_000) : undefined;
+  (firstImage as { unref?: () => void } | undefined)?.unref?.();
+  (imageTimer as { unref?: () => void } | undefined)?.unref?.();
+
   // Dead man's switch for the host's flaky connection: keeps an "I'm offline"
   // notice armed on Slack's side, so an outage gets reported even though the
   // host cannot reach Slack to say so. Runs while draining too - a restart is
@@ -309,6 +320,8 @@ export const startTimers = ({
     clearInterval(alarmTimer);
     clearTimeout(firstModels);
     clearInterval(modelsTimer);
+    clearTimeout(firstImage);
+    clearInterval(imageTimer);
     // A deliberate stop is not an outage. This covers `launchctl kickstart -k`
     // and a Mac shutting down or logging out too (all SIGTERM): a few unarmed
     // seconds before the next process re-arms, and no notice for a shutdown.

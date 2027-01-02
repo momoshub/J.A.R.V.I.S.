@@ -55,7 +55,7 @@ export const createModelProbe =
   };
 
 /** `claude --version`, cut to one line. */
-const cliVersionOf = (bin: string) => async (): Promise<string> => {
+export const cliVersionOf = (bin: string) => async (): Promise<string> => {
   const proc = Bun.spawn({ cmd: [bin, "--version"], stdout: "pipe", stderr: "ignore", stdin: "ignore", timeout: VERSION_TIMEOUT_MS });
   const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   if (code !== 0) throw new Error(`exit ${code}`);
