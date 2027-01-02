@@ -1,3 +1,4 @@
+// @feature inner child | reads finished turns for defects in the bot itself and files each new one in its own channel | more: docs/agents/inner-child.md | off: off until a channel is set; fixing them by itself is a separate switch, off by default (`inner-child`) | find: self fix, self improve, bug, monitor, triage, own mistakes
 /**
  * The inner child: the part of the bot that watches the bot.
  *

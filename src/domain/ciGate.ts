@@ -1,3 +1,4 @@
+// @feature review waits for CI | a review's approval or change request follows the PR's checks, polled in the background | more: docs/agents/reviews.md | find: checks, green, red, build, approve, pending, pull request
 /**
  * CI-gated review: what the checks of a PR say, and the spec of the watcher
  * that waits for them.

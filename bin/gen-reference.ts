@@ -1,12 +1,13 @@
 // The reference docs written from the code, so no prose mirror of it has to be kept by hand:
 //   docs/reference/commands.md - the command registry (name, usage, seed role, summary, flags)
 //   docs/reference/env.md      - every key of the env schema (default, required, the comment above it in src/config/env.ts)
+//   docs/reference/features.md - one line per helper script and background behaviour, from the feature tag next to its code
 //   docs/reference/schema.md   - the SQLite schema the migrations build (tables, columns, indexes, PRAGMA user_version)
 // `bun run gen:reference` writes them; `bun bin/gen-reference.ts --check` (part of `bun run check:docs` in CI) exits 1
 // naming every file that differs from what the code renders. Never opens a live database: the schema is built in a
 // throwaway one (`:memory:` for the bot's, a temp file for the inbox).
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { z } from "zod";
@@ -184,7 +185,137 @@ export const renderSchema = (dbs: readonly DbSchema[]): string =>
     ]),
   );
 
-/** Render the three pages from the code in this checkout. */
+/** The bot greps this page a line at a time, so a line that needs scrolling is a line that says too much: shorten the tag. */
+export const FEATURE_LINE_MAX_CHARS = 400;
+
+/** The top-level files of bin/ that nobody runs on purpose to get something done, each with why. Any other file there needs a feature tag. */
+export const INTERNAL_BIN: Readonly<Record<string, string>> = {
+  "agent-guard-hook.ts": "a hook the claude CLI runs by itself",
+  "check-docs-size.ts": "a CI check (`bun run check:docs`)",
+  "container-selftest.sh": "a test run of the container sandbox",
+  "dashboard-auth.sh": "sourced by the host-side dashboard helpers",
+  "fetch-cli-packages.ts": "a step of container-build.sh",
+  "gen-reference.ts": "writes these pages (`bun run gen:reference`)",
+  "judge-from-base.sh": "runs the gate scripts from the base branch in a PR review",
+  "leak-scan.sh": "run by CI and the pre-push hook",
+  "mcp-lazy-proxy.ts": "the bot puts it in front of each stdio MCP server",
+  "orca-worker-wait.ts": "the check behind the `watch worker` command",
+  "pr-review-wait.ts": "the check behind the `watch review` command",
+  "pr-watch-wait.ts": "the check behind the `watch pr` command",
+  "sandbox-lib.sh": "sourced by the seatbelt wrappers",
+  "sandbox-selftest.sh": "a test run of the seatbelt sandbox",
+  "sandbox-session.ts": "run by sandboxed.sh before the sandbox starts",
+  "sandboxed-claude.sh": "the claude binary Orca is told to launch",
+  "slack-wait.sh": "the check behind the `watch reply` command",
+  "verify-brief.ts": "a step of the PR verifier",
+  "verify-prompt-run.ts": "a step of the PR verifier",
+  "worker-mcp-trim.ts": "run when an Orca worker's folder is prepared",
+};
+
+export type Feature = {
+  readonly name: string;
+  readonly what: string;
+  /** A path in the repository, or `command <name>`. */
+  readonly more: string;
+  /** What is hidden or off by default; absent when nothing is. */
+  readonly off?: string;
+  readonly find: string;
+  /** The file the tag sits in, relative to the repository. */
+  readonly source: string;
+};
+
+const TAG_SHAPE = "<name> | <what it does> | more: <repo path, or command <name>> | off: <hidden or off by default, optional> | find: <keywords, synonyms>";
+
+/**
+ * The feature tags of one file: a comment line of its own, `//` or `#`, whose first word is the tag. Text in a string, a
+ * block comment or after code is never one. Throws on a tag that does not have the shape.
+ */
+export const parseFeatureTags = (source: string, text: string): Feature[] =>
+  text.split(/\r?\n/).flatMap((line, i) => {
+    const m = /^\s*(?:\/\/|#)\s*@feature\b(.*)$/.exec(line);
+    if (!m) return [];
+    const bad = (why: string): never => {
+      throw new Error(`gen-reference: ${source}:${i + 1}: feature tag ${why}. Shape: @feature ${TAG_SHAPE}`);
+    };
+    const [name = "", what = "", ...rest] = (m[1] ?? "").split("|").map((p) => p.trim());
+    if (!name) bad("has no name");
+    if (!what) bad("does not say what it does");
+    const fields = new Map<string, string>();
+    for (const part of rest) {
+      const f = /^(more|off|find):\s*(.+)$/.exec(part);
+      if (!f?.[1] || !f[2]) return bad(`has a part that is not "more:", "off:" or "find:" with a value: ${JSON.stringify(part)}`);
+      if (fields.has(f[1])) bad(`names "${f[1]}:" twice`);
+      fields.set(f[1], f[2]);
+    }
+    const more = fields.get("more") ?? bad('has no "more:"');
+    const find = fields.get("find") ?? bad('has no "find:"');
+    const off = fields.get("off");
+    return [{ name, what, more, find, source, ...(off ? { off } : {}) }];
+  });
+
+/** Every problem of the tags as a whole, one message each (empty: fine). `exists` and `commands` say what `more:` may point at. */
+export const featureProblems = (a: {
+  readonly features: readonly Feature[];
+  /** The top-level files of bin/. */
+  readonly binFiles: readonly string[];
+  readonly internal: Readonly<Record<string, string>>;
+  readonly exists: (path: string) => boolean;
+  readonly commands: ReadonlySet<string>;
+}): string[] => {
+  const problems: string[] = [];
+  const seen = new Map<string, string>();
+  for (const f of a.features) {
+    const key = f.name.toLowerCase();
+    const first = seen.get(key);
+    if (first) problems.push(`feature "${f.name}" is tagged twice: ${first} and ${f.source}`);
+    else seen.set(key, f.source);
+    const command = /^command (\S+)$/.exec(f.more)?.[1];
+    if (command ? !a.commands.has(command) : f.more.startsWith("/") || f.more.split("/").includes("..") || !a.exists(f.more))
+      problems.push(`feature "${f.name}" (${f.source}) points to ${f.more}, which is not ${command ? "a command" : "a path in the repository"}`);
+    const length = featureLine(f).length;
+    if (length > FEATURE_LINE_MAX_CHARS) problems.push(`feature "${f.name}" (${f.source}) renders to ${length} characters, over the cap of ${FEATURE_LINE_MAX_CHARS}: shorten its tag`);
+  }
+  // a tag covers a script when it sits in it or points to it
+  const tagged = new Set(a.features.flatMap((f) => [f.source, f.more]).filter((p) => p.startsWith("bin/")).map((p) => p.slice("bin/".length)));
+  for (const file of a.binFiles) {
+    const internal = Object.hasOwn(a.internal, file);
+    if (!tagged.has(file) && !internal)
+      problems.push(`bin/${file} has no feature tag: add a comment line "@feature ${TAG_SHAPE}" to it, or name it in INTERNAL_BIN (bin/gen-reference.ts) with the reason when nobody runs it on purpose`);
+    if (tagged.has(file) && internal) problems.push(`bin/${file} has a feature tag and is in INTERNAL_BIN: keep one`);
+  }
+  for (const file of Object.keys(a.internal)) if (!a.binFiles.includes(file)) problems.push(`INTERNAL_BIN names bin/${file}, which does not exist: remove it`);
+  return problems;
+};
+
+/** One feature as one bullet. The script a line is about is always named, since its path is what a turn runs. */
+export const featureLine = (f: Feature): string => {
+  const where = [...new Set(f.more.startsWith("bin/") ? [f.more] : [f.source, f.more])].map(code).join(", ");
+  const sentence = (s: string): string => (/[.!?]$/.test(s) ? s : `${s}.`);
+  return `- **${f.name}**: ${sentence(f.what)}${f.off ? ` Off or hidden: ${sentence(f.off)}` : ""} More: ${where}. Find: ${f.find}`;
+};
+
+export const renderFeatures = (features: readonly Feature[]): string =>
+  page(
+    "Features",
+    [
+      "What the bot can do besides its commands: the helper scripts in `bin/` and what it does by itself in the background, one line each. Search it with several words in one pattern; every line ends with synonyms.",
+      "Commands are in `commands.md` and settings in `env.md`, next to this page, and are not repeated here. A line says what the code does, not how this instance is configured.",
+      "Each line comes from a tag comment next to the code it describes.",
+    ],
+    [...features].sort((x, y) => (x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1)).map(featureLine),
+  );
+
+/** The tags of the checkout: the top-level files of bin/ and every module under src/ (tests left out). Throws when a tag or a script is not in order. */
+export const readFeatures = (root: string, commands: ReadonlySet<string>, internal: Readonly<Record<string, string>> = INTERNAL_BIN): Feature[] => {
+  const binFiles = readdirSync(join(root, "bin"), { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith(".")).map((e) => e.name).sort();
+  const srcFiles = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
+  const features = [...binFiles.map((f) => `bin/${f}`), ...srcFiles.map((f) => `src/${f}`)].flatMap((path) => parseFeatureTags(path, readFileSync(join(root, path), "utf8")));
+  const problems = featureProblems({ features, binFiles, internal, exists: (p) => existsSync(join(root, p)), commands });
+  if (problems.length > 0) throw new Error(problems.map((p) => `gen-reference: ${p}`).join("\n"));
+  return features;
+};
+
+/** Render the pages from the code in this checkout. */
 export const buildReference = async (root: string): Promise<RefFile[]> => {
   const { COMMANDS } = await import("../src/application/commands.ts");
   const { envSchema } = await import("../src/config/env.ts");
@@ -193,6 +324,7 @@ export const buildReference = async (root: string): Promise<RefFile[]> => {
 
   const envSource = readFileSync(join(root, "src", "config", "env.ts"), "utf8");
   const env = renderEnv(envRows(envSchema.shape as Record<string, z.ZodType>, parseEnvComments(envSource), homedir()));
+  const features = renderFeatures(readFeatures(root, new Set(COMMANDS.map((c) => c.name))));
 
   const bot = new Database(":memory:");
   migrate(bot);
@@ -210,6 +342,7 @@ export const buildReference = async (root: string): Promise<RefFile[]> => {
     return [
       { path: `${REFERENCE_DIR}/commands.md`, text: renderCommands(COMMANDS) },
       { path: `${REFERENCE_DIR}/env.md`, text: env },
+      { path: `${REFERENCE_DIR}/features.md`, text: features },
       { path: `${REFERENCE_DIR}/schema.md`, text: renderSchema([botSchema, inboxSchema]) },
     ];
   } finally {

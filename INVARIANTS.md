@@ -1,6 +1,6 @@
 # Invariants
 
-The rules that must never break. Each one is enforced by code or a test where it can be; the pointer says where. A PR that changes one of these rules, or the code that enforces it, updates this file in the same PR. Everything else (how a mechanism works) lives in its guide under `docs/agents/`, and reference material (commands, env keys, schema) is generated into `docs/reference/` (`bun run gen:reference`, checked by CI).
+The rules that must never break. Each one is enforced by code or a test where it can be; the pointer says where. A PR that changes one of these rules, or the code that enforces it, updates this file in the same PR. Everything else (how a mechanism works) lives in its guide under `docs/agents/`, and reference material (commands, env keys, features, schema) is generated into `docs/reference/` (`bun run gen:reference`, checked by CI).
 
 ## Security
 

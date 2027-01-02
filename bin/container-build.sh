@@ -23,6 +23,7 @@
 # A running turn never touches the internet.
 #
 # Exit 75: this host cannot reach the npm registry, 76: the build VM cannot. Nothing was tried then.
+# @feature container image build | builds the image a contained turn runs in and pins its tag; the bot runs it itself when the host's claude CLI moved | more: docs/agents/sandbox-container.md | off: matters only with TURN_SANDBOX=container | find: image, VM, docker, rebuild, sandbox image
 set -uo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
 

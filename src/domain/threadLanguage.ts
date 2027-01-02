@@ -1,3 +1,4 @@
+// @feature thread language | a turn the bot starts itself answers in the language the thread is written in | more: docs/agents/watches-loops-reminders.md | find: vietnamese, english, translate, locale, wrong language
 /**
  * The language a thread is written in, read from its recent messages in code.
  *

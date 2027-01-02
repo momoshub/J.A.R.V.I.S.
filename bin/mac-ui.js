@@ -26,6 +26,7 @@
 // misses them.
 //
 // Output is JSON on stdout, except `tree`. Exit 0 on success, 1 on failure.
+// @feature Mac app control | lists, reads, clicks and types in any macOS app through the Accessibility API; run it through bin/desktop.ts | more: docs/agents/desktop.md | off: full-access turns on macOS with the Accessibility permission | find: gui, window, menu, button, press, type, automate, applescript
 ObjC.import('ApplicationServices');
 ObjC.import('AppKit');
 

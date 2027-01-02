@@ -24,6 +24,7 @@
 #   sha      the full 40-hex head the worker judges; refused when the PR head moved on
 #
 # Prints `CHECKOUT=<folder>` and `HEAD=<sha>`. Exit: 0 done, 1 failed, 2 usage.
+# @feature PR checkout for a worker | makes and removes a read-only checkout of a PR head for a reviewer or verifier, in this repository or another clone | more: docs/agents/orca-workers.md | off: full-access turns and workers only | find: worktree, branch, clone, review locally, pull request
 set -euo pipefail
 
 usage() {

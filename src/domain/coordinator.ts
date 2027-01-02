@@ -1,3 +1,4 @@
+// @feature coordinator | a recurring check of open work (journeys, tickets, watches, PRs) that acts on what it can and DMs the owner only what needs them | more: docs/agents/coordinator-journeys.md | off: on by default; COORDINATOR=off stops it; quiet at night | find: housekeeping, digest, follow up, forgotten work, blocker, summary
 /**
  * The coordinator: the housekeeping coordinator that lives only in the owner's DM.
  *

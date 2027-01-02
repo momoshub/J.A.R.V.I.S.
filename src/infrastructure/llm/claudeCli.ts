@@ -59,7 +59,7 @@ export type ClaudeCliConfig = {
    * the container does not run. Absent: nothing changes.
    */
   container?: {
-    runtime: Pick<ContainerRuntime, "ensure" | "brokerUrl" | "killTurn" | "stateDirFor" | "image">;
+    runtime: Pick<ContainerRuntime, "ensure" | "brokerUrl" | "killTurn" | "stateDirFor" | "featuresPageDir" | "image">;
     /** The `container` CLI, its host-only network and size. The image is the runtime's, read per spawn: it moves with the host's CLI. */
     bin: string;
     network: string;
@@ -707,6 +707,7 @@ const spawnClaude = (
     if (!cwd) throw new Error("container sandbox: the turn has no working folder to mount");
     const worktree = worktreeOf(cwd, box.checkout);
     const key = safeStateKey(session?.id);
+    const featuresDir = box.runtime.featuresPageDir(box.checkout);
     containerName = `${TURN_NAME_PREFIX}${crypto.randomUUID()}`;
     const { env, inheritEnv } = containerTurnEnv({ host: turnEnvFull, brokerUrl, checkout: box.checkout, ...(worktree ? { worktree } : {}) });
     const ctx = { home: box.home, checkout: box.checkout, stateRoot: box.stateRoot };
@@ -721,7 +722,7 @@ const spawnClaude = (
           cpus: box.cpus,
           memory: box.memory,
           workdir: cwd,
-          mounts: turnMounts({ cwd, checkout: box.checkout, ...(key ? { stateDir: box.runtime.stateDirFor(key) } : {}), ...(worktree ? { worktree } : {}) }),
+          mounts: turnMounts({ cwd, checkout: box.checkout, ...(key ? { stateDir: box.runtime.stateDirFor(key) } : {}), ...(featuresDir ? { featuresDir } : {}), ...(worktree ? { worktree } : {}) }),
           env,
           inheritEnv,
           command: ["claude", ...claudeCmd.slice(1)],

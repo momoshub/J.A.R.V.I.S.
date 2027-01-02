@@ -123,6 +123,8 @@ export type CommandDeps = {
   roles?: RoleBook;
   /** Fixed scratch directory of the sandboxed tier; a side question (`btw`) runs there. */
   sandboxCwd?: string;
+  /** Absolute path of the generated feature list, for a one-shot `ask`. `btw` has no tools, so it is not told to look. */
+  featuresPage?: string;
   /** The role store, for `role` and for renames; absent where nothing can edit roles (a test). */
   roleRepo?: RoleRepo;
   /** Every grantable permission (the registry plus the MCP servers the host knows); absent means the built-in ones. */

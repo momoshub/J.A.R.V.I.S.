@@ -35,6 +35,7 @@
 #
 # Endpoint: JARVIS_SLACK_API_URL (the bot sets it), else the loopback dashboard
 # on DASHBOARD_PORT (default 2001).
+# @feature Slack API caller | makes one Slack Web API call as the bot, from an allow-list of methods, without showing the token | more: docs/agents/turn-environment.md | off: writes only in the turn's own channel unless it is the owner's turn; other methods need `slack-methods` | find: post, edit, message, channel, users, pin, token
 set -uo pipefail
 
 if [ "$#" -lt 1 ] || [[ "$1" == -* ]]; then

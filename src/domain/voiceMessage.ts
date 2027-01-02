@@ -1,3 +1,4 @@
+// @feature voice messages | transcribes a Slack audio clip on the host and answers it like typed text | more: docs/agents/thread-following.md | off: needs whisper, its model and ffmpeg installed on the host; without them the turn says it could not transcribe the clip | find: audio, speech, whisper, transcript, recording, listen
 /**
  * Voice messages: a Slack audio clip with no text.
  *

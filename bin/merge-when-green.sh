@@ -49,6 +49,7 @@
 # call; give that call a timeout to match. Exit codes: 0 merged, 1 red CI, a refused
 # gate or a failed approval, 2 usage, 3 "not finished yet" (run it again), 4 the PR
 # conflicts with its base (resolve first, rerunning alone never helps).
+# @feature merge when green | merges a PR only once CI passed on the exact commit, and stops at once on a conflict or a failed check | more: docs/agents/self-fix-and-review-flow.md | off: full-access turns only | find: auto merge, automerge, ci, checks, pull request, wait for green
 set -uo pipefail
 
 PR=${1:-}

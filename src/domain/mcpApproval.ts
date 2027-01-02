@@ -1,3 +1,4 @@
+// @feature new tool approval | a tool an MCP server starts offering stays hidden until the owner approves it | more: docs/agents/mcp.md | off: `mcp-tools` lists and approves them | find: missing tool, connector, not available, permission, hidden
 /**
  * Discovery is not exposure: a tool an MCP server starts listing after the
  * owner last looked stays hidden and uncallable until the owner approves it.

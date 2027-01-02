@@ -30,6 +30,7 @@
 // did not win, with no win on the sum either, it refuses a further run (exit 3): rethink the text or ask the owner.
 //
 // Exit: 0 report written (or dry run), 1 the run could not finish, 2 usage, 3 the round cap is reached.
+// @feature prompt change probe | compares a prompt, guide or skill change with the old text on replay cases, with a judge model, and writes a report | more: docs/probe-cases/README.md | find: eval, a/b test, regression, benchmark, judge
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";

@@ -29,6 +29,7 @@
 #   history.log       one line per event; rollback.json the last automatic rollback
 #
 # `rollback` needs nothing but bash, ln and launchctl: no bot, no bun, no network.
+# @feature release store and rollback | keeps one folder per released commit, health-checks a new one and goes back to the last good one; status says what runs | more: docs/releases.md | off: does nothing until the release supervisor is installed on the host | find: version, deploy, roll back, last known good, revert, supervisor
 set -uo pipefail
 
 ROOT=${JARVIS_RELEASES_DIR:-$HOME/.jarvis/releases}

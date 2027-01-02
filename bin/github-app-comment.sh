@@ -16,6 +16,7 @@
 # worker's ticket file; its shell has no DASHBOARD_PORT); else 2001. A failed
 # call names the endpoint it tried (GITHUB_APP_PRINT_ENDPOINT=1 prints it and exits,
 # sending nothing).
+# @feature GitHub answer | posts a turn's answer on the issue or PR its thread was opened from, as the GitHub App | more: docs/agents/github-app-and-worker-tickets.md | off: only that one issue or PR, and only with the GitHub App set up | find: comment, reply on github, issue, mention
 set -uo pipefail
 
 if [ "$#" -ne 3 ]; then

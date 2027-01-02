@@ -680,3 +680,16 @@ describe("starting the Orca app (bug #108)", () => {
     ]) expect(denied(cmd)).toBe(false);
   });
 });
+
+describe("the feature list", () => {
+  const page = "/opt/bot/docs/reference/features.md";
+  test("every allow-listed role may read exactly that file, and nothing else of docs/", () => {
+    for (const role of ["pal", "admin", "executer", "stranger"]) {
+      const policy = toolPolicyFor(role as never, { ...opts, featuresPage: page });
+      if (policy.skipPermissions) continue;
+      expect((policy.allowedTools ?? []).filter((t) => t.includes("/docs"))).toEqual([`Read(/${page})`]);
+      expect((toolPolicyFor(role as never, opts).allowedTools ?? []).some((t) => t.includes("/docs"))).toBe(false);
+    }
+    expect(toolPolicyFor("pal", { ...opts, featuresPage: page }).skipPermissions).toBe(false);
+  });
+});

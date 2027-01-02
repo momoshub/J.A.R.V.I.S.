@@ -21,6 +21,7 @@
 # It also closes a worse door. An old ticket in that context belonged to
 # whoever was speaking at the time, so reusing one would have run a command as
 # somebody else - the exact escalation the ticket exists to prevent.
+# @feature command runner for a turn | lets a turn run one of the bot's own commands as the person it is talking to; --show posts the output in the thread | more: docs/reference/commands.md | find: run command, execute, slash command, on behalf
 set -uo pipefail
 
 if [ "$#" -lt 2 ]; then

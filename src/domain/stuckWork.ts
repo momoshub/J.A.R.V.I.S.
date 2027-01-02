@@ -1,3 +1,4 @@
+// @feature stuck work sweep | every 15 minutes finds worker tasks nobody is working on and quiet PRs of the bot, and DMs the owner | more: docs/agents/coordinator-journeys.md | find: forgotten, abandoned, stale pr, dead worker, reminder, mindful
 /**
  * Stuck work: Orca tasks nobody is working any more, and PRs on the bot's own
  * repo that went quiet.

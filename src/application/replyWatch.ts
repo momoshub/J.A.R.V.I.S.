@@ -1,3 +1,4 @@
+// @feature instant reply watch | a thread waiting with `watch reply` continues the moment the answer is posted, muted thread or not | more: docs/agents/watches-loops-reminders.md | find: wait for answer, notify, response, someone replied
 /**
  * The Slack event half of `watch reply`.
  *

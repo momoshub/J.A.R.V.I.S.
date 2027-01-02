@@ -270,6 +270,16 @@ describe("dispatchCommand", () => {
     expect(await dispatchCommand(deps, actor(), "C1", "ask what is 2+2")).toBe("drafted answer");
   });
 
+  test("ask is told where the feature list is; btw has no tools, so it is not", async () => {
+    const systems: string[] = [];
+    const deps = build();
+    deps.featuresPage = "/repo/docs/reference/features.md";
+    deps.llm = { complete: async (p) => (systems.push(p.system), "ok") };
+    await dispatchCommand(deps, actor(), "C1", "ask can you hear audio");
+    await dispatchCommand(deps, actor(), "C1", "btw can you hear audio");
+    expect(systems.map((s) => s.includes("/repo/docs/reference/features.md"))).toEqual([true, false]);
+  });
+
   test("ask and btw count as the person's own message only when typed, never from a brain run", async () => {
     const own: (boolean | undefined)[] = [];
     const deps = build();

@@ -1,3 +1,4 @@
+// @feature live tool steps | while a turn works, one status message lists its steps with a stop button; it goes away at the end, or folds to the failed steps | more: docs/agents/streaming-output.md | off: SLACK_STREAM_UPDATES=false turns it off | find: progress, thinking, loading, spinner, what are you doing, task card, cancel
 /**
  * What the status message of a turn shows.
  *

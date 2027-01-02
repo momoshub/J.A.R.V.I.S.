@@ -1,3 +1,4 @@
+// @feature connection watchdog | a process whose Slack connection stays away past the grace period restarts itself | more: docs/agents/slack-intake.md | find: socket, reconnect, deaf, hang, outage, not answering
 /**
  * Is the bot actually listening?
  *

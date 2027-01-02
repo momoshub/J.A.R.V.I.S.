@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   AGENTS_MD_MAX_BYTES,
   AGENTS_MD_MAX_LINE_CHARS,
+  FEATURES_MD_MAX_BYTES,
   GUIDE_MAX_BYTES,
   TOP_DOC_MAX_BYTES,
   checkDocsSize,
@@ -74,6 +75,15 @@ describe("checkDocsSize", () => {
     }
   });
 
+  test("the feature list over its cap fails and says to split it by area, not to raise the cap; at the cap passes", () => {
+    expect(checkDocsSize({ ...ok, featuresBytes: FEATURES_MD_MAX_BYTES })).toEqual([]);
+    const [msg, ...rest] = checkDocsSize({ ...ok, featuresBytes: FEATURES_MD_MAX_BYTES + 1 });
+    expect(rest).toEqual([]);
+    expect(msg).toContain("docs/reference/features.md is");
+    expect(msg).toContain("split the page by area");
+    expect(msg).toContain("do not raise the cap");
+  });
+
   test("every broken cap is reported, not only the first", () => {
     expect(checkDocsSize({ agentsMd: "z".repeat(AGENTS_MD_MAX_BYTES + 1), guides: [{ name: "g.md", bytes: GUIDE_MAX_BYTES + 1 }], claudeMdLinkTarget: undefined }).length).toBe(4);
   });
@@ -99,6 +109,14 @@ describe("readDocsSizeInput on a checkout", () => {
     symlinkSync("AGENTS.md", join(d, "CLAUDE.md"));
     writeFileSync(join(d, "README.md"), "1234567");
     expect(readDocsSizeInput(d)).toEqual({ agentsMd: "index\n", guides: [{ name: "a.md", bytes: 5 }], claudeMdLinkTarget: "AGENTS.md", topDocs: [{ name: "README.md", bytes: 7 }] });
+  });
+
+  test("the feature list is measured when it is there", () => {
+    const d = tmp();
+    mkdirSync(join(d, "docs", "reference"), { recursive: true });
+    writeFileSync(join(d, "AGENTS.md"), "index\n");
+    writeFileSync(join(d, "docs", "reference", "features.md"), "123456");
+    expect(readDocsSizeInput(d).featuresBytes).toBe(6);
   });
 
   test("a copied CLAUDE.md reads as not a link and a missing guides folder reads as none", () => {

@@ -38,6 +38,7 @@ const SENTINELS = {
   learnUrl: "http://fp/learn",
   kitUrl: "http://fp/kit",
   slackReadScript: "/fp/slack",
+  featuresPage: "/fp/features.md",
   repoPath: "/fp/repo",
   restartScript: "/fp/restart",
   selfPrAccounts: { author: "fp-author", reviewer: "fp-reviewer" },

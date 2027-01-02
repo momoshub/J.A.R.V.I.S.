@@ -1,3 +1,4 @@
+// @feature learning harvest | reviews recent public conversations and proposes facts or skills worth keeping, for the owner to approve | more: docs/agents/memory-adapter.md | off: off by default (`harvest on`) | find: learn, memory, remember, knowledge, suggest, self improve
 /**
  * The learning harvest: the bot reviews its own recent conversations and
  * PROPOSES what is worth keeping. It never saves anything.

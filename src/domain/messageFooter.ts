@@ -1,3 +1,4 @@
+// @feature message footer | the grey line under each message in the turn's own thread: who wrote it, what triggered it, model, tokens in and out, cache, list-price cost and time | more: docs/agents/streaming-output.md | off: a message sent to any other thread or channel has none | find: cost, price, money, usage, signature, duration, seconds, context line
 /**
  * The grey line under a message this process writes into its own thread: who
  * wrote it, what started the turn, and what the turn cost.

@@ -1,3 +1,4 @@
+// @feature worker questions | a question an Orca worker asks goes to the Slack thread that started it, and the answer goes back | more: docs/agents/orca-workers.md | find: ask, blocked worker, coordinator, mailbox, agent question
 /**
  * Orca questions - the pure half of "a worker asked its coordinator, so put
  * the question to the Slack thread that started it".

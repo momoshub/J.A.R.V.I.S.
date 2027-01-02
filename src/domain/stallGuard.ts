@@ -1,3 +1,4 @@
+// @feature stall guard | when a finished watch hands work back and the turn ends with steps still open and nothing waiting, sends the thread on again | more: docs/agents/watches-loops-reminders.md | find: stuck, unfinished, next step, handoff, continue, stopped
 /**
  * The stall guard: a hand-back turn that ended with the work still open and nothing set to pick it back up (bug #110).
  *

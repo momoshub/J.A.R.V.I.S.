@@ -1,3 +1,4 @@
+// @feature offline alarm | a notice armed on Slack's side posts by itself when the host loses its connection, and is edited when it is back | more: docs/agents/slack-intake.md | off: off until OFFLINE_ALARM_CHANNEL is set | find: outage, down, network, internet, dead, heartbeat, online
 /**
  * Telling people the bot is offline when it cannot tell them anything.
  *

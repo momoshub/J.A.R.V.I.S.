@@ -7,6 +7,7 @@
 # does not hold. The bot fetches it for us (ticketed, Slack file urls only,
 # redirects re-checked) and this script writes what comes back. Prints the path
 # it wrote.
+# @feature Slack file download | downloads a file or screenshot shared on Slack so the turn can open it | more: bin/slack-file.sh | find: attachment, image, picture, pdf, video, fetch, url_private
 set -uo pipefail
 
 if [ "$#" -lt 1 ]; then

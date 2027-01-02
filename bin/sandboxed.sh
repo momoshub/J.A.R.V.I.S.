@@ -32,6 +32,7 @@
 # write `<checkout>/.claude/worktrees` and git's object store there, nothing else; set by the owner, never read from inside the sandbox).
 # What a caller may write besides its scratch: its own linked worktree (found from the cwd), `<checkout>/.claude/worktrees`, and a
 # private cache folder per launch (BUN_INSTALL_CACHE_DIR, npm_config_cache, PLAYWRIGHT_BROWSERS_PATH, COREPACK_HOME, XDG_CACHE_HOME, PIP_CACHE_DIR).
+# @feature seatbelt sandbox | runs a command, or every turn and worker, where it cannot read the host's logins, keys and databases | more: docs/agents/sandbox-seatbelt.md | off: off unless SEATBELT=on or TURN_SANDBOX=seatbelt; macOS only | find: security, isolation, sandbox-exec, keychain, secrets
 set -uo pipefail
 
 PRINT=0

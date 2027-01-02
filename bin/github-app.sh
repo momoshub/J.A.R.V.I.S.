@@ -72,6 +72,7 @@
 # file from before that is ignored); else DASHBOARD_PORT's default, 2001. A
 # failed call names the endpoint it tried (GITHUB_APP_PRINT_ENDPOINT=1 prints it and exits,
 # sending nothing).
+# @feature GitHub App actions | opens, edits, comments on, reviews, labels, closes and merges a PR, and commits, as the GitHub App instead of a person | more: docs/agents/github-app-and-worker-tickets.md | off: needs the GitHub App set up (GITHUB_APP_ID) and a ticket that allows the action | find: pull request, pr, commit, push, bot identity, label, reviewer
 set -uo pipefail
 
 if [ "$#" -lt 2 ]; then

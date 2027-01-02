@@ -1,3 +1,4 @@
+// @feature worker estimate check | a worker watched with --est is looked at when its estimate runs over, and a dead or stalled one gets a successor | more: docs/agents/worker-and-pr-watches.md | off: only with `watch worker <id> --est` | find: eta, overdue, timeout, slow worker, respawn, progress
 /**
  * The estimation watch: a worker is dispatched with an estimate, and a check is armed at estimate + 20%. When it fires the
  * worker is looked at for real - alive, a new commit, new output since the last look - so a task never goes silent until a

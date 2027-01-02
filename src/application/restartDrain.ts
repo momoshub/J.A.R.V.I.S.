@@ -1,3 +1,4 @@
+// @feature restart without losing messages | before a restart it lets running turns finish, queues new messages and tells people it will be back | more: docs/agents/self-update-restart.md | off: the one channel notice needs DRAIN_NOTICE_CHANNEL | find: drain, reboot, update, interrupted, waiting, downtime
 import type { AppConfig } from "../config/env.ts";
 import { RESTART_DELAY_MS, RESTART_MAX_WAIT_MS, restartWhenIdle } from "../domain/selfUpdate.ts";
 import { isDbFileSwapped } from "../domain/dbHealth.ts";

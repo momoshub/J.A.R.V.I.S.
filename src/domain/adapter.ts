@@ -1,3 +1,4 @@
+// @feature long-term memory | keeps what it was taught as a checked, versioned folder of rules, notes and skills, global or per channel | more: docs/agents/memory-adapter.md | off: a new learning waits for the owner's approval | find: remember, learn, knowledge, notes, skills, teach, facts
 /**
  * Memory as a checked, versioned directory instead of a list of rows.
  *

@@ -1,3 +1,4 @@
+// @feature dead background work notice | tells the thread at once when background work its turn started has died | more: docs/agents/turn-lifecycle.md | find: background agent, run_in_background, killed, silent, lost job
 /**
  * Tells a thread the moment background work its turn started has died.
  *

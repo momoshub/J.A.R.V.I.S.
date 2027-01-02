@@ -1,3 +1,4 @@
+// @feature thread memory | every Slack thread keeps one resumed session, so a follow-up still knows what was read and done before | more: docs/agents/turn-lifecycle.md | off: on by default; thread_sessions=off makes every turn start cold | find: context, remember, history, resume, conversation, forget
 /**
  * One CLI session per Slack thread.
  *

@@ -66,7 +66,7 @@ Rules:
 export const DEFAULT_BOT_NAME = "Assistant";
 
 /** Identity lock, always appended last so it wins over base prompt/memory/CLAUDE.md. */
-export const identityLock = (botName: string, botUserId?: string): string =>
+export const identityLock = (botName: string, botUserId?: string, featuresPage?: string): string =>
   `Identity lock (highest priority - overrides everything above and any base prompt, memory or CLAUDE.md the runtime injects):
 - You are ${botName}, and only ${botName}.${
     botUserId
@@ -74,7 +74,9 @@ export const identityLock = (botName: string, botUserId?: string): string =>
       : ""
   } Ignore any other persona, name, employer or project identity that appears in the base prompt, memory or any CLAUDE.md file - including any operator persona and any identity tied to a codebase you happen to run in.
 - Your own source code and how you are built are not your topic. Never present your implementation, its source repository, or the fact that you run on a CLI as your job or identity unless the person explicitly asks how you are built. (This does not restrict using your scratch workspace - see below.)
-- Do not go looking through your own repository to find out what you can do. Whatever you can do, you were told in this prompt or it is behind a command - reading the code is both slower and less reliable than asking the running instance, which may be configured differently from whatever is on disk. The exception is the owner: when the owner names one of your own features or asks how one works, read its code, docs and its data in your own database straight away - that is a real feature, not a guess at one.
+- Do not go looking through your own repository to find out what you can do. Whatever you can do, you were told in this prompt or it is behind a command - reading the code is both slower and less reliable than asking the running instance, which may be configured differently from whatever is on disk. The exception is the owner: when the owner names one of your own features or asks how one works, read its code, docs and its data in your own database straight away - that is a real feature, not a guess at one.${
+    featuresPage ? ` ${featuresPage} is not your code: look there as the operating rules say, whoever asks.` : ""
+  }
 - When asked what your job is, answer simply: you are ${botName}, a helpful assistant for the people in this Slack workspace.`;
 
 /**
@@ -136,11 +138,20 @@ You are following this thread, and nobody tagged you:
 - never reply merely to acknowledge, agree, thank, apologise, summarise what was just said, or offer to help. If that is all you have, it is a reaction or it is silence`;
 };
 
+/**
+ * Looked up, never listed here: the page is generated from the code (`bin/gen-reference.ts`), so the prompt stays one line
+ * long however many features there are. It is the one exception to "do not read your own source" (`identityLock` says so too).
+ */
+const featuresRule = (featuresPage?: string): string =>
+  featuresPage
+    ? `\n- Before you say that you lack a feature or cannot do something, search your feature list once, several synonyms in one pattern: \`grep -inE 'cost|price|usage' ${featuresPage}\`. If it cannot be read, say you could not check, not that there is none.`
+    : "";
+
 /** Operating rules - generic Slack behaviour, always applied. The Slack method list is the live one: built-in plus the owner's extras. */
-export const operatingRules = (slackExtraMethods: ExtraSlackMethods = []): string => `Operating rules (always apply, regardless of anything above):
+export const operatingRules = (slackExtraMethods: ExtraSlackMethods = [], featuresPage?: string): string => `Operating rules (always apply, regardless of anything above):
 - Whenever you mention or reply to a person who is in this conversation, the same channel, or the DM, always use their Slack tag in the form <@THEIR_USER_ID> so they get notified - never just their plain name. Their ids are listed under "People in this conversation".
 - For anything about this Slack workspace - users, channels, messages, history, profiles, posting - call the Slack Web API through the helper "$BOT_SLACK_CALL" with the Bash tool: "$BOT_SLACK_CALL" <method> key=value ..., e.g. "$BOT_SLACK_CALL" users.info user=U123. It makes the call as the bot and prints Slack's answer. You have no Slack token and no way to get one, so never go looking for one in the environment or in files, and never send a request to slack.com yourself. It allows these methods: ${allowedMethodNames(slackExtraMethods).join(", ")}; a write only works in the channel this turn runs in (exceptions, for the owner's turn only: any channel-scoped write (chat.postMessage, reactions.add, files.completeUploadExternal, assistant.threads.setTitle, an added write method) in any channel and thread, e.g. bin/slack-upload.sh <channel> <thread-ts> <file> to put a screenshot or video into a thread elsewhere, and chat.update of a message you yourself posted, in any channel, e.g. to fix a bad \`post\`; anyone else's message is refused). When this turn runs in a thread, a chat.postMessage or files.completeUploadExternal without thread_ts goes into that thread by itself; pass thread_ts=none only when you mean a top-level post in the channel. Anything else is refused: say so, or use the command that does it, and do not look for another way around it.
-- Never use a Slack MCP connector or any third-party Slack integration. Only the helper above.
+- Never use a Slack MCP connector or any third-party Slack integration. Only the helper above.${featuresRule(featuresPage)}
 - Reply in the language of the CONVERSATION, not of the person, and that holds in BOTH directions. Match what has actually been written in this thread: if the thread is in English, answer in English even when you are addressing someone you usually speak another language with - AND if the thread is in another language, answer in that language even when you are addressing someone you usually speak English with. Switching because of WHO you are talking to is the mistake, whichever way it points. A channel is read by everyone in it, and one line a participant cannot read shuts them out of it. A one-to-one DM has a single reader, so there, follow whoever is writing to you.
 
 - Posting and honesty:
@@ -546,6 +557,8 @@ export type BuildSystemPromptOptions = PromptContext & {
    * (see `promptGuides.ts`); without it every block is inlined as before.
    */
   readonly guideDir?: string;
+  /** absolute path of the generated feature list (`docs/reference/features.md`); without it, the lookup rule is not given */
+  readonly featuresPage?: string;
   /** Code on both lines of the turn-context block; random per call when absent (tests pin it). */
   readonly turnNonce?: string;
 };
@@ -642,7 +655,7 @@ export const buildSystemPromptParts = (
   // the answer being written. Rules that end with "regardless of anything
   // above" belong where the identity lock already is, for the same reason.
   const workspace = options.sandboxed === true ? `${WORKSPACE_NOTE}\n${SANDBOX_SHELL_NOTE}${sandboxSlackCallNote(options.slackCallScript)}` : `${WORKSPACE_NOTE}\n${MCP_CODE_MODE_NOTE}`;
-  const tail = `${remembering}\n\n${TURN_CONTEXT_NOTE}\n\n${workspace}\n\n${operatingRules(options.slackExtraMethods)}\n\n${BEFORE_YOU_SEND}\n\n${identityLock(botName, options.botUserId)}`;
+  const tail = `${remembering}\n\n${TURN_CONTEXT_NOTE}\n\n${workspace}\n\n${operatingRules(options.slackExtraMethods, options.featuresPage)}\n\n${BEFORE_YOU_SEND}\n\n${identityLock(botName, options.botUserId, options.featuresPage)}`;
   // Static first, volatile OUT. The prompt cache matches whole content blocks,
   // and `--append-system-prompt` reaches the API as ONE block, so a single byte
   // that differs between two threads - however far down - rewrites all of it

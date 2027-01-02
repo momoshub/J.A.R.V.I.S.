@@ -1,6 +1,6 @@
 # Architecture
 
-A short map. The rules that must never break are in [`INVARIANTS.md`](INVARIANTS.md); how each mechanism works is in its guide under [`docs/agents/`](docs/agents/README.md); the module list is [`docs/agents/architecture.md`](docs/agents/architecture.md); commands, env keys and the database schema are generated from the code into [`docs/reference/`](docs/reference/) (`bun run gen:reference`, checked by CI). This file changes only when the shape below changes.
+A short map. The rules that must never break are in [`INVARIANTS.md`](INVARIANTS.md); how each mechanism works is in its guide under [`docs/agents/`](docs/agents/README.md); the module list is [`docs/agents/architecture.md`](docs/agents/architecture.md); commands, env keys, the feature list and the database schema are generated from the code into [`docs/reference/`](docs/reference/) (`bun run gen:reference`, checked by CI). This file changes only when the shape below changes.
 
 The bot runs as two processes on one host, a Slack gateway and the bot itself, joined by a SQLite inbox. Inside the bot the code is layered: dependencies point inward, and every layer is functional (factories and pure functions, no classes).
 

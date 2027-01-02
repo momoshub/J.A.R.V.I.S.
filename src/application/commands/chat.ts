@@ -186,7 +186,7 @@ export const CHAT_COMMANDS: readonly CommandDef[] = [
       if (!question) return `Ask me something: \`${prefix} ask <question>\``;
       if (!deps.llm) return "My brain is not wired up right now.";
       const ctx = deps.promptContext?.(channelId) ?? { learnings: [] };
-      const system = buildSystemPrompt({ botName: ctx.botName, base: ctx.base, learnings: ctx.learnings, slackExtraMethods: ctx.slackExtraMethods });
+      const system = buildSystemPrompt({ botName: ctx.botName, base: ctx.base, learnings: ctx.learnings, slackExtraMethods: ctx.slackExtraMethods, featuresPage: deps.featuresPage });
       const reply = await deps.llm.complete({
         system,
         messages: [{ role: "user", content: question }],

@@ -1,3 +1,4 @@
+// @feature rich replies | a reply can carry Slack blocks: tables, cards, alerts, plans, charts and buttons | more: docs/agents/streaming-output.md | find: block kit, table, layout, card, carousel, format, ui
 /**
  * Block Kit in a reply.
  *

@@ -16,6 +16,7 @@
 # The origin is http(s)://host[:port] and nothing else (no path, query, fragment or userinfo). It is the origin the
 # browser tab already uses: the dashboard binds loopback only, so another host reaches it through a proxy in front
 # of it (e.g. `tailscale serve`), whose origin must also be in DASHBOARD_ALLOWED_ORIGINS for edits (POST).
+# @feature dashboard opener | opens the admin dashboard in the browser already signed in; --print gives the link instead, --host for another machine | more: docs/agents/dashboard.md | off: needs the owner's own shell, a sandboxed process cannot | find: admin, web ui, login, console, settings page, url
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dashboard-auth.sh

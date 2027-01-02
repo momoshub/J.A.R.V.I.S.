@@ -92,7 +92,7 @@ describe("selfUpdateRules is the whole procedure, from the codebase", () => {
     expect(rules).toContain("`.env.example`");
     // the same-PR list is narrowed: invariants and the generated reference, not a README/ARCHITECTURE restatement
     expect(rules).toContain("`INVARIANTS.md` when an invariant or the code that enforces it changes");
-    expect(rules).toContain("`bun run gen:reference` when a command, an env key or the DB schema changes");
+    expect(rules).toContain("`bun run gen:reference` when a command, an env key, the DB schema or a `@feature` tag changes");
     expect(rules).toContain("change them only when the shape changes");
     // the narrowed list never excuses a false line (review of #263): the same sentence is in AGENTS.md and INVARIANTS.md
     expect(rules).toContain('Any line the change makes false is fixed in the same PR, wherever it is: a policy doc (`AGENTS.md`/`CLAUDE.md`, `SECURITY.md`, `INVARIANTS.md`), `README.md` and `ARCHITECTURE.md` included.');
