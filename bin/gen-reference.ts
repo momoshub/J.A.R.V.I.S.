@@ -231,7 +231,7 @@ const TAG_SHAPE = "<name> | <what it does> | more: <repo path, or command <name>
  * block comment or after code is never one. Throws on a tag that does not have the shape.
  */
 export const parseFeatureTags = (source: string, text: string): Feature[] =>
-  text.split("\n").flatMap((line, i) => {
+  text.split(/\r?\n/).flatMap((line, i) => {
     const m = /^\s*(?:\/\/|#)\s*@feature\b(.*)$/.exec(line);
     if (!m) return [];
     const bad = (why: string): never => {

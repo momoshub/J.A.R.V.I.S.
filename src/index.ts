@@ -331,7 +331,7 @@ const main = async () => {
   const runScript = join(import.meta.dir, "..", "bin", "jarvis-run.sh");
   const fileScript = join(import.meta.dir, "..", "bin", "slack-file.sh");
   const grafanaGetScript = join(import.meta.dir, "..", "bin", "grafana-get.sh");
-  // @feature Slack reader | reads a channel's history, a thread, a channel's details or a user with the bot's own access; it only reads | more: bin/slack-read.sh | off: only channels the bot is in | find: messages, search, history, thread, private channel, dm, find channel
+  // @feature Slack reader | reads a channel's history, a thread, a channel's details or a user with the bot's own access; it joins a public channel it is not in, which people there can see | more: bin/slack-read.sh | off: a private channel needs an invite | find: messages, search, history, thread, private channel, public channel, join, not a member, dm, find channel
   const slackReadScript = join(import.meta.dir, "..", "bin", "slack-read.sh");
   // What the bot looks in before it says it cannot do something (written by bin/gen-reference.ts).
   const featuresPage = join(import.meta.dir, "..", "docs", "reference", "features.md");

@@ -6,7 +6,7 @@
 # Exists so sandboxed roles can react without being handed a general `curl`.
 # It goes through slack-api.sh, so it can only ever reach reactions.add, in the
 # channel this turn runs in, and the turn never holds the bot's token.
-# @feature Slack reactions | adds emoji reactions to one message in the turn's channel | more: bin/slack-react.sh | find: emoji, react, thumbs up, acknowledge, like
+# @feature Slack reactions | adds emoji reactions to one message | more: bin/slack-react.sh | off: another channel only in the owner's turn | find: emoji, react, thumbs up, acknowledge, like
 set -uo pipefail
 
 if [ "$#" -lt 3 ]; then

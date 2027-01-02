@@ -135,6 +135,7 @@ describe("the feature list", () => {
   test("a tag is a comment line of its own, in a script or a module; the same words elsewhere are not one", () => {
     expect(parseFeatureTags("bin/a.sh", `#!/bin/sh\n# ${tag}\n`)).toEqual([thing]);
     expect(parseFeatureTags("bin/a.sh", `  // ${tag}`)).toEqual([thing]);
+    expect(parseFeatureTags("bin/a.sh", `#!/bin/sh\r\n# ${tag}\r\n`)).toEqual([thing]);
     expect(parseFeatureTags("x.ts", "// @feature n | w | more: m | find: f")).toEqual([{ name: "n", what: "w", more: "m", find: "f", source: "x.ts" }]);
     expect(parseFeatureTags("x.ts", `const a = "${tag}";\ncall(); // ${tag}\n * ${tag}\n// @features are fine`)).toEqual([]);
   });
@@ -184,6 +185,12 @@ describe("the feature list", () => {
     writeFileSync(join(d, "bin/new.sh"), "echo hi\n");
     expect(() => readFeatures(d, new Set(), {})).toThrow("bin/new.sh has no feature tag");
     rmSync(d, { recursive: true, force: true });
+  });
+
+  test("the Slack reader line does not deny a public channel the bot is not in: slack-read.sh joins it", () => {
+    const line = readFileSync(new URL("../../docs/reference/features.md", import.meta.url), "utf8").split("\n").find((l) => l.startsWith("- **Slack reader**"));
+    expect(line).toContain("joins a public channel it is not in");
+    expect(line).toContain("a private channel needs an invite");
   });
 
   test("the words people use find the line: the cost under a message is the message footer", () => {
