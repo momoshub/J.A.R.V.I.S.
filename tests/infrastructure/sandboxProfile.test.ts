@@ -23,6 +23,8 @@ let base = "";
 let home = "";
 let repo = "";
 let work = "";
+/** `bin/sandboxed.sh` leaves folders in its TMPDIR, and in the real /tmp without one. */
+let tmp = "";
 
 /** The fake checkout's .env: a secret, and databases and a worker home somewhere other than the defaults. */
 const envText = (): string => `SLACK_BOT_TOKEN=SECRET\nDATABASE_PATH=~/.jarvis/data/bot.db\nTOKEN_DATABASE_PATH=${join(base, "elsewhere", "tok.db")}\nTOKEN_KEY_PATH=${join(base, "elsewhere", "tok.key")}\nWORKER_HOME_DIR=~/.jarvis/wh\nDASHBOARD_SECRET_PATH=${join(base, "elsewhere", "dash-secret")}\n`;
@@ -38,7 +40,8 @@ beforeAll(() => {
   home = join(base, "home");
   repo = join(base, "repo");
   work = join(base, "work");
-  for (const d of [home, repo, work]) mkdirSync(d, { recursive: true });
+  tmp = join(base, "tmp");
+  for (const d of [home, repo, work, tmp]) mkdirSync(d, { recursive: true });
   write(join(home, ".config/gh/hosts.yml"), "oauth_token: SECRET\n");
   write(join(home, ".config/jarvis/app-key.pem"), "KEY\n");
   write(join(home, ".config/jarvis/sandbox-secret"), "SECRET\n");
@@ -140,7 +143,7 @@ afterAll(() => {
 type R = { code: number; out: string };
 
 const bare = (script: string, env: Record<string, string> = {}): R => {
-  const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd: work, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, ...env } });
+  const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd: work, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp, ...env } });
   return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
 };
 
@@ -148,7 +151,7 @@ const boxed = (script: string, env: Record<string, string> = {}): R => {
   const p = Bun.spawnSync({
     cmd: [WRAPPER, "--", "/bin/bash", "-c", script],
     cwd: work,
-    env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", ...env },
+    env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", ...env },
   });
   return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
 };
@@ -158,7 +161,7 @@ const boxedClaude = (cwd: string, env: Record<string, string>, asWorker = false)
   // A turn (the bot) mints no proxy session; an Orca worker does, so a worker run needs bun and a signing secret.
   const who: Record<string, string> = asWorker ? { SEATBELT_SECRET_PATH: join(base, "worker-secret") } : { SEATBELT_NO_SESSION: "1" };
   if (asWorker) writeFileSync(join(base, "worker-secret"), "s3cret-for-tests\n");
-  const p = Bun.spawnSync({ cmd: [CLAUDE_WRAPPER], cwd, env: { PATH: `/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${dirname(process.execPath)}`, HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, ...who, ...env } });
+  const p = Bun.spawnSync({ cmd: [CLAUDE_WRAPPER], cwd, env: { PATH: `/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:${dirname(process.execPath)}`, HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, ...who, ...env } });
   return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
 };
 
@@ -264,7 +267,7 @@ describe("sandbox profile (macOS)", () => {
     t("a worker's own worktree under the checkout, and its private cache folder, stay writable", () => {
       const w1 = join(repo, ".claude/worktrees/w1");
       const inW1 = (script: string): R => {
-        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: w1, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: w1, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
         return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
       };
       expect(inW1(`echo more >> '${repo}/.claude/worktrees/w1/src/mine.ts' && cat '${repo}/.claude/worktrees/w1/src/mine.ts'`)).toEqual({ code: 0, out: "mine\nmore\n" });
@@ -278,7 +281,7 @@ describe("sandbox profile (macOS)", () => {
       const run = (inside: boolean): R => {
         const script = `mv '${outer}' '${outer}2' && cat '${outer}2/repo/.env'`;
         if (!inside) return bare(script);
-        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: work, env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: r2, SEATBELT_NO_SESSION: "1" } });
+        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: work, env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: r2, SEATBELT_NO_SESSION: "1" } });
         return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
       };
       expect(run(false).code).toBe(0);
@@ -295,7 +298,7 @@ describe("sandbox profile (macOS)", () => {
       closed(`cat '${repo}/.env.local' >/dev/null`);
     });
     t("round 2: git still works for a worker (objects and refs under .git, its own worktree)", () => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", `echo x > '${repo}/.git/objects/new' && echo y > '${repo}/.claude/worktrees/w1/f' && echo ok`], cwd: join(repo, ".claude/worktrees/w1"), env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", `echo x > '${repo}/.git/objects/new' && echo y > '${repo}/.claude/worktrees/w1/f' && echo ok`], cwd: join(repo, ".claude/worktrees/w1"), env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
       expect(`${p.stdout}${p.stderr}`).toBe("ok\n");
     });
     t("round 2: Orca's files are unreadable and unwritable wholesale (daemon token, shell wrappers, orchestration.db)", () => {
@@ -372,7 +375,7 @@ describe("sandbox profile (macOS)", () => {
       const runPty = (boxedRun: boolean): string => {
         const cmd = boxedRun ? `'${WRAPPER}' -- /usr/bin/python3 '${probe}'` : `/usr/bin/python3 '${probe}'`;
         const driver = `import os,pty,select,sys\npid,fd=pty.fork()\nif pid==0: os.execvp('/bin/bash',['/bin/bash','-c',sys.argv[1]])\nout=b''\nwhile True:\n r,_,_=select.select([fd],[],[],8)\n if not r: break\n try: d=os.read(fd,1000)\n except OSError: break\n if not d: break\n out+=d\nprint(out.decode())\n`;
-        const p = Bun.spawnSync({ cmd: ["/usr/bin/python3", "-c", driver, cmd], cwd: work, env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+        const p = Bun.spawnSync({ cmd: ["/usr/bin/python3", "-c", driver, cmd], cwd: work, env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
         return String(p.stdout);
       };
       expect(runPty(false)).toContain("INJECTED");
@@ -385,12 +388,12 @@ describe("sandbox profile (macOS)", () => {
   describe("review round 5, holes A-D", () => {
     /** boxed(), but started in another folder (the caller's cwd decides which worktree is its own). */
     const boxedIn = (cwd: string, script: string, env: Record<string, string> = {}): R => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", ...env } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", ...env } });
       return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
     };
     /** Open when run bare in that folder, refused inside the box started there. */
     const closedFrom = (cwd: string, script: string): void => {
-      const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home } });
+      const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp } });
       expect(p.exitCode).toBe(0);
       expect(boxedIn(cwd, script).code).not.toBe(0);
     };
@@ -555,7 +558,7 @@ describe("sandbox profile (macOS)", () => {
     });
     /** The rendered profile without its comments: every rule line. */
     const rules = (repoDir: string): string => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoDir } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoDir } });
       expect(p.exitCode).toBe(0);
       return String(p.stdout)
         .split("\n")
@@ -598,7 +601,7 @@ describe("sandbox profile (macOS)", () => {
         chmodSync(fake, 0o755);
         expect(boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_REPO: repoN }).code).toBe(78);
         expect(existsSync(join(real, "sandbox-claude"))).toBe(false);
-        const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoN } });
+        const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoN } });
         expect(p.exitCode).toBe(78);
       }
     });
@@ -716,7 +719,7 @@ describe("sandbox profile (macOS)", () => {
     t("B: a sibling worktree of the bot's checkout is not writable either: its .git file, its .git/worktrees metadata, its working tree", () => {
       const w2 = join(repo, ".claude/worktrees/w2");
       const inW1 = (script: string): R => {
-        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: join(repo, ".claude/worktrees/w1"), env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+        const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", script], cwd: join(repo, ".claude/worktrees/w1"), env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
         return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
       };
       for (const script of [`echo 'gitdir: /tmp/evil' > '${w2}/.git'`, `echo /tmp/evil > '${repo}/.git/worktrees/w2/commondir'`, `echo x >> '${w2}/.envrc'`]) {
@@ -909,7 +912,7 @@ describe("sandbox profile (macOS)", () => {
 
   describe("the wrapper itself", () => {
     t("an exported JARVIS_SANDBOXED=1 does not skip the sandbox: the OS is asked, not the variable", () => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", `cat '${repo}/.env' >/dev/null; echo "rc=$?"`], cwd: work, env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", JARVIS_SANDBOXED: "1" } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/bash", "-c", `cat '${repo}/.env' >/dev/null; echo "rc=$?"`], cwd: work, env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1", JARVIS_SANDBOXED: "1" } });
       expect(String(p.stdout)).not.toContain("rc=0");
     });
     t("is a no-op when already inside (a worker that calls it again gains nothing)", () => {
@@ -923,12 +926,12 @@ describe("sandbox profile (macOS)", () => {
         const src = ["/bin", "/usr/bin"].map((d) => join(d, c)).find(existsSync);
         if (src) Bun.spawnSync({ cmd: ["ln", "-sf", src, join(empty, c)] });
       }
-      const p = Bun.spawnSync({ cmd: ["/bin/bash", WRAPPER, "--", "/bin/echo", "ran"], env: { PATH: empty, HOME: home, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
+      const p = Bun.spawnSync({ cmd: ["/bin/bash", WRAPPER, "--", "/bin/echo", "ran"], env: { PATH: empty, HOME: home, TMPDIR: tmp, JARVIS_REPO: repo, SEATBELT_NO_SESSION: "1" } });
       expect(p.exitCode).toBe(78);
       expect(String(p.stdout)).not.toContain("ran");
     });
     t("refuses a path that would break out of the profile", () => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/echo", "ran"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_REPO: `${repo}"x`, SEATBELT_NO_SESSION: "1" } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--", "/bin/echo", "ran"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_REPO: `${repo}"x`, SEATBELT_NO_SESSION: "1" } });
       expect(p.exitCode).toBe(78);
       expect(String(p.stdout)).not.toContain("ran");
     });
@@ -957,7 +960,7 @@ describe("sandbox profile (macOS)", () => {
         // the .claude deny of the worker home holds too
         expect(boxed(`echo x > '${join(canonical, ".claude/settings.json")}'`, env).code).not.toBe(0);
         // and no rule of the rendered profile carries a `//`
-        const prof = String(Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_REPO: r } }).stdout);
+        const prof = String(Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_REPO: r } }).stdout);
         expect(prof.split("\n").filter((l) => /sandbox-claude|\/wh/.test(l) && /\/\/|\/\.\/|\/$/.test(l.replace(/#"\^|["]/g, "")))).toEqual([]);
       }
     });
@@ -1008,7 +1011,7 @@ describe("sandbox profile (macOS)", () => {
       }
     });
     t("--print-profile leaves no placeholder behind", () => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_REPO: repo } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_REPO: repo } });
       expect(p.exitCode).toBe(0);
       expect(String(p.stdout)).not.toMatch(/@[A-Z_]+@/);
       expect(String(p.stdout)).toContain(repo);

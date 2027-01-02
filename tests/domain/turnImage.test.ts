@@ -20,7 +20,7 @@ describe("the sandbox image rules", () => {
   test("the stored state survives a round trip; anything else is the empty state", () => {
     const failed = { tag: "jarvis-turn:1-2.1.353", tries: 1, why: "x", told: true, kept: false };
     expect(parseTurnImageState(JSON.stringify({ ...state, failed }))).toEqual({ ...state, failed });
-    expect(parseTurnImageState(JSON.stringify({ ...state, testingBy: "person" }))).toEqual({ ...state, testingBy: "person" });
+    for (const testingBy of ["bot", "built", "person"] as const) expect(parseTurnImageState(JSON.stringify({ ...state, testingBy }))).toEqual({ ...state, testingBy });
     for (const bad of [undefined, "", "{", "null", "[]", "7", JSON.stringify({ ...state, active: "evil; id" }), JSON.stringify({ ...state, active: "--privileged" }), JSON.stringify({ ...state, built: ["node:22"] }), JSON.stringify({ ...state, checkedAt: "1" }), JSON.stringify({ ...state, failed: { tag: "x" } }), JSON.stringify({ ...state, testing: undefined }), JSON.stringify({ ...state, testingBy: "x" })]) {
       expect(parseTurnImageState(bad)).toEqual(EMPTY_TURN_IMAGE);
     }

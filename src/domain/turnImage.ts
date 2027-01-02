@@ -50,8 +50,12 @@ export type TurnImageState = {
   readonly built: readonly string[];
   /** The tag being built or tested: its image may be there, but it has not passed a selftest. Empty: none. */
   readonly testing: string;
-  /** Who asked for the try in `testing`. Absent once its build was blocked: nothing was built, so an image there is a person's. */
-  readonly testingBy?: "bot" | "person";
+  /**
+   * Who asked for the try in `testing`; `built`: the bot did, and it knows the image, as it saw its build end well
+   * or found the image there at the start. Absent once the build was blocked: nothing was built, so an image there is a
+   * person's.
+   */
+  readonly testingBy?: "bot" | "built" | "person";
   readonly failed?: FailedImage;
   /** The owner has the DM that a build could not be tried; the next one waits until a build got through. */
   readonly blockedTold: boolean;
@@ -85,7 +89,7 @@ export const parseTurnImageState = (raw: string | undefined): TurnImageState => 
   const { active, previous, built, testing, testingBy, failed, blockedTold, checkedAt, catalogDue } = s;
   if (!isTagOrEmpty(active) || !isTagOrEmpty(previous) || !isTagOrEmpty(testing) || !Array.isArray(built) || !built.every(isTag)) return EMPTY_TURN_IMAGE;
   if (!isCount(checkedAt) || typeof catalogDue !== "boolean" || typeof blockedTold !== "boolean" || (failed !== undefined && !isFailed(failed))) return EMPTY_TURN_IMAGE;
-  if (testingBy !== undefined && testingBy !== "bot" && testingBy !== "person") return EMPTY_TURN_IMAGE;
+  if (testingBy !== undefined && testingBy !== "bot" && testingBy !== "built" && testingBy !== "person") return EMPTY_TURN_IMAGE;
   return { active, previous, built, testing, blockedTold, checkedAt, catalogDue, ...(testingBy ? { testingBy } : {}), ...(failed ? { failed } : {}) };
 };
 
@@ -112,7 +116,7 @@ const servingLine = (serving: string | undefined): string =>
 export const imageFailedMessage = (f: FailedImage, serving: string | undefined): string =>
   [
     `The sandbox image \`${f.tag}\` is not in use: ${f.why.replace(/[`\s]+/g, " ").trim()}`,
-    `${servingLine(serving)} I try ${MAX_IMAGE_TRIES} times in all and write about this version again only when a retry you ask for fails.`,
+    `${servingLine(serving)} I try ${MAX_IMAGE_TRIES} times in all. I write about this version again only when a retry you ask for fails, or an image that a restart keeps me from telling apart from yours.`,
     f.kept
       ? `To retry after that, remove the image with \`container image delete ${f.tag}\`. I build and test it again within the hour.`
       : `To retry sooner or after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
