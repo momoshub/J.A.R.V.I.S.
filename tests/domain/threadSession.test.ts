@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { cliExitError } from "../../src/domain/cliFailure.ts";
 import { carriesText, claudeAuthError, isEmptyResume, isClaudeAuthError, isMissingSession, isTimeout, threadSessionName, tierOf, unseenTurns } from "../../src/domain/threadSession.ts";
 import type { StoredMessage } from "../../src/domain/types.ts";
 
@@ -63,6 +64,12 @@ describe("isMissingSession", () => {
     expect(isMissingSession(new Error("boom"))).toBe(false);
     expect(isMissingSession(undefined)).toBe(false);
   });
+
+  test("a failed exit is judged on its stderr, never on the json error it quotes", () => {
+    const quoted = { is_error: true, errors: ["MCP server x: session not found"] };
+    expect(isMissingSession(cliExitError({ exitCode: 1, stderr: "", result: quoted }))).toBe(false);
+    expect(isMissingSession(cliExitError({ exitCode: 1, stderr: "No conversation found with session ID: abc", result: quoted }))).toBe(true);
+  });
 });
 
 describe("isTimeout", () => {
@@ -74,6 +81,11 @@ describe("isTimeout", () => {
     expect(isTimeout(new Error("claude CLI exited with code 1: rate limited"))).toBe(false);
     expect(isTimeout(new Error("No conversation found with session ID x"))).toBe(false);
     expect(isTimeout(undefined)).toBe(false);
+    expect(isTimeout(cliExitError({ exitCode: 1, stderr: "", result: { is_error: true, result: "claude CLI exited with code 143" } }))).toBe(false);
+  });
+
+  test("a timeout stays one whatever the run had printed", () => {
+    expect(isTimeout(cliExitError({ exitCode: 143, stderr: "warn", stdout: '{"type":"resu' }))).toBe(true);
   });
 });
 
@@ -99,6 +111,8 @@ describe("empty resume", () => {
   test("the CLI's deferred-marker refusal is recognised, other failures are not", () => {
     expect(isEmptyResume(new Error("claude CLI exited with code 1: Error: No deferred tool marker found in the resumed session."))).toBe(true);
     expect(isEmptyResume(new Error("claude CLI exited with code 1: rate limited"))).toBe(false);
+    const stderr = "Error: No deferred tool marker found in the resumed session.";
+    expect(isEmptyResume(cliExitError({ exitCode: 1, stderr, result: { is_error: true, result: "other" } }))).toBe(true);
   });
 
   test("a prompt carries text only when some message has non-blank content", () => {
