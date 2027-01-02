@@ -1,3 +1,4 @@
+// @feature rock reaction stops following | a :rock: reaction by the owner on one of the bot's messages, or one tagging it, makes it stop reading that thread untagged | more: docs/agents/thread-following.md | off: owner only, and nothing is posted | find: emoji, unfollow, mute, quiet, leave thread
 /**
  * The owner switching following off in a thread with a reaction.
  *

@@ -1,3 +1,4 @@
+// @feature forwarded messages | reads the content of a Slack message someone forwards, not only the line typed with it | more: docs/agents/thread-following.md | find: forward, share, quoted, attachment, alert
 /**
  * Forwarded Slack messages: the forward lives in the event's `attachments`.
  *

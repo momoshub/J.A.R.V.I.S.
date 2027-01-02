@@ -1,3 +1,4 @@
+// @feature GitHub App calls | someone mentions the app or adds its label on an issue or PR, and the bot answers there | more: docs/agents/github-app-and-worker-tickets.md | off: off until GITHUB_APP_ID is set | find: github mention, label, webhook, issue, pull request, comment
 /**
  * GitHub App - the pure half of "somebody called the bot from GitHub".
  *

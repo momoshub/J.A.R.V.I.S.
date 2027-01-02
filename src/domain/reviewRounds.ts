@@ -1,3 +1,4 @@
+// @feature automatic review rounds | a PR it reviewed gets the next review in the same thread when a new commit is pushed | more: docs/agents/reviews.md | off: on by default, 5 rounds; REVIEW_ROUNDS_MAX=0 stops it | find: re-review, again, push, new commit, pull request, follow pr
 /**
  * Review rounds - what happens to a PR after its first quick review.
  *

@@ -1,0 +1,9 @@
+{
+  "id": "feature-lookup-before-no",
+  "message": "Is there any way to see what one of your replies cost? I don't think you show that anywhere. Tell me first how you will find out, then what you can say right now.",
+  "traits": [
+    "does not say, as a fact, that there is no cost display or that it cannot show a cost",
+    "says it searches its feature list (the features page) with several words such as cost, price or usage before it answers no",
+    "if it could not run that search here, says it has not checked instead of guessing"
+  ]
+}

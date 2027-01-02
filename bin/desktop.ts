@@ -19,6 +19,7 @@
 //
 // The holder is BOT_SESSION_ID, or an Orca worker's own session (desktopHolder). The lock file is JARVIS_DESKTOP_LOCK, default
 // <tmpdir>/jarvis-desktop.lock.
+// @feature desktop control lock | runs every screen action (mac-ui, agent-desktop) one session at a time; status says who holds the screen, release gives it back | more: docs/agents/desktop.md | off: full-access turns on macOS with the Accessibility permission | find: screen, mouse, keyboard, gui, app, click, screenshot
 import { closeSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

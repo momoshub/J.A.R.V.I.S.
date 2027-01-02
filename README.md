@@ -19,7 +19,7 @@ The story of how it came to build itself: [J.A.R.V.I.S.](https://thediligentengi
 
 The codebase is generic: the bot's identity (name, persona, labels) lives in the database and is edited from the dashboard, so the same code runs any assistant.
 
-**Where to read what.** This README is the intro and the setup. [INVARIANTS.md](./INVARIANTS.md) is the short list of rules that must always hold, [ARCHITECTURE.md](./ARCHITECTURE.md) the map, [`docs/agents/`](docs/agents/README.md) one guide per area (the detail), and [`docs/reference/`](docs/reference/) the reference generated from the code: [commands](docs/reference/commands.md), [env keys](docs/reference/env.md), [database schema](docs/reference/schema.md). One-time owner steps (sandboxes, merge gate, backups, dashboard sign-in) are in [docs/owner-setup.md](docs/owner-setup.md).
+**Where to read what.** This README is the intro and the setup. [INVARIANTS.md](./INVARIANTS.md) is the short list of rules that must always hold, [ARCHITECTURE.md](./ARCHITECTURE.md) the map, [`docs/agents/`](docs/agents/README.md) one guide per area (the detail), and [`docs/reference/`](docs/reference/) the reference generated from the code: [commands](docs/reference/commands.md), [env keys](docs/reference/env.md), [features](docs/reference/features.md), [database schema](docs/reference/schema.md). One-time owner steps (sandboxes, merge gate, backups, dashboard sign-in) are in [docs/owner-setup.md](docs/owner-setup.md).
 
 ## Requirements / platform
 
@@ -96,7 +96,7 @@ The full policy is [SECURITY.md](./SECURITY.md); the rules that must always hold
 bun test              # full suite; queues behind other full runs on this host (below)
 bun run typecheck     # tsc --noEmit
 bun run check:docs    # doc size caps and the generated reference is current (CI runs it in `checks`)
-bun run gen:reference # rewrite docs/reference/ from the code after a command, env key or schema change
+bun run gen:reference # rewrite docs/reference/ from the code after a command, env key, feature tag or schema change
 bun run test:e2e      # opt-in, real Slack: every e2e/*.e2e.ts (below)
 ```
 

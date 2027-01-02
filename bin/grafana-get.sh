@@ -6,6 +6,7 @@
 # `gcx api` can POST, PUT and DELETE, so handing it to a sandboxed role would
 # hand over write access to Grafana. This wrapper is GET only by construction:
 # it refuses a body, a method override, and any path outside the read surface.
+# @feature Grafana reader | GET-only access to the Grafana API, including log and metric queries through a datasource proxy | more: docs/agents/investigation-cloudwatch.md | find: logs, metrics, dashboard, victorialogs, loki, prometheus, monitoring
 set -uo pipefail
 
 if [ "$#" -ne 1 ]; then

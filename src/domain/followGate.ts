@@ -1,3 +1,4 @@
+// @feature follow gate | waits for a quiet moment in a followed thread, then a cheap model decides whether to answer, skip or wait | more: docs/agents/thread-following.md | off: on by default; follow_gate=off removes it | find: debounce, delay, slow answer, batch, silent, noisy
 /**
  * The gate in front of a followed thread.
  *

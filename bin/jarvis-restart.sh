@@ -38,6 +38,7 @@
 # the running release exactly where it was; the supervisor health-checks the new
 # one after the restart and goes back to the last known good one by itself.
 # Without the supervisor (no launcher.pid) it checks the checkout in place, as before.
+# @feature safe restart | checks the bot's source (types, tests, dashboard build), then asks the bot to restart once no turn is running | more: docs/agents/self-update-restart.md | off: full-access turns only | find: reload, reboot, update, apply change, deploy myself
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)

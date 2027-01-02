@@ -1,3 +1,4 @@
+// @feature buttons and forms | a button, menu or modal the bot posts with a `jv:` action id comes back to the thread as a turn when someone uses it | more: docs/agents/watches-loops-reminders.md | find: interactive, click, press, modal, dialog, input, poll, approve, select
 /**
  * Block Kit interactions the brain built itself.
  *

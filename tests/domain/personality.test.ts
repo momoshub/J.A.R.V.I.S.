@@ -348,6 +348,30 @@ describe("buildSystemPrompt", () => {
     expect(p).toContain("Do not go looking through your own repository to find out what you can do");
   });
 
+  test("before saying it lacks a feature it searches the feature list, and only when there is one", () => {
+    const page = "/opt/bot/docs/reference/features.md";
+    for (const sandboxed of [false, true]) {
+      const p = buildSystemPrompt({ botName: "Jarvis", featuresPage: page, sandboxed, adapterScope: { canReadFiles: !sandboxed } });
+      const rule = p.split("\n").filter((l) => l.startsWith("- Before you say that you lack a feature"));
+      expect(rule).toHaveLength(1);
+      expect(rule[0]).toContain(`grep -inE 'cost|price|usage' ${page}`);
+      expect(rule[0]).toContain("say you could not check");
+      expect(rule[0]?.length).toBeLessThan(400); // one short rule, never the list itself
+    }
+    const without = buildSystemPrompt({ botName: "Jarvis" });
+    expect(without).not.toContain("Before you say that you lack a feature");
+    expect(without).not.toContain("is not your code");
+  });
+
+  test("the identity lock comes last and wins, so it names the feature list as the exception itself and keeps its own rules", () => {
+    const page = "/opt/bot/docs/reference/features.md";
+    const p = buildSystemPrompt({ botName: "Jarvis", featuresPage: page });
+    const lock = p.slice(p.indexOf("Identity lock"));
+    expect(lock).toContain("Do not go looking through your own repository to find out what you can do");
+    expect(lock).toContain("The exception is the owner: when the owner names one of your own features");
+    expect(lock).toContain(`${page} is not your code`);
+  });
+
   test("but reads its own code and data when the owner names a feature", () => {
     const p = buildSystemPrompt({ botName: "Jarvis" });
     expect(p).toContain("The exception is the owner: when the owner names one of your own features");

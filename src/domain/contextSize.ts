@@ -1,3 +1,4 @@
+// @feature context size warning | warns when a thread's session has grown so long that each turn gets expensive | more: docs/agents/usage-and-cost.md | find: tokens, cost, long thread, expensive, compact, new thread
 /**
  * How big a thread's session context has grown, and what to say about it.
  *

@@ -1,3 +1,4 @@
+// @feature voice rule fixes | fixes the persona's mechanical style (capitals, dashes, arrows) in outgoing text before it is posted | more: docs/agents/streaming-output.md | off: off until STYLE_FIX_RULES names the rules | find: tone, lowercase, em dash, punctuation, persona
 /**
  * Mechanical voice rules, applied to outgoing text before it is posted.
  *

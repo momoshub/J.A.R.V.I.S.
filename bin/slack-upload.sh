@@ -9,6 +9,7 @@
 # url Slack hands back, which needs no credential. The thread is required: a
 # file without one lands in the channel root, where the person asking cannot
 # see it.
+# @feature Slack file upload | puts a file, screenshot or video into a Slack thread as the bot | more: bin/slack-upload.sh | off: another channel only in the owner's turn | find: attach, send file, image, share, csv, pdf, recording
 set -uo pipefail
 
 if [ "$#" -lt 3 ]; then

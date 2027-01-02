@@ -13,6 +13,7 @@
 // default, `--json` for the whole report, `--out` also writes the JSON to a
 // file. Needs `gh` logged in with read access to the repo. Read-only.
 // The rules, and their limits, are in src/domain/reviewerMetrics.ts.
+// @feature reviewer metrics | measures the self-fix reviewer on merged PRs: rounds, blockers, false positives, defects that got through | more: docs/agents/self-fix-and-review-flow.md | find: review quality, statistics, accuracy, false positive, report
 import { writeFileSync } from "node:fs";
 import { computeMetrics, formatMetricsText, prRecordFromApi, type ApiComment, type ApiFile, type ApiPr, type ApiReview, type ApiReviewComment, type PrRecord } from "../src/domain/reviewerMetrics.ts";
 

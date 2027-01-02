@@ -22,6 +22,7 @@
 # turn's kill-tree (which walks children) never reaches it, and its pid is on
 # disk for a watch to check. The start time is recorded too, so a recycled pid
 # never reads as alive.
+# @feature detached agent | starts a claude agent that outlives the turn that started it, and says whether it is still alive, so a watch can wait on it | more: docs/agents/turn-lifecycle.md | off: full-access turns only | find: background, long job, subagent, survive, nohup, keep running
 set -uo pipefail
 
 die() { echo "detached-agent: $*" >&2; exit 2; }

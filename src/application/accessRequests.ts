@@ -1,3 +1,4 @@
+// @feature access requests | a person it does not know is not turned away: the owner gets a DM and a reaction decides | more: docs/agents/roles-permissions.md | find: permission, allowlist, stranger, grant, approve, not on the list, new user
 /**
  * Access requests - asking the owner instead of turning a stranger away.
  *

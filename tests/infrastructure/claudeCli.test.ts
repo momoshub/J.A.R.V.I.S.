@@ -166,6 +166,7 @@ describe("createClaudeCliLlm", () => {
       brokerUrl: () => (up ? "http://192.168.128.1:2010" : undefined),
       killTurn: async (name: string) => void killed.push(name),
       stateDirFor: (key: string) => join(work, "state", key),
+      featuresPageDir: (): string | undefined => join(work, "state", ".features-page"),
       image: () => "jarvis-turn:1",
     });
     const cfg = (bin: string, real: string, rt = runtime()) => ({
@@ -188,6 +189,7 @@ describe("createClaudeCliLlm", () => {
         expect(line).toContain("--network jarvis-turn-net");
         expect(line).toContain(`--mount type=bind,source=${work},target=${work}`);
         expect(line).toContain(`source=${checkout}/bin,target=${checkout}/bin,readonly`);
+        expect(line).toContain(`source=${join(work, "state", ".features-page")},target=${checkout}/docs/reference,readonly`);
         expect(line).toContain("--cap-drop ALL");
         expect(args).toContain("jarvis-turn:1");
         expect(args[args.indexOf("jarvis-turn:1") + 1]).toBe("claude"); // the image's claude, not the host path
@@ -205,6 +207,12 @@ describe("createClaudeCliLlm", () => {
         delete process.env.SLACK_BOT_TOKEN;
         delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
       }
+    });
+
+    test("with no staged feature list the turn still runs, without that mount", async () => {
+      const { bin, rec } = fakeContainer();
+      expect(await createClaudeCliLlm(cfg(bin, bin, { ...runtime(), featuresPageDir: () => undefined })).complete({ ...ask, policy: nonOwner })).toBe("in the container");
+      expect(readFileSync(`${rec}.args`, "utf8")).not.toContain("docs/reference");
     });
 
     test("bug #122: the image is read per spawn, so a turn after a switch starts in the new one without a restart", async () => {

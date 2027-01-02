@@ -18,6 +18,9 @@ export const TOP_DOC_MAX_BYTES: Readonly<Record<string, number>> = {
   "INVARIANTS.md": 12 * 1024,
 };
 
+/** The generated feature list: 24 KB is about 6k tokens, so a turn whose grep found nothing can still read it whole. */
+export const FEATURES_MD_MAX_BYTES = 24 * 1024;
+
 const MOVE_HINT = "move the text into a guide under docs/agents/ and keep only a pointer in AGENTS.md";
 
 export type DocsSizeInput = {
@@ -27,6 +30,8 @@ export type DocsSizeInput = {
   readonly claudeMdLinkTarget: string | undefined;
   /** The sizes of the files in TOP_DOC_MAX_BYTES that exist (a missing one is not measured). */
   readonly topDocs?: readonly { readonly name: string; readonly bytes: number }[];
+  /** The size of docs/reference/features.md; absent when there is none. */
+  readonly featuresBytes?: number;
 };
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
@@ -50,6 +55,8 @@ export const checkDocsSize = (input: DocsSizeInput): readonly string[] => {
     if (cap !== undefined && d.bytes > cap)
       problems.push(`${d.name} is ${d.bytes} bytes (${kb(d.bytes)}), over the cap of ${cap} bytes (${kb(cap)}): link the generated reference (docs/reference/) or the area's guide under docs/agents/ instead of restating it.`);
   }
+  if (input.featuresBytes !== undefined && input.featuresBytes > FEATURES_MD_MAX_BYTES)
+    problems.push(`docs/reference/features.md is ${input.featuresBytes} bytes (${kb(input.featuresBytes)}), over the cap of ${FEATURES_MD_MAX_BYTES} bytes (${kb(FEATURES_MD_MAX_BYTES)}): split the page by area (bin/gen-reference.ts), do not raise the cap.`);
   if (input.claudeMdLinkTarget !== "AGENTS.md")
     problems.push(
       input.claudeMdLinkTarget === undefined
@@ -79,7 +86,16 @@ export const readDocsSizeInput = (root: string): DocsSizeInput => {
       return undefined;
     }
   })();
+  const featuresBytes = (() => {
+    try {
+      return readFileSync(join(root, "docs", "reference", "features.md")).byteLength;
+    } catch {
+      // not there: nothing to measure (gen-reference --check reports a missing page)
+      return undefined;
+    }
+  })();
   return {
+    ...(featuresBytes === undefined ? {} : { featuresBytes }),
     agentsMd: readFileSync(agentsPath, "utf8"),
     guides: guideNames.map((name) => ({ name, bytes: readFileSync(join(guidesDir, name)).byteLength })),
     claudeMdLinkTarget: link,

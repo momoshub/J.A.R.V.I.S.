@@ -1268,6 +1268,18 @@ describe("handleMessage", () => {
   });
 });
 
+test("every role's chat turn is told to search the feature list, by its real path", async () => {
+  for (const role of ["owner", "pal"] as const) {
+    let system = "";
+    const deps = build(fakeLlm("ok", (_m, s) => (system = s)));
+    deps.toolPolicy = (r) => ({ skipPermissions: r === "owner" });
+    deps.featuresPage = "/opt/bot/docs/reference/features.md";
+    deps.users.upsert({ slackId: "Upal", role: "pal", displayName: "", addedBy: "x", createdAt: 1 });
+    await handleMessage(deps, { channelId: "C1", slackUserId: role === "owner" ? OWNER : "Upal", text: "do you show costs" });
+    expect(system).toContain("grep -inE 'cost|price|usage' /opt/bot/docs/reference/features.md");
+  }
+});
+
 describe("how-to guides in a chat turn", () => {
   const guided = (role: "owner" | "pal") => {
     const calls: { system: string; written: string[] }[] = [];

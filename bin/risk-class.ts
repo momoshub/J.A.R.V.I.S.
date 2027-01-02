@@ -18,6 +18,7 @@
 // failed git call or a `--diff` it cannot read - the self-fix guide treats that
 // as `runtime`.
 // The rules are `classifyDiff` in src/domain/riskClass.ts.
+// @feature risk class of a change | says whether a diff is docs, runtime or capability, and which reviewer, verifier or probe it owes | more: docs/agents/self-fix-and-review-flow.md | find: risky, diff, classify, pr, review needed
 import { lstatSync, readFileSync } from "node:fs";
 import { type ChangedFile, classifyDiff, formatRiskReport, namedBlocks, parseNameStatusZ, parseUnifiedDiff, untrackedFile } from "../src/domain/riskClass.ts";
 

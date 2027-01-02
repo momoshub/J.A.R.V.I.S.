@@ -1,3 +1,4 @@
+// @feature voice drift check | when a reply broke the persona's style rules, asks the session that wrote it to check that reply again | more: docs/agents/memory-adapter.md | off: inner_child_drift_channel=off stops it | find: tone, style, slip, self check, nudge, canary
 /**
  * Voice drift: a final reply that broke the persona's mechanical voice rules.
  *

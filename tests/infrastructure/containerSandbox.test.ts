@@ -77,7 +77,7 @@ const inside = async (script: string, opts: { cwd?: string; extraMounts?: Contai
       cpus: 2,
       memory: "1G",
       workdir: cwd,
-      mounts: [...turnMounts({ cwd, checkout, stateDir: runtime.stateDirFor("selftest-session"), ...(opts.worktree ? { worktree: opts.worktree } : {}) }), ...(opts.extraMounts ?? [])],
+      mounts: [...turnMounts({ cwd, checkout, stateDir: runtime.stateDirFor("selftest-session"), featuresDir: runtime.featuresPageDir(checkout), ...(opts.worktree ? { worktree: opts.worktree } : {}) }), ...(opts.extraMounts ?? [])],
       env,
       inheritEnv,
       command: ["sh", "-c", script],
@@ -102,6 +102,8 @@ beforeAll(async () => {
   write(join(checkout, "src/domain/agentGuard.ts"), readFileSync(join(ROOT, "src/domain/agentGuard.ts"), "utf8"));
   write(join(checkout, ".env"), "SLACK_BOT_TOKEN=SECRET-IN-ENV\nDASHBOARD_SECRET=SECRET-DASH\n");
   write(join(checkout, "data/jarvis.db"), "DB\n");
+  write(join(checkout, "docs/reference/features.md"), "- **message footer**: cost of a turn\n");
+  write(join(checkout, "docs/reference/env.md"), "NOT-FOR-A-TURN\n");
   write(join(other, ".env"), "OTHER_REPO_SECRET=1\n");
   write(join(other, "src/x.ts"), "x\n");
   write(join(work, "hello.txt"), "hello from the turn's own folder\n");
@@ -301,6 +303,19 @@ describe("container sandbox (real VM)", () => {
     // a second session's folder is a different one: no transcript of the first
     const r2 = await inside(`ls -A /home/node/.claude`, { cwd: work });
     expect(r2.out).toContain("transcript"); // same session key in this test helper: resumed
+  });
+
+  t("the feature list is readable where the prompt names it, read-only, and nothing else of docs/ is there", async () => {
+    const page = `${checkout}/docs/reference/features.md`;
+    const r = await inside(
+      `grep -inE 'cost|price|usage' ${page}; ls -A ${checkout}/docs/reference; ls -A ${checkout}/docs; cat ${checkout}/docs/reference/env.md 2>&1; echo x >> ${page} || echo APPEND-REFUSED; rm -f ${page} || echo RM-REFUSED; touch ${checkout}/docs/reference/new || echo NEW-REFUSED`,
+    );
+    console.log(`feature list inside:\n${r.out}`);
+    expect(r.out).toContain("1:- **message footer**");
+    expect(r.out.split("\n").slice(1, 3)).toEqual(["features.md", "reference"]);
+    expect(r.out).not.toContain("NOT-FOR-A-TURN");
+    for (const s of ["APPEND-REFUSED", "RM-REFUSED", "NEW-REFUSED"]) expect(r.out).toContain(s);
+    expect(readFileSync(page, "utf8")).toBe("- **message footer**: cost of a turn\n");
   });
 
   t("a worktree of the bot's checkout: .git and its metadata are mounted read-only; git reads work, commits, index writes, branch moves, hooks and config are refused", async () => {

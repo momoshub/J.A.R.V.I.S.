@@ -1,3 +1,4 @@
+// @feature idle worker cleanup | closes Orca worker sessions whose task is over and that sit idle | more: docs/agents/orca-workers.md | off: on by default; ORCA_REAP_INTERVAL_MS=0 stops it | find: reaper, memory, leftover, close terminal, kill, cleanup
 /**
  * Which Orca worker sessions are safe to close because nobody will use them
  * again: the interactive agent sits at its prompt (~250MB plus its MCP child

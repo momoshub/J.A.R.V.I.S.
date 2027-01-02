@@ -1,3 +1,4 @@
+// @feature stale promise sweep | finds a thread where the bot said it would do something next and nothing is running, and nudges that session once | more: docs/agents/coordinator-journeys.md | off: on by default; STALE_PROMISE_INTERVAL_MS=0 stops it | find: forgot, follow up, unfinished, never came back, nudge
 /**
  * Stale promises: a turn that ended on "next I will ..." with nothing left
  * running to do it. The bot's last message is its own, it promises more work,

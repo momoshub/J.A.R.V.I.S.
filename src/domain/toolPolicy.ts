@@ -469,6 +469,8 @@ export type ToolPolicyOptions = {
    * and refusing is a worse answer than a narrow door.
    */
   readonly slackReadScript?: string;
+  /** Absolute path of the generated feature list: every role may read this one file. */
+  readonly featuresPage?: string;
   /**
    * Absolute path of the generic Slack call helper (`bin/slack-api.sh`, the
    * script behind `"$BOT_SLACK_CALL"`). The system prompt tells every turn to use
@@ -518,6 +520,8 @@ const withHelpers = (tools: readonly string[], opts: ToolPolicyOptions): readonl
   ...(opts.slackCallScript ? [`Bash(${opts.slackCallScript}:*)`] : []),
   ...(opts.githubCommentScript ? [`Bash(${opts.githubCommentScript}:*)`] : []),
   ...(opts.githubAppScript ? [`Bash(${opts.githubAppScript}:*)`] : []),
+  // This one file, nothing beside it: the CLI takes the rule for the Read tool and for a `grep` of the same path (measured, 2.1.352).
+  ...(opts.featuresPage ? [`Read(/${opts.featuresPage})`] : []),
 ];
 
 /** Channel beats role beats the adapter default. */

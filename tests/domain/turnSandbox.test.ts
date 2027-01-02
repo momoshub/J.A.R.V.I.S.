@@ -156,6 +156,12 @@ describe("turn mounts and environment", () => {
       `ro ${ctx.checkout}/src/domain -> ${ctx.checkout}/src/domain`,
       "rw /Users/bot/.jarvis/container-state/s1-12345678 -> /home/node/.claude",
     ]);
+    // the feature list: the staged folder only, never the checkout's own docs/, and read-only
+    const staged = "/Users/bot/.jarvis/container-state/.features-page";
+    const page = turnMounts({ ...base, featuresDir: staged }).filter((x) => x.target.includes("/docs"));
+    expect(page).toEqual([{ source: staged, target: `${ctx.checkout}/docs/reference`, readonly: true }]);
+    for (const x of page) expect(mountRefusal(x, ctx)).toBeUndefined();
+    expect(mountRefusal({ source: `${ctx.checkout}/docs/reference`, target: `${ctx.checkout}/docs/reference`, readonly: true }, ctx)).toBeDefined();
     expect(turnMounts({ cwd: "/tmp/w", checkout: ctx.checkout }).some((x) => x.target === "/home/node/.claude")).toBe(false);
     const wt = turnMounts({ ...base, worktree: { commonDir: "/r/.git", gitDir: "/r/.git/worktrees/w" } });
     expect(wt.slice(-2)).toEqual([

@@ -17,6 +17,7 @@
 #   ORCA_LAUNCH_OPEN   the open binary (default /usr/bin/open; tests point it at a fake)
 #
 # Exit: whatever `open` exits with.
+# @feature clean Orca start | starts the Orca app without handing it the turn's tickets; quit the running app first | more: docs/agents/orca-workers.md | off: full-access turns only | find: open orca, restart orca, upgrade, worker app
 set -euo pipefail
 
 app="${ORCA_APP:-/Applications/Orca.app}"

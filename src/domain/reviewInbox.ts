@@ -1,3 +1,4 @@
+// @feature review requests from GitHub | a review asked of the bot's GitHub account is posted in a channel and starts by itself | more: docs/agents/reviews.md | off: off until a channel is set (`review-inbox`); review_auto=off only announces | find: pr, pull request, code review, requested, auto review
 /**
  * Review inbox - the pure half of "somebody asked the bot's GitHub account for
  * a review, so post it and review it" (the review itself is

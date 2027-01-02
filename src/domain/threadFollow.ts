@@ -1,3 +1,4 @@
+// @feature thread following | reads replies nobody tagged it in, in a thread it started or was asked to follow, and answers only when it adds something | more: docs/agents/thread-following.md | off: follow_own_threads=off stops it for its own threads; `mute` stops one thread | find: untagged, mention, listen, auto reply, join
 /**
  * Following a thread the bot itself started.
  *

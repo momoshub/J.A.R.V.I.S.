@@ -26,6 +26,7 @@
 # (CLAUDE_CODE_CHILD_SESSION, CLAUDE_CODE_SESSION_ID and friends) and a session
 # that inherits those comes up as a nested one, without the tool. The whole
 # point here is a session that is NOT nested.
+# @feature claude.ai artifact reader | prints the content of a claude.ai artifact link, which curl, a browser and the Docs connector cannot open; runs on the host login | more: bin/artifact-read.sh | off: only a turn with full access can run it | find: artifact, claude.ai link, cloudflare, 403, shared page
 set -uo pipefail
 
 URL="${1:?usage: artifact-read.sh <claude.ai artifact url> [timeout-seconds]}"

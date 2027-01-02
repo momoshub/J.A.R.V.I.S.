@@ -1,3 +1,4 @@
+// @feature messages from other bots | answers a bot that posts for a real person as if that person wrote | more: docs/agents/thread-following.md | off: every bot is ignored until ACCEPTED_BOT_IDS lists it | find: bot to bot, integration, automation, ignored, webhook
 /**
  * Messages from another team's bot that the bot answers as a person.
  *

@@ -1,3 +1,4 @@
+// @feature queued messages answered together | messages one person sends while a turn runs in the thread wait, then get one answer | more: docs/agents/turn-lifecycle.md | off: with OWNER_INTERRUPT=on (the default) the owner's message stops the owner's running turn instead | find: queue, wait, busy, several messages, interrupt, parallel
 /**
  * Messages that queue behind a running turn in one thread, answered together.
  *

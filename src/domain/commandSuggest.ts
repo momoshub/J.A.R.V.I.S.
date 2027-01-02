@@ -1,3 +1,4 @@
+// @feature command suggestions | a mistyped command is answered with the one it probably meant | more: docs/agents/commands.md | find: typo, did you mean, unknown command, misspelled
 /**
  * What someone probably meant.
  *

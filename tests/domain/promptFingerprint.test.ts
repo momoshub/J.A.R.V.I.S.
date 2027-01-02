@@ -43,6 +43,12 @@ describe("promptFingerprint", () => {
   });
 });
 
+test("the feature lookup rule is hashed, so changing it reopens live threads", () => {
+  let seen = "";
+  promptFingerprint(((o: Record<string, unknown>) => (seen = buildSystemPrompt(o as never))) as never, "persona");
+  expect(seen).toContain("/fp/features.md");
+});
+
 describe("the fingerprint sees every guide body", () => {
   test("the sentinel build renders each block that can become a guide", () => {
     let seen = "";

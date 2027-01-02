@@ -1,3 +1,4 @@
+// @feature container sandbox | each non-owner turn runs in its own small VM with only its folder, the helpers and no internet | more: docs/agents/sandbox-container.md | off: off unless TURN_SANDBOX=container; `playground` lets the owner try it | find: security, isolation, docker, vm, network, blocked
 /**
  * The container sandbox for a non-owner turn (`TURN_SANDBOX=container`): the pure rules.
  *
@@ -189,7 +190,8 @@ export const containerRunArgs = (spec: ContainerSpec, ctx: MountContext): string
 /**
  * The mounts of a turn. Deny by default: its own folder (read-write), the bot's bin/ read-only
  * (the helper scripts the prompt names and the gh/orca shims), `src/domain` read-only (the agent guard hook imports it; a file cannot be mounted alone),
- * and the session's own Claude state folder (read-write, nothing of the host's `~/.claude`).
+ * the session's own Claude state folder (read-write, nothing of the host's `~/.claude`), and the feature list read-only
+ * (`featuresDir`: a staged folder holding only that page, shown where the prompt names it; the checkout's docs/ is never mounted).
  * A worktree of the bot's own checkout adds the repository's git folder and the worktree's own
  * metadata folder, BOTH read-only at their host paths (the worktree's `.git` file points there):
  * `git status|diff|log` work, while a commit, an index write, a branch move, a hook or a config
@@ -201,12 +203,15 @@ export const turnMounts = (a: {
   checkout: string;
   /** The session's state folder; none (a one-shot run) leaves `~/.claude` in the container as scratch space that dies with it. */
   stateDir?: string;
+  /** The staged folder with only `features.md` in it (`featuresPageDir` of the runtime). */
+  featuresDir?: string;
   worktree?: { commonDir: string; gitDir: string };
 }): ContainerMount[] => [
   { source: a.cwd, target: a.cwd, readonly: false },
   { source: `${a.checkout}/bin`, target: `${a.checkout}/bin`, readonly: true },
   { source: `${a.checkout}/src/domain`, target: `${a.checkout}/src/domain`, readonly: true },
   ...(a.stateDir ? [{ source: a.stateDir, target: CONTAINER_CLAUDE_DIR, readonly: false }] : []),
+  ...(a.featuresDir ? [{ source: a.featuresDir, target: `${a.checkout}/docs/reference`, readonly: true }] : []),
   ...(a.worktree
     ? [
         { source: a.worktree.commonDir, target: a.worktree.commonDir, readonly: true },

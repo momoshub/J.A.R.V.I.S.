@@ -1,3 +1,4 @@
+// @feature admin dashboard | a web page on the host for settings, roles, memory, usage, conversations and posting or editing messages | more: docs/agents/dashboard.md | off: loopback only, and it needs the admin secret | find: web ui, console, panel, charts, config, browser
 /**
  * Admin dashboard server (Bun.serve), bound to loopback.
  *

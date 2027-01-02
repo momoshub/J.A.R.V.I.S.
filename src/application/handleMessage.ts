@@ -258,6 +258,8 @@ export type HandleMessageDeps = {
    * the procedure blocks as files it reads on demand rather than inlined.
    */
   guideDir?: string;
+  /** Absolute path of the generated feature list, which every role may read. */
+  featuresPage?: string;
   /** Writes the guides a prompt points at, before the turn that reads them. */
   writeGuides?: (dir: string, guides: readonly PromptGuide[]) => void;
   /** Absolute path of the Slack file downloader, granted to every role. */
@@ -726,6 +728,7 @@ const runTurn = async (
     // Only with somewhere to write them: a guide the turn cannot open is a
     // rule it never sees.
     guideDir: deps.writeGuides ? deps.guideDir : undefined,
+    featuresPage: deps.featuresPage,
   };
   const built = buildSystemPromptParts(promptOptions);
   // The prompt names the guide files, so they must exist before it runs. A

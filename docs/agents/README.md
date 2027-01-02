@@ -4,7 +4,7 @@ On-demand detail for `AGENTS.md`. The index (`AGENTS.md`) stays short and is loa
 
 Keep every guide under the cap in `bin/check-docs-size.ts` (`bun run check:docs`); a new non-obvious mechanism gets its entry in the guide of its area, or a new guide plus a row here and in `AGENTS.md`.
 
-What must always hold is in [`INVARIANTS.md`](../../INVARIANTS.md). The command list, env keys and DB schema are generated into [`docs/reference/`](../reference/) by `bin/gen-reference.ts`: a guide links there instead of restating them. One-time owner steps are in [`docs/owner-setup.md`](../owner-setup.md); bug history that is no longer a rule is in [`docs/archive/bug-history.md`](../archive/bug-history.md).
+What must always hold is in [`INVARIANTS.md`](../../INVARIANTS.md). The command list, env keys, feature list and DB schema are generated into [`docs/reference/`](../reference/) by `bin/gen-reference.ts`: a guide links there instead of restating them. One-time owner steps are in [`docs/owner-setup.md`](../owner-setup.md); bug history that is no longer a rule is in [`docs/archive/bug-history.md`](../archive/bug-history.md).
 
 | Guide | Summary |
 | --- | --- |

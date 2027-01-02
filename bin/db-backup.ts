@@ -13,6 +13,7 @@
 // keep the old "database in git" property without the live file ever being in
 // a checkout someone stashes.
 // Run it from cron or launchd (docs/owner-setup.md, "Database location and backups").
+// @feature database backup | writes a consistent snapshot of the live database to the backup folder while the bot runs, and prunes old ones (--keep, default 14) | more: docs/owner-setup.md | off: nothing runs it by itself, the host schedules it | find: snapshot, restore, sqlite, copy, cron
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { loadConfig } from "../src/config/env.ts";

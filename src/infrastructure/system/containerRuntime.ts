@@ -17,9 +17,10 @@
  *  - killing the `container run` client does not stop the VM: a turn is stopped by name (`killTurn`),
  *    and VMs left by a crashed bot are reaped at start (`reap`).
  */
-import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { logAndIgnore } from "../../application/ignoredError.ts";
 import { buildCommandOf } from "../../domain/turnImage.ts";
 import { CONTAINER_USER } from "../../domain/turnSandbox.ts";
 import { startBroker, type BrokerServer } from "./containerBroker.ts";
@@ -77,6 +78,40 @@ export const parseNetwork = (stdout: string): Gateway | string => {
 
 /** Every address on the host's interfaces. */
 export const hostInterfaceAddresses = (): string[] => Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((i) => i.address));
+
+/** The staged feature list's folder under the state root. The dot keeps it apart from a session's folder (`safeStateKey` allows none). */
+const FEATURES_DIR = ".features-page";
+const FEATURES_FILE = "features.md";
+
+/**
+ * A folder holding only the feature list, for a read-only mount: a single file cannot be mounted, and `docs/` holds more than a
+ * sandboxed role may read. Copied again whenever the page changed. Two turns may do this at once, and a VM may be reading: the
+ * copy is written under a name of its own outside the mounted folder and renamed in, so a reader sees the old page or the new
+ * one, whole. A symlink or anything unexpected in the folder means no mount: nothing is followed, nothing is deleted. Throws
+ * with the reason.
+ */
+export const stageFeaturesPage = (checkout: string, stateRoot: string): string => {
+  const source = join(checkout, "docs", "reference", FEATURES_FILE);
+  if (!lstatSync(source).isFile()) throw new Error(`${source} is not a regular file`);
+  const text = readFileSync(source);
+  const dir = join(stateRoot, FEATURES_DIR);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} is not a folder`);
+  const extra = readdirSync(dir).filter((name) => name !== FEATURES_FILE);
+  if (extra.length > 0) throw new Error(`${dir} holds more than the page: ${extra.join(", ")}`);
+  const target = join(dir, FEATURES_FILE);
+  const current = lstatSync(target, { throwIfNoEntry: false });
+  if (current && !current.isFile()) throw new Error(`${target} is not a regular file`);
+  if (current && readFileSync(target).equals(text)) return dir;
+  const temp = join(stateRoot, `${FEATURES_DIR}-${crypto.randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
+    renameSync(temp, target);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return dir;
+};
 
 export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
   const exec = config.exec ?? defaultExec;
@@ -220,6 +255,15 @@ export const createContainerRuntime = (config: ContainerRuntimeConfig) => {
       const dir = join(config.stateRoot, key);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       return dir;
+    },
+    /** The folder to mount for the feature list, or undefined: the turn then runs without the page and says it could not check. */
+    featuresPageDir: (checkout: string): string | undefined => {
+      try {
+        return stageFeaturesPage(checkout, config.stateRoot);
+      } catch (e) {
+        logAndIgnore("container sandbox: staging the feature list")(e);
+        return undefined;
+      }
     },
     stop: (): void => broker?.stop(),
   };

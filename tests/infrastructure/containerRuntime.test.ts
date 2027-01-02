@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KEEPER_NAME, createContainerRuntime, parseNetwork, worktreeOf, type Exec } from "../../src/infrastructure/system/containerRuntime.ts";
+import { KEEPER_NAME, createContainerRuntime, parseNetwork, stageFeaturesPage, worktreeOf, type Exec } from "../../src/infrastructure/system/containerRuntime.ts";
 
 const U1 = "jarvis-turn-11111111-2222-4333-8444-555555555555";
 const U2 = "jarvis-turn-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -239,6 +239,96 @@ describe("createContainerRuntime", () => {
     expect(dir).toBe(join(cfg.stateRoot, "sess-12345678"));
     expect(rt.stateDirFor("other-12345678")).not.toBe(dir);
     rmSync(cfg.stateRoot, { recursive: true, force: true });
+  });
+});
+
+describe("the staged feature list", () => {
+  const setup = () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "features-")));
+    const checkout = join(base, "bot");
+    const stateRoot = join(base, "state");
+    mkdirSync(join(checkout, "docs/reference"), { recursive: true });
+    mkdirSync(stateRoot);
+    const source = join(checkout, "docs/reference/features.md");
+    writeFileSync(source, "one\n");
+    writeFileSync(join(checkout, "docs/reference/env.md"), "not for a sandboxed role\n");
+    return { base, checkout, stateRoot, source, dir: join(stateRoot, ".features-page"), done: () => rmSync(base, { recursive: true, force: true }) };
+  };
+
+  test("holds that page alone, follows a change of it, and leaves no temp file", () => {
+    const s = setup();
+    expect(stageFeaturesPage(s.checkout, s.stateRoot)).toBe(s.dir);
+    expect(readdirSync(s.dir)).toEqual(["features.md"]);
+    const inode = lstatSync(join(s.dir, "features.md")).ino;
+    stageFeaturesPage(s.checkout, s.stateRoot);
+    expect(lstatSync(join(s.dir, "features.md")).ino).toBe(inode); // unchanged: not written again
+    writeFileSync(s.source, "two\n");
+    stageFeaturesPage(s.checkout, s.stateRoot);
+    expect(readFileSync(join(s.dir, "features.md"), "utf8")).toBe("two\n");
+    expect(readdirSync(s.stateRoot)).toEqual([".features-page"]);
+    s.done();
+  });
+
+  test("a symlink is never followed, neither the folder, the copy nor the source, and what it points at is untouched", () => {
+    const s = setup();
+    const victim = join(s.base, "victim");
+    writeFileSync(victim, "keep\n");
+    mkdirSync(s.dir);
+    symlinkSync(victim, join(s.dir, "features.md"));
+    expect(() => stageFeaturesPage(s.checkout, s.stateRoot)).toThrow(/not a regular file/);
+    expect(readFileSync(victim, "utf8")).toBe("keep\n");
+    rmSync(s.dir, { recursive: true });
+    const elsewhere = join(s.base, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, s.dir);
+    expect(() => stageFeaturesPage(s.checkout, s.stateRoot)).toThrow(/not a folder/);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    unlinkSync(s.dir);
+    unlinkSync(s.source);
+    symlinkSync(victim, s.source);
+    expect(() => stageFeaturesPage(s.checkout, s.stateRoot)).toThrow(/not a regular file/);
+    s.done();
+  });
+
+  test("anything else in the folder, or no page at all, means no mount: the turn gets undefined, not an error", () => {
+    const s = setup();
+    const rt = createContainerRuntime({ ...config(fake().exec), stateRoot: s.stateRoot });
+    expect(rt.featuresPageDir(s.checkout)).toBe(s.dir);
+    writeFileSync(join(s.dir, "extra"), "x");
+    expect(rt.featuresPageDir(s.checkout)).toBeUndefined();
+    expect(readFileSync(join(s.dir, "extra"), "utf8")).toBe("x"); // not deleted either
+    unlinkSync(join(s.dir, "extra"));
+    unlinkSync(s.source);
+    expect(rt.featuresPageDir(s.checkout)).toBeUndefined(); // no stale copy is served
+    s.done();
+  });
+
+  test("processes staging at once while the page changes: every read sees a whole page", async () => {
+    const s = setup();
+    const script = join(s.base, "stage.ts");
+    const big = (c: string): string => `${c.repeat(20_000)}\n`;
+    writeFileSync(s.source, big("a"));
+    stageFeaturesPage(s.checkout, s.stateRoot);
+    writeFileSync(script, `import { renameSync, writeFileSync } from "node:fs";
+import { stageFeaturesPage } from ${JSON.stringify(join(import.meta.dir, "../../src/infrastructure/system/containerRuntime.ts"))};
+const [c] = process.argv.slice(2);
+for (let i = 0; i < 40; i++) {
+  writeFileSync(${JSON.stringify(s.source)} + c, c.repeat(20000) + "\\n");
+  renameSync(${JSON.stringify(s.source)} + c, ${JSON.stringify(s.source)});
+  stageFeaturesPage(${JSON.stringify(s.checkout)}, ${JSON.stringify(s.stateRoot)});
+}`);
+    const procs = ["a", "b", "c"].map((c) => Bun.spawn({ cmd: [process.execPath, script, c], stdout: "pipe", stderr: "pipe" }));
+    const all = Promise.all(procs.map((p) => p.exited));
+    let running = true;
+    void all.then(() => (running = false));
+    while (running) {
+      const seen = readFileSync(join(s.dir, "features.md"), "utf8");
+      expect([big("a"), big("b"), big("c")].includes(seen)).toBe(true);
+      await Bun.sleep(1);
+    }
+    expect(await all).toEqual([0, 0, 0]);
+    expect(readdirSync(s.stateRoot)).toEqual([".features-page"]);
+    s.done();
   });
 });
 

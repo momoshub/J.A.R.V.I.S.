@@ -1,3 +1,4 @@
+// @feature owner message reactions | on a message of the bot, :baby_symbol: also sends a thread reply to the channel, :bricks: takes that back, :sausage_punch: deletes it, :bug: has its formatting fixed | more: src/application/messageReactions.ts | off: owner only | find: emoji, delete message, broadcast, remove, fix format
 /**
  * The owner moving the bot's own messages around with a reaction.
  *

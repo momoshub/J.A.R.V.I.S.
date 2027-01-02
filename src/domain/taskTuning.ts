@@ -1,3 +1,4 @@
+// @feature model and effort per task | each kind of turn (chat, review, errand) can have its own model and thinking effort, set on the dashboard | more: docs/agents/dashboard.md | off: nothing is set by default | find: reasoning, faster, cheaper, smarter, settings
 /**
  * Model and effort per task. A task is one kind of brain turn the bot starts itself (the default chat turn, a review, an
  * errand). Each can pin a model and a thinking effort from the dashboard; a task with nothing set runs as it always did:

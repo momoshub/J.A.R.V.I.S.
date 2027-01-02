@@ -1,3 +1,4 @@
+// @feature model catalog | a model alias such as opus moves to the newest model of its family by itself, after a trial run | more: docs/agents/model-catalog.md | off: on by default; MODEL_CATALOG=off pins it | find: latest model, upgrade, version, sonnet, haiku, price
 /**
  * The model catalog's rules (pure): which model id an alias (`opus`) means today, read from public documentation text
  * instead of from a list in this code, so a new model release needs no code change.

@@ -331,7 +331,10 @@ const main = async () => {
   const runScript = join(import.meta.dir, "..", "bin", "jarvis-run.sh");
   const fileScript = join(import.meta.dir, "..", "bin", "slack-file.sh");
   const grafanaGetScript = join(import.meta.dir, "..", "bin", "grafana-get.sh");
+  // @feature Slack reader | reads a channel's history, a thread, a channel's details or a user with the bot's own access; it only reads | more: bin/slack-read.sh | off: only channels the bot is in | find: messages, search, history, thread, private channel, dm, find channel
   const slackReadScript = join(import.meta.dir, "..", "bin", "slack-read.sh");
+  // What the bot looks in before it says it cannot do something (written by bin/gen-reference.ts).
+  const featuresPage = join(import.meta.dir, "..", "docs", "reference", "features.md");
   // The generic door for every other Slack call; reads and writes through the bot's allowlist.
   const slackCallScript = join(import.meta.dir, "..", "bin", "slack-api.sh");
   // Writes WORKER_MCP_DENY into a folder's project settings before an Orca worker starts in it.
@@ -428,6 +431,7 @@ const main = async () => {
       fileScript,
       grafanaGetScript,
       slackReadScript,
+      featuresPage,
       slackCallScript,
       macUiScript,
       agentDesktop,
@@ -890,6 +894,7 @@ const main = async () => {
     reactScript,
     // The how-to guides a full-access turn reads on demand (promptGuides.ts).
     guideDir: join(import.meta.dir, "..", "data", "prompt-guides"),
+    featuresPage,
     writeGuides,
     fileScript,
     grafanaGetScript,
