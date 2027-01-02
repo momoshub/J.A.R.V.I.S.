@@ -250,14 +250,18 @@ if [ "${SEATBELT_NO_SESSION:-}" != 1 ]; then
   [ -n "$session" ] || die "could not mint the proxy session (is bun installed, and is $HOME_DIR/.config/jarvis writable?)" 78
 fi
 
+# --- this launch's temp folders ------------------------------------------------------
+# The real path: on macOS /tmp is a symlink, and `find` does not follow one given as its start path (it would match nothing).
+tmp_dir=$(cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || die "no temp dir" 78
+# Old ones from earlier launches are removed first (a bun and npm cache per launch adds up): this user's own, by these two names only.
+find "$tmp_dir" -maxdepth 1 -type d \( -name 'jarvis-cache.*' -o -name 'jarvis-gh.*' \) -user "$(id -u)" -mtime +3 -exec rm -rf {} + 2>/dev/null
+
 # --- an empty gh config, so a stray `gh` finds no login ----------------------------
-gh_dir=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-gh.XXXXXX") || die "no temp dir" 78
+gh_dir=$(mktemp -d "$tmp_dir/jarvis-gh.XXXXXX") || die "no temp dir" 78
 
 # --- package caches: a folder of this launch, never the owner's (a planted package would be installed by the owner later) -----------
 # Playwright's already-installed browsers stay usable: read-only links to them, so nothing is downloaded and nothing of the owner's is written.
-# Old ones from earlier launches are removed first (a bun and npm cache per launch adds up).
-find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'jarvis-cache.*' -user "$(id -u)" -mtime +3 -exec rm -rf {} + 2>/dev/null
-cache_dir=$(mktemp -d "${TMPDIR:-/tmp}/jarvis-cache.XXXXXX") || die "no temp dir" 78
+cache_dir=$(mktemp -d "$tmp_dir/jarvis-cache.XXXXXX") || die "no temp dir" 78
 mkdir -p "$cache_dir/bun" "$cache_dir/npm" "$cache_dir/xdg" "$cache_dir/corepack" "$cache_dir/pip" "$cache_dir/playwright"
 for b in "$HOME_DIR"/Library/Caches/ms-playwright/*; do [ -e "$b" ] && ln -s "$b" "$cache_dir/playwright/$(basename "$b")"; done
 

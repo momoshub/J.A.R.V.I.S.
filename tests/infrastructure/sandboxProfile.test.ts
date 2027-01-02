@@ -7,9 +7,9 @@
  *   SKIPPED sandbox profile tests: needs macOS sandbox-exec (platform=<x>)
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const MAC = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
 if (!MAC) console.log(`SKIPPED sandbox profile tests: needs macOS sandbox-exec (platform=${process.platform})`);
@@ -23,7 +23,7 @@ let base = "";
 let home = "";
 let repo = "";
 let work = "";
-/** `bin/sandboxed.sh` leaves folders in its TMPDIR, and in the real /tmp without one. */
+/** TMPDIR of every launch: without one the wrapper makes its per-launch folders in the real /tmp, where nothing here removes them (bug #124). */
 let tmp = "";
 
 /** The fake checkout's .env: a secret, and databases and a worker home somewhere other than the defaults. */
@@ -125,6 +125,8 @@ beforeAll(() => {
   write(join(home, ".bun/install/cache/k"), "pkg\n");
   write(join(home, ".npm/_npx/x/index.js"), "// npx\n");
   write(join(home, "Library/Caches/ms-playwright/chromium-1/browser"), "chromium\n");
+  // every launch links it into its cache folder, so a folder this run made can be told from any other (the last test)
+  write(join(home, "Library/Caches/ms-playwright", basename(base), "x"), "");
   write(join(home, ".cache/node/corepack/pnpm"), "pnpm\n");
   write(join(home, ".jarvis/wh-writer/note"), "writer\n");
   write(join(home, ".jarvis/wh-writer/.claude/settings.local.json"), "{}\n");
@@ -143,7 +145,7 @@ afterAll(() => {
 type R = { code: number; out: string };
 
 const bare = (script: string, env: Record<string, string> = {}): R => {
-  const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd: work, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp, ...env } });
+  const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd: work, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, ...env } });
   return { code: p.exitCode ?? -1, out: `${p.stdout}${p.stderr}` };
 };
 
@@ -393,7 +395,7 @@ describe("sandbox profile (macOS)", () => {
     };
     /** Open when run bare in that folder, refused inside the box started there. */
     const closedFrom = (cwd: string, script: string): void => {
-      const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: tmp } });
+      const p = Bun.spawnSync({ cmd: ["/bin/bash", "-c", script], cwd, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home } });
       expect(p.exitCode).toBe(0);
       expect(boxedIn(cwd, script).code).not.toBe(0);
     };
@@ -558,7 +560,7 @@ describe("sandbox profile (macOS)", () => {
     });
     /** The rendered profile without its comments: every rule line. */
     const rules = (repoDir: string): string => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoDir } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoDir } });
       expect(p.exitCode).toBe(0);
       return String(p.stdout)
         .split("\n")
@@ -601,7 +603,7 @@ describe("sandbox profile (macOS)", () => {
         chmodSync(fake, 0o755);
         expect(boxedClaude(work, { JARVIS_CLAUDE_BIN: fake, CLAUDE_CODE_OAUTH_TOKEN: "tok", JARVIS_REPO: repoN }).code).toBe(78);
         expect(existsSync(join(real, "sandbox-claude"))).toBe(false);
-        const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoN } });
+        const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_SANDBOX_HOME: home, JARVIS_REPO: repoN } });
         expect(p.exitCode).toBe(78);
       }
     });
@@ -960,7 +962,7 @@ describe("sandbox profile (macOS)", () => {
         // the .claude deny of the worker home holds too
         expect(boxed(`echo x > '${join(canonical, ".claude/settings.json")}'`, env).code).not.toBe(0);
         // and no rule of the rendered profile carries a `//`
-        const prof = String(Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_REPO: r } }).stdout);
+        const prof = String(Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_REPO: r } }).stdout);
         expect(prof.split("\n").filter((l) => /sandbox-claude|\/wh/.test(l) && /\/\/|\/\.\/|\/$/.test(l.replace(/#"\^|["]/g, "")))).toEqual([]);
       }
     });
@@ -1010,11 +1012,44 @@ describe("sandbox profile (macOS)", () => {
         expect(existsSync(join(realWh, "sandbox-claude"))).toBe(false);
       }
     });
+    /** A temp folder of its own, and a link to it: what /tmp is on macOS. */
+    const linkedTmp = (name: string): { real: string; link: string } => {
+      const real = join(base, name);
+      mkdirSync(real);
+      symlinkSync(real, `${real}-link`);
+      return { real, link: `${real}-link` };
+    };
+    t("old per-launch folders are removed when TMPDIR is a symlink (as /tmp is); fresh ones and any other name stay", () => {
+      const { real, link } = linkedTmp("tmp-clean");
+      const fourDaysAgo = new Date(Date.now() - 4 * 24 * 3600_000 - 60_000);
+      const old = ["jarvis-cache.old", "jarvis-gh.old", "jarvis-other.old", "keep/jarvis-cache.nested"];
+      for (const d of [...old, "jarvis-cache.fresh", "jarvis-gh.fresh"]) write(join(real, d, "f"), "x\n");
+      for (const d of old) utimesSync(join(real, d), fourDaysAgo, fourDaysAgo);
+      expect(boxed("echo ran", { TMPDIR: link })).toEqual({ code: 0, out: "ran\n" });
+      const left = [...readdirSync(real), ...readdirSync(join(real, "keep"))];
+      expect(left).not.toContain("jarvis-cache.old");
+      expect(left).not.toContain("jarvis-gh.old");
+      for (const d of ["jarvis-cache.fresh", "jarvis-gh.fresh", "jarvis-other.old", "jarvis-cache.nested"]) expect(left).toContain(d);
+    });
+    t("the temp folder's real path changes neither TMPDIR nor what the command can write; an unusable one is refused", () => {
+      const { real, link } = linkedTmp("tmp-seen");
+      const r = boxed(`echo "$TMPDIR"; echo x > "$TMPDIR/f" && echo x > "$GH_CONFIG_DIR/f" && echo x > "$XDG_CACHE_HOME/f" && dirname "$GH_CONFIG_DIR"`, { TMPDIR: link });
+      expect(r).toEqual({ code: 0, out: `${link}\n${real}\n` });
+      const bad = boxed("echo ran", { TMPDIR: join(base, "no-such-tmp") });
+      expect(bad.code).toBe(78);
+      expect(bad.out).toContain("no temp dir");
+      expect(bad.out).not.toContain("ran");
+    });
     t("--print-profile leaves no placeholder behind", () => {
-      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, JARVIS_REPO: repo } });
+      const p = Bun.spawnSync({ cmd: [WRAPPER, "--print-profile"], env: { PATH: "/usr/bin:/bin", HOME: home, JARVIS_REPO: repo } });
       expect(p.exitCode).toBe(0);
       expect(String(p.stdout)).not.toMatch(/@[A-Z_]+@/);
       expect(String(p.stdout)).toContain(repo);
+    });
+    // Last on purpose: it looks at what every launch above left behind.
+    t("no launch of this file left a folder in the real /tmp", () => {
+      const leaked = readdirSync("/tmp").filter((n) => n.startsWith("jarvis-cache.") && existsSync(join("/tmp", n, "playwright", basename(base))));
+      expect(leaked).toEqual([]);
     });
   });
 });
