@@ -166,10 +166,11 @@ describe("createClaudeCliLlm", () => {
       brokerUrl: () => (up ? "http://192.168.128.1:2010" : undefined),
       killTurn: async (name: string) => void killed.push(name),
       stateDirFor: (key: string) => join(work, "state", key),
+      image: () => "jarvis-turn:1",
     });
     const cfg = (bin: string, real: string, rt = runtime()) => ({
       binPath: real,
-      container: { runtime: rt, bin, image: "jarvis-turn:1", network: "jarvis-turn-net", cpus: 2, memory: "2G", checkout, home: "/Users/bot", stateRoot: join(work, "state") },
+      container: { runtime: rt, bin, network: "jarvis-turn-net", cpus: 2, memory: "2G", checkout, home: "/Users/bot", stateRoot: join(work, "state") },
     });
 
     test("a non-owner turn runs through `container run` on the host-only network, with only its mounts and its login by name", async () => {
@@ -204,6 +205,19 @@ describe("createClaudeCliLlm", () => {
         delete process.env.SLACK_BOT_TOKEN;
         delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
       }
+    });
+
+    test("bug #122: the image is read per spawn, so a turn after a switch starts in the new one without a restart", async () => {
+      const { bin, rec } = fakeContainer();
+      let image = "jarvis-turn:1";
+      const llm = createClaudeCliLlm(cfg(bin, bin, { ...runtime(), image: () => image }));
+      await llm.complete({ ...ask, policy: nonOwner });
+      expect(readFileSync(`${rec}.args`, "utf8").split("\n")).toContain("jarvis-turn:1");
+      image = "jarvis-turn:1-2.1.352";
+      await llm.complete({ ...ask, policy: nonOwner });
+      const args = readFileSync(`${rec}.args`, "utf8").split("\n");
+      expect(args).toContain("jarvis-turn:1-2.1.352");
+      expect(args).not.toContain("jarvis-turn:1");
     });
 
     test("the owner's turn (full access) and a host-login command never go in the container", async () => {

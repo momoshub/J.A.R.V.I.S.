@@ -15,23 +15,28 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { containerRunArgs, containerTurnEnv, turnMounts, type ContainerSpec, type MountContext } from "../../src/domain/turnSandbox.ts";
 import { startBroker } from "../../src/infrastructure/system/containerBroker.ts";
+import { selftestOkLine } from "../../src/infrastructure/system/turnImageHost.ts";
+import { DEFAULT_TURN_IMAGE, buildCommandOf, parseCliVersion } from "../../src/domain/turnImage.ts";
 import { createContainerRuntime, defaultExec, worktreeOf, type ContainerRuntime } from "../../src/infrastructure/system/containerRuntime.ts";
 
 const BIN = process.env.CONTAINER_BIN ?? "/opt/homebrew/bin/container";
-const IMAGE = process.env.TURN_SANDBOX_IMAGE ?? "jarvis-turn:1";
+const IMAGE = process.env.TURN_SANDBOX_IMAGE ?? DEFAULT_TURN_IMAGE;
 const why = ((): string | undefined => {
   if (process.env.CONTAINER_SELFTEST !== "1") return "set CONTAINER_SELFTEST=1 (bin/container-selftest.sh)";
   if (process.platform !== "darwin") return `needs macOS with apple/container (platform=${process.platform})`;
   if (!existsSync(BIN)) return `no ${BIN}`;
   if (Bun.spawnSync([BIN, "system", "status"]).exitCode !== 0) return "the container service is not running (container system start)";
-  if (Bun.spawnSync([BIN, "image", "inspect", IMAGE]).exitCode !== 0) return `the image ${IMAGE} is not built (bin/container-build.sh)`;
+  if (Bun.spawnSync([BIN, "image", "inspect", IMAGE]).exitCode !== 0) return `the image ${IMAGE} is not built (${buildCommandOf(IMAGE)})`;
   return undefined;
 })();
 if (why) console.log(`SKIPPED container sandbox tests: ${why}`);
 const t = (name: string, fn: () => Promise<void>): void => test.skipIf(!!why)(name, fn, 120_000);
 
 const ROOT = join(import.meta.dir, "..", "..");
-const NET = "jarvis-turn-selftest-net";
+/** Everything this file starts is named after its own process: nothing here may touch the live bot's keeper, network or turns. */
+const MINE = `jarvis-turn-selftest-${process.pid}`;
+const NET = `${MINE}-net`;
+const KEEPER = `${MINE}-keeper`;
 const PORT = 2019;
 const TICKET = "jvct_selftest_ticket";
 const FAKE_LOGIN = "sk-selftest-login-not-real";
@@ -67,7 +72,7 @@ const inside = async (script: string, opts: { cwd?: string; extraMounts?: Contai
     {
       bin: BIN,
       image: IMAGE,
-      name: opts.name ?? `jarvis-turn-selftest-${crypto.randomUUID().slice(0, 8)}`,
+      name: opts.name ?? `${MINE}-${crypto.randomUUID().slice(0, 8)}`,
       network: NET,
       cpus: 2,
       memory: "1G",
@@ -127,6 +132,8 @@ beforeAll(async () => {
     bin: BIN,
     image: IMAGE,
     network: NET,
+    keeper: KEEPER,
+    reapTurns: false,
     brokerPort: PORT,
     dashboardPort: dashboard.port as number,
     stateRoot,
@@ -141,7 +148,7 @@ afterAll(async () => {
   dashboard?.stop(true);
   upstream?.stop(true);
   lan?.stop(true);
-  await defaultExec([BIN, "rm", "--force", "jarvis-turn-keeper"]);
+  await defaultExec([BIN, "rm", "--force", KEEPER]);
   await defaultExec([BIN, "network", "rm", NET]);
   rmSync(base, { recursive: true, force: true });
 }, 60_000);
@@ -265,7 +272,7 @@ describe("container sandbox (real VM)", () => {
   });
 
   t("the login is never on a command line: `ps` on the host shows the client without its value", async () => {
-    const name = `jarvis-turn-selftest-ps-${crypto.randomUUID().slice(0, 8)}`;
+    const name = `${MINE}-ps-${crypto.randomUUID().slice(0, 8)}`;
     const running = inside(`sleep 6`, { name });
     await Bun.sleep(3000);
     const ps = Bun.spawnSync(["ps", "-axo", "command"]).stdout.toString();
@@ -349,5 +356,19 @@ describe("container sandbox (real VM)", () => {
     console.log(bt.out.trim().split("\n").map((l) => `    ${l}`).join("\n"));
     expect(bt.out).toMatch(/1 pass/);
     expect(bt.out).toMatch(/0 fail/);
+  });
+
+  // Last: its line says the whole run is good (the exit code says so too), and the bot switches images on it.
+  t("the image's claude is the wanted version, and a turn on it reaches the model API with the turn's login", async () => {
+    const told = await inside("claude --version");
+    const version = parseCliVersion(told.out) ?? "";
+    expect(version).toBe(process.env.SELFTEST_CLI_VERSION || version);
+    expect(version).not.toBe("");
+    upstreamSeen.length = 0;
+    // the flags of a contained turn; the fake model API has no answer it can use, so only that it asked counts
+    const turn = await inside(`echo hi | timeout 60 claude -p --output-format json --permission-mode dontAsk --strict-mcp-config --mcp-config '{"mcpServers":{}}'`);
+    console.log(`  claude ${version}, a turn (${turn.ms} ms, exit ${turn.code}): ${JSON.stringify([...new Set(upstreamSeen.map((u) => u.path))])}`);
+    expect(upstreamSeen).toContainEqual({ path: "/v1/messages", auth: `Bearer ${FAKE_LOGIN}` });
+    console.log(selftestOkLine(IMAGE, version));
   });
 });

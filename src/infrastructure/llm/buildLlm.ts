@@ -49,7 +49,6 @@ export const buildLlm = (
               container: {
                 runtime: containerRuntimeFor(config),
                 bin: config.turnSandbox.bin,
-                image: config.turnSandbox.image,
                 network: config.turnSandbox.network,
                 cpus: config.turnSandbox.cpus,
                 memory: config.turnSandbox.memory,

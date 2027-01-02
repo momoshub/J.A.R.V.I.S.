@@ -97,6 +97,8 @@ export const SETTING_KEYS = {
   cloudwatchGroup: "cloudwatch_default_group",
   /** JSON list of Slack Web API methods a turn may call beyond the built-in ones (`slack-methods`); see `domain/slackProxy.ts`. */
   slackExtraMethods: "slack_extra_methods",
+  /** JSON of the sandbox image in use, the previous one and the last failure; see `domain/turnImage.ts`. Written by the bot. */
+  turnImage: "turn_image",
 } as const;
 
 /** Model override for one role, e.g. `model:pal`. Empty means "use the default". */

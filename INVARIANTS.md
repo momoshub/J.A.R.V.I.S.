@@ -8,6 +8,7 @@ The rules that must never break. Each one is enforced by code or a test where it
 - **A spawn holds only the tickets it was given** (`TURN_TICKET_ENV`, `clearedTicketEnv`). A worker never inherits a turn's ticket: its ticket file wins over `JARVIS_RUN_TICKET`, and its role home blanks the turn variables (`WORKER_BLANKED_ENV`).
 - **The brain never names the actor.** A command it runs carries a one-turn ticket bound to the person being answered (`commandTickets`), revoked when the turn ends.
 - **Only the owner's turn is unsandboxed.** Every other role runs on an allow-list with a fixed cwd and no permission bypass; `tools:full-access` is the only way out, and only the owner holds it as seeded.
+- **A new sandbox image is used only after its selftest passed** (`application/turnImage.ts`): a skipped or failed one keeps the old image, and a contained turn never falls back to the host.
 - **MCP discovery is not exposure.** A newly seen MCP tool is off until the owner approves it; a role is denied every MCP server it holds no grant for.
 - **Every dashboard `/api` route is closed by default** (`SECURITY.md`): admin routes need the bearer secret (fail closed without it), ticket routes need a live ticket, `/health` and the static page carry no data. Loopback is not an identity.
 - **A worker cannot merge by hand.** Merges go through `bin/merge-when-green.sh`, which asks the bot; the bot holds the merge credential and merges only the exact head that is green (and, for runtime code, reviewed clean and verified).

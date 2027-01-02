@@ -276,6 +276,7 @@ describe("loadConfig", () => {
     expect(off.turnSandbox).toEqual({
       mode: "off",
       image: "jarvis-turn:1",
+      imagePinned: false,
       network: "jarvis-turn-net",
       brokerPort: 2010,
       cpus: 2,
@@ -285,7 +286,7 @@ describe("loadConfig", () => {
     });
     expect(off.seatbelt.enabled).toBe(false);
     const on = loadConfig({ ...base, TURN_SANDBOX: "container", TURN_SANDBOX_IMAGE: "jarvis-turn:2", TURN_SANDBOX_BROKER_PORT: "2020", TURN_SANDBOX_CPUS: "4", TURN_SANDBOX_MEMORY: "4G", TURN_SANDBOX_STATE_DIR: "~/st" });
-    expect(on.turnSandbox).toMatchObject({ mode: "container", image: "jarvis-turn:2", brokerPort: 2020, cpus: 4, memory: "4G", stateDir: join(homedir(), "st") });
+    expect(on.turnSandbox).toMatchObject({ mode: "container", image: "jarvis-turn:2", imagePinned: true, brokerPort: 2020, cpus: 4, memory: "4G", stateDir: join(homedir(), "st") });
     expect(on.seatbelt.enabled).toBe(false); // the container is not the seatbelt
     expect(loadConfig({ ...base, TURN_SANDBOX: "container", SEATBELT: "on" }).seatbelt.enabled).toBe(true); // the owner's host-side layer stays its own switch
   });

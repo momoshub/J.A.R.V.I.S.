@@ -41,7 +41,7 @@ Expect a cold package cache per worker, no ssh remotes (push over https with a `
 Non-owner turns in their own VM: [`sandbox-container.md`](agents/sandbox-container.md), limits in [SECURITY.md](../SECURITY.md). To switch it on:
 
 1. `brew install container`, then `container system start` (macOS 26).
-2. `bin/container-build.sh` builds and pins the image `jarvis-turn:1` (about a minute, internet only while building).
+2. `bin/container-build.sh` builds the first image, `jarvis-turn:1` (about a minute, internet only while building). After that the bot builds, tests and switches to a new image by itself when the host's `claude` changes version, and sends you a DM if that fails. Those builds work with a VPN on and start from `jarvis-turn:1`, so keep it; its apt tools stay as old as it is until you rebuild it. The first build needs internet inside a VM, which a full-tunnel VPN can cut off. Set `TURN_SANDBOX_IMAGE` only to hold one image: the bot then never moves it.
 3. The turn's Claude login must work as `CLAUDE_CODE_OAUTH_TOKEN`: the keychain login cannot go into a VM.
 4. **Precondition**: no other host service may listen on all interfaces (a VM can reach those). Check `lsof -nP -iTCP -sTCP:LISTEN | grep '\*:'`; bind what it lists to loopback, add a `pf` rule on the bridge, or do not switch this on. Non-owner sessions started on the host cannot `--resume` inside the container.
 5. In `.env`: `TURN_SANDBOX=container`. Restart the bot; the log names the broker, or says the container service is down (non-owner turns then fail, never run on the host).

@@ -11,6 +11,7 @@ import { expandHome } from "../domain/dbPath.ts";
 import { operatorDefaults, type ModelDefaults } from "../domain/modelCatalog.ts";
 import { parseAllowedOwners } from "../domain/githubApp.ts";
 import { parseThinkingLabels } from "../domain/thinkingLabels.ts";
+import { DEFAULT_TURN_IMAGE } from "../domain/turnImage.ts";
 import { DEFAULT_REQUIRED_CHECKS, parseGateList } from "../domain/mergeGate.ts";
 import {
   DEFAULT_MAX_NUDGES,
@@ -364,8 +365,8 @@ export const envSchema = z
     //             holds only its own login and tickets, and reaches only the bot's broker on a
     //             host-only network. Needs macOS 26, apple/container and `bin/container-build.sh`.
     TURN_SANDBOX: z.enum(["off", "seatbelt", "container"]).default("off"),
-    // The image `bin/container-build.sh` built and pinned.
-    TURN_SANDBOX_IMAGE: z.string().trim().min(1).default("jarvis-turn:1"),
+    // A pin: contained turns run in exactly this image and the bot never moves it. Unset: the bot keeps an image at the host's claude CLI version by itself (`application/turnImage.ts`).
+    TURN_SANDBOX_IMAGE: z.string().trim().min(1).optional(),
     // The host-only (`--internal`) network the turn VMs join; created on first use.
     TURN_SANDBOX_NETWORK: z.string().trim().min(1).default("jarvis-turn-net"),
     // The broker's port on that network's gateway address (not on loopback, not on the LAN).
@@ -559,8 +560,8 @@ export type AppConfig = {
   orcaReap: { intervalMs: number; idleMs: number; dryRun: boolean };
   /** The seatbelt (`SEATBELT=on`): every turn is started through `bin/sandboxed-claude.sh`, and the proxy checks sessions signed with `secretPath`. */
   seatbelt: { enabled: boolean; secretPath: string };
-  /** `TURN_SANDBOX`: where non-owner turns run. `container` puts each in its own Apple `container` VM (see `domain/turnSandbox.ts`). */
-  turnSandbox: { mode: "off" | "seatbelt" | "container"; image: string; network: string; brokerPort: number; cpus: number; memory: string; stateDir: string; bin: string };
+  /** `TURN_SANDBOX`: where non-owner turns run. `container` puts each in its own Apple `container` VM (see `domain/turnSandbox.ts`). `image` is where a process starts; unless pinned, `application/turnImage.ts` moves it. */
+  turnSandbox: { mode: "off" | "seatbelt" | "container"; image: string; imagePinned: boolean; network: string; brokerPort: number; cpus: number; memory: string; stateDir: string; bin: string };
   /** Stale-promise sweep: interval (0 = off), minimum age of the promise, look-back window, nudges per sweep. */
   stalePromise: { intervalMs: number; minAgeMs: number; windowMs: number; maxNudges: number };
   /** The coordinator (domain/coordinator.ts): its display name (what it signs with), tick interval (0 = off), stale journey age, prod blocker re-ask, quiet hours (local hours) and the zone's offset in minutes east of UTC. */
@@ -720,7 +721,8 @@ export const loadConfig = (source: Record<string, string | undefined> = process.
     seatbelt: { enabled: env.SEATBELT === "on" || env.TURN_SANDBOX === "seatbelt", secretPath: expandHome(env.SEATBELT_SECRET_PATH) },
     turnSandbox: {
       mode: env.TURN_SANDBOX,
-      image: env.TURN_SANDBOX_IMAGE.trim(),
+      image: env.TURN_SANDBOX_IMAGE ?? DEFAULT_TURN_IMAGE,
+      imagePinned: env.TURN_SANDBOX_IMAGE !== undefined,
       network: env.TURN_SANDBOX_NETWORK.trim(),
       brokerPort: env.TURN_SANDBOX_BROKER_PORT,
       cpus: env.TURN_SANDBOX_CPUS,

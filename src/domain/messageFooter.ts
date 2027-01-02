@@ -43,6 +43,7 @@ export const SIGNATURES = {
   offlineAlarm: "offline alarm",
   stuckSweeper: "stuck-work sweeper",
   modelCatalog: "model catalog",
+  turnImage: "sandbox image",
 } as const;
 
 /** `by` for a post or edit that is not in the turn's own thread: no footer at all. */

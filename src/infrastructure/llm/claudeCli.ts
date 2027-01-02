@@ -59,10 +59,9 @@ export type ClaudeCliConfig = {
    * the container does not run. Absent: nothing changes.
    */
   container?: {
-    runtime: Pick<ContainerRuntime, "ensure" | "brokerUrl" | "killTurn" | "stateDirFor">;
-    /** The `container` CLI, the pinned image, its host-only network and size. */
+    runtime: Pick<ContainerRuntime, "ensure" | "brokerUrl" | "killTurn" | "stateDirFor" | "image">;
+    /** The `container` CLI, its host-only network and size. The image is the runtime's, read per spawn: it moves with the host's CLI. */
     bin: string;
-    image: string;
     network: string;
     cpus: number;
     memory: string;
@@ -716,7 +715,7 @@ const spawnClaude = (
       ...containerRunArgs(
         {
           bin: box.bin,
-          image: box.image,
+          image: box.runtime.image(),
           name: containerName,
           network: box.network,
           cpus: box.cpus,

@@ -16,7 +16,7 @@ import { styleFixer } from "./domain/styleFix.ts";
 import { contextTokens } from "./domain/contextSize.ts";
 import { writeGuides } from "./infrastructure/system/guideWriter.ts";
 import { buildLlm, containerRuntimeFor } from "./infrastructure/llm/buildLlm.ts";
-import { buildModelCatalog, createWorkerModelsPublisher, modelEnvOf } from "./infrastructure/llm/buildModelCatalog.ts";
+import { buildModelCatalog, cliVersionOf, createWorkerModelsPublisher, modelEnvOf } from "./infrastructure/llm/buildModelCatalog.ts";
 import { buildRepos } from "./infrastructure/persistence/buildRepos.ts";
 import { createSystemWiring } from "./application/systemWiring.ts";
 import { createRestartDrain, type SlackIntake } from "./application/restartDrain.ts";
@@ -24,6 +24,7 @@ import { createDashboardWiring } from "./application/dashboardWiring.ts";
 import { createWatchWiring } from "./application/watchWiring.ts";
 import { createGithubWiring } from "./application/githubWiring.ts";
 import { startTimers } from "./application/timers.ts";
+import { createTurnImageUpdater } from "./application/turnImage.ts";
 import type { LateBound } from "./application/lateBound.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -127,6 +128,7 @@ import { createToolTraceLog } from "./infrastructure/llm/toolTraceLog.ts";
 import { createBackgroundAgents, defaultRunner } from "./infrastructure/llm/backgroundAgents.ts";
 import { recordedOwners } from "./domain/stuckWork.ts";
 import { createStuckWorkProbe } from "./infrastructure/system/stuckWorkProbe.ts";
+import { createTurnImageHost } from "./infrastructure/system/turnImageHost.ts";
 import { createCoordinator } from "./application/coordinator.ts";
 import { createCoordinatorRepo } from "./infrastructure/db/coordinatorRepo.ts";
 import { createCoordinatorPrProbe } from "./infrastructure/system/coordinatorPrProbe.ts";
@@ -925,6 +927,25 @@ const main = async () => {
   const { requestRestart, onDbError, tickFailed } = drain;
   deps.draining = () => drain.draining();
 
+  // Contained turns run on an image with the host's claude version, unless the operator pinned one. Built before the
+  // dashboard wiring, which brings the sandbox up: the image the last switch left must be in place by then.
+  const turnImage =
+    config.turnSandbox.mode === "container" && !config.turnSandbox.imagePinned
+      ? createTurnImageUpdater({
+          clock,
+          load: () => settings.get(SETTING_KEYS.turnImage),
+          save: (json) => settings.set(SETTING_KEYS.turnImage, json),
+          host: createTurnImageHost({ bin: config.turnSandbox.bin, root: join(import.meta.dir, "..") }),
+          cliVersion: cliVersionOf(config.claudeBin),
+          useImage: containerRuntimeFor(config).useImage,
+          modelsStale: catalog.invalidate,
+          refreshModels: () => catalog.tick().finally(modelEnv),
+          isDraining: () => drain.draining(),
+          tellOwner: async (text) => !!(await slackAdmin.postDm(config.ownerSlackId, text, SIGNATURES.turnImage)),
+          log: (line) => console.error(`[turn-image] ${line}`),
+        })
+      : undefined;
+
   const { dashboard } = createDashboardWiring({
     config,
     clock,
@@ -1293,6 +1314,7 @@ const main = async () => {
     modelsForRoles,
     // The hourly look: a refresh when one is due, and the worker models file brought up to date after it.
     modelCatalogTick: () => catalog.tick().finally(modelEnv),
+    ...(turnImage ? { turnImageTick: turnImage.tick } : {}),
     stuckWorkProbe,
     coordinator,
     watcher,

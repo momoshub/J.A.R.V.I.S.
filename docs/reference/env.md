@@ -91,7 +91,7 @@ Every key of `envSchema` (`src/config/env.ts`), in schema order, with the defaul
 | `SEATBELT` | `"off"` | Seatbelt (macOS sandbox-exec) around every turn and Orca worker: no keychain, no gh login, no App key, no bot .env / databases, no Orca runtime token, no way to start a process outside it. |
 | `SEATBELT_SECRET_PATH` | `"~/.config/jarvis/sandbox-secret"` | The secret that signs seatbelt sessions (created by bin/sandboxed.sh, read by the bot). |
 | `TURN_SANDBOX` | `"off"` | Where a NON-OWNER turn runs (deny by default; the owner's turns are never touched): off (default) nothing changes seatbelt every turn through the macOS sandbox-exec wrapper (same as SEATBELT=on) container each non-owner turn in its own A... |
-| `TURN_SANDBOX_IMAGE` | `"jarvis-turn:1"` | The image `bin/container-build.sh` built and pinned. |
+| `TURN_SANDBOX_IMAGE` | unset | A pin: contained turns run in exactly this image and the bot never moves it. |
 | `TURN_SANDBOX_NETWORK` | `"jarvis-turn-net"` | The host-only (`--internal`) network the turn VMs join; created on first use. |
 | `TURN_SANDBOX_BROKER_PORT` | `2010` | The broker's port on that network's gateway address (not on loopback, not on the LAN). |
 | `TURN_SANDBOX_CPUS` | `2` | CPUs and memory of each turn VM, and where its per-session state lives (the container CLI path is CONTAINER_BIN). |
