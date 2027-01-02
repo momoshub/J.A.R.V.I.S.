@@ -6,22 +6,24 @@
  * carries their pid in its name (`jarvis-turn-build-<pid>`, `jarvis-turn-selftest-<pid>-...`), so what a dead one left can
  * be told from one still running, and from a live turn or the live keeper, which this file never touches.
  */
+import { readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { ignoreQuietly } from "../../application/ignoredError.ts";
-import { BUILD_BLOCKED, type ImageOutcome, type TurnImageHost } from "../../application/turnImage.ts";
-import { shortImageName } from "../../domain/turnImage.ts";
+import type { ImageOutcome, TurnImageHost } from "../../application/turnImage.ts";
+import { shortImageName, type BlockedSide } from "../../domain/turnImage.ts";
 import { releasable, stopProcess, trackGroup } from "../llm/killTree.ts";
 import { defaultExec, type Exec } from "./containerRuntime.ts";
 
-const BUILD_TIMEOUT_MS = 10 * 60_000;
+/** More than the download may take (`cliPackages.ts`). */
+const BUILD_TIMEOUT_MS = 25 * 60_000;
 const SELFTEST_TIMEOUT_MS = 10 * 60_000;
-/** `bin/container-build.sh`: the build VM cannot reach the npm registry. */
-const BLOCKED_EXIT = 75;
+/** Exit codes of `bin/container-build.sh`: who cannot reach the npm registry. */
+const BLOCKED_EXITS: Readonly<Record<number, BlockedSide>> = { 75: "host", 76: "vm" };
 /** How long a stopped script's output may still come in. */
 const RELEASE_MS = 8_000;
 
-/** A build's VM, and the VMs, keeper and network of a selftest: the pid of the script that made them. */
+/** A build's VM and download folder, and the VMs, keeper and network of a selftest: the pid of the script that made them. */
 const OWNED = /^jarvis-turn-(?:build|selftest)-(\d+)(?:-[A-Za-z0-9-]+)?$/;
 /** What the command line of such a script holds: a pid that now belongs to something else is a dead script. */
 const SCRIPTS = /container-build\.sh|containerSandbox\.test\.ts/;
@@ -33,6 +35,7 @@ export type TurnImageHostConfig = {
   readonly root: string;
   /** For tests. */
   readonly exec?: Exec;
+  readonly tmp?: string;
   readonly buildTimeoutMs?: number;
   readonly selftestTimeoutMs?: number;
   readonly track?: typeof trackGroup;
@@ -64,6 +67,7 @@ export const createTurnImageHost = (config: TurnImageHostConfig): TurnImageHost 
   const exec = config.exec ?? defaultExec;
   const track = config.track ?? trackGroup;
   const commandOf = config.commandOf ?? psCommand;
+  const tmp = config.tmp ?? process.env.TMPDIR ?? tmpdir();
   const cli = (...args: string[]) => exec([config.bin, ...args]);
 
   const containers = async () => parseList<{ id?: string }>(await cli("list", "--all", "--format", "json"), (c) => c.id);
@@ -71,11 +75,14 @@ export const createTurnImageHost = (config: TurnImageHostConfig): TurnImageHost 
   const images = async () =>
     parseList<{ configuration?: { name?: string } }>(await cli("image", "list", "--format", "json"), (i) => i.configuration?.name)?.map(shortImageName);
 
-  /** Remove the containers, then the networks, of every script pid `mine` picks. */
+  const folders = (): string[] => readdirSync(tmp).filter((n) => OWNED.test(n));
+
+  /** Remove the containers, the networks and the download folders of every script pid `mine` picks. */
   const removeOwned = async (mine: (pid: number) => boolean): Promise<void> => {
     const owned = (names: readonly string[] | undefined): string[] => (names ?? []).filter((n) => mine(Number(OWNED.exec(n)?.[1] ?? Number.NaN)));
     for (const name of owned(await containers())) await cli("rm", "--force", name);
     for (const name of owned(await networks())) await cli("network", "delete", name);
+    for (const name of owned(folders())) rmSync(join(tmp, name), { recursive: true, force: true });
   };
 
   const run = async (script: string, args: readonly string[], env: Record<string, string>, timeoutMs: number): Promise<ScriptRun> => {
@@ -84,7 +91,7 @@ export const createTurnImageHost = (config: TurnImageHostConfig): TurnImageHost 
     const proc = Bun.spawn({
       cmd: ["bash", join(config.root, "bin", script), ...args],
       cwd: config.root,
-      env: { PATH: path, HOME: process.env.HOME ?? homedir(), TMPDIR: process.env.TMPDIR ?? tmpdir(), ...env },
+      env: { PATH: path, HOME: process.env.HOME ?? homedir(), TMPDIR: tmp, ...env },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -124,7 +131,7 @@ export const createTurnImageHost = (config: TurnImageHostConfig): TurnImageHost 
       parseList<{ configuration?: { image?: { reference?: string } } }>(await cli("list", "--all", "--format", "json"), (c) => c.configuration?.image?.reference),
     clearLeftovers: async () => {
       const alive = (pid: number): boolean => SCRIPTS.test(commandOf(pid));
-      const pids = [...((await containers()) ?? []), ...((await networks()) ?? [])].flatMap((n) => OWNED.exec(n)?.[1] ?? []).map(Number);
+      const pids = [...((await containers()) ?? []), ...((await networks()) ?? []), ...folders()].flatMap((n) => OWNED.exec(n)?.[1] ?? []).map(Number);
       const dead = new Set(pids.filter((pid) => !alive(pid)));
       if (dead.size > 0) await removeOwned((pid) => dead.has(pid));
       return pids.every((pid) => dead.has(pid));
@@ -132,7 +139,8 @@ export const createTurnImageHost = (config: TurnImageHostConfig): TurnImageHost 
     build: async (cliVersion, tag) => {
       const ms = config.buildTimeoutMs ?? BUILD_TIMEOUT_MS;
       const r = await run("container-build.sh", ["--cli-version", cliVersion, "--tag", tag], {}, ms);
-      return !r.timedOut && r.code === BLOCKED_EXIT ? BUILD_BLOCKED : outcome(r, ms);
+      const blocked = r.timedOut || r.code === null ? undefined : BLOCKED_EXITS[r.code];
+      return blocked ? { blocked } : outcome(r, ms);
     },
     selftest: async (cliVersion, tag) => {
       const ms = config.selftestTimeoutMs ?? SELFTEST_TIMEOUT_MS;

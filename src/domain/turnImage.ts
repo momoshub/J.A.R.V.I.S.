@@ -51,7 +51,7 @@ export type TurnImageState = {
   /** The tag being built or tested: its image may be there, but it has not passed a selftest. Empty: none. */
   readonly testing: string;
   readonly failed?: FailedImage;
-  /** The owner has the DM that builds cannot reach the internet; the next one waits until a build got through. */
+  /** The owner has the DM that a build could not be tried; the next one waits until a build got through. */
   readonly blockedTold: boolean;
   /** When the last daily check ended. */
   readonly checkedAt: number;
@@ -88,9 +88,9 @@ export const parseTurnImageState = (raw: string | undefined): TurnImageState => 
 
 export const activeImageOf = (s: TurnImageState): string => s.active || DEFAULT_TURN_IMAGE;
 
-/** What may go: built by the bot, neither active nor previous, and no container on it. `used` unreadable: nothing. */
+/** What may go: built by the bot, neither active nor previous nor the default image (every build starts from it), and no container on it. `used` unreadable: nothing. */
 export const prunableImages = (s: TurnImageState, used: readonly string[] | undefined): string[] =>
-  used ? s.built.filter((tag) => tag !== activeImageOf(s) && tag !== s.previous && !used.map(shortImageName).includes(tag)) : [];
+  used ? s.built.filter((tag) => tag !== DEFAULT_TURN_IMAGE && tag !== activeImageOf(s) && tag !== s.previous && !used.map(shortImageName).includes(tag)) : [];
 
 /** Three tries per version, then it waits for the next version or a person. */
 export const MAX_IMAGE_TRIES = 3;
@@ -102,8 +102,11 @@ export const imageFailedMessage = (f: FailedImage, active: string): string =>
     `To retry after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
   ].join("\n");
 
-export const imageBlockedMessage = (tag: string, active: string): string =>
+/** Who could not reach the npm registry, so that nothing was tried. */
+export type BlockedSide = "host" | "vm";
+
+export const imageBlockedMessage = (tag: string, active: string, side: BlockedSide): string =>
   [
-    `I cannot build the sandbox image \`${tag}\`: the build VM does not reach the npm registry. A likely cause is a VPN that takes all traffic.`,
+    `I cannot build the sandbox image \`${tag}\`: ${side === "host" ? "this host does not reach the npm registry." : "the build VM does not reach the npm registry. A likely cause is a VPN that takes all traffic."}`,
     `Turns stay on \`${active}\`. I look again every hour and do not write about this again until a build has got through.`,
   ].join("\n");

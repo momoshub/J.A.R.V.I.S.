@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILD_BLOCKED } from "../../src/application/turnImage.ts";
 import type { Exec } from "../../src/infrastructure/system/containerRuntime.ts";
 import { createTurnImageHost, selftestOkLine } from "../../src/infrastructure/system/turnImageHost.ts";
 
@@ -47,7 +46,8 @@ describe("the sandbox image host", () => {
   test("a build passes the version and the tag; its failure carries the end of the output", async () => {
     expect(await setup(`[ "$*" = "--cli-version 2.1.352 --tag ${TAG}" ]`).host.build("2.1.352", TAG)).toBeUndefined();
     expect(await setup("echo npm said no >&2; exit 3").host.build("2.1.352", TAG)).toBe("exit 3: npm said no");
-    expect(await setup("exit 75").host.build("2.1.352", TAG)).toBe(BUILD_BLOCKED);
+    expect(await setup("exit 75").host.build("2.1.352", TAG)).toEqual({ blocked: "host" });
+    expect(await setup("exit 76").host.build("2.1.352", TAG)).toEqual({ blocked: "vm" });
   });
 
   test("a selftest passes only on its own line for this image and version", async () => {
@@ -104,6 +104,14 @@ describe("the sandbox image host", () => {
     const busy = setup("", { containers: ["jarvis-turn-build-41", "jarvis-turn-build-43"], alive: [43] });
     expect(await busy.host.clearLeftovers()).toBe(false);
     expect(busy.removed).toEqual(["rm --force jarvis-turn-build-41"]);
+  });
+
+  test("a download folder goes with its dead build, and only that one", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "image-host-tmp-"));
+    for (const d of ["jarvis-turn-build-41-aB3xYz", "jarvis-turn-build-43-aB3xYz", "mine"]) mkdirSync(join(tmp, d));
+    const host = createTurnImageHost({ bin: "container", root: tmp, tmp, exec: async () => ({ code: 0, stdout: "[]", stderr: "" }), commandOf: (pid) => (pid === 43 ? "bash bin/container-build.sh" : "") });
+    expect(await host.clearLeftovers()).toBe(false);
+    expect(readdirSync(tmp).sort()).toEqual(["jarvis-turn-build-43-aB3xYz", "mine"]);
   });
 
   test("an image counts as removed only when the list no longer has it", async () => {

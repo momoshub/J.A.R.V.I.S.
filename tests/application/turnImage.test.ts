@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { BUILD_BLOCKED, createTurnImageUpdater, type ImageOutcome, type TurnImageDeps } from "../../src/application/turnImage.ts";
+import { createTurnImageUpdater, type BuildBlocked, type ImageOutcome, type TurnImageDeps } from "../../src/application/turnImage.ts";
 import { parseTurnImageState, type TurnImageState } from "../../src/domain/turnImage.ts";
 
 const HOUR = 60 * 60_000;
@@ -18,7 +18,7 @@ let did: string[];
 let dms: string[];
 let dmWorks: boolean;
 let inUse: string;
-let buildResult: () => ImageOutcome | typeof BUILD_BLOCKED;
+let buildResult: () => ImageOutcome | BuildBlocked;
 let selftestResult: () => ImageOutcome;
 beforeEach(() => {
   now = 1_000 * DAY;
@@ -159,7 +159,7 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
   }
 
   test("a build VM without internet costs no try: looked at hourly, one DM, and the image is built once it gets out", async () => {
-    buildResult = () => BUILD_BLOCKED;
+    buildResult = () => ({ blocked: "vm" });
     const builds = () => did.filter((d) => d.startsWith("build")).length;
     for (let i = 1; i <= 30; i++) {
       await start().tick(); // a restart in between changes nothing
@@ -180,7 +180,7 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
     expect(inUse).toBe(NEXT);
     expect(state().blockedTold).toBe(false);
     version = "2.1.354 (Claude Code)";
-    buildResult = () => BUILD_BLOCKED;
+    buildResult = () => ({ blocked: "vm" });
     now += DAY;
     await start().tick();
     expect(dms).toHaveLength(2);
@@ -188,7 +188,7 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
 
   test("a real failure between blocked looks still counts and is told; a blocked DM that did not go out is sent later", async () => {
     dmWorks = false;
-    buildResult = () => BUILD_BLOCKED;
+    buildResult = () => ({ blocked: "vm" });
     const u = start();
     await u.tick();
     expect(state().blockedTold).toBe(false);
@@ -199,7 +199,7 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
     await u.tick();
     expect(state()).toMatchObject({ blockedTold: true, testing: "", failed: { tag: NEW, tries: 1, told: true } });
     expect(dms).toHaveLength(2);
-    buildResult = () => BUILD_BLOCKED;
+    buildResult = () => ({ blocked: "vm" });
     now += DAY;
     await u.tick();
     expect(state().failed?.tries).toBe(1);
@@ -209,7 +209,7 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
   test("a blocked build while a restart drains sends nothing", async () => {
     buildResult = () => {
       draining = true;
-      return BUILD_BLOCKED;
+      return { blocked: "vm" };
     };
     await start().tick();
     expect(dms).toEqual([]);

@@ -16,13 +16,14 @@ import {
   parseTurnImageState,
   prunableImages,
   turnImageTag,
+  type BlockedSide,
   type TurnImageState,
 } from "../domain/turnImage.ts";
 
 /** Undefined: it went well. Otherwise why not. */
 export type ImageOutcome = string | undefined;
-/** The build VM has no way out to the internet: nothing was tried, so it is no failure of this image. */
-export const BUILD_BLOCKED = Symbol("build blocked");
+/** The npm registry was out of reach: nothing was tried, so it is no failure of this image. */
+export type BuildBlocked = { readonly blocked: BlockedSide };
 
 /** What the updater needs from the host's container CLI. */
 export type TurnImageHost = {
@@ -32,7 +33,7 @@ export type TurnImageHost = {
   readonly used: () => Promise<readonly string[] | undefined>;
   /** Remove what dead builds and selftests left. False: one is still running. */
   readonly clearLeftovers: () => Promise<boolean>;
-  readonly build: (cliVersion: string, tag: string) => Promise<ImageOutcome | typeof BUILD_BLOCKED>;
+  readonly build: (cliVersion: string, tag: string) => Promise<ImageOutcome | BuildBlocked>;
   readonly selftest: (cliVersion: string, tag: string) => Promise<ImageOutcome>;
   /** True once the image is gone. */
   readonly remove: (tag: string) => Promise<boolean>;
@@ -118,10 +119,10 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
   };
 
   /** Costs no try. `testing` stays set, so the next hourly look goes on with it. */
-  const blocked = async (tag: string): Promise<void> => {
-    log(`${tag} cannot be built: the build VM does not reach the internet, trying again in an hour`);
+  const blocked = async (tag: string, side: BlockedSide): Promise<void> => {
+    log(`${tag} cannot be built: the ${side === "host" ? "host" : "build VM"} does not reach the npm registry, trying again in an hour`);
     const s = state();
-    if (!s.blockedTold && (await tell(imageBlockedMessage(tag, activeImageOf(s))))) save({ blockedTold: true });
+    if (!s.blockedTold && (await tell(imageBlockedMessage(tag, activeImageOf(s), side)))) save({ blockedTold: true });
   };
 
   const look = async (): Promise<void> => {
@@ -160,7 +161,7 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
       log(`building ${wanted} (active: ${active}${missing ? ", missing" : ""})`);
       const error = await host.build(version, wanted);
       if (deps.isDraining()) return;
-      if (error === BUILD_BLOCKED) return blocked(wanted);
+      if (typeof error === "object") return blocked(wanted, error.blocked);
       if (error) return fail(wanted, `the build failed: ${error}`, byHand);
       save({ blockedTold: false });
     }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EMPTY_TURN_IMAGE, buildCommandOf, imageFailedMessage, parseCliVersion, parseTurnImageState, prunableImages, turnImageTag, type TurnImageState } from "../../src/domain/turnImage.ts";
+import { EMPTY_TURN_IMAGE, buildCommandOf, imageBlockedMessage, imageFailedMessage, parseCliVersion, parseTurnImageState, prunableImages, turnImageTag, type TurnImageState } from "../../src/domain/turnImage.ts";
 
 const state: TurnImageState = { active: "jarvis-turn:1-2.1.352", previous: "jarvis-turn:1-2.1.340", built: ["jarvis-turn:1-2.1.330", "jarvis-turn:1-2.1.340", "jarvis-turn:1-2.1.352"], testing: "", blockedTold: true, checkedAt: 5, catalogDue: true };
 
@@ -29,6 +29,14 @@ describe("the sandbox image rules", () => {
     expect(prunableImages(state, ["docker.io/library/jarvis-turn:1"])).toEqual(["jarvis-turn:1-2.1.330"]);
     expect(prunableImages(state, ["docker.io/library/jarvis-turn:1-2.1.330"])).toEqual([]);
     expect(prunableImages(state, undefined)).toEqual([]);
+    expect(prunableImages({ ...state, built: ["jarvis-turn:1"] }, [])).toEqual([]); // every build starts from it
+  });
+
+  test("a build that could not be tried blames a VPN only when it was the VM that had no way out", () => {
+    expect(imageBlockedMessage("jarvis-turn:1-2.1.353", "jarvis-turn:1", "vm")).toContain("A likely cause is a VPN");
+    const host = imageBlockedMessage("jarvis-turn:1-2.1.353", "jarvis-turn:1", "host");
+    expect(host).toContain("this host does not reach");
+    expect(host).not.toContain("VPN");
   });
 
   test("the owner's message names the version, the image still in use and how to retry, on fixed lines whatever the output held", () => {
