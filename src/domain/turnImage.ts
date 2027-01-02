@@ -50,6 +50,8 @@ export type TurnImageState = {
   readonly built: readonly string[];
   /** The tag being built or tested: its image may be there, but it has not passed a selftest. Empty: none. */
   readonly testing: string;
+  /** Who asked for the try in `testing`. Absent once its build was blocked: nothing was built, so an image there is a person's. */
+  readonly testingBy?: "bot" | "person";
   readonly failed?: FailedImage;
   /** The owner has the DM that a build could not be tried; the next one waits until a build got through. */
   readonly blockedTold: boolean;
@@ -80,10 +82,11 @@ export const parseTurnImageState = (raw: string | undefined): TurnImageState => 
     return EMPTY_TURN_IMAGE;
   }
   if (typeof s !== "object" || s === null) return EMPTY_TURN_IMAGE;
-  const { active, previous, built, testing, failed, blockedTold, checkedAt, catalogDue } = s;
+  const { active, previous, built, testing, testingBy, failed, blockedTold, checkedAt, catalogDue } = s;
   if (!isTagOrEmpty(active) || !isTagOrEmpty(previous) || !isTagOrEmpty(testing) || !Array.isArray(built) || !built.every(isTag)) return EMPTY_TURN_IMAGE;
   if (!isCount(checkedAt) || typeof catalogDue !== "boolean" || typeof blockedTold !== "boolean" || (failed !== undefined && !isFailed(failed))) return EMPTY_TURN_IMAGE;
-  return { active, previous, built, testing, blockedTold, checkedAt, catalogDue, ...(failed ? { failed } : {}) };
+  if (testingBy !== undefined && testingBy !== "bot" && testingBy !== "person") return EMPTY_TURN_IMAGE;
+  return { active, previous, built, testing, blockedTold, checkedAt, catalogDue, ...(testingBy ? { testingBy } : {}), ...(failed ? { failed } : {}) };
 };
 
 export const activeImageOf = (s: TurnImageState): string => s.active || DEFAULT_TURN_IMAGE;
