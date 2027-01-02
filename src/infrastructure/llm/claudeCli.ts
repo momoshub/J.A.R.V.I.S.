@@ -28,6 +28,7 @@ import type {
   UsageSink,
 } from "../../application/ports.ts";
 import { agentGuardSettings } from "../../domain/agentGuard.ts";
+import { cliExitError, cliRefusalText } from "../../domain/cliFailure.ts";
 import type { PromptMessage } from "../../domain/types.ts";
 import type { ToolPolicy } from "../../domain/toolPolicy.ts";
 import { claudeAuthError } from "../../domain/threadSession.ts";
@@ -995,7 +996,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
       try {
         return await completeOneShot(params, owner, next);
       } catch (err) {
-        if (session && !session.resume && err instanceof Error && SESSION_IN_USE.test(err.message)) {
+        if (session && !session.resume && SESSION_IN_USE.test(cliRefusalText(err))) {
           return completeOneShot({ ...params, session: { ...session, resume: true } }, owner, next);
         }
         throw err;
@@ -1010,7 +1011,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     const next = modelRefused ? afterRefusal(run) : undefined;
     if (next) return again(asOwner, next);
     if (exitCode !== 0) {
-      throw new Error(`claude CLI exited with code ${exitCode}: ${stderr.trim() || stdout.trim() || "no output"}`);
+      throw cliExitError({ exitCode, stderr, stdout });
     }
     let parsed: CliResult;
     try {
@@ -1409,13 +1410,13 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
   };
 
   const stream = async (params: LlmCompleteParams, sink: LlmStreamSink) => {
-    const { exitCode, finished: answer, refused, stderr, emit, backgroundTasks, tellsCutOff } = await runStreaming(params, sink);
+    const { exitCode, finished: answer, resultEvent, refused, stderr, emit, backgroundTasks, tellsCutOff } = await runStreaming(params, sink);
     // A refused token ends as an `is_error` result (often exit 0), not as a failed
     // exit. Returning it would hand the raw CLI error to the caller as the answer,
     // so throw the typed auth error, whatever the text or exit code was.
     if (refused) throw claudeAuthError();
     if (exitCode !== 0 && !answer) {
-      throw new Error(`claude CLI exited with code ${exitCode}: ${(await stderr).trim() || "no output"}`);
+      throw cliExitError({ exitCode, stderr: await stderr, result: resultEvent });
     }
     // Background work still listed when the CLI exited died with it. The run
     // settles `resultGraceMs` after the answer and stops the CLI (the CLI's own
@@ -1445,7 +1446,7 @@ export const createClaudeCliLlm = (config: ClaudeCliConfig = {}): LlmPort => {
     // Before the exit check: a refused token on a failing exit is still the auth error.
     if (refused) throw claudeAuthError();
     if (exitCode !== 0) {
-      throw new Error(`claude CLI exited with code ${exitCode}: ${(await stderr).trim() || "no output"}`);
+      throw cliExitError({ exitCode, stderr: await stderr, result: resultEvent });
     }
     if (!resultEvent) throw new Error("claude CLI ended without a result");
     if (resultEvent.is_error || resultEvent.subtype !== "success") {

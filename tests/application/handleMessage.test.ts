@@ -1,5 +1,6 @@
 import { OFFLINE_PRICES } from "../../src/domain/workerUsage.ts";
 import { describe, expect, test } from "bun:test";
+import { cliExitError } from "../../src/domain/cliFailure.ts";
 import { SANDBOX_SHELL_NOTE, TURN_CONTEXT_OPEN, turnContextClose, turnContextOpen } from "../../src/domain/personality.ts";
 import { openDatabase, type DbClient } from "../../src/infrastructure/db/client.ts";
 import { createUserRepo } from "../../src/infrastructure/db/userRepo.ts";
@@ -1093,6 +1094,27 @@ describe("handleMessage", () => {
     await handleMessage(deps, inbound);
     await expect(handleMessage(deps, { ...inbound, messageTs: "300.2" })).rejects.toThrow("rate limited");
     expect(calls).toBe(2); // no blind retry
+  });
+
+  test("a json error that says 'session not found' about something else starts no new session; the CLI's own refusal does", async () => {
+    for (const [thread, stderr, runs] of [["310.1", "", 2], ["311.1", "No conversation found with session ID: sess-y", 3]] as const) {
+      let calls = 0;
+      const deps = build({
+        complete: async () => {
+          calls += 1;
+          if (calls === 2) throw cliExitError({ exitCode: 1, stderr, result: { is_error: true, errors: ["MCP server x: session not found"] } });
+          return "ok";
+        },
+      });
+      deps.threadSessions = createThreadSessionRepo(db);
+      deps.newSessionId = () => "sess-y";
+      const inbound = { channelId: "C1", slackUserId: OWNER, text: "hi", threadTs: thread, messageTs: thread };
+      await handleMessage(deps, inbound);
+      const again = handleMessage(deps, { ...inbound, messageTs: `${thread}9` });
+      if (runs === 2) await expect(again).rejects.toThrow("MCP server x");
+      else expect(await again).toMatchObject({ kind: "reply", text: "ok" });
+      expect(calls).toBe(runs);
+    }
   });
 
   test("switched off, every turn is a cold call again", async () => {

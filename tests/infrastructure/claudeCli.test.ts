@@ -1187,6 +1187,47 @@ const settle = (events: unknown[], exit: number) =>
     Object.entries(paths).map(async ([name, run]) => [name, await run(events, exit)] as const),
   );
 
+describe("the error of a non-zero exit", () => {
+  const WARNING = '[claude-code:unrecognized_model] {"model":"claude-opus-9-9","query_source":"sdk"}';
+  /** One run on each path: `out` on stdout, `err` on stderr, exit 1. */
+  const failOn = async (out: string, err: string): Promise<Record<string, string>> => {
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-claude-exit-"));
+    writeFileSync(join(dir, "out"), out);
+    writeFileSync(join(dir, "err"), err);
+    const binPath = fakeBin(`#!/usr/bin/env bash\ncat > /dev/null\ncat ${join(dir, "out")}\ncat ${join(dir, "err")} >&2\nexit 1`);
+    const text = async (run: Promise<unknown>) => ((await caught(run)) as Error).message.replace("claude CLI exited with code 1: ", "");
+    return {
+      oneShot: await text(createClaudeCliLlm({ binPath }).complete(askParams)),
+      traced: await text(createClaudeCliLlm({ binPath, onToolTrace: () => {} }).complete(askParams)),
+      stream: await text(createClaudeCliLlm({ binPath }).stream!(askParams, () => {})),
+    };
+  };
+  const onEveryPath = (text: string) => ({ oneShot: text, traced: text, stream: text });
+
+  test("json error on stdout + warning on stderr: every path says the json error", async () => {
+    const out = JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true, errors: ["Reached maximum number of turns (1)"] });
+    expect(await failOn(`${out}\n`, `${WARNING}\n`)).toEqual(onEveryPath("Reached maximum number of turns (1)"));
+  });
+
+  test("a refused model's result text is the error of both complete paths", async () => {
+    const out = JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 404, terminal_reason: "api_error", result: "There's an issue with the selected model" });
+    expect(await failOn(`${out}\n`, `${WARNING}\n`)).toMatchObject({
+      oneShot: "There's an issue with the selected model",
+      traced: "There's an issue with the selected model",
+    });
+  });
+
+  test("the warning alone, the warning with a real error, and plain stderr", async () => {
+    expect(await failOn("", `${WARNING}\n`)).toEqual(onEveryPath("no output besides the unrecognized_model warning"));
+    expect(await failOn("", `${WARNING}\nError: boom\n`)).toEqual(onEveryPath("Error: boom"));
+    expect(await failOn("", "nope\n")).toEqual(onEveryPath("nope"));
+  });
+
+  test("one-shot: stdout that is not json is quoted when stderr has nothing", async () => {
+    expect((await failOn("plain words\n", `${WARNING}\n`)).oneShot).toBe("plain words");
+  });
+});
+
 describe("claude CLI refused token (structured signal)", () => {
   for (const exit of [0, 1]) {
     test(`a refused token throws the typed auth error on every path (exit ${exit})`, async () => {
@@ -2161,7 +2202,7 @@ describe("owner turn falls back to the bot's token when the host login is refuse
       `#!/usr/bin/env bash\ncat > /dev/null\n` +
         `echo "[$ENABLE_CLAUDEAI_MCP_SERVERS][$CLAUDE_CODE_OAUTH_TOKEN][$JARVIS_OWNER_TICKET] $*" >> ${logPath}\n` +
         `if [ -n "$JARVIS_OWNER_TICKET" ]; then\n  ${opts.leavesTranscript ? `touch ${usedPath}\n  ` : ""}cat ${refusedPath}\n  exit 0\nfi\n` +
-        `if [ -e ${usedPath} ] && [[ "$*" == *--session-id* ]]; then echo "Error: Session ID is already in use." >&2; exit 1; fi\n` +
+        `if [ -e ${usedPath} ] && [[ "$*" == *--session-id* ]]; then echo '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["something else"]}'; echo "Error: Session ID is already in use." >&2; exit 1; fi\n` +
         `cat ${okPath}\n`,
     );
     const ended: string[] = [];

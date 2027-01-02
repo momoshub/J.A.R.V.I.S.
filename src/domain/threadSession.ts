@@ -18,6 +18,7 @@
  *   and a thread must not become permanently broken because a file went away.
  */
 
+import { cliRefusalText } from "./cliFailure.ts";
 import type { StoredMessage } from "./types.ts";
 
 /** Which pool a turn's session comes from. Mirrors the two working directories. */
@@ -39,10 +40,12 @@ export const threadSessionName = (channelId: string, threadTs: string): string =
  * Did this run fail because the session it was told to resume is gone? Matched
  * on the CLI's own wording, loosely: the cost of a false positive is one cold
  * turn, the cost of a false negative is a thread that answers nothing until
- * somebody notices.
+ * somebody notices. A failed exit is judged on its stderr only: the json error
+ * quoted in its message may say "session not found" about something else, and a
+ * cold rerun would repeat what the turn already did.
  */
 export const isMissingSession = (err: unknown): boolean => {
-  const msg = (err instanceof Error ? err.message : String(err ?? "")).toLowerCase();
+  const msg = cliRefusalText(err).toLowerCase();
   return (
     msg.includes("no conversation found") ||
     msg.includes("session not found") ||
@@ -56,7 +59,7 @@ export const isMissingSession = (err: unknown): boolean => {
  * fine; the turn simply had nothing to say to it, so the caller resumes it again with the turn's own text.
  */
 export const isEmptyResume = (err: unknown): boolean =>
-  /no deferred tool marker/i.test(err instanceof Error ? err.message : String(err ?? ""));
+  /no deferred tool marker/i.test(cliRefusalText(err));
 
 /** Whether a prompt would carry any text at all: a resume with none is the CLI's deferred-tool path (`isEmptyResume`). */
 export const carriesText = (messages: readonly { content: string }[]): boolean => messages.some((m) => m.content.trim().length > 0);
@@ -89,10 +92,11 @@ export const unseenTurns = (
  * Worth telling apart: a turn that ran out of time while genuinely working -
  * reading logs, walking a repo - should say so, because "I hit an error" reads
  * as a bug and invites the same question again rather than a narrower one.
+ * Only our own message's start counts: an error it quotes may mention a 143 too.
  */
 export const isTimeout = (err: unknown): boolean => {
   const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /exited with code 143\b/.test(msg);
+  return /^claude CLI exited with code 143\b/.test(msg);
 };
 
 /**
