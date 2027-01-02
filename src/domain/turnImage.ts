@@ -109,10 +109,10 @@ const servingLine = (serving: string | undefined): string =>
 export const imageFailedMessage = (f: FailedImage, serving: string | undefined): string =>
   [
     `The sandbox image \`${f.tag}\` is not in use: ${f.why.replace(/[`\s]+/g, " ").trim()}`,
-    `${servingLine(serving)} I try ${MAX_IMAGE_TRIES} times in all and do not write again about this version.`,
+    `${servingLine(serving)} I try ${MAX_IMAGE_TRIES} times in all and write about this version again only when a retry you ask for fails.`,
     f.kept
       ? `To retry after that, remove the image with \`container image delete ${f.tag}\`. I build and test it again within the hour.`
-      : `To retry after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
+      : `To retry sooner or after that, run \`${buildCommandOf(f.tag)}\` in the bot's folder. I test the image within the hour and switch if it passes.`,
   ].join("\n");
 
 /** Who could not reach the npm registry, so that nothing was tried. */

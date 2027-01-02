@@ -236,12 +236,87 @@ describe("bug #122: the sandbox image follows the host's claude CLI", () => {
     expect(inUse).toBe(NEW);
   });
 
+  for (const tries of [1, 2]) {
+    test(`after try ${tries}, an image a person built is tested and switched to at the next look`, async () => {
+      buildResult = () => "exit 1: boom";
+      const u = start();
+      for (let i = 0; i < tries; i++) {
+        now += DAY;
+        await u.tick();
+      }
+      expect(state().failed?.tries).toBe(tries);
+      did = [];
+      now += HOUR;
+      await u.tick();
+      expect(did).toEqual([]); // no image by hand: no extra try within the day
+      images?.push(NEW);
+      now += HOUR;
+      await u.tick();
+      expect(did).toEqual(DONE.slice(1));
+      expect(inUse).toBe(NEW);
+    });
+  }
+
+  test("an image built by hand that fails is tested once, told, and costs none of the bot's own tries", async () => {
+    buildResult = selftestResult = () => "exit 1: boom";
+    const u = start();
+    await u.tick();
+    did = [];
+    images?.push(NEW);
+    for (let i = 0; i < 20; i++) {
+      now += HOUR;
+      await u.tick();
+      expect(inUse).toBe(OLD);
+    }
+    expect(did).toEqual([`selftest 2.1.352 ${NEW}`, `remove ${NEW}`]);
+    expect(state().failed?.tries).toBe(1);
+    expect(dms).toHaveLength(2);
+    for (let i = 0; i < 6; i++) {
+      now += DAY;
+      await u.tick();
+    }
+    expect(did.filter((d) => d.startsWith("build"))).toHaveLength(2);
+    expect(dms).toHaveLength(2);
+  });
+
+  test("an image of the bot's own second try that a restart left untested is no image built by hand", async () => {
+    buildResult = () => "exit 1: boom";
+    await start().tick();
+    now += DAY;
+    buildResult = () => void (draining = true);
+    await start().tick();
+    expect(images).toContain(NEW);
+    draining = false;
+    selftestResult = () => "exit 1: boom";
+    await start().tick();
+    expect(state().failed?.tries).toBe(2);
+    expect(dms).toHaveLength(1);
+  });
+
+  test("after a try that failed with the container service down, the image that is not there is no request", async () => {
+    const u = start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] });
+    buildResult = () => {
+      images = undefined;
+      return "exit 1: no service";
+    };
+    await u.tick();
+    expect(state().failed?.kept).toBe(true);
+    images = [OLD];
+    now += HOUR;
+    await u.tick();
+    expect(did).toEqual([`build 2.1.352 ${NEW}`]);
+  });
+
   test("a failed image that could not be removed is no request to try again", async () => {
     selftestResult = () => "exit 1";
     const u = start({ host: { remove: async () => false } as unknown as TurnImageDeps["host"] });
+    await u.tick();
+    now += HOUR;
+    await u.tick();
+    expect(did.filter((d) => d.startsWith("selftest"))).toHaveLength(1);
     for (let i = 0; i < 30; i++) {
-      await u.tick();
       now += DAY;
+      await u.tick();
     }
     expect(did.filter((d) => d.startsWith("selftest"))).toHaveLength(3);
     expect(dms).toHaveLength(1);

@@ -27,6 +27,7 @@ const setup = (script: string, s: { containers?: string[]; networks?: string[]; 
   const host = createTurnImageHost({
     bin: "/opt/fake/container",
     root,
+    tmp: root,
     exec,
     track: () => undefined,
     commandOf: (pid) => (s.alive?.includes(pid) ? "bash bin/container-build.sh" : ""),
@@ -80,6 +81,7 @@ describe("the sandbox image host", () => {
     const host = createTurnImageHost({
       bin: "container",
       root,
+      tmp: root,
       track: () => undefined,
       selftestTimeoutMs: 500,
       exec: async (cmd) => {

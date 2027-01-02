@@ -4,7 +4,8 @@
  *
  * Once a day it compares the two. Different: build a new image under its own tag, run the container selftest against it,
  * and switch only when that passes. The old image stays for a rollback, and turns already running on it are left alone.
- * A failure keeps the old image and is told to the owner once per version. When the image in use is gone, turns first go
+ * A failure keeps the old image and is told to the owner once per version; an image a person then builds by hand is tested
+ * at the next look, and they hear when it fails. When the image in use is gone, turns first go
  * back to the last one that worked. An operator's `TURN_SANDBOX_IMAGE` is a pin: none of this is wired then.
  */
 import {
@@ -103,6 +104,7 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
     log(`removed ${gone.join(", ")}`);
   };
 
+  /** `byHand`: a person asked for this try, so it is none of the bot's own and its failure is told again. */
   const fail = async (tag: string, reason: string, byHand: boolean, serving: string | undefined): Promise<void> => {
     const s = state();
     const last = s.failed?.tag === tag ? s.failed : undefined;
@@ -113,7 +115,7 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
     save({
       built: s.built.filter((t) => t !== tag || kept),
       testing: "",
-      failed: { tag, tries: (last?.tries ?? 0) + 1, why: reason.slice(0, 500), told: !byHand && (last?.told ?? false), kept },
+      failed: { tag, tries: (last?.tries ?? 0) + (byHand ? 0 : 1), why: reason.slice(0, 500), told: !byHand && (last?.told ?? false), kept },
       checkedAt: clock(),
     });
     log(`${tag} is not in use: ${reason}`);
@@ -158,10 +160,11 @@ export const createTurnImageUpdater = (deps: TurnImageDeps) => {
 
     const failed = before.failed?.tag === wanted ? before.failed : undefined;
     const spent = !!failed && failed.tries >= MAX_IMAGE_TRIES;
-    // Out of tries, but a person built the image again, or removed the one that had stayed: that asks for one more.
-    const byHand = spent && failed.kept !== images.includes(wanted);
     // A restart cut the last attempt short: the image may be there, but it has not passed.
     const halfDone = before.testing === wanted;
+    // A person built the image after a failed try (not the bot's own half-done one): that asks for a look now. Out of
+    // tries, removing the one that had stayed asks too.
+    const byHand = !!failed && (images.includes(wanted) ? !failed.kept && (spent || !halfDone) : failed.kept && spent);
     const sinceCheck = clock() - before.checkedAt;
     // No image at all stops every contained turn: that does not wait for the daily check.
     if (!byHand && !missing && !halfDone && sinceCheck >= 0 && sinceCheck < DAY_MS) return;

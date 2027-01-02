@@ -935,7 +935,7 @@ const main = async () => {
           clock,
           load: () => settings.get(SETTING_KEYS.turnImage),
           save: (json) => settings.set(SETTING_KEYS.turnImage, json),
-          host: createTurnImageHost({ bin: config.turnSandbox.bin, root: join(import.meta.dir, "..") }),
+          host: createTurnImageHost({ bin: config.turnSandbox.bin, root: join(import.meta.dir, ".."), tmp: tmpdir() }),
           cliVersion: cliVersionOf(config.claudeBin),
           useImage: containerRuntimeFor(config).useImage,
           modelsStale: catalog.invalidate,

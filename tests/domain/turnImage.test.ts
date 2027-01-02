@@ -53,6 +53,7 @@ describe("the sandbox image rules", () => {
     expect(text.split("\n")).toHaveLength(3);
     expect(text).toContain("exit 1: npm boom");
     expect(text).toContain("Turns run on `jarvis-turn:1`");
-    expect(text).toContain("bin/container-build.sh --cli-version 2.1.353 --tag jarvis-turn:1-2.1.353");
+    expect(text).toContain("To retry sooner or after that, run `bin/container-build.sh --cli-version 2.1.353 --tag jarvis-turn:1-2.1.353`");
+    expect(imageFailedMessage({ tag: "jarvis-turn:1-2.1.353", tries: 1, why: "x", told: false, kept: true }, "jarvis-turn:1")).toContain("To retry after that, remove the image");
   });
 });
